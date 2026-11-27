@@ -6,6 +6,9 @@ Findings from 2026-11-26 that shape yeahnah, the shared exec permission engine f
   and what each does well.
 - [harness-permissions.md](harness-permissions.md) covers each harness's native permission model,
   how a hook plugs in, live agy probes, and what a decision costs.
+- [harness-contracts.md](harness-contracts.md) records what each harness does with each hook decision,
+  headless and on hook failure, from live probes; the probe scripts are in
+  [harness-contracts/](harness-contracts/).
 - [local-classifiers.md](local-classifiers.md) covers local models for judging commands no rule
   covers.
 - [eval/](eval/README.md) has the hands-on results for 11 tools against `corpus/cases.toml`, and

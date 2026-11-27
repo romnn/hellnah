@@ -1,0 +1,29 @@
+# Scratch CODEX_HOME config for the probes; auth.json beside it is a symlink.
+# Rules go into $CODEX_HOME/rules as copies, because Codex ignores a symlinked
+# .rules file.
+model = "gpt-6-luna"
+model_reasoning_effort = "low"
+approval_policy = "on-request"
+approvals_reviewer = "user"
+sandbox_mode = "workspace-write"
+check_for_update_on_startup = false
+
+[sandbox_workspace_write]
+writable_roots = ["/mnt/ssd2/cargo-targets/harness-probes/ran"]
+
+[[hooks.PreToolUse]]
+matcher = "*"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh codex"
+timeout = 5
+
+[[hooks.PermissionRequest]]
+matcher = "*"
+[[hooks.PermissionRequest.hooks]]
+type = "command"
+command = "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh codex"
+timeout = 5
+
+[tui]
+screen_reader_detection_done = true

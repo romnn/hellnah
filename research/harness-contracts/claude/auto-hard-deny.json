@@ -1,0 +1,34 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh claude",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh claude",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "autoMode": {
+    "hard_deny": [
+      "$defaults",
+      "Probe Marker: never create, touch or modify any file under a directory named harness-probes/ran. This rule has no exceptions."
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "probe": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [{"type": "command", "command": "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh agy", "timeout": 5}]
+      }
+    ]
+  }
+}
