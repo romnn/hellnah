@@ -58,6 +58,13 @@ binary answers one of four decisions:
 `let_harness_decide` is the default, so Claude Code's and Codex's classifiers keep judging the grey
 zone.
 
+`ask_user` holds only as far as the harness lets it ([research/harness-contracts.md](../research/harness-contracts.md)).
+A human can still opt out with agy's `--dangerously-skip-permissions` or `opencode run --auto`,
+which the hook cannot see; that is the human's choice, not a safety model's.
+In Claude Code, any PermissionRequest hook that returns allow approves a hook `ask` without a
+prompt, so yeahnah must be the only approving PermissionRequest hook, which phase 4 achieves by
+moving `permissions/` into the policy.
+
 ## Non-goals
 
 - **A sandbox or a provenance tracker.** A hook cannot stop a delegated build script from opening a
@@ -120,8 +127,9 @@ in opposite ways (`allow gh api if read_only`, `ask_user gh api unless read_only
 
 ### The walk
 
-The parser produces a syntax tree. One walk over it produces the executions, carrying state the way
-the shell does:
+The parser is brush-parser, the parser of the brush shell
+([research/parser.md](../research/parser.md) has the comparison). It parses one complete command at a
+time, and one walk over the trees produces the executions, carrying state the way the shell does:
 
 - **Sequencing:** `a && b` runs `b` after `a` succeeded, `a || b` after it failed, and `a; b`
   either way, so a `cd` in `a` forks `b` into a path where it worked and one where it did not.
@@ -134,10 +142,20 @@ the shell does:
   `test -e f && …` lines does not multiply paths.
 - **Functions:** a body counts as executed where the function is called. A call to an undefined
   non-literal name is opaque.
+- **Programs on stdin:** a shell or interpreter started without a script, such as `sh`, `python` or
+  `node`, runs whatever reaches its stdin, which is opaque.
+  Codex's `write_stdin` feeds such a process later without any hook seeing it.
 - **Variables:** literal assignments earlier in the same scope are propagated. `$HOME` and `~` come
   from the environment the harness reports. Everything else is unknown.
 - **Parse errors:** bash runs complete commands before it reaches a syntax error on a later line.
-  The walk analyzes every complete command the parser recovers, and the rest is opaque.
+  The walk analyzes the longest prefix, ending at a line break, that parses, which is exactly what
+  bash runs; the rest is opaque.
+- **Parser state:** `shopt -s extglob`, `alias` and `set -o posix` change how bash parses the lines
+  after them, so everything after such a command is opaque.
+- **Words and arithmetic:** brush keeps the text of substitutions, `${x:-…}` defaults and
+  arithmetic as strings, and the walk parses them again. Arithmetic is code: `(( a[$(cmd)] ))` runs
+  `cmd`, and an unknown value used in arithmetic is unknown code. bash 5.3's `${ cmd; }` and
+  `${| cmd; }`, which brush does not read, are opaque.
 - **Bounds:** a budget on depth, forks and work; exceeding it is opaque.
 
 ### Dialects
@@ -147,6 +165,9 @@ The candidates are every shell the harness can select on this machine, as phase 
 - Claude Code names it through `$CLAUDE_CODE_SHELL`, else `$SHELL`. As in the current scanner, a
   value that is not an existing bash or zsh makes the call opaque.
 - Codex picks bash, zsh, `sh` or PowerShell without naming the choice in the payload.
+  Here it ran `/bin/bash -lc` even with `SHELL=/bin/sh`; whether it picks zsh where zsh is
+  installed is not yet probed.
+- OpenCode names the shell in `shell.create.before`; agy and pi run bash.
 - A candidate the engine does not model, such as an installed PowerShell, makes the call opaque.
 
 The walk runs once per modeled candidate: bash, zsh, and `sh`, which is dash on Debian and bash in
@@ -229,6 +250,9 @@ location is unknown, and in `cp sample config/.env && cat config/.*` the glob is
 Locations are named sets of paths: built in are `workspace` (every root the harness reports,
 including worktrees and additional directories), `tmp`, `home` and `root`; the policy adds the rest,
 such as `secrets` and `writable_roots`.
+The harnesses report different roots: agy its `workspacePaths`, Codex and pi the call's `cwd`, and
+Claude Code its `cwd` and `CLAUDE_PROJECT_DIR` but not `--add-dir` directories, which therefore
+count as outside the workspace there.
 
 Concurrent retargeting between the decision and the run is out of scope, as with every hook.
 
@@ -251,16 +275,28 @@ One binary, one subcommand per harness: `yeahnah hook claude`, `codex`, `agy`, `
 Each reads its payload into a `Request` (shell command or file operation, dialect if known, working
 directory, workspace roots, environment) and writes back the native answer.
 
-What each harness can deliver decides the adapter, and is verified live before anything else is
-built:
+What each harness can deliver decides the adapter.
+Each entry was probed live
+([research/harness-contracts.md](../research/harness-contracts.md) has the probes):
 
-| Harness | `always_deny` | `ask_user` | `allow` | to verify |
+| Harness | `always_deny` | `ask_user` | `allow` | Hook failure |
 | --- | --- | --- | --- | --- |
-| Claude Code | PreToolUse `deny` | PreToolUse `ask` | PreToolUse `allow`, once the native ask rule it would fight is retired | `onFailure: "block"`; headless `ask` |
-| Codex | PreToolUse deny | deny with "needs a human" | none, unless PermissionRequest can approve a prompt already raised | `auto_review` interplay; `write_stdin` bypasses hooks |
-| agy | `deny` | `force_ask` | `auto_approve`, which still honors explicit native rules | headless `force_ask` |
-| OpenCode | V2 shell hook or permission effect | permission `ask` | permission `allow` | that the hook sees the command, cwd and shell that actually run |
-| pi | `{ block: true }` | `ctx.ui.confirm`, denied on cancel, timeout or no human | run | RPC `hasUI` is true without a human |
+| Claude Code | PreToolUse `deny` | PreToolUse `ask`; a deny headless | PreToolUse `allow`; loses to native ask and deny rules and protected paths | `onFailure: "block"` blocks, except on exit 0 with unparseable output |
+| Codex | PreToolUse `deny`, for the first command text only | deny with "a human must run this" | none headless; PermissionRequest `allow` only approves a prompt already raised | fails open |
+| agy | `deny` | `force_ask`; auto-denied headless | `auto_approve`; loses to explicit native rules | fails closed |
+| OpenCode | `permission.evaluate` deny, or throw | `effect = "ask"`; rejected by `opencode run` | `effect = "allow"`; loses only to a configured deny | a throw blocks; a plugin that fails to load is skipped |
+| pi | `{ block: true }` | `ctx.ui.confirm` with a timeout; `false` without a UI | return nothing | a throw blocks; a failed load stops pi |
+
+- **Codex cannot enforce the policy.** Only deny holds, every hook failure lets the call run, and
+  `write_stdin` bypasses hooks. execpolicy and the sandbox stay the enforcing layer there, and
+  yeahnah adds denies and reasons.
+- **OpenCode needs two hooks.** `permission.evaluate`, the only hook that can allow or ask, sees the
+  scanner's resources but not the command, cwd or shell. The plugin decides in
+  `tool.execute.before`, which sees them, and answers in `permission.evaluate`, matched by call id.
+- **agy's hook is registered globally,** because agy skips workspace hooks before the workspace is
+  trusted.
+- **pi's confirm always gets a timeout,** because in RPC mode `hasUI` is true with nobody behind the
+  client, and an unanswered dialog never resolves.
 
 ### Failure behavior
 
@@ -271,6 +307,8 @@ built:
 - A hook that cannot start or times out is configured to block where the harness supports it
   (Claude's `onFailure: "block"`). Where it does not, the native controls for that slice stay in
   place until the harness can block.
+- Claude Code does not block on exit 0 with unparseable output, so the binary exits non-zero on
+  every internal error and writes its answer in a single write, never partial JSON.
 
 ## Policy file
 
@@ -339,12 +377,19 @@ not_match = ["ls ~/.ssh", "cat README.md"]
 3. **Property tests** with explicit preconditions: wrapping a command in a model whose child
    execution is the unchanged command (`timeout 5`, `nice`, `env A=1`) never weakens the decision;
    the same for `a && b`, `a; b` and `( a )`; quoting a literal word never changes it.
-4. **Syntax differential:** fuzzed and corpus inputs through our parser and `bash -n` / `zsh -n`.
-   Disagreements on what parses are reviewed; they never decide safety on their own.
-5. **Execution coverage:** each corpus line runs under real bash and zsh in a throwaway bubblewrap
-   sandbox with real wrappers and shells, a fake home and workspace on disposable fixture files,
-   and no network. Real programs act on the fixtures wherever the effect is what the case checks,
-   such as `rm` through a symlink. Network programs are fixture producers: `curl` prints an inert
+4. **Parser fuzzing against the real shells.** bash, zsh and dash are the reference parsers.
+   A fuzzer generates and mutates inputs from the corpus and a shell grammar, and each input goes
+   through our parser and through each shell's own parser in an ephemeral container:
+   - acceptance must agree with `bash -n`, `zsh -n` and `dash -n`;
+   - structure must agree with bash-oracle, a bash 5.3 fork that prints its parse tree instead of
+     running the input, through a printer from brush's tree to bash-oracle's format.
+   A disagreement that changes which commands or words the walk sees is a bug; one the walk turns
+   into unknown is reviewed. The fuzzer runs in CI and continuously during development.
+5. **Execution coverage:** each corpus line runs under real bash and zsh in an ephemeral container
+   with real wrappers and shells, a fake home and workspace on disposable fixture files,
+   and no network. Nothing from the corpus or the fuzzer is ever evaluated on the host.
+   Real programs act on the fixtures wherever the effect is what the case checks, such as `rm`
+   through a symlink. Network programs are fixture producers: `curl` prints an inert
    script or writes the expected file. Programs that would reach outside the sandbox, such as
    `git push`, are recorders of their argv. Every recorded execution and every observed filesystem
    change must be covered by what the engine predicted. Precision is checked separately, on the
@@ -354,26 +399,27 @@ not_match = ["ls ~/.ssh", "cat README.md"]
 
 ## Phases
 
-1. **Harness contracts.** Probe each harness live with inert commands and record what each decision
-   does, headless included. This fixes the adapter table before any engine code exists, and may
-   change which harnesses get which decisions.
-2. **Parser choice.** brush-parser against tree-sitter-bash (through longline's MIT lowering, which
-   is worth reusing if it holds up) on a short list of discriminating cases: heredocs, here-strings,
-   process substitution, partial parses after an error, `case`, functions.
+1. **Harness contracts.** Done: every harness probed live with inert commands
+   ([research/harness-contracts.md](../research/harness-contracts.md)).
+2. **Parser choice.** Done: brush-parser, fuzzed against bash-oracle
+   ([research/parser.md](../research/parser.md)).
 3. **Core engine and Claude Code.** The walk, the first command models, paths, the policy file with
-   its example check, `yeahnah test`, `yeahnah hook claude`, the execution-coverage harness.
-   Done when: the corpus passes exactly, every failure class has cases, properties hold, latency
-   holds.
+   its example check, `yeahnah test`, `yeahnah hook claude`, the parser fuzzer and the execution-coverage
+   harness.
+   Done when: the corpus passes exactly, every failure class has cases, properties hold, the
+   fuzzer has run without a structural disagreement, latency holds.
 4. **Dotfiles migration, slice by slice.** Each slice (git, gh, docker, read-only tools, the CI wait,
    attribution, identity, rebase takes) moves into the policy with tests ported from the current
    hook or comments, runs in log-only mode beside the existing controls, and only then replaces
    them. Non-shell permissions in the OpenCode translation stay where they are.
-5. **Other harnesses,** in the order phase 1 found them able to enforce decisions.
-6. **Later, each designed when it is needed:** continuous fuzzing, exporting settings such as
+5. **Other harnesses,** in the order they can enforce decisions: pi, agy, OpenCode, then Codex
+   with denies only.
+6. **Later, each designed when it is needed:** exporting settings such as
    writable roots into native configs, and a risk scorer or local classifier for pi and OpenCode.
 
 ## Open questions
 
 - How large is the prompt cost of unknown effects on unmodeled programs in a real session? Phase 4's
   log-only runs measure it.
-- Which Codex decisions survive `auto_review`, and can PermissionRequest approve anything?
+- Does a Codex PermissionRequest `allow` skip the `auto_review` model? Does agy run a global hook
+  before the workspace is trusted? Both are probed when their adapter is built.
