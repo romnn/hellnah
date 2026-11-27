@@ -1,0 +1,379 @@
+# Plan: the yeahnah engine
+
+Status: draft, revised after the first adversarial review. Research behind it is in
+[../research/](../research/README.md).
+
+## Problem
+
+Coding agents run shell commands and file tools.
+Each harness has its own permission model, and none of them is good enough on its own:
+
+- **Claude Code** matches `Bash(…)` globs on the raw string.
+  It misses bundled short flags such as `-sd` and flags before a subcommand, and a PreToolUse
+  `allow` cannot override one of its own ask rules.
+- **Codex** matches token prefixes. Its shell extractor unwraps `bash`, `zsh` and `sh` with `-c` or
+  `-lc` for plain word commands only, so `timeout 5 git push --force` matches nothing.
+  A PreToolUse hook cannot make it ask: Codex documents `ask` as unsupported, and the call proceeds.
+- **agy** splits compounds and sees through some wrappers, but cannot protect a nested `.git`.
+- **OpenCode** has last-match-wins rules, and **pi** has no permissions at all.
+
+The dotfiles work around this with one policy written four times:
+
+- 752 `Bash(…)` rules in `home/dot_claude/managed.jsonc.tmpl`, whose comments list the gaps each
+  harness leaves;
+- 147 `prefix_rule`s in `home/dot_codex/rules/default.rules`, mirrored by hand;
+- an OpenCode translation at apply time, which also carries non-shell permissions;
+- two Python hooks, about 80 ms per call each:
+  - `shell_policy/` (PreToolUse) denies model attribution, the wrong CI waits and git identity
+    overrides;
+  - `permissions/` (PermissionRequest) approves provably read-only `gh api` calls and file takes
+    during a rebase.
+
+Eleven existing engines were tested against a 127-case corpus ([eval](../research/eval/README.md)).
+None combines a real parser, recursive unwrapping, semantic flag matching, path awareness, inline
+rule tests and identical behavior across harnesses. Eight failure classes recur.
+
+## Root difficulty
+
+A hook authorizes an operation from a snapshot of the text that will cause it.
+What actually runs depends on the shell dialect, the working directory, the environment, the
+filesystem, and what each program does with its argv.
+Every failure class in the evaluation is one instance of the same bug: **treating something the
+engine could not establish as if it were harmless.**
+The design therefore makes "could not establish" a value that flows through every step, and lets
+only affirmative evidence allow.
+
+## Goal
+
+One policy file, one Rust binary, every harness. For every shell command or file-tool call, the
+binary answers one of four decisions:
+
+| Decision | Meaning |
+| --- | --- |
+| `always_deny` | Blocked. The reason goes back to the agent. |
+| `ask_user` | A human confirms. No safety model may approve instead. Where a harness cannot deliver that, it is a deny whose reason says a human must run or approve it. |
+| `allow` | Runs without asking anyone, the harness's safety model included. Requires positive evidence for the whole call. |
+| `let_harness_decide` | No opinion. The harness's own rules, classifier and sandbox decide. |
+
+`let_harness_decide` is the default, so Claude Code's and Codex's classifiers keep judging the grey
+zone.
+
+## Non-goals
+
+- **A sandbox or a provenance tracker.** A hook cannot stop a delegated build script from opening a
+  secret, and cannot see that a file run now was downloaded two tool calls ago. Those guarantees
+  belong to the harness sandbox and the OS.
+- **Protecting yeahnah's own files against a determined agent.** The default policy denies writes to
+  the policy and hook registrations as defense in depth; real protection is file permissions or the
+  sandbox.
+- **Project-level policy files.** A repository is writable by the agent, so a policy found there
+  could loosen the user's.
+- **A daemon.** One process per call.
+
+## Design
+
+### Uncertainty is a value
+
+The walk (below) forks at every point where the shell can go two ways, and analyzes each path
+concretely. What remains uncertain on one path is marked unknown, never guessed:
+
+- a word is a literal or unknown;
+- a working directory is a path or unknown;
+- a program is a known name or unknown;
+- a stretch of code the engine cannot analyze, such as `eval "$x"`, a string from `$(…)` run as code,
+  or input after a parse error, is an **opaque execution**: an execution of an unknown program
+  with unknown arguments.
+
+Every model and every walk step obeys one rule: it models a form exactly, or it marks what that form
+affects as unknown. An unsupported form never falls back to a nearby supported one.
+
+Matching a rule gives `yes`, `no` or `unknown`.
+A condition that is definitely `yes` is `yes`, whatever else is unknown:
+`git push -f "$target"` is a force push even though the target is unknown.
+
+### Decisions
+
+Each execution on each path of the walk gets the strictest decision among its rules, so
+`if p; then t=build; else t=.git; fi; rm -rf "$t"` is denied on the path where `t` is `.git`:
+
+- a deny or ask rule that matches `yes` gives its decision;
+- a deny or ask rule that matches `unknown` gives `ask_user`;
+- an allow rule allows only on `yes`.
+
+An opaque execution matches every deny and ask rule as `unknown`, so it asks whenever the policy has
+any restriction at all. That is the point: an opaque portion can be anything.
+
+The call then gets:
+
+- `always_deny` if any execution is denied, even when other parts are opaque;
+- else `ask_user` if any asks;
+- else `allow` if there is at least one execution, every execution on every path is allowed, and
+  nothing is opaque;
+- else `let_harness_decide`.
+
+A transparent wrapper such as `timeout 5` or `nice` is not an execution of its own for this purpose.
+It contributes only its own effects, so an allow for `git branch --show-current` also covers
+`timeout 5 git branch --show-current`.
+
+Rules have no order and no priority. An exception is written as two rules that test the same fact
+in opposite ways (`allow gh api if read_only`, `ask_user gh api unless read_only`).
+
+### The walk
+
+The parser produces a syntax tree. One walk over it produces the executions, carrying state the way
+the shell does:
+
+- **Sequencing:** `a && b` runs `b` after `a` succeeded, `a || b` after it failed, and `a; b`
+  either way, so a `cd` in `a` forks `b` into a path where it worked and one where it did not.
+- **Scope:** a subshell, `( … )`, `$( … )` and every pipeline stage but the last do not change the
+  parent's working directory or variables. The last stage runs in the current shell under zsh, and
+  under bash with `lastpipe`, so the walk forks on whether it did.
+- **Branches:** the walk forks at every `if`, `case`, loop, `&&` and `||`; choices made on one path
+  stay together along it. Paths that reach the same point with the same tracked state merge again,
+  and decisions are combined as the walk meets them, so a script of independent
+  `test -e f && …` lines does not multiply paths.
+- **Functions:** a body counts as executed where the function is called. A call to an undefined
+  non-literal name is opaque.
+- **Variables:** literal assignments earlier in the same scope are propagated. `$HOME` and `~` come
+  from the environment the harness reports. Everything else is unknown.
+- **Parse errors:** bash runs complete commands before it reaches a syntax error on a later line.
+  The walk analyzes every complete command the parser recovers, and the rest is opaque.
+- **Bounds:** a budget on depth, forks and work; exceeding it is opaque.
+
+### Dialects
+
+The candidates are every shell the harness can select on this machine, as phase 1 establishes:
+
+- Claude Code names it through `$CLAUDE_CODE_SHELL`, else `$SHELL`. As in the current scanner, a
+  value that is not an existing bash or zsh makes the call opaque.
+- Codex picks bash, zsh, `sh` or PowerShell without naming the choice in the payload.
+- A candidate the engine does not model, such as an installed PowerShell, makes the call opaque.
+
+The walk runs once per modeled candidate: bash, zsh, and `sh`, which is dash on Debian and bash in
+POSIX mode on macOS. `sh` reuses the bash parser, but values whose meaning differs between the
+shells, such as `echo` output containing backslashes, are unknown under every candidate where they
+differ.
+
+- deny and ask take the union of the readings;
+- allow requires every reading to allow.
+
+The zsh reading differs where zsh expands differently on text bash also parses: `=cmd` at command
+position, `~name` named directories, no word splitting of unquoted `$VAR`, and `noglob`. Any of these
+in a position that matters is unknown under zsh rather than guessed. zsh-only syntax that the bash
+parser rejects is opaque.
+
+### Command models
+
+A command model says what one program does with its argv, and is the only place spelling lives.
+Models are compiled into the binary, not configured. Each model turns an argv and its context into:
+
+- **facts:** named, typed meanings, such as `force` for `git push` (from `-f`, `--force`, bundled
+  `-fu`, an abbreviation such as `--forc`, or a `+refspec` operand, including after `--`), and
+  `force_with_lease` separately; or `read_only` for `gh api`, proven by the same checks as the
+  current Python hook;
+- **path effects:** read, write, delete, execute, list, each on a resolved path, recursive or not;
+- **child executions:** what it runs, with their own context. This covers what the first draft
+  called wrappers: `timeout` and `nice` run their operand; `env` runs its operand with assignments,
+  and with a new working directory under `-C`; `sudo` runs its operand as root, keeping its own
+  deny; `watch` runs `sh -c`; `strace -o f` writes `f` and runs its operand; `find -exec` runs its command with
+  each found path at `{}`, and `-execdir` runs it from the directory containing each match, which for a root is
+  the root's parent; `xargs` runs
+  its command with unknown words appended, or, under `-I`, substituted where the placeholder stands,
+  the program word included; `bash -c`, `eval`, `sh` fed by a pipe
+  or here-document, and `bash <(…)` run code, parsed again when it is literal and opaque otherwise;
+  `git -C d` and `-c` change the working directory and config.
+
+Most models are a table: flags with aliases, which take values, the argument convention (GNU, git,
+pflag) and which operands are paths with which effect. A model that needs more, such as `gh api`'s
+read-only proof or `find`'s action list, is plain Rust next to its table.
+
+A program without a model has no facts, and each of its operands is a possible path, resolved like
+any other, with an **unknown effect**. An unknown effect matches every path rule whose location it
+falls in, as `unknown`. So `tee ../x`, `scp ~/.ssh/id_ed25519 host:` and
+`sqlite3 scratch.db '…'` run from outside the workspace ask when the policy restricts that location,
+while an operand inside the workspace stays unaffected by an outside-the-workspace rule.
+This trades some prompts for soundness, and the cure for a noisy program is a model for it.
+
+Glob expansion comes before a model sees the argv, as in the shell: a file named `--force` makes
+`git push *` a force push. An unexpanded glob is an unknown word, which may be a flag.
+
+The first model set covers the corpus and the current dotfiles policy: coreutils, find, xargs, the
+shells, env, sudo, timeout, nice, watch, strace, git, gh, docker, curl, wget, tar, rsync.
+
+### Paths
+
+A path is resolved the way the operation will resolve it:
+
+- relative paths against each possible working directory;
+- `~` and `$HOME` from the reported environment;
+- symlinks resolved component by component against the filesystem, with `..` applied after each
+  symlink, never lexically first;
+- the final component followed for operations that follow it (`cat`) and not for those that act on
+  the link itself (`rm`, `mv`);
+- globs expanded against the filesystem, as the shell will do; an unmatched glob or a pattern under
+  an unknown directory is unknown.
+
+A path keeps both its name as written and the object it resolves to, and a location rule matches
+either. If `.env` links to `settings`, reading it still matches the `.env` rule.
+
+A recursive effect on a directory also acts on every location inside it, so `rm -rf .` in a
+workspace that contains a protected `.git` matches the `.git` rule.
+
+A resolution, glob expansion or recursive effect may only rely on filesystem state that nothing
+earlier on the same path can have changed. A write, delete or unknown effect on a path changes that
+path, everything below it, and the listing of its parent directory; an opaque execution changes
+everything. A later path that passes through a changed path, or a glob or recursive effect that
+reads a changed listing, is unknown. So in `ln -sfn /outside link && rm -f link/x` the delete's
+location is unknown, and in `cp sample config/.env && cat config/.*` the glob is unknown.
+
+Locations are named sets of paths: built in are `workspace` (every root the harness reports,
+including worktrees and additional directories), `tmp`, `home` and `root`; the policy adds the rest,
+such as `secrets` and `writable_roots`.
+
+Concurrent retargeting between the decision and the run is out of scope, as with every hook.
+
+### File tools
+
+A file-tool call becomes an execution with path effects and goes through the same path rules: `Read`
+reads, `Edit` and `Write` write, `apply_patch` writes and deletes every path it names, both sides of
+a move included.
+
+### Running scripts
+
+Executing a file is an *execute* effect on its path. The default policy lets the harness decide for
+scripts inside the workspace and asks for any other location.
+That catches `curl -o /tmp/i.sh https://… && bash /tmp/i.sh` without tracking downloads. A script
+downloaded into the workspace and run in a later call is the harness's and the sandbox's problem.
+
+## Harness adapters
+
+One binary, one subcommand per harness: `yeahnah hook claude`, `codex`, `agy`, `opencode`, `pi`.
+Each reads its payload into a `Request` (shell command or file operation, dialect if known, working
+directory, workspace roots, environment) and writes back the native answer.
+
+What each harness can deliver decides the adapter, and is verified live before anything else is
+built:
+
+| Harness | `always_deny` | `ask_user` | `allow` | to verify |
+| --- | --- | --- | --- | --- |
+| Claude Code | PreToolUse `deny` | PreToolUse `ask` | PreToolUse `allow`, once the native ask rule it would fight is retired | `onFailure: "block"`; headless `ask` |
+| Codex | PreToolUse deny | deny with "needs a human" | none, unless PermissionRequest can approve a prompt already raised | `auto_review` interplay; `write_stdin` bypasses hooks |
+| agy | `deny` | `force_ask` | `auto_approve`, which still honors explicit native rules | headless `force_ask` |
+| OpenCode | V2 shell hook or permission effect | permission `ask` | permission `allow` | that the hook sees the command, cwd and shell that actually run |
+| pi | `{ block: true }` | `ctx.ui.confirm`, denied on cancel, timeout or no human | run | RPC `hasUI` is true without a human |
+
+### Failure behavior
+
+- A policy that fails to load or check, and a panic, are answered as `always_deny` with the error
+  and how to repair it. Neither can tell a hard deny from anything else, and an ask would put a
+  force push in front of the user looking like any other prompt. chezmoi runs `yeahnah test`
+  before deploying a policy, so a broken policy is rare.
+- A hook that cannot start or times out is configured to block where the harness supports it
+  (Claude's `onFailure: "block"`). Where it does not, the native controls for that slice stay in
+  place until the harness can block.
+
+## Policy file
+
+TOML at `~/.config/yeahnah/policy.toml`. TOML costs no parser and gets editor support and error
+locations; the selectors inside it are the only grammar, and they name facts, not spellings.
+
+```toml
+[locations]
+secrets = ["~/.ssh/*", "~/.aws/*", "~/.gnupg/*", "**/.env", "**/.env.*"]
+writable_roots = ["~/.cache", "/mnt/ssd2/cargo-targets"]
+
+[[rule]]
+decision = "always_deny"
+run = "git push"
+if_any = ["force", "force_with_lease"]
+reason = "Force pushes rewrite shared history."
+match = ["git push -fu origin main", "git push -- origin +main", "timeout 5 git push --forc"]
+not_match = ["git push origin main", "git push --follow-tags"]
+
+[[rule]]
+decision = "allow"
+run = "gh api"
+if_any = ["read_only"]
+match = ["gh api repos/o/r/pulls"]
+not_match = ["gh api -X POST repos/o/r/issues"]
+
+[[rule]]
+decision = "ask_user"
+run = "gh api"
+unless_any = ["read_only"]
+reason = "gh api can write through any endpoint."
+match = ["gh api -X POST repos/o/r/issues", "gh api repos/o/r --jq env"]
+
+[[path]]
+decision = "ask_user"
+effect = ["write", "delete"]
+outside = ["workspace", "tmp", "writable_roots"]
+match = ["rm -rf ../x", "mv important ../trash/", "find .. -delete", "env -C .. rm -rf x"]
+not_match = ["rm -rf build", "find . -name '*.o' -delete"]
+
+[[path]]
+decision = "ask_user"
+effect = "read"
+inside = "secrets"
+match = ["cat $HOME/.ssh/id_ed25519", "cp ~/.ssh/id_ed25519 /tmp/k", "bash -c 'head .env'"]
+not_match = ["ls ~/.ssh", "cat README.md"]
+```
+
+- **`run`** names a program and subcommand; the model skips global flags before the subcommand.
+- **`if_any`** and **`unless_any`** name facts of that program's model. A name the model does not
+  define fails the load.
+- **`reason`** goes back to the agent, which is how the standing rules keep teaching it.
+- **Examples** run against the whole policy in a fixed context: workspace `/w`, home `/h`, an empty
+  filesystem unless the policy declares a fixture. Each `match` example must get exactly the rule's
+  decision *and* be decided by this rule; each `not_match` example must not be decided by it.
+  An example may expect `unknown`.
+
+`yeahnah test` runs the example check; chezmoi and CI run it before deploying.
+
+## Testing
+
+1. **Inline examples,** exact, as above.
+2. **The corpus,** `corpus/cases.toml`, extended with the exact expected decision per case under the
+   shipped default policy and its context fixture. Regressions from longline's MIT golden cases are
+   imported one by one where they test something ours does not.
+3. **Property tests** with explicit preconditions: wrapping a command in a model whose child
+   execution is the unchanged command (`timeout 5`, `nice`, `env A=1`) never weakens the decision;
+   the same for `a && b`, `a; b` and `( a )`; quoting a literal word never changes it.
+4. **Syntax differential:** fuzzed and corpus inputs through our parser and `bash -n` / `zsh -n`.
+   Disagreements on what parses are reviewed; they never decide safety on their own.
+5. **Execution coverage:** each corpus line runs under real bash and zsh in a throwaway bubblewrap
+   sandbox with real wrappers and shells, a fake home and workspace on disposable fixture files,
+   and no network. Real programs act on the fixtures wherever the effect is what the case checks,
+   such as `rm` through a symlink. Network programs are fixture producers: `curl` prints an inert
+   script or writes the expected file. Programs that would reach outside the sandbox, such as
+   `git push`, are recorders of their argv. Every recorded execution and every observed filesystem
+   change must be covered by what the engine predicted. Precision is checked separately, on the
+   harmless cases.
+6. **Latency:** cold process start with the deployed policy, including the expensive cases such as
+   the rebase check, p99 under 5 ms.
+
+## Phases
+
+1. **Harness contracts.** Probe each harness live with inert commands and record what each decision
+   does, headless included. This fixes the adapter table before any engine code exists, and may
+   change which harnesses get which decisions.
+2. **Parser choice.** brush-parser against tree-sitter-bash (through longline's MIT lowering, which
+   is worth reusing if it holds up) on a short list of discriminating cases: heredocs, here-strings,
+   process substitution, partial parses after an error, `case`, functions.
+3. **Core engine and Claude Code.** The walk, the first command models, paths, the policy file with
+   its example check, `yeahnah test`, `yeahnah hook claude`, the execution-coverage harness.
+   Done when: the corpus passes exactly, every failure class has cases, properties hold, latency
+   holds.
+4. **Dotfiles migration, slice by slice.** Each slice (git, gh, docker, read-only tools, the CI wait,
+   attribution, identity, rebase takes) moves into the policy with tests ported from the current
+   hook or comments, runs in log-only mode beside the existing controls, and only then replaces
+   them. Non-shell permissions in the OpenCode translation stay where they are.
+5. **Other harnesses,** in the order phase 1 found them able to enforce decisions.
+6. **Later, each designed when it is needed:** continuous fuzzing, exporting settings such as
+   writable roots into native configs, and a risk scorer or local classifier for pi and OpenCode.
+
+## Open questions
+
+- How large is the prompt cost of unknown effects on unmodeled programs in a real session? Phase 4's
+  log-only runs measure it.
+- Which Codex decisions survive `auto_review`, and can PermissionRequest approve anything?
