@@ -1,0 +1,55 @@
+[package]
+name = "parser-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Throwaway comparison of shell parsers for yeahnah (phase 2)"
+
+# Standalone: not a member of any workspace.
+[workspace]
+
+[features]
+default = ["brush", "ts", "rable"]
+brush = ["dep:brush-parser"]
+ts = ["dep:tree-sitter", "dep:tree-sitter-bash"]
+rable = ["dep:rable"]
+# Also prints longline's lowering of the tree-sitter tree.
+longline = ["dep:longline"]
+
+[dependencies]
+brush-parser = { version = "=0.5.0", optional = true }
+rable = { version = "=0.2.2", optional = true }
+# 0.26 is the version longline builds against, so both share one copy.
+tree-sitter = { version = "0.26", optional = true }
+tree-sitter-bash = { version = "=0.25.1", optional = true }
+longline = { git = "https://github.com/devinbarry/longline", rev = "867d88f5414bd8b44f158ff5ceec960e81061774", optional = true }
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+
+[[bin]]
+name = "parser-spike"
+path = "src/main.rs"
+required-features = ["brush", "ts", "rable"]
+
+# One-shot parsers for cold start time and binary size, one candidate each.
+[[bin]]
+name = "cold-none"
+path = "src/bin/cold_none.rs"
+
+[[bin]]
+name = "cold-brush"
+path = "src/bin/cold_brush.rs"
+required-features = ["brush"]
+
+[[bin]]
+name = "cold-ts"
+path = "src/bin/cold_ts.rs"
+required-features = ["ts"]
+
+[[bin]]
+name = "cold-rable"
+path = "src/bin/cold_rable.rs"
+required-features = ["rable"]
+
+[profile.release]
+strip = true
