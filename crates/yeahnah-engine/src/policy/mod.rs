@@ -88,12 +88,12 @@ pub(crate) struct Rule {
 /// What a rule tests.
 #[derive(Clone, Debug)]
 pub(crate) enum Condition {
-    /// A program and subcommand, with facts of its model.
+    /// Any of several programs, with facts of their models and options given in the argv.
     Command {
-        program: String,
-        subcommand: Vec<String>,
+        commands: Vec<Named>,
         if_any: Vec<String>,
         unless_any: Vec<String>,
+        if_option: Vec<String>,
     },
     /// Effects on paths in or out of locations.
     Path {
@@ -103,13 +103,21 @@ pub(crate) enum Condition {
     },
 }
 
+/// A program a rule names, with the subcommand its model reads or, for a program whose model
+/// reads none, the words its argv starts with.
+#[derive(Clone, Debug)]
+pub(crate) struct Named {
+    pub(crate) program: String,
+    pub(crate) subcommand: Vec<String>,
+}
+
 /// An example command a rule must, or must not, decide.
 #[derive(Clone, Debug)]
 pub(crate) struct Example {
     pub(crate) command: String,
     /// Whether the rule must decide it, from `match`, rather than not, from `not_match`.
     pub(crate) matches: bool,
-    /// Whether the rule is expected to match it as unknown, which asks.
+    /// Whether the rule is expected to match it as unknown, which leaves it to the harness.
     pub(crate) expects_unknown: bool,
 }
 
@@ -150,11 +158,13 @@ struct FixtureFile {
 #[serde(deny_unknown_fields)]
 struct CommandRuleFile {
     decision: String,
-    run: String,
+    run: OneOrMany,
     #[serde(default)]
     if_any: Vec<String>,
     #[serde(default)]
     unless_any: Vec<String>,
+    #[serde(default)]
+    if_option: Vec<String>,
     reason: Option<String>,
     #[serde(default, rename = "match")]
     matches: Vec<ExampleFile>,
@@ -409,40 +419,62 @@ fn examples(
 }
 
 fn command_rule(file: &str, rule: CommandRuleFile) -> Result<Rule, Problem> {
-    let label = format!("rule {:?}", rule.run);
+    let runs = rule.run.into_vec();
+    let label = format!("rule {:?}", runs.join(", "));
     let decision = decision(&label, &rule.decision)?;
-    let mut words = rule.run.split_whitespace().map(str::to_owned);
-    let program = words
-        .next()
-        .ok_or_else(|| invalid(label.clone(), "run must name a program"))?;
-    let subcommand: Vec<String> = words.collect();
-    if !subcommand.is_empty() && !models::has_subcommands(&program) {
-        return Err(invalid(
-            label,
-            format!("{program} has no model that reads subcommands"),
-        ));
+    if runs.is_empty() {
+        return Err(invalid(label, "run must name a program"));
     }
-    let defined = models::declared_facts(&program, &subcommand);
-    for fact in rule.if_any.iter().chain(&rule.unless_any) {
-        if !defined.contains(&fact.as_str()) {
+    let mut commands = Vec::new();
+    for run in &runs {
+        let mut words = run.split_whitespace().map(str::to_owned);
+        let program = words
+            .next()
+            .ok_or_else(|| invalid(label.clone(), "run must name a program"))?;
+        let subcommand: Vec<String> = words.collect();
+        // Leading words end at the first option, so a rule naming one would never match.
+        if let Some(option) = subcommand.iter().find(|word| word.starts_with('-')) {
             return Err(invalid(
                 label,
-                format!(
-                    "the model of {:?} defines no fact {fact:?}; it defines {defined:?}",
-                    rule.run
-                ),
+                format!("{run:?} names the option {option:?}; use if_option"),
             ));
         }
+        let mut defined = models::declared_facts(&program, &subcommand).to_vec();
+        defined.push(models::DYNAMIC_CODE);
+        for fact in rule.if_any.iter().chain(&rule.unless_any) {
+            if !defined.contains(&fact.as_str()) {
+                return Err(invalid(
+                    label,
+                    format!(
+                        "the model of {run:?} defines no fact {fact:?}; it defines {defined:?}"
+                    ),
+                ));
+            }
+        }
+        commands.push(Named {
+            program,
+            subcommand,
+        });
+    }
+    if let Some(option) = rule
+        .if_option
+        .iter()
+        .find(|option| !option.starts_with('-'))
+    {
+        return Err(invalid(
+            label,
+            format!("if_option names {option:?}, which is not an option"),
+        ));
     }
     Ok(Rule {
         decision,
         reason: rule.reason,
         examples: examples(&label, rule.matches, rule.not_match)?,
         condition: Condition::Command {
-            program,
-            subcommand,
+            commands,
             if_any: rule.if_any,
             unless_any: rule.unless_any,
+            if_option: rule.if_option,
         },
         label,
         file: file.to_owned(),
@@ -479,7 +511,7 @@ fn path_rule(
         effects.push(EffectKind::from_name(name).ok_or_else(|| {
             invalid(
                 label.clone(),
-                format!("effect {name:?} must be read, write, delete, execute or list"),
+                format!("effect {name:?} must be read, write, delete, execute, list or unknown"),
             )
         })?);
     }

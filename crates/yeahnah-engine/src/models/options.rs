@@ -11,6 +11,7 @@
 //! so a model must treat every fact and effect as unknown once the parse is uncertain.
 
 use crate::execution::Arg;
+use crate::truth::Truth;
 
 /// Whether an option takes a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,6 +184,62 @@ impl Parsed {
             }
         }
         (before, after)
+    }
+}
+
+/// Returns whether an argv gives one of `options`, read as raw words up to `--`, without a
+/// table of the program's options.
+///
+/// A word that equals an option, or is `--long=value` for one, gives it.
+/// A word that may give one is unknown: a bundle of short options that holds a listed letter, a
+/// prefix of a listed long option, which GNU and git programs accept, or a word whose text is
+/// unknown.
+pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
+    let mut result = Truth::No;
+    for arg in args {
+        let word = match arg {
+            Arg::Literal(word) if word == "--" => break,
+            Arg::Literal(word) => word.as_str(),
+            // A process substitution is a path, never an option.
+            Arg::Pipe(_) => continue,
+            Arg::Unknown { .. } | Arg::Below { .. } => {
+                result = result.or(Truth::Unknown);
+                continue;
+            }
+        };
+        for option in options {
+            result = result.or(gives(word, option.as_ref()));
+        }
+    }
+    result
+}
+
+/// Returns whether one literal word gives an option, as [`given`] reads it.
+fn gives(word: &str, option: &str) -> Truth {
+    if word == option {
+        return Truth::Yes;
+    }
+    if let Some(letter) = option.strip_prefix('-').filter(|letter| letter.len() == 1) {
+        let bundle = word.len() > 2 && word.starts_with('-') && !word.starts_with("--");
+        return if bundle
+            && word
+                .get(1..)
+                .is_some_and(|letters| letters.contains(letter))
+        {
+            Truth::Unknown
+        } else {
+            Truth::No
+        };
+    }
+    let (name, value) = word
+        .split_once('=')
+        .map_or((word, None), |(name, value)| (name, Some(value)));
+    if name == option && value.is_some() {
+        Truth::Yes
+    } else if name.len() > 2 && name.starts_with("--") && option.starts_with(name) {
+        Truth::Unknown
+    } else {
+        Truth::No
     }
 }
 
@@ -359,8 +416,28 @@ fn short_options(syntax: &Syntax, cluster: &str, next: Option<&Arg>, parsed: &mu
 
 #[cfg(test)]
 mod tests {
-    use super::{Style, Syntax, Takes, both, long, parse};
+    use super::{Style, Syntax, Takes, both, given, long, parse};
     use crate::execution::Arg;
+    use crate::truth::Truth;
+
+    /// A listed option is given by its word or `--long=value`, may be given by a bundle, an
+    /// abbreviation or an unknown word, and is not given after `--`.
+    #[test]
+    fn raw_options() {
+        let given = |words: &[&str]| {
+            let args: Vec<Arg> = words
+                .iter()
+                .map(|word| Arg::Literal((*word).to_owned()))
+                .collect();
+            given(&args, &["-i", "--in-place"])
+        };
+        assert_eq!(given(&["-i", "f"]), Truth::Yes);
+        assert_eq!(given(&["--in-place=.bak"]), Truth::Yes);
+        assert_eq!(given(&["-ni"]), Truth::Unknown);
+        assert_eq!(given(&["--in"]), Truth::Unknown);
+        assert_eq!(given(&["-n", "--", "-i"]), Truth::No);
+        assert_eq!(given(&["--include", "x"]), Truth::No);
+    }
 
     const PUSH: Syntax = Syntax {
         style: Style::Git,

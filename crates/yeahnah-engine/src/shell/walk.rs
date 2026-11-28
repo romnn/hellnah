@@ -13,7 +13,7 @@ use brush_parser::ast;
 use super::parse;
 use super::state::{Outcomes, State, Value, dedup};
 use super::words::Mode;
-use crate::execution::{Execution, Stream};
+use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
 use crate::fs::{Filesystem, FsView};
 use crate::policy::Evaluator;
 use crate::request::{Context, Dialect};
@@ -128,6 +128,23 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             },
         );
         state.clobber();
+    }
+
+    /// Records that code made while the command runs runs here, by the builtin `name` with its
+    /// arguments when one runs it, before the walk treats that code as opaque.
+    pub(super) fn emit_dynamic_code(&mut self, state: &State, builtin: Option<(&str, &[Arg])>) {
+        let run = Run {
+            program: builtin.map(|(name, args)| Program {
+                name: name.to_owned(),
+                subcommand: crate::models::leading_words(args),
+                args: args.to_vec(),
+                identity: Identity::Builtin,
+            }),
+            facts: vec![(crate::models::DYNAMIC_CODE, crate::truth::Truth::Yes)],
+            effects: Vec::new(),
+            transparent: true,
+        };
+        self.emit(state, &Execution::Run(run));
     }
 
     /// Records an opaque execution in a child process, which may have changed any file but not
@@ -330,7 +347,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         for stage in earlier {
             let ran = self.command(stage, current.clone(), &input);
             current = with_changes(current, &ran.outcomes);
-            input = ran.stdout;
+            input = ran.stdout.produced();
         }
         let ran = self.command(last, current.clone(), &input);
         let mut ends = with_changes(current, &ran.outcomes);
@@ -386,9 +403,13 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 self.functions
                     .push((Rc::new(definition.clone()), Rc::clone(&self.source)));
                 let name = definition.fname.value.clone();
+                let hook = is_hook(&name, &self.dialect);
                 let states = states
                     .into_iter()
                     .map(|mut state| {
+                        if hook {
+                            self.opaque_here(&mut state, "a function the shell runs by itself");
+                        }
                         state.functions.insert(name.clone(), id);
                         state
                     })
@@ -635,4 +656,27 @@ pub(super) fn with_changes(states: Vec<State>, inner: &Outcomes) -> Vec<State> {
     }
     dedup(&mut states);
     states
+}
+
+/// Returns whether the shell calls a function of this name by itself, at a hook such as a
+/// change of directory, a missing command or a signal, where the walk does not follow it.
+fn is_hook(name: &str, dialect: &Dialect) -> bool {
+    match dialect {
+        Dialect::Zsh => {
+            name.starts_with("TRAP")
+                || matches!(
+                    name,
+                    "chpwd"
+                        | "precmd"
+                        | "preexec"
+                        | "periodic"
+                        | "zshaddhistory"
+                        | "zshexit"
+                        | "zsh_directory_name"
+                        | "command_not_found_handler"
+                )
+        }
+        Dialect::Bash => name == "command_not_found_handle",
+        Dialect::Sh | Dialect::Unmodeled(_) => false,
+    }
 }

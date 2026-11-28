@@ -42,8 +42,21 @@ impl Arg {
 pub(crate) enum Stream {
     /// Exactly this text.
     Literal(String),
-    /// Anything.
+    /// Anything, from a file or the call's own input.
     Unknown,
+    /// Anything the command itself makes while it runs: an earlier program's output, or an
+    /// expansion.
+    Produced,
+}
+
+impl Stream {
+    /// Returns the stream as text the command makes while it runs, unless its text is known.
+    pub(crate) fn produced(self) -> Self {
+        match self {
+            Self::Unknown => Self::Produced,
+            other => other,
+        }
+    }
 }
 
 /// One program run, or a stretch of code the engine cannot analyze.
@@ -74,6 +87,8 @@ pub(crate) struct Program {
     /// The name, which is the last component of the command word.
     pub(crate) name: String,
     pub(crate) subcommand: Subcommand,
+    /// The words after the name, as the walk expanded them.
+    pub(crate) args: Vec<Arg>,
     /// What actually runs under that name.
     pub(crate) identity: Identity,
 }
@@ -145,6 +160,8 @@ pub(crate) enum EffectKind {
     Execute,
     List,
     /// An effect of a program without a model, which may be any of the others.
+    ///
+    /// A path rule matches it as unknown, or as `yes` when the rule names this kind.
     Unknown,
 }
 
@@ -162,6 +179,7 @@ impl EffectKind {
             "delete" => Some(Self::Delete),
             "execute" => Some(Self::Execute),
             "list" => Some(Self::List),
+            "unknown" => Some(Self::Unknown),
             _ => None,
         }
     }

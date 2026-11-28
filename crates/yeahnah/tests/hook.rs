@@ -69,43 +69,16 @@ fn answers_claude_code() -> Result<()> {
     let ask = run(&hook, &policy, &bash_payload("git reset --hard"))?;
     expect_that!(decision(&ask)?, eq("ask"));
 
-    // The engine does not read PowerShell.
+    // The engine does not read PowerShell, so it leaves the call to the harness.
     let powershell = payload(
         "PowerShell",
         &serde_json::json!({"command": "Get-ChildItem"}),
     );
-    expect_that!(decision(&run(&hook, &policy, &powershell)?)?, eq("ask"));
+    expect_that!(run(&hook, &policy, &powershell)?.stdout, is_empty());
 
     let silent = run(&hook, &policy, &bash_payload("git status"))?;
     expect_that!(silent.status.code(), some(eq(0)));
     expect_that!(silent.stdout, is_empty());
-    Ok(())
-}
-
-/// A variable in the hook's environment is one the Bash tool's shell exports, so assigning it
-/// changes what later programs get.
-#[gtest]
-fn exports_the_hook_environment() -> Result<()> {
-    let hook = ["hook", "claude"];
-    let policy = default_policy();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_yeahnah"))
-        .args(hook)
-        .arg("--policy")
-        .arg(&policy)
-        .env("HOME", "/h")
-        .env("CLAUDE_PROJECT_DIR", "/w")
-        .env("exported_name", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    child
-        .stdin
-        .take()
-        .or_fail()?
-        .write_all(bash_payload("exported_name=2; ls").as_bytes())?;
-    expect_that!(decision(&child.wait_with_output()?)?, eq("ask"));
-    let plain = run(&hook, &policy, &bash_payload("plain_name=2; ls"))?;
-    expect_that!(plain.stdout, is_empty());
     Ok(())
 }
 

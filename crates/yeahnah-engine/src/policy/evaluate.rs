@@ -1,15 +1,13 @@
 //! Matching rules against executions and combining their decisions for a call.
 //!
-//! Each execution gets the strictest decision among its rules:
+//! Only a rule that matches `yes` applies its decision.
+//! A rule that matches `unknown`, as every rule matches an opaque execution, decides nothing,
+//! but keeps the call from being allowed.
 //!
-//! - a deny or ask rule that matches `yes` gives its decision;
-//! - a deny or ask rule that matches `unknown` gives `ask_user`;
-//! - an allow rule allows only on `yes`.
-//!
-//! An opaque execution matches every rule as `unknown`.
-//! The call is denied if any execution is, else asks if any does, else is allowed when it has
-//! an execution, every execution is allowed, every program in it is a builtin or a file in the
-//! `programs` location, and nothing is opaque; otherwise it is left to the harness.
+//! The call is denied if a deny rule matches any execution, else asks if an ask rule does, else
+//! is allowed when it has an execution, an allow rule matches every execution, every program in
+//! it is a builtin or a file in the `programs` location, and no rule matched as unknown;
+//! otherwise it is left to the harness.
 
 use std::collections::BTreeMap;
 
@@ -17,6 +15,7 @@ use super::{Condition, Locations, Policy, Rule};
 use crate::decision::{Decision, Verdict};
 use crate::execution::{EffectKind, Execution, Identity, Program, Run, Subcommand};
 use crate::fs::FsView;
+use crate::models::options;
 use crate::truth::Truth;
 
 /// The decision for a call and how each rule matched it.
@@ -29,18 +28,9 @@ pub(crate) struct Outcome {
 }
 
 impl Outcome {
-    /// Returns how a rule took part in the decision: `Yes` when it matched with the call's
-    /// decision, and `Unknown` when it is a deny or ask rule whose unknown match made the call
-    /// ask; `None` when it did not decide the call.
-    pub(crate) fn decided_by(&self, index: usize, rule: &Rule) -> Option<Truth> {
-        let truth = *self.matched.get(&index)?;
-        let decision = self.verdict.decision;
-        let decides = match truth {
-            Truth::Yes => rule.decision == decision,
-            Truth::Unknown => decision == Decision::AskUser && rule.decision != Decision::Allow,
-            Truth::No => false,
-        };
-        decides.then_some(truth)
+    /// Returns whether a rule decided the call: it matched `yes` with the call's decision.
+    pub(crate) fn decided_by(&self, index: usize, rule: &Rule) -> bool {
+        self.matched.get(&index) == Some(&Truth::Yes) && rule.decision == self.verdict.decision
     }
 }
 
@@ -51,10 +41,14 @@ pub(crate) struct Evaluator<'policy> {
     denied: bool,
     asked: bool,
     runs: usize,
+    /// Whether an allow rule matched every execution and no rule matched as unknown.
     all_allowed: bool,
-    opaque: bool,
     matched: BTreeMap<usize, Truth>,
+    /// The reasons of the rules that matched `yes`.
     reasons: Vec<String>,
+    /// Why the call is left to the harness: the rules that matched as unknown, and the code
+    /// the walk could not analyze.
+    undecided: Vec<String>,
 }
 
 impl<'policy> Evaluator<'policy> {
@@ -66,9 +60,9 @@ impl<'policy> Evaluator<'policy> {
             asked: false,
             runs: 0,
             all_allowed: true,
-            opaque: false,
             matched: BTreeMap::new(),
             reasons: Vec::new(),
+            undecided: Vec::new(),
         }
     }
 
@@ -80,26 +74,18 @@ impl<'policy> Evaluator<'policy> {
         }
     }
 
-    fn reason(&mut self, reason: String) {
-        if !self.reasons.contains(&reason) {
-            self.reasons.push(reason);
-        }
-    }
-
     /// Takes one execution into account.
     pub(crate) fn observe(&mut self, execution: &Execution, view: FsView<'_>) {
         match execution {
             Execution::Opaque { reason } => {
-                self.opaque = true;
                 self.all_allowed = false;
-                let policy = self.policy;
-                for (index, rule) in policy.rules().iter().enumerate() {
+                for index in 0..self.policy.rules().len() {
                     self.record(index, Truth::Unknown);
-                    if rule.decision != Decision::Allow {
-                        self.asked = true;
-                        self.reason(format!("part of the command cannot be analyzed: {reason}"));
-                    }
                 }
+                add(
+                    &mut self.undecided,
+                    format!("part of the command cannot be analyzed: {reason}"),
+                );
             }
             Execution::Run(run) => self.observe_run(run, &view),
         }
@@ -118,15 +104,15 @@ impl<'policy> Evaluator<'policy> {
             match (rule.decision, truth) {
                 (Decision::AlwaysDeny, Truth::Yes) => {
                     self.denied = true;
-                    self.reason(reason);
+                    add(&mut self.reasons, reason);
                 }
                 (Decision::AskUser, Truth::Yes) => {
                     self.asked = true;
-                    self.reason(reason);
+                    add(&mut self.reasons, reason);
                 }
                 (Decision::AlwaysDeny | Decision::AskUser, Truth::Unknown) => {
-                    self.asked = true;
-                    self.reason(format!("could not rule out: {reason}"));
+                    self.all_allowed = false;
+                    add(&mut self.undecided, format!("could not rule out: {reason}"));
                 }
                 // An allow needs the real program, not a file that happens to share its name.
                 (Decision::Allow, Truth::Yes) => {
@@ -163,18 +149,26 @@ impl<'policy> Evaluator<'policy> {
     fn matches(&self, condition: &Condition, run: &Run, view: &FsView<'_>) -> Truth {
         match condition {
             Condition::Command {
-                program,
-                subcommand,
+                commands,
                 if_any,
                 unless_any,
+                if_option,
             } => {
-                let Some(actual) = &run.program else {
-                    return Truth::No;
-                };
-                if actual.name != *program {
+                let words = Truth::any(commands.iter().map(|named| {
+                    // `*` names every execution, even one of a program nobody named.
+                    if named.program == "*" {
+                        return Truth::Yes;
+                    }
+                    run.program
+                        .as_ref()
+                        .filter(|actual| actual.name == named.program)
+                        .map_or(Truth::No, |actual| {
+                            subcommand_match(&actual.subcommand, &named.subcommand)
+                        })
+                }));
+                if words == Truth::No {
                     return Truth::No;
                 }
-                let words = subcommand_match(&actual.subcommand, subcommand);
                 // Facts of a subcommand that could not be established are unknown too.
                 let missing = if words == Truth::Yes {
                     Truth::No
@@ -197,7 +191,16 @@ impl<'policy> Evaluator<'policy> {
                 } else {
                     Truth::any(unless_any.iter().map(fact))
                 };
-                words.and(wanted).and(excused.not())
+                let option = if if_option.is_empty() {
+                    Truth::Yes
+                } else {
+                    let args = run
+                        .program
+                        .as_ref()
+                        .map_or(&[][..], |program| &program.args);
+                    options::given(args, if_option)
+                };
+                words.and(wanted).and(option).and(excused.not())
             }
             Condition::Path {
                 effects,
@@ -235,19 +238,27 @@ impl<'policy> Evaluator<'policy> {
             Decision::AlwaysDeny
         } else if self.asked {
             Decision::AskUser
-        } else if self.runs > 0 && self.all_allowed && !self.opaque {
+        } else if self.runs > 0 && self.all_allowed {
             Decision::Allow
         } else {
             Decision::LetHarnessDecide
         };
         let reasons = match decision {
             Decision::AlwaysDeny | Decision::AskUser => self.reasons,
-            Decision::Allow | Decision::LetHarnessDecide => Vec::new(),
+            Decision::LetHarnessDecide => self.undecided,
+            Decision::Allow => Vec::new(),
         };
         Outcome {
             verdict: Verdict { decision, reasons },
             matched: self.matched,
         }
+    }
+}
+
+/// Adds a reason once.
+fn add(reasons: &mut Vec<String>, reason: String) {
+    if !reasons.contains(&reason) {
+        reasons.push(reason);
     }
 }
 

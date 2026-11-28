@@ -5,7 +5,7 @@ use brush_parser::word;
 
 use super::misread;
 use super::parse;
-use super::state::{Cwd, Outcomes, State, Value};
+use super::state::{Cwd, Outcomes, State, Value, shell_reads};
 use super::walk::{MAX_DEPTH, Ran, Walker, merge_streams};
 use super::words::Mode;
 use crate::execution::{
@@ -13,7 +13,7 @@ use crate::execution::{
     Target,
 };
 use crate::fs::{Entry, FsView};
-use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation};
+use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, fallback};
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -160,7 +160,7 @@ impl Walker<'_, '_> {
             }
             ast::CommandPrefixOrSuffixItem::IoRedirect(redirect) => redirects.push(redirect),
             ast::CommandPrefixOrSuffixItem::ProcessSubstitution(_, subshell) => {
-                let content = self.process_substitution(state, subshell);
+                let content = self.process_substitution(state, subshell).produced();
                 words.push(vec![vec![Arg::Pipe(content)]]);
             }
         }
@@ -253,6 +253,7 @@ impl Walker<'_, '_> {
                     );
                     let default_fd = i32::from(!reads);
                     let fd = fd.unwrap_or(default_fd);
+                    let mut content = Stream::Unknown;
                     let paths = match target {
                         ast::IoFileRedirectTarget::Filename(word) => {
                             self.redirect_targets(state, &word.value)
@@ -274,13 +275,13 @@ impl Walker<'_, '_> {
                             }
                         }
                         ast::IoFileRedirectTarget::ProcessSubstitution(_, subshell) => {
-                            self.process_substitution(state, subshell);
+                            content = self.process_substitution(state, subshell).produced();
                             Vec::new()
                         }
                     };
                     // Whatever the target, the descriptor no longer carries what it did.
                     match fd {
-                        0 => redirected.stdin = Some(Stream::Unknown),
+                        0 => redirected.stdin = Some(content),
                         1 => redirected.stdout_moved = true,
                         _ => {}
                     }
@@ -317,7 +318,7 @@ impl Walker<'_, '_> {
                 ast::IoRedirect::HereString(fd, word) => {
                     let content = match self.single_arg(state, &word.value) {
                         Arg::Literal(text) => Stream::Literal(format!("{text}\n")),
-                        Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => Stream::Unknown,
+                        Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => Stream::Produced,
                     };
                     match fd.unwrap_or(0) {
                         0 => redirected.stdin = Some(content),
@@ -403,11 +404,11 @@ impl Walker<'_, '_> {
         }
         let Ok(pieces) = word::parse_heredoc(&body, &parse::options(&self.dialect)) else {
             self.opaque_here(state, "a here-document brush cannot read");
-            return Stream::Unknown;
+            return Stream::Produced;
         };
         match self.literal_text(state, &pieces) {
             Some(text) => Stream::Literal(text),
-            None => Stream::Unknown,
+            None => Stream::Produced,
         }
     }
 
@@ -457,6 +458,7 @@ impl Walker<'_, '_> {
             return Ran::both(vec![state]);
         };
         let Arg::Literal(name) = first else {
+            self.emit_dynamic_code(&state, None);
             self.opaque_here(&mut state, "the command name is not a literal word");
             return Ran::both(vec![state]);
         };
@@ -509,6 +511,7 @@ impl Walker<'_, '_> {
                 return Ran::both(vec![state]);
             };
             let Arg::Literal(next) = first else {
+                self.emit_dynamic_code(&state, None);
                 self.opaque_here(&mut state, "the command name is not a literal word");
                 return Ran::both(vec![state]);
             };
@@ -529,15 +532,13 @@ impl Walker<'_, '_> {
                 return ran;
             }
             // A builtin that changes nothing the walk tracks, whose model gives its effects.
-            let (state, stdout) = self.run_program(state, &name, args, true, false, stdin);
+            let (state, stdout) = self.run_program(state, &name, args, true, &[], stdin);
             return Ran {
                 outcomes: Outcomes::both(vec![state]),
                 stdout,
             };
         }
-        let changed_environment = !assignments.is_empty();
-        let (state, stdout) =
-            self.run_program(state, &name, args, false, changed_environment, stdin);
+        let (state, stdout) = self.run_program(state, &name, args, false, assignments, stdin);
         Ran {
             outcomes: Outcomes::both(vec![state]),
             stdout,
@@ -617,25 +618,28 @@ impl Walker<'_, '_> {
     /// Runs a program, or a builtin that changes nothing the walk tracks, through its model and
     /// returns the state after it and its output.
     ///
-    /// `changed_environment` says the command line itself sets variables for the program.
+    /// `assigned` holds the variables the command line itself sets for the program.
     pub(super) fn run_program(
         &mut self,
         mut state: State,
         word: &str,
         args: &[Arg],
         builtin: bool,
-        changed_environment: bool,
+        assigned: &[(String, Value)],
         stdin: &Stream,
     ) -> (State, Stream) {
         let name = word.rsplit('/').next().unwrap_or(word);
+        let names: Vec<String> = assigned.iter().map(|(name, _)| name.clone()).collect();
         let behavior = models::behavior(&Invocation {
             name,
             args,
             stdin,
             exported: &self.context.exported,
+            assigned: &names,
         });
         let mut specs = behavior.effects.clone();
-        let identity = if builtin {
+        let mut facts = behavior.facts.clone();
+        let mut identity = if builtin {
             Identity::Builtin
         } else if word.contains('/') {
             // Running a program named by a path executes that file.
@@ -649,21 +653,46 @@ impl Walker<'_, '_> {
         } else {
             Identity::File(self.locate(&state, name))
         };
+        let shell_reads_one = assigned.iter().any(|(name, _)| shell_reads(name));
+        if !assigned.is_empty() && !shell_reads_one {
+            // A variable may change what the program does, even which code it loads, so only
+            // what the argv proves still holds, and a value may name a file it uses.
+            let produced = assigned.iter().any(|(_, value)| *value == Value::Unknown);
+            facts = open_facts(name, &behavior.subcommand, &facts, produced);
+            identity = Identity::File(Place::Unknown);
+            let values: Vec<Arg> = assigned
+                .iter()
+                .filter_map(|(_, value)| match value {
+                    Value::Literal(text) => Some(Arg::Literal(text.clone())),
+                    Value::Unknown => Some(Arg::unknown()),
+                    Value::Unset | Value::Integer => None,
+                })
+                .collect();
+            specs.extend(fallback(&values).effects);
+        }
         let effects = self.resolve_all(&state, &specs);
         let run = Run {
             program: Some(Program {
                 name: name.to_owned(),
                 subcommand: behavior.subcommand.clone(),
+                args: args.to_vec(),
                 identity,
             }),
-            facts: behavior.facts.clone(),
+            facts,
             effects,
             transparent: behavior.transparent,
         };
         self.emit(&state, &Execution::Run(run.clone()));
         record_changes(&mut state, &run.effects);
+        // A variable set for a program also reaches the programs it starts, which the walk
+        // reads without it.
+        let reaches_children = !assigned.is_empty() && !behavior.children.is_empty();
         // A builtin runs in the shell, which no environment variable redirects.
-        if !builtin && (changed_environment || state.environment_changed(&self.context.exported)) {
+        if !builtin
+            && (shell_reads_one
+                || reaches_children
+                || state.environment_changed(&self.context.exported))
+        {
             self.opaque_child(
                 &mut state,
                 "the command sets environment variables, which can change what a program runs",
@@ -755,7 +784,7 @@ impl Walker<'_, '_> {
                 let child_cwd = self.child_cwd(state, &cwd);
                 let child_state = State::process(child_cwd, state.changes.clone());
                 self.depth += 1;
-                let (after, _) = self.run_program(child_state, word, args, false, false, &stdin);
+                let (after, _) = self.run_program(child_state, word, args, false, &[], &stdin);
                 self.depth -= 1;
                 state.changes.merge(&after.changes);
             }
@@ -794,12 +823,19 @@ impl Walker<'_, '_> {
     }
 
     /// Emits a builtin as an execution of its own name.
-    pub(super) fn emit_builtin(&mut self, state: &State, name: &str, specs: &[EffectSpec]) {
+    pub(super) fn emit_builtin(
+        &mut self,
+        state: &State,
+        name: &str,
+        args: &[Arg],
+        specs: &[EffectSpec],
+    ) {
         let effects = self.resolve_all(state, specs);
         let run = Run {
             program: Some(Program {
                 name: name.to_owned(),
-                subcommand: Subcommand::Known(Vec::new()),
+                subcommand: models::leading_words(args),
+                args: args.to_vec(),
                 identity: Identity::Builtin,
             }),
             facts: Vec::new(),
@@ -907,6 +943,39 @@ fn record_changes(state: &mut State, effects: &[Effect]) {
             }
         }
     }
+}
+
+/// Returns a run's facts once variables set for the program may change what it does.
+///
+/// Each fact its model defines is unknown unless it holds.
+/// `dynamic_code` is too when a value is `produced` while the command runs, since the program
+/// may run that value as code, while a value written out in the command is not dynamic.
+fn open_facts(
+    name: &str,
+    subcommand: &Subcommand,
+    facts: &[(&'static str, Truth)],
+    produced: bool,
+) -> Vec<(&'static str, Truth)> {
+    let (Subcommand::Known(words) | Subcommand::Partial(words)) = subcommand;
+    let declared = models::declared_facts(name, words).iter().copied();
+    let named = facts.iter().map(|&(fact, _)| fact);
+    let mut open: Vec<(&'static str, Truth)> = Vec::new();
+    for fact in declared.chain(named).chain([models::DYNAMIC_CODE]) {
+        if open.iter().any(|&(known, _)| known == fact) {
+            continue;
+        }
+        let truth = facts
+            .iter()
+            .find(|&&(known, _)| known == fact)
+            .map_or(Truth::No, |&(_, truth)| truth);
+        let floor = if fact == models::DYNAMIC_CODE && !produced {
+            Truth::No
+        } else {
+            Truth::Unknown
+        };
+        open.push((fact, truth.max(floor)));
+    }
+    open
 }
 
 /// What a precommand modifier leaves to run.

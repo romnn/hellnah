@@ -24,6 +24,9 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
         "watch" => watch(args),
         "strace" => strace(args, stdin),
         "time" => time(args, stdin),
+        "uv" if args.first().and_then(Arg::literal) == Some("run") => {
+            uv_run(args.get(1..).unwrap_or_default(), stdin)
+        }
         _ => return None,
     };
     Some(behavior)
@@ -66,6 +69,76 @@ fn run(command: Vec<Arg>, stdin: &Stream) -> Behavior {
         return Behavior::nothing();
     }
     Behavior::wrapper(vec![Child::command(command, stdin)])
+}
+
+/// `uv run COMMAND`, which runs the command in the project's environment once it is in sync:
+/// a Python module with `--module`, a Python script with `--script`, and in the directory
+/// `--directory` names.
+///
+/// Unlike the other wrappers it is a run of its own, which an allow must cover.
+fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('w', "with", Takes::Value),
+        both('p', "python", Takes::Value),
+        long("project", Takes::Value),
+        long("directory", Takes::Value),
+        long("frozen", Takes::Nothing),
+        long("locked", Takes::Nothing),
+        long("no-sync", Takes::Nothing),
+        long("isolated", Takes::Nothing),
+        long("active", Takes::Nothing),
+        long("no-project", Takes::Nothing),
+        long("exact", Takes::Nothing),
+        long("no-env-file", Takes::Nothing),
+        long("extra", Takes::Value),
+        long("all-extras", Takes::Nothing),
+        long("no-dev", Takes::Nothing),
+        long("group", Takes::Value),
+        long("only-group", Takes::Value),
+        long("all-groups", Takes::Nothing),
+        long("package", Takes::Value),
+        long("all-packages", Takes::Nothing),
+        both('m', "module", Takes::Nothing),
+        both('s', "script", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing),
+        both('v', "verbose", Takes::Nothing),
+        long("offline", Takes::Nothing),
+        long("no-progress", Takes::Nothing),
+        long("color", Takes::Value),
+        both('n', "no-cache", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+    ];
+    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+        return opaque("uv run options the model does not read");
+    };
+    if parsed.has("help") {
+        return Behavior::nothing();
+    }
+    let mut words = command(&parsed);
+    if words.is_empty() {
+        return Behavior::nothing();
+    }
+    if parsed.has("module") {
+        words.splice(0..0, [literal("python"), literal("-m")]);
+    } else if parsed.has("script") {
+        words.insert(0, literal("python"));
+    }
+    let cwd = parsed
+        .values("directory")
+        .last()
+        .map_or(ChildCwd::Inherit, |directory| {
+            ChildCwd::Dir((*directory).clone())
+        });
+    // The project's environment comes first on `PATH`, so a name may find another program,
+    // and an allow needs `uv run` itself allowed too.
+    Behavior {
+        transparent: false,
+        ..Behavior::wrapper(vec![Child::Command {
+            argv: words,
+            cwd,
+            stdin: stdin.clone(),
+        }])
+    }
 }
 
 /// `timeout DURATION COMMAND`.

@@ -241,7 +241,7 @@ impl Walker<'_, '_> {
                             Chunk::Expanded(output)
                         }
                     }
-                    Stream::Unknown => Chunk::Unknown,
+                    Stream::Unknown | Stream::Produced => Chunk::Unknown,
                 }]]
             }
             WordPiece::EscapeSequence(sequence) => {

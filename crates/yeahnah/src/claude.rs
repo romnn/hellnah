@@ -188,6 +188,7 @@ mod tests {
     fn reads_tool_calls() {
         let environment = Environment {
             project_dir: Some("/w".to_owned()),
+            names: ["CI".to_owned()].into(),
             ..Environment::default()
         };
         let bash = request(
@@ -206,6 +207,8 @@ mod tests {
         // The working directory resolves paths, while only the project is the workspace.
         assert_eq!(bash.context.cwd, "/w/sub");
         assert_eq!(bash.context.workspace, vec!["/w".to_owned()]);
+        // The hook's environment is the one the Bash tool's shell starts with.
+        assert!(bash.context.exported.contains("CI"));
 
         let write = request(
             &payload("Edit", serde_json::json!({"file_path": "/w/a"})),

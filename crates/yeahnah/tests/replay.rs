@@ -1,5 +1,5 @@
 //! Replays the Bash commands of local Claude Code transcripts through a policy and summarizes
-//! why calls ask, to measure what a policy costs in prompts.
+//! why calls ask, to measure what a policy costs in prompts, and why calls stay undecided.
 //!
 //! It is ignored by default and runs as
 //! `REPLAY_POLICY=<file or directory> REPLAY_OUT=<directory> cargo test --release -p yeahnah
@@ -61,7 +61,7 @@ struct Call {
     command: String,
 }
 
-/// The asks of one class.
+/// The calls of one class.
 #[derive(Default)]
 struct Class<'a> {
     count: usize,
@@ -83,11 +83,9 @@ fn replay() -> Result<(), Box<dyn Error>> {
     let base = base_context(home);
     let request = |call: &Call| request(call, &base);
 
-    let mut today: BTreeMap<String, usize> = BTreeMap::new();
-    let mut definite_only: BTreeMap<String, usize> = BTreeMap::new();
+    let mut decisions: BTreeMap<String, usize> = BTreeMap::new();
     let mut asks = Group::default();
-    let mut definite_asks = Group::default();
-    let mut deferred_asks = Group::default();
+    let mut undecided = Group::default();
     let mut programs: HashMap<String, usize> = HashMap::new();
     let mut unmodeled: HashMap<String, bool> = HashMap::new();
     let mut gone = 0;
@@ -97,70 +95,50 @@ fn replay() -> Result<(), Box<dyn Error>> {
             continue;
         }
         let verdict = yeahnah_engine::decide(&policy, &request(call), &RealFilesystem);
-        // Only a definite match applies its rule; an unknown one leaves the call to the harness.
-        let definite = verdict
-            .reasons
-            .iter()
-            .find(|reason| !reason.starts_with(OPAQUE) && !reason.starts_with(MAYBE));
-        let decision = match (verdict.decision, definite) {
-            (Decision::AskUser, None) => Decision::LetHarnessDecide,
-            (decision, _) => decision,
-        };
-        *today.entry(verdict.decision.to_string()).or_default() += 1;
-        *definite_only.entry(decision.to_string()).or_default() += 1;
-        if verdict.decision != Decision::AskUser {
-            continue;
-        }
-        let unknown = || what_was_unknown(&probes, &request(call));
+        *decisions.entry(verdict.decision.to_string()).or_default() += 1;
         let (shape, names) = shape(&call.command);
-        let class = class(&verdict.reasons, &unknown);
-        if let Some(reason) = definite {
-            definite_asks.add(format!("rule: {reason}"), &shape, &call.command);
-        } else {
-            deferred_asks.add(class.clone(), &shape, &call.command);
-        }
-        asks.add(class, &shape, &call.command);
-        for name in names {
-            let is_unmodeled = *unmodeled
-                .entry(name.clone())
-                .or_insert_with(|| has_no_model(&probes, &name));
-            if is_unmodeled {
-                *programs.entry(name).or_default() += 1;
+        match (verdict.decision, verdict.reasons.first()) {
+            (Decision::AskUser, Some(reason)) => {
+                asks.add(format!("rule: {reason}"), &shape, &call.command);
             }
+            // A call left to the harness with reasons has a part the engine could not decide.
+            (Decision::LetHarnessDecide, Some(_)) => {
+                let unknown = || what_was_unknown(&probes, &request(call));
+                undecided.add(class(&verdict.reasons, &unknown), &shape, &call.command);
+                for name in names {
+                    let is_unmodeled = *unmodeled
+                        .entry(name.clone())
+                        .or_insert_with(|| has_no_model(&probes, &name));
+                    if is_unmodeled {
+                        *programs.entry(name).or_default() += 1;
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
     let total = calls.len() - gone;
     let mut summary = format!(
-        "policy {}\ncommands {total}, and {gone} more whose directory is gone\n",
+        "policy {}\ncommands {total}, and {gone} more whose directory is gone\n\ndecisions\n",
         policy_path.display()
     );
-    for (title, decisions) in [
-        ("today, where an unknown match asks", &today),
-        (
-            "when only a definite match applies its rule",
-            &definite_only,
-        ),
-    ] {
-        writeln!(summary, "\ndecisions {title}")?;
-        for (decision, count) in decisions {
-            writeln!(
-                summary,
-                "  {decision}: {count} ({})",
-                percent(*count, total)
-            )?;
-        }
+    for (decision, count) in &decisions {
+        writeln!(
+            summary,
+            "  {decision}: {count} ({})",
+            percent(*count, total)
+        )?;
     }
     let mut samples = String::new();
-    asks.write("asks today, by why", 25, &mut summary, &mut samples)?;
-    definite_asks.write("asks of a definite match", 15, &mut summary, &mut samples)?;
-    deferred_asks.write(
-        "asks that only an unknown match makes",
-        15,
+    asks.write("asks, by rule", 25, &mut summary, &mut samples)?;
+    undecided.write(
+        "calls left to the harness for an unknown match or opaque code, by why",
+        20,
         &mut summary,
         &mut samples,
     )?;
-    writeln!(summary, "\nunmodeled programs in asks today")?;
+    writeln!(summary, "\nunmodeled programs in those calls")?;
     for (name, count) in top(&programs, 25) {
         writeln!(summary, "  {count} {name}")?;
     }
@@ -170,7 +148,7 @@ fn replay() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Asks grouped by class.
+/// Calls grouped by class.
 #[derive(Default)]
 struct Group<'a> {
     total: usize,
@@ -372,17 +350,14 @@ fn calls<'a>(roots: impl Iterator<Item = &'a Path>) -> Result<Vec<Call>, Box<dyn
     Ok(calls)
 }
 
-/// Returns why a call asks: the first construct that made it opaque, else the first rule that
-/// matched it, else the first rule that may have, with what `unknown` says was not known.
+/// Returns why a call stayed undecided: the first construct that made it opaque, else the
+/// first rule that may have matched, with what `unknown` says was not known.
 fn class(reasons: &[String], unknown: &dyn Fn() -> &'static str) -> String {
     if let Some(reason) = reasons
         .iter()
         .find_map(|reason| reason.strip_prefix(OPAQUE))
     {
         return format!("opaque: {reason}");
-    }
-    if let Some(reason) = reasons.iter().find(|reason| !reason.starts_with(MAYBE)) {
-        return format!("rule: {reason}");
     }
     match reasons
         .first()

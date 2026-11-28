@@ -444,7 +444,7 @@ fn xargs(args: &[Arg], stdin: &Stream) -> Behavior {
         {
             Some(text.as_str())
         }
-        (Stream::Literal(_) | Stream::Unknown, _) => None,
+        (Stream::Literal(_) | Stream::Unknown | Stream::Produced, _) => None,
     };
     let mut behavior = Behavior::wrapper(Vec::new());
     let Some(input) = input else {

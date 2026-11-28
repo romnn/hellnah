@@ -65,13 +65,38 @@ fn policy() -> Result<Policy> {
     Ok(Policy::parse(POLICY)?)
 }
 
-/// Asserts the decision for each command in the example context.
-fn assert_decisions(cases: &[(&str, Decision)]) -> Result<()> {
+/// What a command is expected to get: a decision, or `Unknown`, left to the harness because a
+/// rule matched it as unknown or part of it is opaque, where `Defer` is left to the harness
+/// with nothing unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Expect {
+    Deny,
+    Ask,
+    Allow,
+    Defer,
+    Unknown,
+}
+
+use Expect::{Allow, Ask, Defer, Deny, Unknown};
+
+/// Returns what a verdict gives, in the terms of [`Expect`].
+fn outcome(verdict: &yeahnah_engine::Verdict) -> Expect {
+    match verdict.decision {
+        Decision::AlwaysDeny => Deny,
+        Decision::AskUser => Ask,
+        Decision::Allow => Allow,
+        Decision::LetHarnessDecide if verdict.reasons.is_empty() => Defer,
+        Decision::LetHarnessDecide => Unknown,
+    }
+}
+
+/// Asserts what each command gets in the example context.
+fn assert_decisions(cases: &[(&str, Expect)]) -> Result<()> {
     let policy = policy()?;
     for &(command, expected) in cases {
         let verdict = policy.decide_example(command);
         expect_that!(
-            verdict.decision,
+            outcome(&verdict),
             eq(expected),
             "for {command:?}: {:?}",
             verdict.reasons
@@ -84,16 +109,13 @@ fn assert_decisions(cases: &[(&str, Decision)]) -> Result<()> {
 #[gtest]
 fn forks_keep_choices_together() -> Result<()> {
     assert_decisions(&[
-        (
-            "if p; then t=build; else t=.git; fi; rm -rf \"$t\"",
-            Decision::AskUser,
-        ),
+        ("if p; then t=build; else t=.git; fi; rm -rf \"$t\"", Ask),
         // The shell writes a redirection itself, so the assignment reaches no program.
-        ("t=build; : > \"$t/x\"", Decision::LetHarnessDecide),
-        ("t=.git; : > \"$t/x\"", Decision::AskUser),
+        ("t=build; : > \"$t/x\"", Defer),
+        ("t=.git; : > \"$t/x\"", Ask),
         (
             "case $x in a) t=.git;; *) t=build;; esac; rm -rf \"$t\"",
-            Decision::AskUser,
+            Ask,
         ),
     ])?;
     Ok(())
@@ -103,12 +125,12 @@ fn forks_keep_choices_together() -> Result<()> {
 #[gtest]
 fn sequencing_follows_success() -> Result<()> {
     assert_decisions(&[
-        ("cd .. && rm -rf w2", Decision::AskUser),
+        ("cd .. && rm -rf w2", Ask),
         // `nowhere` does not exist, so the delete never runs.
-        ("cd nowhere && rm -rf ../x", Decision::LetHarnessDecide),
-        ("cd nowhere; rm -rf ../x", Decision::AskUser),
+        ("cd nowhere && rm -rf ../x", Defer),
+        ("cd nowhere; rm -rf ../x", Ask),
         // Even an existing directory may refuse entry, so `cd` can always fail.
-        ("cd build || rm -rf /", Decision::AlwaysDeny),
+        ("cd build || rm -rf /", Deny),
     ])?;
     Ok(())
 }
@@ -119,9 +141,9 @@ fn sequencing_follows_success() -> Result<()> {
 fn cd_keeps_the_name_and_the_directory() -> Result<()> {
     assert_decisions(&[
         // `out` leads to `/etc`, so `../hosts` from there is `/hosts`.
-        ("cd out && rm -f ../hosts", Decision::AskUser),
-        ("cd out && cd .. && rm -f hosts", Decision::LetHarnessDecide),
-        ("cd -P out && cd .. && rm -f hosts", Decision::AskUser),
+        ("cd out && rm -f ../hosts", Ask),
+        ("cd out && cd .. && rm -f hosts", Defer),
+        ("cd -P out && cd .. && rm -f hosts", Ask),
     ])?;
     Ok(())
 }
@@ -131,9 +153,9 @@ fn cd_keeps_the_name_and_the_directory() -> Result<()> {
 #[gtest]
 fn scopes_isolate_state() -> Result<()> {
     assert_decisions(&[
-        ("(cd ..); rm -rf x", Decision::LetHarnessDecide),
-        ("echo $(cd ..); rm -rf x", Decision::LetHarnessDecide),
-        ("echo | cd ..; rm -rf x", Decision::AskUser),
+        ("(cd ..); rm -rf x", Defer),
+        ("echo $(cd ..); rm -rf x", Defer),
+        ("echo | cd ..; rm -rf x", Ask),
     ])?;
     Ok(())
 }
@@ -142,18 +164,15 @@ fn scopes_isolate_state() -> Result<()> {
 #[gtest]
 fn functions_run_at_their_calls() -> Result<()> {
     assert_decisions(&[
-        ("f() { rm -rf /; }", Decision::LetHarnessDecide),
-        ("f() { rm -rf /; }; f", Decision::AlwaysDeny),
-        ("$f", Decision::AskUser),
-        (
-            "d=build; f() { local d=.git; }; f; : > \"$d/x\"",
-            Decision::LetHarnessDecide,
-        ),
-        ("f() { f; }; f", Decision::AskUser),
+        ("f() { rm -rf /; }", Defer),
+        ("f() { rm -rf /; }; f", Deny),
+        ("$f", Unknown),
+        ("d=build; f() { local d=.git; }; f; : > \"$d/x\"", Defer),
+        ("f() { f; }; f", Unknown),
         // Two definitions that print alike are still two functions.
         (
             "if p; then f() { true >.git1 >y; }; else f() { true >.git 1>y; }; fi; f",
-            Decision::AskUser,
+            Ask,
         ),
     ])?;
     Ok(())
@@ -163,26 +182,14 @@ fn functions_run_at_their_calls() -> Result<()> {
 #[gtest]
 fn loops_follow_literal_lists() -> Result<()> {
     assert_decisions(&[
-        (
-            "for d in build .git; do rm -rf \"$d\"; done",
-            Decision::AskUser,
-        ),
-        (
-            "for x in .git build; do :; done; : > \"$x/y\"",
-            Decision::LetHarnessDecide,
-        ),
-        (
-            "for x in build .git; do :; done; : > \"$x/y\"",
-            Decision::AskUser,
-        ),
+        ("for d in build .git; do rm -rf \"$d\"; done", Ask),
+        ("for x in .git build; do :; done; : > \"$x/y\"", Defer),
+        ("for x in build .git; do :; done; : > \"$x/y\"", Ask),
         // A jump out of the loop leaves `x` at a value the walk did not follow to the end.
-        (
-            "for x in .git build; do break; done; : > \"$x/y\"",
-            Decision::AskUser,
-        ),
-        ("while true; do rm -rf build; done", Decision::AskUser),
+        ("for x in .git build; do break; done; : > \"$x/y\"", Unknown),
+        ("while true; do rm -rf build; done", Unknown),
         // The commands inside an opaque loop still get their rules.
-        ("while p; do git push -f; done", Decision::AlwaysDeny),
+        ("while p; do git push -f; done", Deny),
     ])?;
     Ok(())
 }
@@ -192,18 +199,15 @@ fn loops_follow_literal_lists() -> Result<()> {
 #[gtest]
 fn conditional_expansions_run_in_order() -> Result<()> {
     assert_decisions(&[
-        (
-            "case $x in a) rm -rf \"$d\";; ${d:=/}) ;; esac",
-            Decision::AskUser,
-        ),
+        ("case $x in a) rm -rf \"$d\";; ${d:=/}) ;; esac", Unknown),
         (
             "unset d; [[ -n $x && ${d:=build} ]]; rm -rf \"${d:-.git}\"",
-            Decision::AskUser,
+            Ask,
         ),
         // Each path's here-string feeds its own shell.
         (
             "if p; then c='git push -f'; else c=true; fi; { sh; } <<< \"$c\"",
-            Decision::AlwaysDeny,
+            Deny,
         ),
     ])?;
     Ok(())
@@ -214,11 +218,48 @@ fn conditional_expansions_run_in_order() -> Result<()> {
 #[gtest]
 fn redirections_act_on_their_own() -> Result<()> {
     assert_decisions(&[
-        ("command -v ls > ../x", Decision::AskUser),
-        ("echo hi > .gi*", Decision::AskUser),
-        ("echo hi > /dev/null", Decision::LetHarnessDecide),
-        ("echo hi > /dev/nul*", Decision::LetHarnessDecide),
+        ("command -v ls > ../x", Ask),
+        ("echo hi > .gi*", Ask),
+        ("echo hi > /dev/null", Defer),
+        ("echo hi > /dev/nul*", Defer),
     ])?;
+    Ok(())
+}
+
+/// A variable set before a program's name reaches only that program, so the run stays visible:
+/// what its argv proves still decides, any other fact becomes unknown, and no allow holds, since
+/// the variable may change which code runs.
+/// One the shell reads to find the program, such as `PATH`, leaves the run opaque, and so does
+/// any for a program that starts others, which the walk reads without it.
+#[gtest]
+fn prefix_assignments_keep_the_run() -> Result<()> {
+    assert_decisions(&[
+        ("FOO=1 ls", Defer),
+        ("CARGO_TARGET_DIR=/x git clean -fd", Deny),
+        ("FOO=1 git clean -n", Unknown),
+        ("FOO=1 ls; cat .env", Ask),
+        ("PATH=/x ls", Unknown),
+        ("FOO=1 timeout 5 ls", Unknown),
+    ])?;
+    let policy = Policy::parse(
+        r#"
+        [[rule]]
+        decision = "ask_user"
+        run = "*"
+        if_any = ["dynamic_code"]
+        "#,
+    )?;
+    // A value made while the command runs may be code the program runs.
+    for (command, expected) in [
+        ("FOO=1 cargo test", Defer),
+        ("FOO=\"$(curl -s x)\" cargo test", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
     Ok(())
 }
 
@@ -227,17 +268,16 @@ fn redirections_act_on_their_own() -> Result<()> {
 #[gtest]
 fn hidden_code_is_opaque() -> Result<()> {
     assert_decisions(&[
-        ("FOO=1 ls", Decision::AskUser),
-        ("export FOO=1; ls", Decision::AskUser),
+        ("export FOO=1; ls", Unknown),
         // The shell may read `FOO` for itself, while `CDPATH` is not in the environment and
         // the walk reads it as the shell does.
-        ("FOO=1; ls", Decision::AskUser),
-        ("CDPATH=x; ls", Decision::Allow),
+        ("FOO=1; ls", Unknown),
+        ("CDPATH=x; ls", Allow),
         // A temporary assignment reaches only the function's own programs.
-        ("f() { ls; }; CDPATH=x f", Decision::AskUser),
-        ("f() { CDPATH=y; }; CDPATH=x f; ls", Decision::Allow),
-        ("trap 'rm -rf build' EXIT", Decision::AskUser),
-        ("readonly d=build; d=/; rm -rf \"$d\"", Decision::AskUser),
+        ("f() { ls; }; CDPATH=x f", Unknown),
+        ("f() { CDPATH=y; }; CDPATH=x f; ls", Allow),
+        ("trap 'rm -rf build' EXIT", Unknown),
+        ("readonly d=build; d=/; rm -rf \"$d\"", Unknown),
     ])?;
     Ok(())
 }
@@ -246,12 +286,12 @@ fn hidden_code_is_opaque() -> Result<()> {
 #[gtest]
 fn parser_misreads_are_opaque() -> Result<()> {
     assert_decisions(&[
-        ("ls<(:)", Decision::AskUser),
-        // The whole command is opaque, so even a force push only asks.
-        ("{fd}>/dev/null git push --force", Decision::AskUser),
-        ("{fd}>/dev/null ls", Decision::AskUser),
-        ("a=()./x", Decision::AskUser),
-        ("a[ 0 ]=1 ls", Decision::AskUser),
+        ("ls<(:)", Unknown),
+        // The whole command is opaque, so even a force push is left to the harness.
+        ("{fd}>/dev/null git push --force", Unknown),
+        ("{fd}>/dev/null ls", Unknown),
+        ("a=()./x", Unknown),
+        ("a[ 0 ]=1 ls", Unknown),
     ])?;
     Ok(())
 }
@@ -260,10 +300,10 @@ fn parser_misreads_are_opaque() -> Result<()> {
 #[gtest]
 fn variables_are_literal_or_unknown() -> Result<()> {
     assert_decisions(&[
-        ("d=/; rm -rf \"$d\"", Decision::AlwaysDeny),
-        ("rm -rf \"$d\"", Decision::AskUser),
-        ("rm -rf \"$HOME\"", Decision::AlwaysDeny),
-        ("d=${d:-/}; rm -rf \"$d\"", Decision::AlwaysDeny),
+        ("d=/; rm -rf \"$d\"", Deny),
+        ("rm -rf \"$d\"", Unknown),
+        ("rm -rf \"$HOME\"", Deny),
+        ("d=${d:-/}; rm -rf \"$d\"", Deny),
     ])?;
     Ok(())
 }
@@ -274,17 +314,14 @@ fn variables_are_literal_or_unknown() -> Result<()> {
 #[gtest]
 fn plain_variables_stay_in_the_shell() -> Result<()> {
     assert_decisions(&[
-        ("x=build; rm -rf \"$x\"", Decision::LetHarnessDecide),
-        ("x=../o; rm -rf \"$x\"", Decision::AskUser),
-        (
-            "for f in a b; do wc -l \"$f\"; done",
-            Decision::LetHarnessDecide,
-        ),
-        ("x=1; ls", Decision::Allow),
-        ("export x=1; ls", Decision::AskUser),
-        ("PATH=/w; ls", Decision::AskUser),
-        ("X=1; ls", Decision::AskUser),
-        ("path=/w; ls", Decision::AskUser),
+        ("x=build; rm -rf \"$x\"", Defer),
+        ("x=../o; rm -rf \"$x\"", Ask),
+        ("for f in a b; do wc -l \"$f\"; done", Defer),
+        ("x=1; ls", Allow),
+        ("export x=1; ls", Unknown),
+        ("PATH=/w; ls", Unknown),
+        ("X=1; ls", Unknown),
+        ("path=/w; ls", Unknown),
     ])?;
     Ok(())
 }
@@ -294,12 +331,12 @@ fn plain_variables_stay_in_the_shell() -> Result<()> {
 #[gtest]
 fn searches_read_trees() -> Result<()> {
     assert_decisions(&[
-        ("grep -rn TODO .", Decision::AskUser),
-        ("grep -rn TODO config", Decision::LetHarnessDecide),
-        ("grep --directories=recurse TODO .", Decision::AskUser),
-        ("rg TODO config", Decision::LetHarnessDecide),
-        ("rg TODO", Decision::AskUser),
-        ("rg --search-zip TODO config", Decision::AskUser),
+        ("grep -rn TODO .", Ask),
+        ("grep -rn TODO config", Defer),
+        ("grep --directories=recurse TODO .", Unknown),
+        ("rg TODO config", Defer),
+        ("rg TODO", Ask),
+        ("rg --search-zip TODO config", Unknown),
     ])?;
     Ok(())
 }
@@ -309,13 +346,13 @@ fn searches_read_trees() -> Result<()> {
 #[gtest]
 fn sed_reads_both_ways() -> Result<()> {
     assert_decisions(&[
-        ("sed -i s/a/b/ ../x", Decision::AskUser),
-        ("sed -i.bak s/a/b/ build/out.o", Decision::LetHarnessDecide),
-        ("sed -i '' 's/a/b/w ../x' settings", Decision::AskUser),
-        ("sed -n '1i\\header' settings", Decision::LetHarnessDecide),
-        ("sed 'r ../x' settings", Decision::LetHarnessDecide),
-        ("sed -f script.sed settings", Decision::AskUser),
-        ("sed 'v' settings", Decision::AskUser),
+        ("sed -i s/a/b/ ../x", Ask),
+        ("sed -i.bak s/a/b/ build/out.o", Defer),
+        ("sed -i '' 's/a/b/w ../x' settings", Ask),
+        ("sed -n '1i\\header' settings", Defer),
+        ("sed 'r ../x' settings", Defer),
+        ("sed -f script.sed settings", Unknown),
+        ("sed 'v' settings", Unknown),
     ])?;
     Ok(())
 }
@@ -324,9 +361,9 @@ fn sed_reads_both_ways() -> Result<()> {
 #[gtest]
 fn recursive_effects_reach_inside() -> Result<()> {
     assert_decisions(&[
-        ("rm -rf .", Decision::AskUser),
-        ("rm -rf build", Decision::LetHarnessDecide),
-        ("rm build/out.o", Decision::LetHarnessDecide),
+        ("rm -rf .", Ask),
+        ("rm -rf build", Defer),
+        ("rm build/out.o", Defer),
     ])?;
     Ok(())
 }
@@ -337,15 +374,15 @@ fn recursive_effects_reach_inside() -> Result<()> {
 fn names_and_objects_both_match() -> Result<()> {
     assert_decisions(&[
         // `.env` links to `settings`, and reading it still matches the `.env` rule.
-        ("cat .env", Decision::AskUser),
-        ("cat .ENV", Decision::AskUser),
+        ("cat .env", Ask),
+        ("cat .ENV", Ask),
         // `cp` into a directory writes the name inside it, through a link there.
-        ("cp settings out", Decision::AskUser),
+        ("cp settings out", Ask),
         // `out` links to `/etc`, so a delete through it lands outside the workspace.
-        ("rm -f out/hosts", Decision::AskUser),
+        ("rm -f out/hosts", Ask),
         // `rm` acts on the link itself.
-        ("rm -f out", Decision::LetHarnessDecide),
-        ("rm -f out/", Decision::AskUser),
+        ("rm -f out", Defer),
+        ("rm -f out/", Ask),
     ])?;
     Ok(())
 }
@@ -354,13 +391,13 @@ fn names_and_objects_both_match() -> Result<()> {
 #[gtest]
 fn changes_invalidate_later_resolution() -> Result<()> {
     assert_decisions(&[
-        ("ln -sfn /etc link && rm -f link/hosts", Decision::AskUser),
-        ("rm -f link/hosts", Decision::LetHarnessDecide),
-        ("touch config/.env && cat config/.*", Decision::AskUser),
-        ("cat config/.*", Decision::LetHarnessDecide),
+        ("ln -sfn /etc link && rm -f link/hosts", Unknown),
+        ("rm -f link/hosts", Defer),
+        ("touch config/.env && cat config/.*", Unknown),
+        ("cat config/.*", Defer),
         // A glob lists the directory a link leads to, which a change through another name
         // may have changed.
-        ("touch /etc/.env; cat out/.*", Decision::AskUser),
+        ("touch /etc/.env; cat out/.*", Unknown),
     ])?;
     Ok(())
 }
@@ -370,16 +407,16 @@ fn changes_invalidate_later_resolution() -> Result<()> {
 #[gtest]
 fn parse_errors_and_parser_state() -> Result<()> {
     assert_decisions(&[
-        ("git push -f\nif", Decision::AlwaysDeny),
-        ("echo ok; if", Decision::AskUser),
+        ("git push -f\nif", Deny),
+        ("echo ok; if", Unknown),
         // bash's reading is opaque after the change, while zsh has no `shopt` and pushes.
-        ("shopt -s extglob\nrm -rf build", Decision::AskUser),
-        ("shopt -s extglob\ngit push -f", Decision::AlwaysDeny),
+        ("shopt -s extglob\nrm -rf build", Unknown),
+        ("shopt -s extglob\ngit push -f", Deny),
         // `*` matches `.env` once dotglob is on, from the next command in the same list.
-        ("shopt -s dotglob; cat *", Decision::AskUser),
-        ("set -f; rm *", Decision::AskUser),
+        ("shopt -s dotglob; cat *", Unknown),
+        ("set -f; rm *", Unknown),
         // An option that only stops early changes nothing.
-        ("set -eu; cat *", Decision::LetHarnessDecide),
+        ("set -eu; cat *", Defer),
     ])?;
     Ok(())
 }
@@ -388,32 +425,23 @@ fn parse_errors_and_parser_state() -> Result<()> {
 #[gtest]
 fn words_and_arithmetic_run_code() -> Result<()> {
     assert_decisions(&[
-        ("echo $(( $(git push -f) ))", Decision::AlwaysDeny),
-        ("echo ${x:-$(git push -f)}", Decision::AlwaysDeny),
-        ("echo ${x#$(git push -f)}", Decision::AlwaysDeny),
-        ("(( a[$(git push -f)] ))", Decision::AlwaysDeny),
-        ("echo ${ git push -f; }", Decision::AskUser),
-        ("(( n + 1 ))", Decision::AskUser),
-        ("n=2; (( n + 1 ))", Decision::LetHarnessDecide),
+        ("echo $(( $(git push -f) ))", Deny),
+        ("echo ${x:-$(git push -f)}", Deny),
+        ("echo ${x#$(git push -f)}", Deny),
+        ("(( a[$(git push -f)] ))", Deny),
+        ("echo ${ git push -f; }", Unknown),
+        ("(( n + 1 ))", Unknown),
+        ("n=2; (( n + 1 ))", Defer),
         // The subscript runs before bash looks at the operand, whatever the operand.
-        (
-            "echo \"${a[$(git push -f)]:-$(printf x)}\"",
-            Decision::AlwaysDeny,
-        ),
-        (
-            "echo \"${a[$(git push -f)]:+$(printf x)}\"",
-            Decision::AlwaysDeny,
-        ),
-        (
-            "echo \"${a[$(git push -f)]:?$(printf x)}\"",
-            Decision::AlwaysDeny,
-        ),
-        ("echo \"${a[$(git push -f)]:=x}\"", Decision::AlwaysDeny),
+        ("echo \"${a[$(git push -f)]:-$(printf x)}\"", Deny),
+        ("echo \"${a[$(git push -f)]:+$(printf x)}\"", Deny),
+        ("echo \"${a[$(git push -f)]:?$(printf x)}\"", Deny),
+        ("echo \"${a[$(git push -f)]:=x}\"", Deny),
         // An indirect expansion may evaluate a subscript the value names.
-        ("echo \"${!x}\"", Decision::AskUser),
+        ("echo \"${!x}\"", Unknown),
         // A plain-text operand is followed exactly, and any other is an unknown word.
-        (": > \"${CDPATH-build}/x\"", Decision::LetHarnessDecide),
-        (": > \"${CDPATH-$PWD}/x\"", Decision::AskUser),
+        (": > \"${CDPATH-build}/x\"", Defer),
+        (": > \"${CDPATH-$PWD}/x\"", Unknown),
     ])?;
     Ok(())
 }
@@ -422,10 +450,10 @@ fn words_and_arithmetic_run_code() -> Result<()> {
 #[gtest]
 fn programs_on_stdin() -> Result<()> {
     assert_decisions(&[
-        ("sh", Decision::AskUser),
-        ("sh < script.sh", Decision::AskUser),
-        ("echo 'git push -f' | sh", Decision::AlwaysDeny),
-        ("printf 'git push -f' | sh", Decision::AskUser),
+        ("sh", Unknown),
+        ("sh < script.sh", Unknown),
+        ("echo 'git push -f' | sh", Deny),
+        ("printf 'git push -f' | sh", Unknown),
     ])?;
     Ok(())
 }
@@ -437,9 +465,9 @@ fn bounds_are_opaque() -> Result<()> {
     let nested = format!("{}true{}", "(".repeat(70), ")".repeat(70));
     let prefixes = format!("{}ls", "command ".repeat(5000));
     assert_decisions(&[
-        (long.as_str(), Decision::AskUser),
-        (nested.as_str(), Decision::AskUser),
-        (prefixes.as_str(), Decision::Allow),
+        (long.as_str(), Unknown),
+        (nested.as_str(), Unknown),
+        (prefixes.as_str(), Allow),
     ])
 }
 
@@ -467,15 +495,9 @@ fn nesting_within_the_bounds_fits_the_stack() -> Result<()> {
         "( ".repeat(half),
         " )".repeat(half)
     );
-    expect_that!(
-        policy()?.decide_example(&combined).decision,
-        eq(Decision::Allow)
-    );
+    expect_that!(outcome(&policy()?.decide_example(&combined)), eq(Allow));
     let deeper = format!("{}ls{}", "( ".repeat(70), " )".repeat(70));
-    expect_that!(
-        policy()?.decide_example(&deeper).decision,
-        eq(Decision::AskUser)
-    );
+    expect_that!(outcome(&policy()?.decide_example(&deeper)), eq(Unknown));
     Ok(())
 }
 
@@ -484,45 +506,42 @@ fn nesting_within_the_bounds_fits_the_stack() -> Result<()> {
 fn unread_forms_are_unknown() -> Result<()> {
     assert_decisions(&[
         // `cd` with an option it does not read, or to `$OLDPWD`, enters an unknown directory.
-        ("cd -e build && rm -rf x", Decision::AskUser),
-        ("cd - && rm -rf x", Decision::AskUser),
-        ("cd -- build && rm -rf x", Decision::LetHarnessDecide),
+        ("cd -e build && rm -rf x", Unknown),
+        ("cd - && rm -rf x", Unknown),
+        ("cd -- build && rm -rf x", Defer),
         // A bracket expression the matcher cannot represent may match anything.
-        ("rm -rf [[:alpha:]]*", Decision::AskUser),
-        ("rm -rf [b]uild", Decision::LetHarnessDecide),
+        ("rm -rf [[:alpha:]]*", Unknown),
+        ("rm -rf [b]uild", Defer),
         // A relative path from a directory `find` picks may lead anywhere through a symlink.
-        ("find . -name x -execdir cat .env \\;", Decision::AskUser),
+        ("find . -name x -execdir cat .env \\;", Unknown),
         // A value attached to a short option, or after `=`, may be a path.
-        ("tool -o/etc/passwd", Decision::AskUser),
-        ("make DESTDIR=/usr install", Decision::AskUser),
+        ("tool -o/etc/passwd", Unknown),
+        ("make DESTDIR=/usr install", Unknown),
         // An unknown `-mindepth` may be zero, which deletes the start point too.
-        ("find ~ -mindepth \"$n\" -delete", Decision::AskUser),
-        ("find ~ -mindepth 0 -delete", Decision::AlwaysDeny),
+        ("find ~ -mindepth \"$n\" -delete", Ask),
+        ("find ~ -mindepth 0 -delete", Deny),
         // The message of `${HOME:?…}` is not expanded, so `y` may or may not be assigned.
         (
             "unset y; : \"${HOME:?${y:=build}}\"; : > \"${y-.git}/x\"",
-            Decision::AskUser,
+            Ask,
         ),
         // An unknown word may be several, and so may hold the wrapper's command.
-        ("nice $x --help", Decision::AskUser),
+        ("nice $x --help", Unknown),
         // A lone `-` empties the environment of the command env runs.
-        ("env - git push -f", Decision::AlwaysDeny),
-        ("env - ls", Decision::AskUser),
+        ("env - git push -f", Deny),
+        ("env - ls", Unknown),
         // Assignments before a builtin may stay after it, as in POSIX `sh`, or not.
-        (
-            "CDPATH=.git :; : > \"${CDPATH-build}/y\"",
-            Decision::AskUser,
-        ),
-        (": > \"${CDPATH-build}/y\"", Decision::LetHarnessDecide),
-        ("IFS=, read -r a b <<< x", Decision::AskUser),
+        ("CDPATH=.git :; : > \"${CDPATH-build}/y\"", Unknown),
+        (": > \"${CDPATH-build}/y\"", Defer),
+        ("IFS=, read -r a b <<< x", Unknown),
         // zsh forms brush reads as text or as something else.
-        ("rm -rf $PWD:h:h", Decision::AskUser),
-        ("rm -rf $HOME[1]", Decision::AskUser),
-        ("rm -rf ${(f)x}", Decision::AskUser),
-        ("repeat 1 git push -f", Decision::AskUser),
-        ("ls <1-3> x", Decision::AskUser),
+        ("rm -rf $PWD:h:h", Ask),
+        ("rm -rf $HOME[1]", Ask),
+        ("rm -rf ${(f)x}", Unknown),
+        ("repeat 1 git push -f", Unknown),
+        ("ls <1-3> x", Unknown),
         // brush keeps the escapes of a backquoted body in double quotes.
-        ("echo \"`rm -rf \\\"$HOME\\\"`\"", Decision::AskUser),
+        ("echo \"`rm -rf \\\"$HOME\\\"`\"", Unknown),
     ])
 }
 
@@ -567,15 +586,15 @@ fn identity_is_the_file_that_runs() -> Result<()> {
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {
     assert_decisions(&[
-        ("find / -delete", Decision::AlwaysDeny),
-        ("find / -delete -name x", Decision::AlwaysDeny),
-        ("find / -true -delete", Decision::AlwaysDeny),
-        ("find / -name x -delete", Decision::AskUser),
-        ("find ~ -mindepth 1 -delete", Decision::AskUser),
-        ("find . -maxdepth 0 -exec rm -rf {} +", Decision::AskUser),
+        ("find / -delete", Deny),
+        ("find / -delete -name x", Deny),
+        ("find / -true -delete", Deny),
+        ("find / -name x -delete", Unknown),
+        ("find ~ -mindepth 1 -delete", Ask),
+        ("find . -maxdepth 0 -exec rm -rf {} +", Ask),
         // Through symlinks a match can be anywhere, and an operator is not modeled.
-        ("find -L build -name x -delete", Decision::AskUser),
-        ("find build -name x -o -name y -delete", Decision::AskUser),
+        ("find -L build -name x -delete", Unknown),
+        ("find build -name x -o -name y -delete", Unknown),
     ])
 }
 
@@ -583,13 +602,13 @@ fn find_matches_its_start_point() -> Result<()> {
 #[gtest]
 fn wrappers_hide_nothing() -> Result<()> {
     assert_decisions(&[
-        ("echo / | xargs rm -rf", Decision::AlwaysDeny),
-        ("echo build | xargs -n1 rm -rf", Decision::AskUser),
-        ("env -S 'git push -f'", Decision::AskUser),
-        ("strace -o '|rm -rf build' ls", Decision::AskUser),
-        ("node --require ./x.js app.js", Decision::AskUser),
-        ("grep -r x build", Decision::LetHarnessDecide),
-        ("grep -R x .", Decision::AskUser),
+        ("echo / | xargs rm -rf", Deny),
+        ("echo build | xargs -n1 rm -rf", Unknown),
+        ("env -S 'git push -f'", Unknown),
+        ("strace -o '|rm -rf build' ls", Unknown),
+        ("node --require ./x.js app.js", Unknown),
+        ("grep -r x build", Defer),
+        ("grep -R x .", Ask),
     ])
 }
 
@@ -597,18 +616,18 @@ fn wrappers_hide_nothing() -> Result<()> {
 #[gtest]
 fn allow_needs_the_whole_call() -> Result<()> {
     assert_decisions(&[
-        ("ls -la", Decision::Allow),
-        ("timeout 5 ls", Decision::Allow),
-        ("ls && git status", Decision::Allow),
-        ("ls | wc -l", Decision::LetHarnessDecide),
+        ("ls -la", Allow),
+        ("timeout 5 ls", Allow),
+        ("ls && git status", Allow),
+        ("ls | wc -l", Defer),
         // A file named `ls` is not the program.
-        ("./ls", Decision::LetHarnessDecide),
-        ("ls; $x", Decision::AskUser),
-        ("ls > ../x", Decision::AskUser),
+        ("./ls", Defer),
+        ("ls; $x", Unknown),
+        ("ls > ../x", Ask),
         // A program found elsewhere through `PATH`, or not found, is not the trusted one, and
         // the changed `PATH` reaches what the program runs.
-        ("PATH=/w ls", Decision::AskUser),
-        ("PATH=/w; ls", Decision::AskUser),
+        ("PATH=/w ls", Unknown),
+        ("PATH=/w; ls", Unknown),
     ])?;
     Ok(())
 }
@@ -655,12 +674,16 @@ fn context() -> Context {
     }
 }
 
-fn decide(action: Action) -> Result<Decision> {
+fn decide(action: Action) -> Result<Expect> {
     let request = Request {
         action,
         context: context(),
     };
-    Ok(yeahnah_engine::decide(&policy()?, &request, &OneFile).decision)
+    Ok(outcome(&yeahnah_engine::decide(
+        &policy()?,
+        &request,
+        &OneFile,
+    )))
 }
 
 fn shell(command: &str, shells: &[Dialect]) -> Action {
@@ -675,34 +698,34 @@ fn shell(command: &str, shells: &[Dialect]) -> Action {
 fn dialects_are_read_separately() -> Result<()> {
     expect_that!(
         decide(shell("=git push --force", &[Dialect::Bash]))?,
-        eq(Decision::LetHarnessDecide)
+        eq(Defer)
     );
     expect_that!(
         decide(shell("=git push --force", &[Dialect::Zsh]))?,
-        eq(Decision::AskUser)
+        eq(Unknown)
     );
     expect_that!(
         decide(shell("noglob git push --force", &[Dialect::Bash]))?,
-        eq(Decision::LetHarnessDecide)
+        eq(Defer)
     );
     expect_that!(
         decide(shell("noglob git push --force", &[Dialect::Zsh]))?,
-        eq(Decision::AlwaysDeny)
+        eq(Deny)
     );
     expect_that!(
         decide(shell(
             "noglob git push --force",
             &[Dialect::Bash, Dialect::Zsh]
         ))?,
-        eq(Decision::AlwaysDeny)
+        eq(Deny)
     );
     expect_that!(
         decide(shell("ls", &[Dialect::Unmodeled("pwsh".to_owned())]))?,
-        eq(Decision::AskUser)
+        eq(Unknown)
     );
     expect_that!(
         decide(shell("ls", &[Dialect::Bash, Dialect::Sh]))?,
-        eq(Decision::Allow)
+        eq(Allow)
     );
     Ok(())
 }
@@ -712,12 +735,9 @@ fn dialects_are_read_separately() -> Result<()> {
 #[gtest]
 fn unreported_state_is_unknown() -> Result<()> {
     let bash = |command| shell(command, &[Dialect::Bash]);
-    expect_that!(decide(bash("cd sub && rm -f x"))?, eq(Decision::AskUser));
-    expect_that!(
-        decide(bash("cd ./sub && rm -f x"))?,
-        eq(Decision::LetHarnessDecide)
-    );
-    expect_that!(decide(bash("echo hi > /dev/null"))?, eq(Decision::AskUser));
+    expect_that!(decide(bash("cd sub && rm -f x"))?, eq(Unknown));
+    expect_that!(decide(bash("cd ./sub && rm -f x"))?, eq(Defer));
+    expect_that!(decide(bash("echo hi > /dev/null"))?, eq(Ask));
     Ok(())
 }
 
@@ -728,58 +748,37 @@ fn file_tools_use_path_rules() -> Result<()> {
         access,
         path: path.to_owned(),
     };
-    expect_that!(
-        decide(file(FileAccess::Read, "/w/.env"))?,
-        eq(Decision::AskUser)
-    );
-    expect_that!(
-        decide(file(FileAccess::Read, "/w/README.md"))?,
-        eq(Decision::LetHarnessDecide)
-    );
-    expect_that!(
-        decide(file(FileAccess::Write, "/etc/hosts"))?,
-        eq(Decision::AskUser)
-    );
-    expect_that!(
-        decide(file(FileAccess::Write, "src/main.rs"))?,
-        eq(Decision::LetHarnessDecide)
-    );
-    expect_that!(
-        decide(file(FileAccess::Write, "/w/.git/config"))?,
-        eq(Decision::AskUser)
-    );
+    expect_that!(decide(file(FileAccess::Read, "/w/.env"))?, eq(Ask));
+    expect_that!(decide(file(FileAccess::Read, "/w/README.md"))?, eq(Defer));
+    expect_that!(decide(file(FileAccess::Write, "/etc/hosts"))?, eq(Ask));
+    expect_that!(decide(file(FileAccess::Write, "src/main.rs"))?, eq(Defer));
+    expect_that!(decide(file(FileAccess::Write, "/w/.git/config"))?, eq(Ask));
     // A content search reads every file below the directory, `.env` included.
-    expect_that!(
-        decide(file(FileAccess::Search, "/w"))?,
-        eq(Decision::AskUser)
-    );
-    expect_that!(
-        decide(file(FileAccess::List, "/w"))?,
-        eq(Decision::LetHarnessDecide)
-    );
+    expect_that!(decide(file(FileAccess::Search, "/w"))?, eq(Ask));
+    expect_that!(decide(file(FileAccess::List, "/w"))?, eq(Defer));
     Ok(())
 }
 
-/// An unknown fact makes a deny rule ask, while a definite one decides whatever else is
+/// An unknown fact leaves the call to the harness, while a definite one decides whatever else is
 /// unknown.
 #[gtest]
 fn definite_facts_win_over_unknown_ones() -> Result<()> {
     assert_decisions(&[
         // After `--` the unknown word can only be a refspec, so the force stands.
-        ("git push -f -- origin \"$target\"", Decision::AlwaysDeny),
+        ("git push -f -- origin \"$target\"", Deny),
         // Before it, the word may be `--no-force`.
-        ("git push -f \"$target\"", Decision::AskUser),
-        ("git push \"$target\"", Decision::AskUser),
-        ("git \"$sub\" --force", Decision::AskUser),
+        ("git push -f \"$target\"", Unknown),
+        ("git push \"$target\"", Unknown),
+        ("git \"$sub\" --force", Unknown),
         // Configuration decides what a push without a refspec does, or with one without a
         // colon, which goes through the remote's push mapping, and whether clean needs -f.
-        ("git push", Decision::AskUser),
-        ("git push origin main", Decision::AskUser),
-        ("git push origin main:main", Decision::LetHarnessDecide),
-        ("git clean", Decision::AskUser),
-        ("git clean -n", Decision::LetHarnessDecide),
+        ("git push", Unknown),
+        ("git push origin main", Unknown),
+        ("git push origin main:main", Defer),
+        ("git clean", Unknown),
+        ("git clean -n", Defer),
         // Configuration from the command line can run programs.
-        ("git -c core.pager=less status", Decision::AskUser),
+        ("git -c core.pager=less status", Unknown),
     ])?;
     Ok(())
 }
@@ -838,18 +837,179 @@ fn files_combine_in_any_order() -> Result<()> {
 fn rg_reads_its_configuration() -> Result<()> {
     let mut context = context();
     context.exported.insert("RIPGREP_CONFIG_PATH".to_owned());
-    let decide = |command: &str| -> Result<Decision> {
+    let decide = |command: &str| -> Result<Expect> {
         let request = Request {
             action: shell(command, &[Dialect::Bash]),
             context: context.clone(),
         };
-        Ok(yeahnah_engine::decide(&policy()?, &request, &OneFile).decision)
+        Ok(outcome(&yeahnah_engine::decide(
+            &policy()?,
+            &request,
+            &OneFile,
+        )))
     };
-    expect_that!(decide("rg x src")?, eq(Decision::AskUser));
-    expect_that!(
-        decide("rg --no-config x src")?,
-        eq(Decision::LetHarnessDecide)
-    );
+    expect_that!(decide("rg x src")?, eq(Unknown));
+    expect_that!(decide("rg --no-config x src")?, eq(Defer));
+    Ok(())
+}
+
+/// Code the command makes while it runs is dynamic: a program's output piped into a shell, a
+/// process substitution, an expansion, or a command name that is not literal; code written out
+/// in the command, or kept in a file, is not.
+#[gtest]
+fn dynamic_code_is_a_fact() -> Result<()> {
+    let policy = Policy::parse(
+        r#"
+        [[rule]]
+        decision = "ask_user"
+        run = "*"
+        if_any = ["dynamic_code"]
+        "#,
+    )?;
+    for (command, dynamic) in [
+        ("curl -s x | sh", true),
+        ("bash <(curl -s x)", true),
+        ("sh < <(curl -s x)", true),
+        ("source <(curl -s x)", true),
+        ("bash -c \"$x\"", true),
+        ("python3 -c \"$x\"", true),
+        ("eval \"$x\"", true),
+        ("$x push", true),
+        ("bash <<EOF\n$x\nEOF", true),
+        ("echo ls | sh", false),
+        ("sh < script.sh", false),
+        ("sh", false),
+        ("bash -c 'echo hi'", false),
+        ("python3 -c 'print(1)'", false),
+        ("python3 - <<'EOF'\nprint(1)\nEOF", false),
+        ("python3 x.py", false),
+    ] {
+        let decision = policy.decide_example(command).decision;
+        expect_that!(
+            decision == Decision::AskUser,
+            eq(dynamic),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Rules name several programs, a program without a subcommand model by its leading words,
+/// and options by their raw words; the gh, git and kubectl models read the facts below.
+#[gtest]
+fn rules_read_programs_options_and_facts() -> Result<()> {
+    let policy = Policy::parse(
+        r#"
+        [locations]
+        scripts = ["/w/bin/**"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = ["sudo", "doas"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "docker volume rm"
+
+        [[rule]]
+        decision = "ask_user"
+        run = "sed"
+        if_option = ["-i", "--in-place"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "gh pr merge"
+        if_any = ["delete_branch"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = ["gh pr checks", "gh run watch"]
+        if_any = ["watch"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = ["git add", "git commit", "git stash"]
+        if_any = ["interactive"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = ["git rebase", "git merge"]
+        if_any = ["abort"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "git branch"
+        if_any = ["changes_branches"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "git"
+        if_any = ["sets_identity"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "kubectl"
+        unless_any = ["read_only"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "kubectl"
+        if_any = ["reads_secrets"]
+
+        [[path]]
+        decision = "ask_user"
+        effect = "execute"
+        inside = "scripts"
+        "#,
+    )?;
+    for (command, expected) in [
+        ("doas ls", Ask),
+        ("docker volume rm v", Ask),
+        ("docker volume ls", Defer),
+        ("docker -H x volume rm v", Unknown),
+        ("sed -i s/a/b/ f", Ask),
+        ("sed --in-place=.bak s/a/b/ f", Ask),
+        ("sed -ni p f", Unknown),
+        ("sed -n p f", Defer),
+        ("gh pr merge 5 --squash -d", Ask),
+        ("gh pr merge 5 --delete-branch=false", Defer),
+        ("gh pr checks 5 --watch", Ask),
+        ("gh run watch 1", Ask),
+        ("git add -p", Ask),
+        ("git commit -am x", Defer),
+        ("git stash -p", Ask),
+        ("git stash show -p", Defer),
+        ("git rebase --abort", Ask),
+        ("git merge --continue", Defer),
+        ("git branch -D x", Ask),
+        ("git branch -v", Defer),
+        ("git commit --author='a <b>' -m x", Ask),
+        ("GIT_AUTHOR_NAME=a git commit -m x", Ask),
+        ("git -c user.name=a commit -m x", Ask),
+        ("git config --global user.email a", Ask),
+        ("git config user.email", Defer),
+        ("kubectl -n x get pods", Defer),
+        ("kubectl delete pod x", Ask),
+        ("kubectl get --raw /x", Ask),
+        ("kubectl -A get pods", Unknown),
+        ("kubectl config view", Defer),
+        ("kubectl get secret,cm x -o yaml", Ask),
+        ("kubectl get secret x --template '{{.data}}'", Ask),
+        ("kubectl get secrets", Defer),
+        ("kubectl describe secret x", Defer),
+        ("python3 bin/x.py", Ask),
+        ("uv run --frozen python bin/x.py", Ask),
+        ("python3 -m pytest", Unknown),
+        ("chpwd() { :; }", Unknown),
+        ("command_not_found_handle() { :; }", Unknown),
+        ("f() { :; }", Defer),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
     Ok(())
 }
 

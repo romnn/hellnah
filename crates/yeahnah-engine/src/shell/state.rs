@@ -20,18 +20,32 @@ const LOWER_CASE_SPECIALS: &str = "\
     userdirs usergroups watch widgets zsh_directory_name_functions zsh_eval_context \
     zsh_scheduled_events zshaddhistory_functions zshexit_functions";
 
+/// Returns whether the walk reads a variable as the shell does.
+fn is_followed(name: &str) -> bool {
+    matches!(name, "CDPATH" | "HOME" | "IFS" | "OLDPWD" | "PATH" | "PWD")
+}
+
+fn is_lower_case_special(name: &str) -> bool {
+    LOWER_CASE_SPECIALS
+        .split_whitespace()
+        .any(|special| special == name)
+}
+
 /// Returns whether the shell may read a variable for itself in a way the walk does not follow,
 /// as it reads `PS4` or zsh's `path`.
 ///
 /// Every name with an upper-case letter may be one, except those the walk reads as the shell
 /// does.
 fn may_be_special(name: &str) -> bool {
-    let followed = matches!(name, "CDPATH" | "HOME" | "IFS" | "OLDPWD" | "PATH" | "PWD");
-    !followed
+    !is_followed(name)
         && (name.chars().any(|character| character.is_ascii_uppercase())
-            || LOWER_CASE_SPECIALS
-                .split_whitespace()
-                .any(|special| special == name))
+            || is_lower_case_special(name))
+}
+
+/// Returns whether a variable set before a program's name may change how the shell finds or
+/// starts it, as `PATH` and zsh's `path` do, rather than only what the program sees.
+pub(crate) fn shell_reads(name: &str) -> bool {
+    is_followed(name) || is_lower_case_special(name)
 }
 
 /// The value of a shell variable.

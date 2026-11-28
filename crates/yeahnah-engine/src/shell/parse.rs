@@ -1,6 +1,6 @@
 //! Parsing shell text with brush-parser, recovering the commands before a syntax error.
 
-use brush_parser::{Parser, ParserOptions, ast};
+use brush_parser::{Parser, ParserOptions, Token, ast};
 
 use crate::request::Dialect;
 
@@ -61,6 +61,47 @@ pub(crate) fn openers(code: &str) -> usize {
     characters + operators + keywords
 }
 
+/// Returns the [`openers`] in code outside its here-document bodies, which the parser keeps as
+/// text, as brush's tokenizer finds them, or in all of it when the tokenizer rejects it.
+///
+/// Only code over the bound is tokenized; the walk checks again any part of a body it parses.
+fn structural_openers(code: &str, options: &ParserOptions) -> usize {
+    let all = openers(code);
+    if all <= MAX_OPENERS {
+        return all;
+    }
+    let Ok(tokens) = brush_parser::tokenize_str_with_options(code, &options.tokenizer_options())
+    else {
+        return all;
+    };
+    // The tokenizer gives a body as the word after `<<` and the delimiter.
+    let mut bodies: Vec<(usize, usize)> = tokens
+        .windows(3)
+        .filter_map(|window| match window {
+            [
+                Token::Operator(operator, _),
+                Token::Word(..),
+                Token::Word(_, body),
+            ] if operator == "<<" || operator == "<<-" => {
+                Some((body.start.byte_offset, body.end.byte_offset))
+            }
+            _ => None,
+        })
+        .collect();
+    bodies.sort_unstable();
+    let mut outside = String::new();
+    let mut from = 0;
+    for (start, end) in bodies {
+        let Some(text) = code.get(from..start) else {
+            return all;
+        };
+        outside.push_str(text);
+        from = end.max(from);
+    }
+    outside.push_str(code.get(from..).unwrap_or_default());
+    openers(&outside)
+}
+
 /// Returns whether code may hold a zsh numeric glob such as `<1-10>` or `<->`, quoted or not.
 pub(crate) fn has_numeric_glob(code: &str) -> bool {
     code.match_indices('<').any(|(index, _)| {
@@ -81,10 +122,10 @@ pub(crate) fn has_numeric_glob(code: &str) -> bool {
 /// A prefix never ends after a backslash-newline, which joins two lines into one.
 /// Recovery tries only the longest few prefixes, and treats the rest as opaque.
 pub(crate) fn parse(code: &str, dialect: &Dialect) -> Option<Parsed> {
-    if code.len() > MAX_CODE_BYTES || openers(code) > MAX_OPENERS {
+    let options = options(dialect);
+    if code.len() > MAX_CODE_BYTES || structural_openers(code, &options) > MAX_OPENERS {
         return None;
     }
-    let options = options(dialect);
     if let Some(program) = parse_text(code, &options) {
         return Some(Parsed {
             program,
@@ -122,6 +163,18 @@ pub(crate) fn parse(code: &str, dialect: &Dialect) -> Option<Parsed> {
 mod tests {
     use super::parse;
     use crate::request::Dialect;
+
+    /// A here-document's body is text, so its parentheses do not count toward the bound, while
+    /// code after it, or after a `<<` that starts none, still does.
+    #[test]
+    fn bodies_do_not_nest() {
+        let body = "f(x)\n".repeat(70);
+        let note = format!("cat > notes.txt <<'EOF'\n{body}EOF\n");
+        assert!(parse(&note, &Dialect::Bash).is_some());
+        let deep = format!("{}{}", "(".repeat(70), ")".repeat(70));
+        assert!(parse(&format!("cat <<'EOF'\nx\nEOF\n{deep}"), &Dialect::Bash).is_none());
+        assert!(parse(&format!("echo $(( 1 << 2 ))\n{deep}"), &Dialect::Bash).is_none());
+    }
 
     /// The commands before a syntax error on a later line are recovered, as bash runs them.
     #[test]

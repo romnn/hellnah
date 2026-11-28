@@ -1,4 +1,8 @@
-//! The gh model: the proof that a `gh api` call only reads.
+//! The gh model: its command path, such as `pr merge`, the facts of a few commands, and the
+//! proof that a `gh api` call only reads.
+//!
+//! The command path is the words before the first option, since gh's own options may stand
+//! anywhere after it.
 //!
 //! The proof follows the dotfiles' `permissions/gh_api.py` hook rule for rule.
 //! A call only reads when it is `gh api` with exactly one endpoint, only flags `gh api --help`
@@ -13,15 +17,18 @@
 //! - no endpoint that names another host, or that a placeholder could turn into one.
 
 use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse};
-use super::{Behavior, Child, fallback, literal};
+use super::{Behavior, Child, fallback, leading_words, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
 use crate::truth::Truth;
 
 /// Returns the facts a gh command defines.
 pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
-    match subcommand.first().map(String::as_str) {
-        Some("api") => &["read_only"],
-        Some(_) | None => &[],
+    let words: Vec<&str> = subcommand.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["api", ..] => &["read_only"],
+        ["pr", "merge", ..] => &["delete_branch"],
+        ["pr", "checks", ..] | ["run", "watch", ..] => &["watch"],
+        _ => &[],
     }
 }
 
@@ -48,7 +55,7 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             _ => Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args),
         };
     }
-    let subcommand = Subcommand::Known(vec![command.to_owned()]);
+    let subcommand = leading_words(args);
     if command == "api" {
         return Behavior {
             subcommand,
@@ -56,6 +63,14 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         };
     }
     let mut behavior = fallback(rest);
+    let (Subcommand::Known(words) | Subcommand::Partial(words)) = &subcommand;
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    behavior.facts = match words.as_slice() {
+        ["pr", "merge", ..] => vec![("delete_branch", switch(args, PR_MERGE, "delete-branch"))],
+        ["pr", "checks", ..] => vec![("watch", switch(args, PR_CHECKS, "watch"))],
+        ["run", "watch", ..] => vec![("watch", Truth::Yes)],
+        _ => Vec::new(),
+    };
     behavior.subcommand = subcommand;
     if !COMMANDS.split_whitespace().any(|known| known == command) {
         behavior
@@ -63,6 +78,56 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             .push(Child::Opaque("a gh alias or extension"));
     }
     behavior
+}
+
+/// The options of `gh pr merge`, and those every `gh pr` command takes.
+const PR_MERGE: &[Opt] = &[
+    long("admin", Takes::Nothing),
+    both('A', "author-email", Takes::Value),
+    long("auto", Takes::Nothing),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    both('d', "delete-branch", Takes::Nothing),
+    long("disable-auto", Takes::Nothing),
+    long("match-head-commit", Takes::Value),
+    both('m', "merge", Takes::Nothing),
+    both('r', "rebase", Takes::Nothing),
+    both('s', "squash", Takes::Nothing),
+    both('t', "subject", Takes::Value),
+    both('R', "repo", Takes::Value),
+    long("help", Takes::Nothing),
+];
+
+/// The options of `gh pr checks`, and those every `gh pr` command takes.
+const PR_CHECKS: &[Opt] = &[
+    long("fail-fast", Takes::Nothing),
+    both('i', "interval", Takes::Value),
+    both('q', "jq", Takes::Value),
+    long("json", Takes::Value),
+    long("required", Takes::Nothing),
+    both('t', "template", Takes::Value),
+    long("watch", Takes::Nothing),
+    both('w', "web", Takes::Nothing),
+    both('R', "repo", Takes::Value),
+    long("help", Takes::Nothing),
+];
+
+/// Returns whether a command's argv turns the switch `name` on, or unknown when an option is
+/// not in `options`.
+fn switch(args: &[Arg], options: &'static [Opt], name: &str) -> Truth {
+    let parsed = parse(
+        args,
+        &Syntax {
+            style: Style::Pflag,
+            options,
+            stop_at_operand: false,
+        },
+    );
+    if parsed.uncertain {
+        Truth::Unknown
+    } else {
+        Truth::from_bool(parsed.has(name))
+    }
 }
 
 /// `gh api`, with its read-only proof and the files it reads.

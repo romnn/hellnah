@@ -1,4 +1,5 @@
-//! git: force pushes, hard resets and the other ways to discard work.
+//! git: force pushes, hard resets and the other ways to discard work, interactive commands,
+//! aborts, branch changes, and settings of the identity commits carry.
 //!
 //! A fact is `no` only where the argv decides it whatever git's configuration says.
 //! Where configuration can decide it, as for a `git push` of a refspec without a colon, it is
@@ -6,19 +7,127 @@
 //! Every subcommand's operands get the fallback's unknown effects, relative to `-C`, except
 //! for the `git config` forms whose only effect is on the file `--file` names.
 
-use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
+use super::options::{Opt, Parsed, Style, Syntax, Takes, both, given, long, parse, short};
 use super::{Behavior, Child, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
 use crate::truth::Truth;
 
 /// Returns the facts a git subcommand defines.
+///
+/// Every command defines `sets_identity`, since `-c user.name=…` reaches any of them.
 pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
     match subcommand.first().map(String::as_str) {
-        Some("push") => &["force", "force_with_lease"],
-        Some("reset") => &["hard"],
-        Some("checkout" | "checkout-index" | "restore" | "switch") => &["discards_changes"],
-        Some("clean") => &["force"],
-        Some(_) | None => &[],
+        Some("push") => &["force", "force_with_lease", "sets_identity"],
+        Some("reset") => &["hard", "interactive", "sets_identity"],
+        Some("checkout" | "restore") => &["discards_changes", "interactive", "sets_identity"],
+        Some("checkout-index" | "switch") => &["discards_changes", "sets_identity"],
+        Some("clean") => &["force", "interactive", "sets_identity"],
+        Some("add" | "commit" | "stash") => &["interactive", "sets_identity"],
+        Some("rebase" | "merge" | "cherry-pick" | "revert" | "am") => &["abort", "sets_identity"],
+        Some("branch") => &["changes_branches", "sets_identity"],
+        Some(_) | None => &["sets_identity"],
+    }
+}
+
+/// The options that make a command prompt for each change, by command.
+fn interactive_options(command: &str) -> Option<&'static [&'static str]> {
+    let options: &[&str] = match command {
+        "add" => &["-p", "--patch", "-i", "--interactive", "-e", "--edit"],
+        "commit" => &["-p", "--patch", "--interactive"],
+        "checkout" | "reset" | "restore" => &["-p", "--patch"],
+        "clean" => &["-i", "--interactive"],
+        _ => return None,
+    };
+    Some(options)
+}
+
+/// The options of `git branch` that delete, rename, copy, overwrite or retrack a branch.
+const BRANCH_CHANGES: &[&str] = &[
+    "-d",
+    "-D",
+    "-m",
+    "-M",
+    "-c",
+    "-C",
+    "-f",
+    "-u",
+    "--delete",
+    "--move",
+    "--copy",
+    "--force",
+    "--set-upstream-to",
+    "--unset-upstream",
+];
+
+/// Returns the facts read from a subcommand's raw words: whether it prompts, aborts, changes
+/// branches, or sets the identity its commits carry, which `identity` says git's own options
+/// or variables already do.
+fn word_facts(command: &str, rest: &[Arg], identity: Truth) -> Vec<(&'static str, Truth)> {
+    let mut facts = match command {
+        "stash" => vec![("interactive", stash_interactive(rest))],
+        "rebase" | "merge" | "cherry-pick" | "revert" | "am" => {
+            vec![("abort", given(rest, &["--abort"]))]
+        }
+        "branch" => vec![("changes_branches", given(rest, BRANCH_CHANGES))],
+        _ => interactive_options(command)
+            .map(|options| vec![("interactive", given(rest, options))])
+            .unwrap_or_default(),
+    };
+    facts.push((
+        "sets_identity",
+        identity.or(subcommand_identity(command, rest)),
+    ));
+    facts
+}
+
+/// Returns whether a variable set for git alone names the author or committer.
+fn assigned_identity(assigned: &[String]) -> Truth {
+    Truth::from_bool(
+        assigned
+            .iter()
+            .any(|name| name.starts_with("GIT_AUTHOR_") || name.starts_with("GIT_COMMITTER_")),
+    )
+}
+
+/// Returns whether `git stash` prompts: `push` or `save` with `-p`, or options alone, which
+/// mean `push`.
+fn stash_interactive(args: &[Arg]) -> Truth {
+    let patch = ["-p", "--patch"];
+    match args.split_first() {
+        Some((Arg::Literal(word), rest)) if word == "push" || word == "save" => given(rest, &patch),
+        Some((Arg::Literal(word), _)) if word.starts_with('-') => given(args, &patch),
+        None | Some((Arg::Literal(_), _)) => Truth::No,
+        Some(_) => Truth::Unknown,
+    }
+}
+
+/// Returns whether a `-c` or `--config-env` setting, `NAME=…`, sets the identity a commit
+/// carries.
+fn setting_identity(setting: &Arg) -> Truth {
+    match setting.literal() {
+        Some(text) => Truth::from_bool(is_identity_key(text.split('=').next().unwrap_or(text))),
+        None => Truth::Unknown,
+    }
+}
+
+/// Returns whether a configuration key belongs to the identity a commit carries: `user.*`,
+/// `author.*` or `committer.*`, in any case.
+fn is_identity_key(key: &str) -> bool {
+    let section = key
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    key.contains('.') && matches!(section.as_str(), "user" | "author" | "committer")
+}
+
+/// Returns whether a subcommand sets the identity of the commits it makes: `commit --author`,
+/// or a `git config` that writes an identity key.
+fn subcommand_identity(command: &str, rest: &[Arg]) -> Truth {
+    match command {
+        "commit" => given(rest, &["--author"]),
+        "config" => config_identity(rest),
+        _ => Truth::No,
     }
 }
 
@@ -34,7 +143,8 @@ const COMMANDS: &str = "\
     sparse-checkout stash status submodule switch symbolic-ref tag update-index update-ref \
     var version worktree write-tree";
 
-pub(super) fn behavior(args: &[Arg]) -> Behavior {
+pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
+    let mut identity = assigned_identity(assigned);
     let mut cwd: Option<Arg> = None;
     let mut repository_paths = Vec::new();
     let mut opaque = None;
@@ -74,8 +184,11 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             // Configuration from the command line can name programs to run, such as a pager.
             "-c" | "--config-env" | "--exec-path" => {
                 opaque = Some("git runs with configuration or programs from its command line");
-                if value().is_none() {
+                let Some(setting) = value() else {
                     return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
+                };
+                if name != "--exec-path" {
+                    identity = identity.or(setting_identity(&setting));
                 }
             }
             "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" | "--attr-source"
@@ -109,7 +222,8 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
     };
     let rest = args.get(index..).unwrap_or_default();
     let subcommand = Subcommand::Known(vec![command.clone()]);
-    let (mut behavior, facts) = run_subcommand(&command, rest);
+    let (mut behavior, mut facts) = run_subcommand(&command, rest);
+    facts.extend(word_facts(&command, rest, identity));
     // `--receive-pack` and `--exec` name the program a push runs for a local remote.
     if command == "push"
         && rest
@@ -358,20 +472,50 @@ fn checkout_index(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     vec![("discards_changes", Truth::from_bool(discards))]
 }
 
+/// The options of `git config` its model reads: a file or scope, and the read forms.
+const CONFIG_OPTIONS: &[Opt] = &[
+    both('f', "file", Takes::Value),
+    long("global", Takes::Nothing),
+    long("system", Takes::Nothing),
+    long("local", Takes::Nothing),
+    long("worktree", Takes::Nothing),
+    long("get", Takes::Nothing),
+    long("get-all", Takes::Nothing),
+    long("get-regexp", Takes::Nothing),
+    both('l', "list", Takes::Nothing),
+];
+
+/// Returns whether `git config [SCOPE] NAME VALUE` or `git config set NAME VALUE` writes an
+/// identity key.
+fn config_identity(args: &[Arg]) -> Truth {
+    let Some(parsed) = git_options(args, CONFIG_OPTIONS) else {
+        return Truth::Unknown;
+    };
+    let operands = parsed.operands();
+    let name = match operands.as_slice() {
+        [name, _]
+            if !["get", "get-all", "get-regexp", "list"]
+                .iter()
+                .any(|flag| parsed.has(flag)) =>
+        {
+            name
+        }
+        [set, name, _] if set.literal() == Some("set") => name,
+        _ => return Truth::No,
+    };
+    match name.literal() {
+        Some(key) => Truth::from_bool(is_identity_key(key)),
+        None => Truth::Unknown,
+    }
+}
+
 /// `git config` in the forms a rule can use: the reads `--get`, `--get-all`, `--get-regexp`,
 /// `-l`, `get`, `list` and a lone `NAME`, which read only the file a `--file` names, and a
 /// `NAME VALUE` write into the file `--file` names.
 ///
 /// Any other form gets the fallback's effects.
 fn config(args: &[Arg]) -> Behavior {
-    const OPTIONS: &[Opt] = &[
-        both('f', "file", Takes::Value),
-        long("get", Takes::Nothing),
-        long("get-all", Takes::Nothing),
-        long("get-regexp", Takes::Nothing),
-        both('l', "list", Takes::Nothing),
-    ];
-    let Some(parsed) = git_options(args, OPTIONS) else {
+    let Some(parsed) = git_options(args, CONFIG_OPTIONS) else {
         return fallback(args);
     };
     let file = parsed.values("file").last().map(|&file| file.clone());

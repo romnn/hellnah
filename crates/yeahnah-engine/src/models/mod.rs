@@ -9,10 +9,12 @@ mod files;
 mod find;
 mod gh;
 mod git;
-mod options;
+mod kubectl;
+pub(crate) mod options;
 mod search;
 mod sed;
 mod shells;
+mod text;
 mod wrappers;
 
 pub(crate) use shells::{is_plain_letter, is_plain_option, is_plain_shopt_option};
@@ -34,6 +36,8 @@ pub(crate) struct Invocation<'a> {
     /// The names of the variables in the environment the shell started with, which reach the
     /// program unless the walk already made its run opaque.
     pub(crate) exported: &'a BTreeSet<String>,
+    /// The names of the variables the command line sets for this program alone.
+    pub(crate) assigned: &'a [String],
 }
 
 /// What one invocation does.
@@ -167,18 +171,42 @@ pub(crate) enum ChildCwd {
 /// Returns what an invocation does.
 pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     let args = invocation.args;
-    wrappers::behavior(invocation)
+    let mut behavior = wrappers::behavior(invocation)
         .or_else(|| shells::behavior(invocation))
         .or_else(|| files::behavior(invocation))
         .or_else(|| search::behavior(invocation))
         .or_else(|| sed::behavior(invocation))
         .or_else(|| find::behavior(invocation))
+        .or_else(|| text::behavior(invocation))
         .unwrap_or_else(|| match invocation.name {
-            "git" => git::behavior(args),
+            "git" => git::behavior(args, invocation.assigned),
             "gh" => gh::behavior(args),
+            "kubectl" => kubectl::behavior(args),
             _ => fallback(args),
-        })
+        });
+    if !has_subcommands(invocation.name) {
+        behavior.subcommand = leading_words(args);
+    }
+    behavior
 }
+
+/// Returns the words an argv starts with, before its first option or word whose text is
+/// unknown, which a rule for a program without a subcommand model matches literally.
+pub(crate) fn leading_words(args: &[Arg]) -> Subcommand {
+    let mut words = Vec::new();
+    for arg in args {
+        match arg.literal() {
+            Some(word) if !word.starts_with('-') => words.push(word.to_owned()),
+            Some(_) | None => return Subcommand::Partial(words),
+        }
+    }
+    Subcommand::Known(words)
+}
+
+/// The fact every execution has: whether it runs code whose text the command makes while it
+/// runs, such as a download piped into a shell or `eval "$cmd"`, rather than code written out
+/// in the command or kept in a file.
+pub(crate) const DYNAMIC_CODE: &str = "dynamic_code";
 
 /// Returns the facts a model defines for a program and subcommand, or none when the program has
 /// no model with facts.
@@ -186,13 +214,14 @@ pub(crate) fn declared_facts(program: &str, subcommand: &[String]) -> &'static [
     match program {
         "git" => git::facts(subcommand),
         "gh" => gh::facts(subcommand),
+        "kubectl" => kubectl::facts(subcommand),
         _ => &[],
     }
 }
 
-/// Returns whether a program's model reads subcommands, so a rule may name one.
-pub(crate) fn has_subcommands(program: &str) -> bool {
-    matches!(program, "git" | "gh")
+/// Returns whether a program's model reads its subcommands itself.
+fn has_subcommands(program: &str) -> bool {
+    matches!(program, "git" | "gh" | "kubectl")
 }
 
 /// What a program without a model does: an unknown effect on every path its words may name,
@@ -241,11 +270,18 @@ const MAX_PATH_BYTES: usize = 4096;
 
 /// Returns every part of a word that a program may take as a path: the word, unless it is an
 /// option, the text after each `=`, as in `--output=../x`, and every text that may be a
-/// value attached to a run of short options, as `-T/path` and `-ofile` are.
+/// value attached to a run of short options, as `-T/path` and `-ofile` are, which a number
+/// such as `-40` is not.
 ///
 /// Returns `None`, so that the word is one unknown path, for a word longer than
 /// [`MAX_PATH_BYTES`] or with more than [`MAX_PATHS_PER_WORD`] parts, before any is copied.
 fn possible_paths(text: &str) -> Option<Vec<&str>> {
+    let number = text
+        .strip_prefix('-')
+        .is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()));
+    if number {
+        return Some(Vec::new());
+    }
     let attached = match text.strip_prefix('-') {
         None => 1,
         Some(letters) if !letters.starts_with('-') => letters.chars().count().saturating_sub(1),
@@ -311,6 +347,7 @@ mod tests {
             Some(vec!["/usr", "DESTDIR=/usr"])
         );
         assert_eq!(possible_paths("--release"), Some(Vec::new()));
+        assert_eq!(possible_paths("-40"), Some(Vec::new()));
         assert_eq!(possible_paths("-v"), Some(Vec::new()));
     }
 

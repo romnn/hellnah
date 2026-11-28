@@ -288,12 +288,14 @@ impl Changes {
                 .any(|changed| path.is_at_or_below(changed))
     }
 
-    /// Returns whether a listing at or below `directory` may have changed.
-    fn tree_changed(&self, directory: &AbsPath) -> bool {
+    /// Returns whether a directory may list names other than the filesystem shows: names a
+    /// change created or removed in it.
+    fn listing_changed(&self, directory: &AbsPath) -> bool {
         self.everything
-            || self.paths.iter().any(|changed| {
-                directory.is_at_or_below(changed) || changed.is_at_or_below(directory)
-            })
+            || self
+                .paths
+                .iter()
+                .any(|changed| changed.parent() == *directory || directory.is_at_or_below(changed))
     }
 }
 
@@ -442,7 +444,8 @@ impl FsView<'_> {
         search: crate::pattern::PatternSearch<'_>,
         follow_links: bool,
     ) -> Truth {
-        if self.changes.tree_changed(root) {
+        // A change reaches only the paths it names, so the rest of the tree still decides.
+        if self.changes.path_changed(root) {
             return Truth::Unknown;
         }
         let mut result = Truth::No;
@@ -453,16 +456,17 @@ impl FsView<'_> {
             } else {
                 search.literal_next()
             };
-            let names = match probed {
-                Some(names) => names,
-                None => {
-                    if let Some(names) = self.list(&directory) {
-                        names
-                    } else {
-                        result = Truth::Unknown;
-                        continue;
-                    }
+            let names = if let Some(names) = probed {
+                names
+            } else {
+                if self.changes.listing_changed(&directory) {
+                    result = Truth::Unknown;
                 }
+                let Some(names) = self.list(&directory) else {
+                    result = Truth::Unknown;
+                    continue;
+                };
+                names
             };
             for name in names {
                 let next = search.step(&name);
@@ -470,7 +474,7 @@ impl FsView<'_> {
                     continue;
                 }
                 let child = directory.child(&name);
-                let Some(entry) = self.entry(&child) else {
+                let Some(entry) = self.entry_of(&child) else {
                     result = Truth::Unknown;
                     continue;
                 };
@@ -527,7 +531,7 @@ impl FsView<'_> {
                         needs_existence_check = true;
                     }
                     GlobComponent::Pattern(glob) => {
-                        if self.changes.tree_changed(&directory) {
+                        if self.changes.listing_changed(&directory) {
                             return GlobExpansion::Unknown;
                         }
                         let Some(mut names) = self.list(&directory) else {

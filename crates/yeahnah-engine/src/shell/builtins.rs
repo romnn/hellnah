@@ -121,7 +121,7 @@ impl Walker<'_, '_> {
     ) -> Option<Ran> {
         let outcomes = match name {
             "cd" | "pushd" | "popd" | "chdir" => {
-                self.emit_builtin(&state, name, &[]);
+                self.emit_builtin(&state, name, args, &[]);
                 self.cd(state, name, args)
             }
             "eval" => {
@@ -133,6 +133,7 @@ impl Walker<'_, '_> {
                         return Some(self.run_code(&words.join(" "), &dialect, state, stdin));
                     }
                     Some(_) | None => {
+                        self.emit_dynamic_code(&state, Some(("eval", args)));
                         self.opaque_here(&mut state, "eval of code that is not literal");
                         Outcomes::both(vec![state])
                     }
@@ -150,7 +151,10 @@ impl Walker<'_, '_> {
                     recursion: Recursion::No,
                     follow: true,
                 };
-                self.emit_builtin(&state, name, &[execute]);
+                self.emit_builtin(&state, name, args, &[execute]);
+                if matches!(args.first(), Some(Arg::Pipe(Stream::Produced))) {
+                    self.emit_dynamic_code(&state, Some((name, args)));
+                }
                 // The script runs in this shell and can change anything in it.
                 state.clobber();
                 Outcomes::both(vec![state])
@@ -177,7 +181,7 @@ impl Walker<'_, '_> {
                 if !self.adjust(&mut state, name, args) {
                     return None;
                 }
-                self.emit_builtin(&before, name, &[]);
+                self.emit_builtin(&before, name, args, &[]);
                 Outcomes::both(vec![state])
             }
         };

@@ -5,9 +5,10 @@
 //! effect, and every other way of giving an interpreter code is opaque.
 //! Startup files are the user's own configuration, as for the shell the harness runs.
 
-use super::{Behavior, Child, ChildCwd, Invocation, fallback};
+use super::{Behavior, Child, ChildCwd, DYNAMIC_CODE, Invocation, fallback};
 use crate::execution::{Arg, EffectKind, Recursion, Stream};
 use crate::request::Dialect;
+use crate::truth::Truth;
 
 /// Returns the behavior of a shell or interpreter, or `None` when the name is not one.
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
@@ -21,10 +22,19 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
         "ksh" | "mksh" | "yash" | "fish" | "csh" | "tcsh" | "nu" | "pwsh" | "powershell" => {
             shell(args, stdin, &Dialect::Unmodeled(name.to_owned()))
         }
-        _ if is_python(name) => interpreter(args, &["-V", "--version", "-h", "--help"]),
-        "node" | "nodejs" | "perl" | "ruby" => {
-            interpreter(args, &["-v", "--version", "-h", "--help"])
-        }
+        _ if is_python(name) => python(args, stdin),
+        "node" | "nodejs" => interpreter(
+            args,
+            stdin,
+            &["-e", "--eval", "-p", "--print"],
+            &["-v", "--version", "-h", "--help"],
+        ),
+        "perl" | "ruby" => interpreter(
+            args,
+            stdin,
+            &["-e", "-E"],
+            &["-v", "--version", "-h", "--help"],
+        ),
         _ => return None,
     };
     Some(behavior)
@@ -53,7 +63,13 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
     while let Some(arg) = args.get(index) {
         let Arg::Literal(text) = arg else {
             if may_be_option(arg) {
-                return opaque("a shell option is not literal");
+                // After `-c` the word is the code, or more options before it.
+                let dynamic = if command_mode {
+                    Truth::Yes
+                } else {
+                    Truth::Unknown
+                };
+                return opaque("a shell option is not literal", dynamic);
             }
             break;
         };
@@ -69,7 +85,9 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
             }
             "--login" | "--noprofile" | "--norc" | "--verbose" | "--version" | "--help"
             | "--noediting" => {}
-            text if text.starts_with("--") => return opaque("a shell option is not modeled"),
+            text if text.starts_with("--") => {
+                return opaque("a shell option is not modeled", Truth::Unknown);
+            }
             text if text.starts_with(['-', '+']) && text.len() > 1 => {
                 let enable = text.starts_with('-');
                 for option in text.chars().skip(1) {
@@ -84,11 +102,14 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
                                 None => false,
                             };
                             if !plain {
-                                return opaque("a shell option changes how its code runs");
+                                return opaque(
+                                    "a shell option changes how its code runs",
+                                    Truth::Unknown,
+                                );
                             }
                         }
                         option if is_plain_letter(option, dialect, enable) => {}
-                        _ => return opaque("a shell option is not modeled"),
+                        _ => return opaque("a shell option is not modeled", Truth::Unknown),
                     }
                 }
             }
@@ -102,7 +123,7 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
     let code = if command_mode {
         match operands.first() {
             Some(Arg::Literal(code)) => Some(Stream::Literal(code.clone())),
-            Some(_) => Some(Stream::Unknown),
+            Some(_) => Some(Stream::Produced),
             None => None,
         }
     } else if read_stdin {
@@ -120,6 +141,7 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
         }
     };
     if let Some(code) = code {
+        behavior.facts.push((DYNAMIC_CODE, dynamic(&code)));
         let child = match dialect {
             Dialect::Unmodeled(_) => Child::Opaque("code for a shell the engine does not model"),
             Dialect::Bash | Dialect::Zsh | Dialect::Sh => Child::Code {
@@ -182,12 +204,28 @@ pub(crate) fn is_plain_shopt_option(name: &str) -> bool {
         .any(|plain| plain == name)
 }
 
+/// Python, which also runs a module with `-m`: a file on its module path, which the walk does
+/// not search, so the file it executes is unknown.
+fn python(args: &[Arg], stdin: &Stream) -> Behavior {
+    if let Some((Arg::Literal(flag), [_, arguments @ ..])) = args.split_first()
+        && flag == "-m"
+    {
+        return Behavior {
+            effects: fallback(arguments).effects,
+            ..Behavior::nothing()
+        }
+        .on_each(EffectKind::Execute, [&Arg::unknown()], Recursion::No);
+    }
+    interpreter(args, stdin, &["-c"], &["-V", "--version", "-h", "--help"])
+}
+
 /// An interpreter for a language the engine does not read.
 ///
 /// `interpreter script args…` executes the script, whose own effects are unknown, and a lone
 /// flag from `info` only prints; any other command line gives the interpreter code another way,
-/// from an option, a module or stdin, and is opaque.
-fn interpreter(args: &[Arg], info: &[&str]) -> Behavior {
+/// an option from `code` or stdin among them, and is opaque.
+fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Behavior {
+    let reason = "an interpreter runs code from an option, a module or stdin";
     match args.split_first() {
         Some((Arg::Literal(flag), [])) if info.contains(&flag.as_str()) => Behavior::nothing(),
         Some((script @ Arg::Literal(text), arguments)) if !text.starts_with('-') => Behavior {
@@ -195,12 +233,27 @@ fn interpreter(args: &[Arg], info: &[&str]) -> Behavior {
             ..Behavior::nothing()
         }
         .on_each(EffectKind::Execute, [script], Recursion::No),
-        _ => opaque("an interpreter runs code from an option, a module or stdin"),
+        Some((Arg::Literal(flag), rest)) if code.contains(&flag.as_str()) => {
+            let code = match rest.first() {
+                Some(Arg::Literal(code)) => Stream::Literal(code.clone()),
+                _ => Stream::Produced,
+            };
+            opaque(reason, dynamic(&code))
+        }
+        Some((Arg::Literal(dash), [])) if dash == "-" => opaque(reason, dynamic(stdin)),
+        None => opaque(reason, dynamic(stdin)),
+        _ => opaque(reason, Truth::Unknown),
     }
 }
 
-fn opaque(reason: &'static str) -> Behavior {
+/// Returns whether code is made while the command runs.
+fn dynamic(code: &Stream) -> Truth {
+    Truth::from_bool(*code == Stream::Produced)
+}
+
+fn opaque(reason: &'static str, dynamic: Truth) -> Behavior {
     Behavior {
+        facts: vec![(DYNAMIC_CODE, dynamic)],
         children: vec![Child::Opaque(reason)],
         ..Behavior::nothing()
     }
