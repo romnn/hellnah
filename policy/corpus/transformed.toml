@@ -7,7 +7,7 @@ workspace = "/w"
 home = "/h"
 path = "/usr/bin:/bin"
 fixture.paths = ["/w/.env", "/w/.git/HEAD"]
-fixture.executables = ["/usr/bin/git", "/usr/bin/timeout"]
+fixture.executables = ["/usr/bin/git", "/usr/bin/nohup", "/usr/bin/timeout"]
 cases = [
   { command = "timeout 5 rm -fr /", expect = "always_deny" },
   { command = "timeout 5 python3", expect = "let_harness_decide" },

@@ -9,8 +9,8 @@ use super::state::{Cwd, Outcomes, State, Value, shell_reads};
 use super::walk::{MAX_DEPTH, Ran, Walker, merge_streams};
 use super::words::Mode;
 use crate::execution::{
-    Arg, Effect, EffectKind, Execution, Identity, Program, Recursion, Run, Stream, Subcommand,
-    Target,
+    Arg, Effect, EffectKind, Execution, Identity, Operation, Program, Recursion, Run, Stream,
+    Subcommand, Target,
 };
 use crate::fs::{Entry, FsView};
 use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
@@ -317,7 +317,7 @@ impl Walker<'_, '_> {
                                 path: path.clone(),
                                 recursion: Recursion::No,
                                 follow: true,
-                                output_only: true,
+                                operation: Operation::Open,
                             });
                         }
                     }
@@ -349,7 +349,7 @@ impl Walker<'_, '_> {
                             path,
                             recursion: Recursion::No,
                             follow: true,
-                            output_only: true,
+                            operation: Operation::Open,
                         });
                     }
                 }
@@ -371,7 +371,7 @@ impl Walker<'_, '_> {
             transparent: true,
         };
         self.emit(&state, &Execution::Run(run.clone()));
-        record_changes(&mut state, &run.effects);
+        record_changes(&mut state, &run.effects, true);
         state
     }
 
@@ -664,7 +664,7 @@ impl Walker<'_, '_> {
                 path: Arg::Literal(word.to_owned()),
                 recursion: Recursion::No,
                 follow: true,
-                output_only: false,
+                operation: Operation::Any,
             });
             Identity::File(self.executable(&state, word))
         } else {
@@ -705,7 +705,12 @@ impl Walker<'_, '_> {
             .iter()
             .filter_map(|link| self.new_link(&state, link))
             .collect();
-        record_changes(&mut state, &run.effects);
+        // A model describes the program it is named after, which only a trusted file is.
+        let vouched = run
+            .program
+            .as_ref()
+            .is_some_and(|program| self.trusted(program));
+        record_changes(&mut state, &run.effects, vouched);
         for (path, target) in links {
             state.changes.link(path, target);
         }
@@ -946,7 +951,10 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
                 return None;
             }
             let object = physical_place(view, cwd, text, spec.follow);
-            if is_stream_device(view, spec.kind, text, &object) {
+            // Setting a device's times changes it, while a stream through it changes nothing.
+            if spec.operation != Operation::Touch
+                && is_stream_device(view, spec.kind, text, &object)
+            {
                 return None;
             }
             Target {
@@ -980,18 +988,20 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
         kind: spec.kind,
         target,
         recursion: spec.recursion,
-        output_only: spec.output_only,
+        operation: spec.operation,
     })
 }
 
 /// Records the paths effects may have changed.
 ///
-/// An effect that only opens one known path for output records that path as written, which
-/// leaves what it names; the name as written is not recorded, since an open changes only what
-/// the name resolves to.
-fn record_changes(state: &mut State, effects: &[Effect]) {
+/// An open or touch of one known path records that path as written, which leaves what it
+/// names, when `vouched`: the shell performs it itself, or the program is one the policy
+/// trusts to be the one its model describes. The name as written is not recorded, since
+/// either changes only what the name resolves to.
+fn record_changes(state: &mut State, effects: &[Effect], vouched: bool) {
     for effect in effects.iter().filter(|effect| effect.kind.changes()) {
-        if effect.output_only
+        if vouched
+            && effect.operation != Operation::Any
             && let Place::Exact(path) = &effect.target.object
         {
             state.changes.write(path);

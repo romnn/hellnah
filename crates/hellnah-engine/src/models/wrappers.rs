@@ -7,7 +7,7 @@
 
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, ChildCwd, Invocation, literal};
-use crate::execution::{Arg, EffectKind, Recursion, Stream};
+use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::request::Dialect;
 
 /// Returns the behavior of a wrapper, or `None` when the name is not one.
@@ -197,7 +197,11 @@ fn nohup(args: &[Arg], stdin: &Stream) -> Behavior {
         return Behavior::nothing();
     }
     // nohup appends to `nohup.out` only when its output is a terminal, an open of unknown kind.
-    run(words, stdin).on_each_output(EffectKind::Unknown, [&literal("nohup.out")])
+    run(words, stdin).on_each_operation(
+        EffectKind::Unknown,
+        Operation::Open,
+        [&literal("nohup.out")],
+    )
 }
 
 /// `env [-i] [-u NAME] [-C DIR] [-] [NAME=VALUE]... COMMAND`, where a lone `-` is `-i`.

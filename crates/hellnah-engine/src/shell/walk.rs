@@ -108,6 +108,11 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         }
     }
 
+    /// Returns whether the policy trusts a program to be the one its name says.
+    pub(super) fn trusted(&self, program: &crate::execution::Program) -> bool {
+        self.evaluator.trusted(program)
+    }
+
     /// Hands an execution to the evaluator.
     pub(super) fn emit(&mut self, state: &State, execution: &Execution) {
         let view = FsView {

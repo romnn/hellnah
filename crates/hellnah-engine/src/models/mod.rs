@@ -21,7 +21,7 @@ pub(crate) use shells::{is_plain_letter, is_plain_option, is_plain_shopt_option}
 
 use std::collections::BTreeSet;
 
-use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
+use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
 use crate::truth::Truth;
 
@@ -101,16 +101,18 @@ impl Behavior {
                 path: path.clone(),
                 recursion,
                 follow: true,
-                output_only: false,
+                operation: Operation::Any,
             });
         }
         self
     }
 
-    /// Adds an effect on each path that only opens it for output, following a final symlink.
-    pub(crate) fn on_each_output<'a>(
+    /// Adds an effect on each path that does only `operation` to it, following a final
+    /// symlink.
+    pub(crate) fn on_each_operation<'a>(
         mut self,
         kind: EffectKind,
+        operation: Operation,
         paths: impl IntoIterator<Item = &'a Arg>,
     ) -> Self {
         for path in paths {
@@ -119,7 +121,7 @@ impl Behavior {
                 path: path.clone(),
                 recursion: Recursion::No,
                 follow: true,
-                output_only: true,
+                operation,
             });
         }
         self
@@ -138,7 +140,7 @@ impl Behavior {
                 path: path.clone(),
                 recursion,
                 follow: false,
-                output_only: false,
+                operation: Operation::Any,
             });
         }
         self
@@ -162,9 +164,8 @@ pub(crate) struct EffectSpec {
     pub(crate) recursion: Recursion,
     /// Whether a final symlink is followed, as `cat` does and `rm` does not.
     pub(crate) follow: bool,
-    /// Whether the effect only opens the path for output, as a redirection does: whatever the
-    /// path names keeps its kind, and an absent path may become a regular file.
-    pub(crate) output_only: bool,
+    /// What the effect does to the filesystem.
+    pub(crate) operation: Operation,
 }
 
 /// Something a program runs.
@@ -281,7 +282,7 @@ pub(crate) fn fallback(args: &[Arg]) -> Behavior {
                 path,
                 recursion: Recursion::No,
                 follow: true,
-                output_only: false,
+                operation: Operation::Any,
             });
         }
     }

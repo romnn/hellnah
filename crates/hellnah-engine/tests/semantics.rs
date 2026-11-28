@@ -18,7 +18,15 @@ programs = ["/usr/bin/*"]
 
 [fixture]
 paths = ["/w/.git/HEAD", "/w/build/out.o", "/w/settings", "/w/config/", "/etc/hosts"]
-executables = ["/usr/bin/ls", "/usr/bin/git", "/usr/bin/timeout"]
+executables = [
+    "/usr/bin/ls",
+    "/usr/bin/git",
+    "/usr/bin/timeout",
+    "/usr/bin/touch",
+    "/usr/bin/tee",
+    "/usr/bin/nohup",
+    "/w/tee",
+]
 links = { "/w/.env" = "settings", "/w/out" = "/etc" }
 devices = ["/dev/null"]
 
@@ -426,11 +434,15 @@ fn writes_keep_what_a_path_names() -> Result<()> {
         // The write follows `out` to /etc.
         ("echo a > out/x", Ask),
         ("touch /etc/.env", Ask),
+        ("touch f; rg --hidden x f", Defer),
         // A glob may or may not see the new file.
         ("echo a > f; cat f*", Unknown),
-        // nohup appends to `nohup.out` at most, which a second nohup reaches the same way.
-        ("nohup cat .env", Ask),
-        ("nohup nohup cat .env", Ask),
+        // Setting a device's times changes it, unlike writing a stream to it.
+        ("touch /dev/null", Ask),
+        ("echo a > /dev/null", Defer),
+        // A program named like a modeled one but not trusted may do anything to its operand,
+        // such as make `staging` a directory to change into.
+        ("./tee staging; cd ./staging && cat /w/.env", Ask),
     ])?;
     Ok(())
 }

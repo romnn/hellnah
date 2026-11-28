@@ -8,7 +8,7 @@
 
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Invocation, Link, fallback, join, literal};
-use crate::execution::{Arg, EffectKind, Recursion, Stream};
+use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::truth::Truth;
 
 /// Returns the behavior of a file program, or `None` when the name is not one.
@@ -380,14 +380,14 @@ fn tee(args: &[Arg], stdin: &Stream) -> Behavior {
         stdout: stdin.clone(),
         ..Behavior::nothing()
     }
-    .on_each_output(EffectKind::Write, parsed.operands())
+    .on_each_operation(EffectKind::Write, Operation::Open, parsed.operands())
 }
 
-/// `touch FILE...`, which opens each file, creating an absent one unless `-c` is given, and sets
-/// its times, reading them from the `-r` file.
+/// `touch FILE...`, which sets each file's times, creating an absent one as a regular file
+/// unless `-c` is given, and reads them from the `-r` file.
 ///
-/// With `-h` it changes a symlink's own times, which this model reads as a change of unknown
-/// shape.
+/// `-h`, which sets a symlink's own times, and the operand `-`, which GNU applies to standard
+/// output, are left to the fallback.
 fn touch(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[
         short('a', Takes::Nothing),
@@ -408,13 +408,17 @@ fn touch(args: &[Arg]) -> Behavior {
     if informational(&parsed) {
         return Behavior::nothing();
     }
-    let behavior =
-        Behavior::nothing().on_each(EffectKind::Read, parsed.values("reference"), Recursion::No);
-    if parsed.has("no-dereference") {
-        behavior.on_each_link(EffectKind::Write, parsed.operands(), Recursion::No)
-    } else {
-        behavior.on_each_output(EffectKind::Write, parsed.operands())
+    let operands = parsed.operands();
+    if parsed.has("no-dereference")
+        || operands
+            .iter()
+            .any(|operand| operand.literal() == Some("-"))
+    {
+        return fallback(args);
     }
+    Behavior::nothing()
+        .on_each(EffectKind::Read, parsed.values("reference"), Recursion::No)
+        .on_each_operation(EffectKind::Write, Operation::Touch, operands)
 }
 
 /// Returns the path a source takes inside a destination directory.

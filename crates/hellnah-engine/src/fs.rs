@@ -547,10 +547,7 @@ impl FsView<'_> {
                 }
                 let child = directory.child(&name);
                 let Some(entry) = self.entry_of(&child) else {
-                    // A write leaves at most a file, which holds no tree to walk.
-                    if !self.changes.written(&child) || next.accepts() {
-                        result = Truth::Unknown;
-                    }
+                    result = Truth::Unknown;
                     continue;
                 };
                 if entry == Entry::Missing {
