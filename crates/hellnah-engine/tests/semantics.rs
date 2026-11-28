@@ -1001,6 +1001,12 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         run = "kubectl"
         if_any = ["reads_secrets"]
 
+        [[rule]]
+        decision = "always_deny"
+        run = "tmux"
+        if_any = ["kills_server"]
+        unless_any = ["private_server"]
+
         [[path]]
         decision = "ask_user"
         effect = "execute"
@@ -1058,6 +1064,14 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("kubectl get secret x --template '{{.data}}'", Ask),
         ("kubectl get secrets", Defer),
         ("kubectl describe secret x", Defer),
+        ("tmux kill-server", Deny),
+        ("tmux kill-ser", Deny),
+        ("tmux -L default kill-server", Deny),
+        ("tmux new -d \\; kill-server", Deny),
+        ("tmux -L agent-fix kill-server", Defer),
+        ("tmux -S /tmp/agent.sock kill-server", Defer),
+        ("tmux -L agent-fix ls", Defer),
+        ("tmux \"$x\" kill-server", Unknown),
         ("python3 bin/x.py", Ask),
         ("uv run --frozen python bin/x.py", Ask),
         ("python3 -m pytest", Unknown),

@@ -15,6 +15,7 @@ mod search;
 mod sed;
 mod shells;
 mod text;
+mod tmux;
 mod wrappers;
 
 pub(crate) use shells::{is_plain_letter, is_plain_option, is_plain_shopt_option};
@@ -196,6 +197,7 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
             "git" => git::behavior(args, invocation.assigned),
             "gh" => gh::behavior(args),
             "kubectl" => kubectl::behavior(args),
+            "tmux" => tmux::behavior(args),
             _ => fallback(args),
         });
     if !has_subcommands(invocation.name) {
@@ -229,6 +231,7 @@ pub(crate) fn declared_facts(program: &str, subcommand: &[String]) -> &'static [
         "git" => git::facts(subcommand),
         "gh" => gh::facts(subcommand),
         "kubectl" => kubectl::facts(subcommand),
+        "tmux" => tmux::facts(subcommand),
         _ => &[],
     }
 }
