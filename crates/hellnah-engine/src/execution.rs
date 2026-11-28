@@ -120,6 +120,22 @@ pub(crate) struct Effect {
     pub(crate) kind: EffectKind,
     pub(crate) target: Target,
     pub(crate) recursion: Recursion,
+    /// What the effect does to the filesystem.
+    pub(crate) operation: Operation,
+}
+
+/// What an effect does to the filesystem, which decides how later commands see its path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Operation {
+    /// Anything an effect of its kind may do, so a change leaves the path unknown.
+    Any,
+    /// Opens the path for input or output, as a redirection does: what it names keeps its
+    /// kind, an absent path may become a regular file, and a device such as `/dev/null` only
+    /// takes the stream.
+    Open,
+    /// Sets the path's times, as `touch` does: what it names keeps its kind and an absent path
+    /// may become a regular file, while a device's times change too.
+    Touch,
 }
 
 /// Whether an effect also acts on everything below its path.
@@ -168,7 +184,10 @@ pub(crate) enum EffectKind {
 impl EffectKind {
     /// Returns whether the effect may change the path.
     pub(crate) const fn changes(self) -> bool {
-        matches!(self, Self::Write | Self::Delete | Self::Unknown)
+        match self {
+            Self::Write | Self::Delete | Self::Unknown => true,
+            Self::Read | Self::Execute | Self::List => false,
+        }
     }
 
     /// Parses the name the policy file uses.

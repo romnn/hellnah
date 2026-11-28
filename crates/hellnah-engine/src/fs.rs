@@ -248,10 +248,14 @@ const MAX_ENTRIES_READ: u32 = 4096;
 ///
 /// A write, delete or unknown effect on a path changes that path, everything below it and the
 /// listing of its parent; an opaque execution changes everything.
+/// An effect that only opens a path for output writes it instead: what the path names keeps
+/// its kind, an absent path may now be a regular file, and its parent may list it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Changes {
     everything: bool,
     paths: BTreeSet<AbsPath>,
+    /// Paths an open for output may have written, whose kind it left as it was.
+    written: BTreeSet<AbsPath>,
     /// Symlinks the command made, by path, with their targets as written, which is all that
     /// is known at those changed paths.
     links: BTreeMap<AbsPath, String>,
@@ -266,10 +270,18 @@ impl Changes {
         }
     }
 
+    /// Records that an open for output may have written `path`.
+    pub(crate) fn write(&mut self, path: &AbsPath) {
+        if !self.everything {
+            self.written.insert(path.clone());
+        }
+    }
+
     /// Records that anything may have changed.
     pub(crate) fn record_everything(&mut self) {
         self.everything = true;
         self.paths.clear();
+        self.written.clear();
         self.links.clear();
     }
 
@@ -294,6 +306,9 @@ impl Changes {
             for path in &other.paths {
                 self.record(path);
             }
+            for path in &other.written {
+                self.write(path);
+            }
             self.links = links;
         }
     }
@@ -308,13 +323,22 @@ impl Changes {
     }
 
     /// Returns whether a directory may list names other than the filesystem shows: names a
-    /// change created or removed in it.
+    /// change created or removed in it, or a write may have created.
     fn listing_changed(&self, directory: &AbsPath) -> bool {
         self.everything
             || self
                 .paths
                 .iter()
                 .any(|changed| changed.parent() == *directory || directory.is_at_or_below(changed))
+            || self
+                .written
+                .iter()
+                .any(|written| written.parent() == *directory)
+    }
+
+    /// Returns whether an open for output may have written `path`.
+    fn written(&self, path: &AbsPath) -> bool {
+        self.written.contains(path)
     }
 }
 
@@ -354,6 +378,9 @@ impl FsView<'_> {
     }
 
     /// Returns what a resolved path names, or `None` when that is unknown or changed.
+    ///
+    /// A written path names what it did, except that an absent one may now be a file, and that
+    /// a file may now hold anything, so whether it runs as a program is unknown.
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
         if let Some(target) = self.changes.links.get(path) {
             return Some(Entry::Symlink(target.clone()));
@@ -361,7 +388,17 @@ impl FsView<'_> {
         if self.changes.path_changed(path) {
             return None;
         }
-        self.entry(path)
+        let entry = self.entry(path)?;
+        if !self.changes.written(path) {
+            return Some(entry);
+        }
+        match entry {
+            Entry::Missing => None,
+            Entry::File { .. } => Some(Entry::File {
+                executable: Truth::Unknown,
+            }),
+            Entry::Directory | Entry::Device | Entry::Symlink(_) => Some(entry),
+        }
     }
 
     fn spend(&self, amount: u32) -> Option<()> {
@@ -634,7 +671,7 @@ pub(crate) enum GlobExpansion {
 mod tests {
     use std::cell::Cell;
 
-    use super::{Changes, Fixture, FsView, GlobComponent, GlobExpansion, MAX_ENTRIES_READ};
+    use super::{Changes, Entry, Fixture, FsView, GlobComponent, GlobExpansion, MAX_ENTRIES_READ};
     use crate::path::AbsPath;
     use crate::pattern::{Glob, PathPattern};
     use crate::truth::Truth;
@@ -669,6 +706,32 @@ mod tests {
         assert_eq!(view.resolve("/w/link", true), Some(path("/etc")));
         assert_eq!(view.resolve("/w/up/.ssh", false), Some(path("/h/.ssh")));
         assert_eq!(view.resolve("/tmp/../", false), Some(AbsPath::root()));
+    }
+
+    /// A written path keeps its kind and its place in resolution, an absent one may now exist,
+    /// and a written file is no longer known to run as the program it was.
+    #[test]
+    fn writes_keep_kinds_but_not_programs() {
+        let mut fixture = fixture();
+        fixture.add_executable("/w/tool").unwrap();
+        let mut changes = Changes::default();
+        changes.write(&path("/w/tool"));
+        changes.write(&path("/w/new"));
+        let work = Cell::new(0);
+        let view = FsView {
+            fs: &fixture,
+            changes: &changes,
+            work: &work,
+        };
+        assert_eq!(
+            view.entry_of(&path("/w/tool")),
+            Some(Entry::File {
+                executable: Truth::Unknown
+            })
+        );
+        assert_eq!(view.entry_of(&path("/w/new")), None);
+        assert_eq!(view.resolve("/w/new", true), Some(path("/w/new")));
+        assert!(view.changes.listing_changed(&path("/w")));
     }
 
     /// A device stays known after everything changed and a search spent the budget, while a

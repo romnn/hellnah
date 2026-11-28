@@ -7,7 +7,7 @@
 use super::command::{is_declaration, logical_place, physical_place};
 use super::state::{Cwd, Outcomes, State, Value};
 use super::walk::{Ran, Walker};
-use crate::execution::{Arg, EffectKind, Recursion, Stream};
+use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::models::{EffectSpec, is_plain_letter, is_plain_option, is_plain_shopt_option};
 use crate::path::Place;
 use crate::request::Dialect;
@@ -150,6 +150,7 @@ impl Walker<'_, '_> {
                     path: script,
                     recursion: Recursion::No,
                     follow: true,
+                    operation: Operation::Any,
                 };
                 self.emit_builtin(&state, name, args, &[execute]);
                 if matches!(args.first(), Some(Arg::Pipe(Stream::Produced))) {

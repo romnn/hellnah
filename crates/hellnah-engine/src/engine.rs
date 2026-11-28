@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use crate::decision::Verdict;
-use crate::execution::{Arg, EffectKind, Execution, Recursion, Run};
+use crate::execution::{Arg, EffectKind, Execution, Operation, Recursion, Run};
 use crate::fs::{Changes, Filesystem, FsView};
 use crate::models::EffectSpec;
 use crate::path::{AbsPath, Place};
@@ -64,6 +64,7 @@ pub(crate) fn decide_outcome(policy: &Policy, request: &Request, fs: &dyn Filesy
                 path: Arg::Literal(path.clone()),
                 recursion,
                 follow: true,
+                operation: Operation::Any,
             };
             let run = Run {
                 program: None,

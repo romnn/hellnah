@@ -21,7 +21,7 @@ pub(crate) use shells::{is_plain_letter, is_plain_option, is_plain_shopt_option}
 
 use std::collections::BTreeSet;
 
-use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
+use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
 use crate::truth::Truth;
 
@@ -101,6 +101,27 @@ impl Behavior {
                 path: path.clone(),
                 recursion,
                 follow: true,
+                operation: Operation::Any,
+            });
+        }
+        self
+    }
+
+    /// Adds an effect on each path that does only `operation` to it, following a final
+    /// symlink.
+    pub(crate) fn on_each_operation<'a>(
+        mut self,
+        kind: EffectKind,
+        operation: Operation,
+        paths: impl IntoIterator<Item = &'a Arg>,
+    ) -> Self {
+        for path in paths {
+            self.effects.push(EffectSpec {
+                kind,
+                path: path.clone(),
+                recursion: Recursion::No,
+                follow: true,
+                operation,
             });
         }
         self
@@ -119,6 +140,7 @@ impl Behavior {
                 path: path.clone(),
                 recursion,
                 follow: false,
+                operation: Operation::Any,
             });
         }
         self
@@ -142,6 +164,8 @@ pub(crate) struct EffectSpec {
     pub(crate) recursion: Recursion,
     /// Whether a final symlink is followed, as `cat` does and `rm` does not.
     pub(crate) follow: bool,
+    /// What the effect does to the filesystem.
+    pub(crate) operation: Operation,
 }
 
 /// Something a program runs.
@@ -152,6 +176,9 @@ pub(crate) enum Child {
         argv: Vec<Arg>,
         cwd: ChildCwd,
         stdin: Stream,
+        /// Whether the program looks the command up in a `PATH` of its own, which the walk
+        /// does not know.
+        own_path: bool,
     },
     /// Shell code, run by a new shell.
     Code {
@@ -170,6 +197,7 @@ impl Child {
             argv,
             cwd: ChildCwd::Inherit,
             stdin: stdin.clone(),
+            own_path: false,
         }
     }
 }
@@ -258,6 +286,7 @@ pub(crate) fn fallback(args: &[Arg]) -> Behavior {
                 path,
                 recursion: Recursion::No,
                 follow: true,
+                operation: Operation::Any,
             });
         }
     }

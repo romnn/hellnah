@@ -1,5 +1,5 @@
 //! Models for builtins that only print or test, and for programs whose file effects they spell
-//! out exactly: `rm`, `cat`, `ls`, `cp`, `mv`, `ln` and `tee`.
+//! out exactly: `rm`, `cat`, `ls`, `cp`, `mv`, `ln`, `tee` and `touch`.
 //!
 //! `rm`, `cat` and `ls` take only switches, so every word with a dash is one, and a word whose
 //! text is unknown may be several switches.
@@ -8,7 +8,7 @@
 
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Invocation, Link, fallback, join, literal};
-use crate::execution::{Arg, EffectKind, Recursion, Stream};
+use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::truth::Truth;
 
 /// Returns the behavior of a file program, or `None` when the name is not one.
@@ -24,6 +24,7 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
         "mv" => mv(args),
         "ln" => ln(args),
         "tee" => tee(args, invocation.stdin),
+        "touch" => touch(args),
         _ => return None,
     };
     Some(behavior)
@@ -379,7 +380,45 @@ fn tee(args: &[Arg], stdin: &Stream) -> Behavior {
         stdout: stdin.clone(),
         ..Behavior::nothing()
     }
-    .on_each(EffectKind::Write, parsed.operands(), Recursion::No)
+    .on_each_operation(EffectKind::Write, Operation::Open, parsed.operands())
+}
+
+/// `touch FILE...`, which sets each file's times, creating an absent one as a regular file
+/// unless `-c` is given, and reads them from the `-r` file.
+///
+/// `-h`, which sets a symlink's own times, and the operand `-`, which GNU applies to standard
+/// output, are left to the fallback.
+fn touch(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        short('a', Takes::Nothing),
+        short('m', Takes::Nothing),
+        short('f', Takes::Nothing),
+        both('c', "no-create", Takes::Nothing),
+        both('h', "no-dereference", Takes::Nothing),
+        both('d', "date", Takes::Value),
+        both('r', "reference", Takes::Value),
+        short('t', Takes::Value),
+        long("time", Takes::Value),
+        HELP,
+        VERSION,
+    ];
+    let Some(parsed) = gnu(args, OPTIONS) else {
+        return fallback(args);
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    let operands = parsed.operands();
+    if parsed.has("no-dereference")
+        || operands
+            .iter()
+            .any(|operand| operand.literal() == Some("-"))
+    {
+        return fallback(args);
+    }
+    Behavior::nothing()
+        .on_each(EffectKind::Read, parsed.values("reference"), Recursion::No)
+        .on_each_operation(EffectKind::Write, Operation::Touch, operands)
 }
 
 /// Returns the path a source takes inside a destination directory.

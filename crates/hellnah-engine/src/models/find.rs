@@ -368,6 +368,7 @@ fn exec_children(action: &ExecAction, matches: &[Arg], stdin: &Stream) -> Vec<Ch
                     argv: substitute(&relative),
                     cwd,
                     stdin: stdin.clone(),
+                    own_path: false,
                 }
             } else {
                 Child::command(substitute(found), stdin)

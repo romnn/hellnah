@@ -69,6 +69,8 @@ pub(crate) struct Walker<'run, 'policy> {
     pub(super) work: Cell<u32>,
     steps: u32,
     pub(super) depth: u32,
+    /// Whether a program up the chain gave the running one a `PATH` the walk does not know.
+    pub(super) path_unknown: bool,
     exhausted: bool,
     pub(super) dialect: Dialect,
     /// The text of the code being walked, which the tree's source spans index.
@@ -92,6 +94,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             work: Cell::new(0),
             steps: 0,
             depth: 0,
+            path_unknown: false,
             exhausted: false,
             dialect,
             source: Rc::from(""),
@@ -106,6 +109,11 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             changes: &state.changes,
             work: &self.work,
         }
+    }
+
+    /// Returns whether the policy trusts a program to be the one its name says.
+    pub(super) fn trusted(&self, program: &crate::execution::Program) -> bool {
+        self.evaluator.trusted(program)
     }
 
     /// Hands an execution to the evaluator.

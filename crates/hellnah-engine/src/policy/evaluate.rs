@@ -139,7 +139,7 @@ impl<'policy> Evaluator<'policy> {
     }
 
     /// Returns whether a program is a builtin or a file the policy trusts.
-    fn trusted(&self, program: &Program) -> bool {
+    pub(crate) fn trusted(&self, program: &Program) -> bool {
         match &program.identity {
             Identity::Builtin => true,
             Identity::File(place) => self.locations.trusts_program(place),
