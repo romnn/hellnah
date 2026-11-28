@@ -7,6 +7,7 @@ use hellnah_engine::{
     AbsPath, Action, Context, Decision, Dialect, Entry, FileAccess, Filesystem, Policy, Request,
     Truth,
 };
+use indoc::indoc;
 
 /// A policy with one rule per kind of protection the tests below exercise.
 const POLICY: &str = r#"
@@ -1001,12 +1002,6 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         run = "kubectl"
         if_any = ["reads_secrets"]
 
-        [[rule]]
-        decision = "always_deny"
-        run = "tmux"
-        if_any = ["kills_server"]
-        unless_any = ["private_server"]
-
         [[path]]
         decision = "ask_user"
         effect = "execute"
@@ -1064,20 +1059,57 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("kubectl get secret x --template '{{.data}}'", Ask),
         ("kubectl get secrets", Defer),
         ("kubectl describe secret x", Defer),
-        ("tmux kill-server", Deny),
-        ("tmux kill-ser", Deny),
-        ("tmux -L default kill-server", Deny),
-        ("tmux new -d \\; kill-server", Deny),
-        ("tmux -L agent-fix kill-server", Defer),
-        ("tmux -S /tmp/agent.sock kill-server", Defer),
-        ("tmux -L agent-fix ls", Defer),
-        ("tmux \"$x\" kill-server", Unknown),
         ("python3 bin/x.py", Ask),
         ("uv run --frozen python bin/x.py", Ask),
         ("python3 -m pytest", Unknown),
         ("chpwd() { :; }", Unknown),
         ("command_not_found_handle() { :; }", Unknown),
         ("f() { :; }", Defer),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A policy can deny killing the default tmux server in every spelling and allow every call to
+/// a private one, while any other call to the default server stays with the harness, since
+/// tmux may stop it in many ways the model does not read.
+#[gtest]
+fn tmux_servers() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/tmux"]
+
+        [[rule]]
+        decision = "always_deny"
+        run = "tmux"
+        if_any = ["kills_server"]
+        unless_any = ["private_server"]
+
+        [[rule]]
+        decision = "allow"
+        run = "tmux"
+    "#})?;
+    for (command, expected) in [
+        ("tmux kill-server", Deny),
+        ("tmux kill-ser", Deny),
+        ("tmux -q kill-server", Deny),
+        ("tmux -L default kill-server", Deny),
+        ("tmux new -d \\; kill-server", Deny),
+        ("tmux -L agent-fix kill-server", Allow),
+        ("tmux -L agent-fix ls", Allow),
+        ("tmux ls", Unknown),
+        ("tmux source-file x.conf", Unknown),
+        ("tmux -L ./default kill-server", Unknown),
+        ("tmux -S /tmp/agent.sock kill-server", Unknown),
+        ("tmux \"$x\" kill-server", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

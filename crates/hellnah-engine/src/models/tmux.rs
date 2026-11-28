@@ -1,16 +1,19 @@
-//! tmux: which server a call talks to, and whether it kills that server.
+//! tmux: whether a call kills a server, and whether that server is other than the default one.
 //!
-//! tmux reads its global options, then a sequence of commands, each its name or an unambiguous
-//! prefix of it with its own arguments, separated by a `;` word or a word that ends in `;`. The
-//! model reads only what a policy needs to keep agents off the user's own server; what each
-//! command does is left to the fallback, which gives every word an effect of unknown kind.
-//! `kills_server` is whether some command kills the server, and `private_server` whether that
-//! server is one other than the default: `-S` names a socket not called `default`, or, without
-//! `-S`, `-L` names a server other than `default`. Inside a tmux session, a call without either
-//! talks to that session's server, which the model reads as the default one.
+//! tmux reads its global options, then a sequence of commands separated by a `;` word or a word
+//! that ends in `;`. `kills_server` is yes when some command is `kill-server` or an unambiguous
+//! prefix of it, and unknown otherwise: a server's configured alias, a config file, a command
+//! that runs other commands or types into a pane, and the end of its last session can all stop
+//! it, so no call is known to leave the server running.
+//!
+//! `private_server` is yes when `-L` names a label other than `default`, and no when the call
+//! reaches the default server: `-L default`, or neither `-L` nor `-S` outside a tmux session.
+//! A socket path given with `-S` may be a link to any server, a label holding a `/` may lead to
+//! the default socket, and inside a session `TMUX` selects that session's server, so each of
+//! those leaves it unknown.
 
 use super::options::{Opt, Style, Syntax, Takes, parse, short};
-use super::{Behavior, fallback};
+use super::{Behavior, Invocation, fallback, leading_words};
 use crate::execution::Arg;
 use crate::truth::Truth;
 
@@ -27,6 +30,7 @@ const GLOBAL: &[Opt] = &[
     short('h', Takes::Nothing),
     short('l', Takes::Nothing),
     short('N', Takes::Nothing),
+    short('q', Takes::Nothing),
     short('u', Takes::Nothing),
     short('v', Takes::Nothing),
     short('V', Takes::Nothing),
@@ -41,7 +45,8 @@ const GLOBAL: &[Opt] = &[
 const KILL_SERVER_PREFIX: &str = "kill-ser";
 
 /// What a tmux call does, with the facts read from its options and command sequence.
-pub(super) fn behavior(args: &[Arg]) -> Behavior {
+pub(super) fn behavior(invocation: &Invocation<'_>) -> Behavior {
+    let args = invocation.args;
     let parsed = parse(
         args,
         &Syntax {
@@ -50,119 +55,122 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             stop_at_operand: true,
         },
     );
-    let mut behavior = fallback(args);
-    behavior.facts = if parsed.uncertain {
-        vec![
-            ("kills_server", Truth::Unknown),
-            ("private_server", Truth::Unknown),
-        ]
+    if parsed.uncertain {
+        return Behavior::unknown(leading_words(args), facts(&[]), args);
+    }
+    let kills = if names_kill_server(&parsed.operands()) {
+        Truth::Yes
     } else {
-        let server = match (parsed.values("S").last(), parsed.values("L").last()) {
-            (Some(socket), _) => {
-                names_other_than_default(socket, |path| path.rsplit('/').next().unwrap_or(path))
-            }
-            (None, Some(name)) => names_other_than_default(name, |name| name),
-            (None, None) => Truth::No,
-        };
-        vec![
-            ("kills_server", kills_server(&parsed.operands())),
-            ("private_server", server),
-        ]
+        Truth::Unknown
     };
+    let private = match (parsed.values("S").last(), parsed.values("L").last()) {
+        (Some(_), _) => Truth::Unknown,
+        (None, Some(label)) => match label.literal() {
+            Some(label) if !label.contains('/') => Truth::from_bool(label != "default"),
+            Some(_) | None => Truth::Unknown,
+        },
+        (None, None) if invocation.exported.contains("TMUX") => Truth::Unknown,
+        (None, None) => Truth::No,
+    };
+    let mut behavior = fallback(args);
+    behavior.facts = vec![("kills_server", kills), ("private_server", private)];
     behavior
 }
 
-/// Returns whether a socket or server name, as `name` reduces it, is other than `default`.
-fn names_other_than_default(arg: &Arg, name: impl Fn(&str) -> &str) -> Truth {
-    match arg.literal() {
-        Some(text) => Truth::from_bool(name(text) != "default"),
-        None => Truth::Unknown,
-    }
-}
-
-/// Returns whether a command sequence holds `kill-server`.
+/// Returns whether some command of a sequence is `kill-server`, by name or unambiguous prefix.
 ///
-/// A word whose text is unknown may hold a `;` and start another command, so after one a later
-/// command only may kill the server.
-fn kills_server(words: &[&Arg]) -> Truth {
-    let mut result = Truth::No;
+/// A word whose text is unknown may end a command, so the word after it is not read as one.
+fn names_kill_server(words: &[&Arg]) -> bool {
     let mut at_command = true;
     for word in words {
         let Some(text) = word.literal() else {
-            result = result.or(Truth::Unknown);
             at_command = false;
             continue;
         };
-        let ends_command = text == ";" || (text.ends_with(';') && !text.ends_with("\\;"));
-        if at_command {
-            let name = text.strip_suffix(';').unwrap_or(text);
-            let kills = name.len() >= KILL_SERVER_PREFIX.len() && "kill-server".starts_with(name);
-            result = result.or(Truth::from_bool(kills));
+        let name = text.strip_suffix(';').unwrap_or(text);
+        if at_command && name.len() >= KILL_SERVER_PREFIX.len() && "kill-server".starts_with(name) {
+            return true;
         }
-        at_command = ends_command;
+        at_command = text == ";" || (text.ends_with(';') && !text.ends_with("\\;"));
     }
-    result
+    false
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::behavior;
-    use crate::execution::Arg;
+    use crate::execution::{Arg, Stream};
+    use crate::models::Invocation;
     use crate::truth::Truth;
 
-    fn facts(words: &[&str]) -> (Truth, Truth) {
+    /// Returns `kills_server` and `private_server` for an argv, with `exported` set.
+    fn facts(words: &[&str], exported: &[&str]) -> (Truth, Truth) {
         let args: Vec<Arg> = words
             .iter()
             .map(|word| Arg::Literal((*word).to_owned()))
             .collect();
-        let behavior = behavior(&args);
+        let exported: BTreeSet<String> = exported.iter().map(|name| (*name).to_owned()).collect();
+        let behavior = behavior(&Invocation {
+            name: "tmux",
+            args: &args,
+            stdin: &Stream::Unknown,
+            exported: &exported,
+            assigned: &[],
+        });
         let fact = |name: &str| {
             behavior
                 .facts
                 .iter()
                 .find(|(fact, _)| *fact == name)
-                .map(|&(_, truth)| truth)
+                .map_or(Truth::No, |&(_, truth)| truth)
         };
-        (
-            fact("kills_server").unwrap_or(Truth::Unknown),
-            fact("private_server").unwrap_or(Truth::Unknown),
-        )
+        (fact("kills_server"), fact("private_server"))
     }
 
-    /// A command kills the server by name or unambiguous prefix, anywhere in a sequence.
+    /// Only a named `kill-server` is known to kill the server; any other call may.
     #[test]
     fn kill_server_in_a_sequence() {
-        assert_eq!(facts(&["kill-server"]).0, Truth::Yes);
-        assert_eq!(facts(&["kill-ser"]).0, Truth::Yes);
-        assert_eq!(facts(&["kill-se"]).0, Truth::No);
-        assert_eq!(facts(&["kill-session", "-t", "x"]).0, Truth::No);
-        assert_eq!(facts(&["new", "-d", ";", "kill-server"]).0, Truth::Yes);
-        assert_eq!(facts(&["new", "-d;", "kill-server"]).0, Truth::Yes);
-        assert_eq!(facts(&["new", "-d", "kill-server"]).0, Truth::No);
-        assert_eq!(facts(&["ls"]).0, Truth::No);
-        assert_eq!(facts(&[]).0, Truth::No);
+        let kills = |words: &[&str]| facts(words, &[]).0;
+        assert_eq!(kills(&["kill-server"]), Truth::Yes);
+        assert_eq!(kills(&["kill-ser"]), Truth::Yes);
+        assert_eq!(kills(&["-q", "kill-server"]), Truth::Yes);
+        assert_eq!(kills(&["new", "-d", ";", "kill-server"]), Truth::Yes);
+        assert_eq!(kills(&["new", "-d;", "kill-server"]), Truth::Yes);
+        assert_eq!(kills(&["kill-se"]), Truth::Unknown);
+        assert_eq!(kills(&["new", "-d", "kill-server"]), Truth::Unknown);
+        assert_eq!(kills(&["kill-session", "-t", "x"]), Truth::Unknown);
+        assert_eq!(kills(&["source-file", "x.conf"]), Truth::Unknown);
     }
 
-    /// `-S` names the server by its socket, ahead of `-L`, and `default` is the user's own.
+    /// Only a plain label other than `default` is known to name another server.
     #[test]
     fn private_servers() {
-        assert_eq!(facts(&["kill-server"]).1, Truth::No);
+        let private = |words: &[&str], exported: &[&str]| facts(words, exported).1;
+        assert_eq!(private(&["kill-server"], &[]), Truth::No);
+        assert_eq!(private(&["-L", "default", "kill-server"], &[]), Truth::No);
         assert_eq!(
-            facts(&["-L", "agent-fix", "kill-server"]),
-            (Truth::Yes, Truth::Yes)
+            private(&["-L", "agent-fix", "kill-server"], &[]),
+            Truth::Yes
         );
-        assert_eq!(facts(&["-L", "default", "kill-server"]).1, Truth::No);
+        assert_eq!(private(&["-Lagent-fix", "kill-server"], &[]), Truth::Yes);
         assert_eq!(
-            facts(&["-S", "/tmp/tmux-1000/default", "kill-server"]).1,
+            private(&["-L", "agent-fix", "-L", "default", "ls"], &[]),
             Truth::No
         );
         assert_eq!(
-            facts(&["-S", "/tmp/agent.sock", "-L", "default", "ls"]).1,
-            Truth::Yes
+            private(&["-L", "./default", "kill-server"], &[]),
+            Truth::Unknown
         );
-        assert_eq!(facts(&["-Lagent-fix", "kill-server"]).1, Truth::Yes);
         assert_eq!(
-            facts(&["-x", "kill-server"]),
+            private(&["-S", "/tmp/agent.sock", "kill-server"], &[]),
+            Truth::Unknown
+        );
+        assert_eq!(private(&["kill-server"], &["TMUX"]), Truth::Unknown);
+        assert_eq!(private(&["-L", "agent-fix", "ls"], &["TMUX"]), Truth::Yes);
+        assert_eq!(
+            facts(&["-x", "kill-server"], &[]),
             (Truth::Unknown, Truth::Unknown)
         );
     }
