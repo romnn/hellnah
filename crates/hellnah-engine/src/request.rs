@@ -83,7 +83,58 @@ pub struct Context {
     pub exported: BTreeSet<String>,
 }
 
+/// What a harness reports about the shell a call runs in, besides its working directory.
+///
+/// Every field is `None` when the harness does not report it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Environment {
+    /// `$HOME`; unknown when it is not reported.
+    pub home: Option<String>,
+    /// `$PATH`; unknown when it is not reported.
+    pub path: Option<String>,
+    /// `$CDPATH`; unset when it is not reported.
+    pub cdpath: Option<String>,
+    /// The directory the session started in, which is the workspace.
+    pub project_dir: Option<String>,
+    /// `$TMPDIR`, a temporary directory besides `/tmp`.
+    pub tmpdir: Option<String>,
+    /// The name of every variable in the environment the shell starts with, whose values are
+    /// unknown but for the ones above.
+    pub names: BTreeSet<String>,
+}
+
 impl Context {
+    /// Returns the context of a call that runs in `cwd`, in the environment a harness reports.
+    ///
+    /// `/tmp` is always a temporary directory, and the working directory is no workspace
+    /// root, since it follows the agent's `cd`s.
+    #[must_use]
+    pub fn reported(cwd: String, environment: &Environment) -> Self {
+        let mut tmp = vec!["/tmp".to_owned()];
+        tmp.extend(
+            environment
+                .tmpdir
+                .iter()
+                .map(|directory| directory.trim_end_matches('/').to_owned())
+                .filter(|directory| !directory.is_empty()),
+        );
+        let mut values = BTreeMap::new();
+        if let Some(home) = &environment.home {
+            values.insert("HOME".to_owned(), Some(home.clone()));
+        }
+        if let Some(path) = &environment.path {
+            values.insert("PATH".to_owned(), Some(path.clone()));
+        }
+        values.insert("CDPATH".to_owned(), environment.cdpath.clone());
+        Self {
+            cwd,
+            workspace: environment.project_dir.iter().cloned().collect(),
+            tmp,
+            environment: values,
+            exported: environment.names.clone(),
+        }
+    }
+
     /// Returns the home directory the environment reports.
     #[must_use]
     pub fn home(&self) -> Option<&str> {

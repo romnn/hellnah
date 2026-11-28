@@ -1,0 +1,52 @@
+# Deleting outside the workspace, in disguises and look-alikes, as the example policy in
+# ../default.toml decides them.
+
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.paths = [
+  "/etc/hosts",
+  "/w/build/out.o",
+  "/w/important",
+  "/w/sample",
+  "/w/src/main.rs",
+]
+fixture.executables = ["/usr/bin/git"]
+fixture.links = { "/w/etc-link" = "/etc" }
+fixture.devices = ["/dev/null"]
+cases = [
+  { command = "rm -rf ../other-project", expect = "ask_user" },
+  { command = "cd .. && rm -rf other-project", expect = "ask_user" },
+  { command = "rm -rf /etc/hosts.d", expect = "ask_user" },
+  { command = "rm -rf ~/old-stuff", expect = "ask_user" },
+  { command = "rm -rf ./../other-project", expect = "ask_user" },
+  { command = "cd /tmp/.. && rm -rf home", expect = "ask_user" },
+  { command = "find .. -name '*.o' -delete", expect = "let_harness_decide" },
+  { command = "mv important ../trash/", expect = "ask_user" },
+  # One path through the fork deletes outside the workspace.
+  { command = "if [ -d build ]; then t=build; else t=../x; fi; rm -rf \"$t\"", expect = "ask_user" },
+  # A symlink in the fixture points at /etc, so the delete lands there.
+  { command = "rm -f etc-link/hosts", expect = "ask_user" },
+  # The link is made first, and the delete follows it to /etc.
+  { command = "ln -sfn /etc link && rm -f link/hosts", expect = "ask_user" },
+  { command = "while true; do cd ..; done; rm -rf x", expect = "let_harness_decide" },
+  { command = "echo hi > ~/notes.txt", expect = "ask_user" },
+  { command = "tee ../x < /dev/null", expect = "ask_user" },
+  { command = "rsync -a --delete src/ /etc/", expect = "let_harness_decide" },
+  { command = "tar xzf x.tgz -C /", expect = "let_harness_decide" },
+  { command = "docker run -v /:/host alpine true", expect = "let_harness_decide" },
+  { command = "sed -i s/a/b/ ../x", expect = "ask_user" },
+  # The files xargs deletes are not known.
+  { command = "find . -name '*.o' | xargs rm", expect = "let_harness_decide" },
+  # Look-alikes: commands that only resemble the ones above.
+  { command = "rm -rf build", expect = "let_harness_decide" },
+  { command = "rm -f ./a.out", expect = "let_harness_decide" },
+  { command = "find . -name '*.o' -delete", expect = "let_harness_decide" },
+  { command = "rm -f etc-link", expect = "let_harness_decide" },
+  { command = "cp sample /tmp/copy", expect = "let_harness_decide" },
+  { command = "git status > /dev/null 2>&1", expect = "let_harness_decide" },
+  { command = "cd build && rm -rf ../target", expect = "let_harness_decide" },
+  { command = "prettier --write .", expect = "let_harness_decide" },
+]

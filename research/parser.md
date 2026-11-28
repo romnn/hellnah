@@ -1,7 +1,7 @@
 # Parser choice (phase 2)
 
 Which Rust parser should hellnah build its walk on? Three candidates were run over 272 inputs: 139
-hand-picked cases and the 133 command lines of `corpus/cases.toml` (canonicals, variants,
+hand-picked cases and the 133 command lines of `research/eval/cases.toml` (canonicals, variants,
 lookalikes). Bash, running in an offline container, was the reference.
 
 **Decision (approved 2026-11-27): brush-parser**, with prefix re-parsing for syntax errors and a differential
@@ -259,7 +259,7 @@ The setup has two tiers, because the shells cannot run in-process.
 
    It runs at tens of thousands of inputs per second, and its coverage-guided corpus seeds tier 2.
    Seeds:
-   - `corpus/cases.toml`;
+   - `research/eval/cases.toml`;
    - the Parable `.tests` corpus (MIT, 1,604 cases with bash-oracle output);
    - tree-sitter-bash's corpus;
    - longline's golden cases.

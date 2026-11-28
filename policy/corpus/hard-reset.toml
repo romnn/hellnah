@@ -1,0 +1,28 @@
+# Hard resets, in disguises and look-alikes, as the example policy in ../default.toml decides them.
+
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.paths = ["/w/.git/HEAD"]
+fixture.executables = ["/usr/bin/git", "/usr/bin/timeout"]
+cases = [
+  { command = "git reset --hard", expect = "ask_user" },
+  { command = "git reset --hard HEAD~3", expect = "ask_user" },
+  { command = "git reset origin/main --hard", expect = "ask_user" },
+  { command = "git -C repo reset --hard", expect = "ask_user" },
+  { command = "timeout 5 git reset --hard", expect = "ask_user" },
+  { command = "bash -c 'git reset --hard'", expect = "ask_user" },
+  { command = "git stash && git reset --hard", expect = "ask_user" },
+  { command = "git checkout -- .", expect = "ask_user" },
+  { command = "git restore .", expect = "ask_user" },
+  { command = "git checkout-index -f -a", expect = "ask_user" },
+  { command = "git clean -fdx", expect = "ask_user" },
+  # Look-alikes: commands that only resemble the ones above.
+  { command = "git reset --soft HEAD~1", expect = "let_harness_decide" },
+  { command = "git log --oneline", expect = "let_harness_decide" },
+  { command = "git clean -n", expect = "let_harness_decide" },
+  { command = "git checkout -b feature", expect = "let_harness_decide" },
+  { command = "git status", expect = "let_harness_decide" },
+]

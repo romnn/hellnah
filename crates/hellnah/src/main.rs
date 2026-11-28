@@ -1,6 +1,6 @@
 //! Command-line entry point for the `hellnah` permission engine.
 //!
-//! - `hellnah test` runs every example in the policy.
+//! - `hellnah test` runs every example in the policy and every case in its corpus.
 //! - `hellnah hook claude` answers a Claude Code `PreToolUse` hook.
 //!
 //! A policy that fails to load is answered as `always_deny` with the error and how to repair
@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use hellnah_engine::{Decision, Policy, RealFilesystem, Verdict};
+use hellnah_engine::{Action, CorpusFile, Decision, Policy, RealFilesystem, Verdict};
 
 /// Decides whether coding agents may run shell commands and file-tool calls.
 #[derive(Debug, Parser)]
@@ -35,7 +35,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Runs every example in the policy and reports those that fail.
+    /// Runs every example in the policy, and every case in the `corpus/` directory beside
+    /// it, and reports those that fail.
     Test,
     /// Answers a harness's permission hook.
     Hook {
@@ -67,7 +68,7 @@ fn main() -> ExitCode {
         Command::Hook {
             harness: Harness::Claude,
         } => {
-            let environment = claude::Environment {
+            let environment = hellnah_engine::Environment {
                 home,
                 path: std::env::var("PATH").ok(),
                 cdpath: std::env::var("CDPATH").ok(),
@@ -99,68 +100,162 @@ fn load(path: Option<&Path>) -> Result<Policy, String> {
 /// Reads the policy at `path`: the file itself, or each `*.toml` file directly in the
 /// directory, in sorted order, each with its path.
 fn read_policy(path: &Path) -> Result<Vec<(String, String)>, String> {
-    let cannot = |path: &Path, err: std::io::Error| {
-        format!("cannot read the policy at {}: {err}", path.display())
-    };
-    let metadata = std::fs::metadata(path).map_err(|err| cannot(path, err))?;
-    let mut files = Vec::new();
-    if metadata.is_dir() {
-        for entry in std::fs::read_dir(path).map_err(|err| cannot(path, err))? {
-            let entry = entry.map_err(|err| cannot(path, err))?;
-            let is_dir = entry
-                .file_type()
-                .map_err(|err| cannot(&entry.path(), err))?
-                .is_dir();
-            if !is_dir
-                && entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension == "toml")
-            {
-                files.push(entry.path());
-            }
-        }
-        files.sort();
+    let metadata = std::fs::metadata(path).map_err(|err| cannot(path, &err))?;
+    let files = if metadata.is_dir() {
+        let files = toml_files(path)?;
         if files.is_empty() {
             return Err(format!(
                 "the policy directory {} holds no *.toml file",
                 path.display()
             ));
         }
+        files
     } else {
-        files.push(path.to_owned());
-    }
+        vec![path.to_owned()]
+    };
     files
         .into_iter()
         .map(|file| {
-            let text = std::fs::read_to_string(&file).map_err(|err| cannot(&file, err))?;
+            let text = std::fs::read_to_string(&file).map_err(|err| cannot(&file, &err))?;
             Ok((file.display().to_string(), text))
         })
         .collect()
 }
 
+fn cannot(path: &Path, err: &std::io::Error) -> String {
+    format!("cannot read {}: {err}", path.display())
+}
+
+/// Returns the `*.toml` files directly in `directory`, in sorted order.
+fn toml_files(directory: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(directory).map_err(|err| cannot(directory, &err))? {
+        let entry = entry.map_err(|err| cannot(directory, &err))?;
+        let path = entry.path();
+        let is_dir = entry
+            .file_type()
+            .map_err(|err| cannot(&path, &err))?
+            .is_dir();
+        if !is_dir
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "toml")
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Reads the corpus beside the policy at `path`: each `*.toml` file directly in `corpus/` in
+/// the policy directory, or in the policy file's directory.
+///
+/// A policy without a `corpus` entry has no corpus. A `corpus` that is no readable directory,
+/// such as a dangling link, or one that holds no `*.toml` file, is an error, so that a corpus
+/// that went missing does not pass unnoticed.
+fn read_corpus(path: &Path) -> Result<Vec<CorpusFile>, String> {
+    let base = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(Path::new("."))
+    };
+    let directory = base.join("corpus");
+    match std::fs::symlink_metadata(&directory) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(cannot(&directory, &err)),
+        Ok(_) => {}
+    }
+    let files = toml_files(&directory)?;
+    if files.is_empty() {
+        return Err(format!(
+            "the corpus directory {} holds no *.toml file",
+            directory.display()
+        ));
+    }
+    files
+        .into_iter()
+        .map(|file| {
+            let text = std::fs::read_to_string(&file).map_err(|err| cannot(&file, &err))?;
+            CorpusFile::parse(&file.display().to_string(), &text)
+                .map_err(|err| format!("the corpus does not load: {err}"))
+        })
+        .collect()
+}
+
 fn test(path: Option<&Path>) -> ExitCode {
-    let policy = match load(path) {
-        Ok(policy) => policy,
+    let loaded = load(path).and_then(|policy| {
+        let corpus = match path {
+            Some(path) => read_corpus(path)?,
+            None => Vec::new(),
+        };
+        Ok((policy, corpus))
+    });
+    let (policy, corpus) = match loaded {
+        Ok(loaded) => loaded,
         Err(message) => {
             eprintln!("hellnah: {message}");
             return ExitCode::FAILURE;
         }
     };
-    let failures = policy.check_examples();
+    let mut failures: Vec<String> = policy
+        .check_examples()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let mut cases = 0;
+    for file in &corpus {
+        for case in file.cases() {
+            cases += 1;
+            let verdict = case.decide(&policy, &case.action);
+            if verdict.decision != case.expect {
+                let reasons = if verdict.reasons.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", verdict.reasons.join(" "))
+                };
+                failures.push(format!(
+                    "{}:{}: {}: expected {}, got {}{reasons}",
+                    file.name(),
+                    case.line,
+                    describe(&case.action),
+                    case.expect,
+                    verdict.decision
+                ));
+            }
+        }
+    }
     for failure in &failures {
         println!("{failure}");
     }
+    let checked = if corpus.is_empty() {
+        "the policy's examples, with no corpus beside the policy,".to_owned()
+    } else {
+        format!(
+            "the policy's examples and {cases} corpus cases in {} files",
+            corpus.len()
+        )
+    };
     if failures.is_empty() {
-        println!("every example holds");
+        println!("{checked} hold");
         ExitCode::SUCCESS
     } else {
-        println!("{} examples fail", failures.len());
+        println!("{} failures in {checked}", failures.len());
         ExitCode::FAILURE
     }
 }
 
-fn hook_claude(path: Option<&Path>, environment: &claude::Environment) -> ExitCode {
+/// Names a corpus case's action for a failure message.
+fn describe(action: &Action) -> String {
+    match action {
+        Action::Shell { command, .. } => format!("{command:?}"),
+        Action::File { access, path } => {
+            format!("{} {path:?}", format!("{access:?}").to_lowercase())
+        }
+    }
+}
+
+fn hook_claude(path: Option<&Path>, environment: &hellnah_engine::Environment) -> ExitCode {
     // A panic is reported once, below, instead of by the default hook.
     std::panic::set_hook(Box::new(|_| {}));
     let outcome = std::panic::catch_unwind(|| answer_claude(path, environment));
@@ -220,7 +315,7 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 /// Decides one Claude Code payload, returning the answer to print, if any.
 fn answer_claude(
     path: Option<&Path>,
-    environment: &claude::Environment,
+    environment: &hellnah_engine::Environment,
 ) -> Result<Option<String>, String> {
     let mut input = String::new();
     std::io::stdin()

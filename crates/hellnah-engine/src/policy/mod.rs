@@ -5,6 +5,7 @@
 //! Every execution gets the strictest decision among the rules that match it, and an
 //! exception is written as two rules that test the same fact in opposite ways.
 
+mod corpus;
 mod evaluate;
 mod examples;
 mod locations;
@@ -19,6 +20,7 @@ use crate::fs::Fixture;
 use crate::models;
 use crate::pattern::PathPattern;
 
+pub use corpus::{Case, CorpusFile};
 pub(crate) use evaluate::{Evaluator, Outcome, combine};
 pub use examples::ExampleFailure;
 pub(crate) use locations::Locations;
@@ -137,7 +139,7 @@ struct PolicyFile {
     path: Vec<PathRuleFile>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureFile {
     /// Files nobody may execute, and directories ending in `/`.

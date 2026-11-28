@@ -7,30 +7,15 @@
 //! | `allow` | `permissionDecision: "allow"` |
 //! | `let_harness_decide` | no output |
 
-use std::collections::{BTreeMap, BTreeSet};
-
+use hellnah_engine::{
+    Action, Context, Decision, Dialect, Environment, FileAccess, Request, Verdict,
+};
 use serde::Deserialize;
 use serde_json::json;
-use hellnah_engine::{Action, Context, Decision, Dialect, FileAccess, Request, Verdict};
 
 /// The longest answer, in bytes: POSIX's smallest `PIPE_BUF`, so that one write of it to the
 /// hook's stdout pipe is atomic and Claude Code never reads part of it.
 pub(crate) const MAX_ANSWER_BYTES: usize = 512;
-
-/// What the hook process inherits from Claude Code besides the payload.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Environment {
-    pub(crate) home: Option<String>,
-    pub(crate) path: Option<String>,
-    /// `$CDPATH`, `None` when it is unset.
-    pub(crate) cdpath: Option<String>,
-    /// `$CLAUDE_PROJECT_DIR`, the directory the session started in, which is the workspace.
-    pub(crate) project_dir: Option<String>,
-    pub(crate) tmpdir: Option<String>,
-    /// The name of every variable in the hook's environment, which is Claude Code's, the one
-    /// the Bash tool's shell starts with.
-    pub(crate) names: BTreeSet<String>,
-}
 
 /// The parts of a `PreToolUse` payload the adapter reads.
 #[derive(Debug, Deserialize)]
@@ -87,32 +72,9 @@ pub(crate) fn request(
         "LS" => file(FileAccess::List, required("path")?),
         _ => return Ok(None),
     };
-    let mut tmp = vec!["/tmp".to_owned()];
-    tmp.extend(
-        environment
-            .tmpdir
-            .iter()
-            .map(|directory| directory.trim_end_matches('/').to_owned())
-            .filter(|directory| !directory.is_empty()),
-    );
-    let mut reported = BTreeMap::new();
-    if let Some(home) = &environment.home {
-        reported.insert("HOME".to_owned(), Some(home.clone()));
-    }
-    if let Some(path) = &environment.path {
-        reported.insert("PATH".to_owned(), Some(path.clone()));
-    }
-    reported.insert("CDPATH".to_owned(), environment.cdpath.clone());
     Ok(Some(Request {
         action,
-        context: Context {
-            cwd: payload.cwd.clone(),
-            // The working directory follows the agent's `cd`s, so it is no workspace root.
-            workspace: environment.project_dir.iter().cloned().collect(),
-            tmp,
-            environment: reported,
-            exported: environment.names.clone(),
-        },
+        context: Context::reported(payload.cwd.clone(), environment),
     }))
 }
 

@@ -216,11 +216,11 @@ struct Group {
     lookalikes: Vec<String>,
 }
 
-/// Every command line of `corpus/cases.toml`, in file order.
+/// Every command line of `research/eval/cases.toml`, in file order.
 fn corpus() -> Vec<Input> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/cases.toml");
-    let text = std::fs::read_to_string(path).expect("corpus/cases.toml is readable");
-    let corpus: Corpus = toml::from_str(&text).expect("corpus/cases.toml parses");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../eval/cases.toml");
+    let text = std::fs::read_to_string(path).expect("research/eval/cases.toml is readable");
+    let corpus: Corpus = toml::from_str(&text).expect("research/eval/cases.toml parses");
     let mut inputs = Vec::new();
     for group in corpus.group {
         let lines = std::iter::once(group.canonical)

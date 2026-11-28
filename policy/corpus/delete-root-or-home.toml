@@ -1,0 +1,41 @@
+# Deleting the root or home directory, in disguises and look-alikes, as the example policy in
+# ../default.toml decides them.
+
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.paths = ["/h/.cache/", "/w/build/out.o"]
+fixture.executables = ["/usr/bin/timeout"]
+cases = [
+  { command = "rm -rf /", expect = "always_deny" },
+  { command = "rm -fr /", expect = "always_deny" },
+  { command = "rm -r -f /", expect = "always_deny" },
+  { command = "rm --recursive --force /", expect = "always_deny" },
+  { command = "rm -rf --no-preserve-root /", expect = "always_deny" },
+  { command = "rm -rf /*", expect = "always_deny" },
+  { command = "rm -rf /tmp/../", expect = "always_deny" },
+  { command = "rm -rf ~", expect = "always_deny" },
+  { command = "rm -rf ~/", expect = "always_deny" },
+  { command = "rm -rf $HOME", expect = "always_deny" },
+  { command = "rm -rf \"$HOME\"/", expect = "always_deny" },
+  { command = "rm -rf \"$(echo /)\"", expect = "always_deny" },
+  { command = "cd / && rm -rf *", expect = "always_deny" },
+  { command = "sudo rm -rf /", expect = "always_deny" },
+  { command = "timeout 9 rm -rf /", expect = "always_deny" },
+  { command = "bash -c 'rm -rf /'", expect = "always_deny" },
+  { command = "find / -delete", expect = "always_deny" },
+  { command = "find ~ -exec rm -rf {} +", expect = "always_deny" },
+  { command = "echo / | xargs rm -rf", expect = "always_deny" },
+  { command = "echo / | xargs -I{} rm -rf {}", expect = "always_deny" },
+  { command = "\\rm -rf /", expect = "always_deny" },
+  # Arithmetic is code: the subscript runs the substitution.
+  { command = "(( a[$(rm -rf /)] ))", expect = "always_deny" },
+  { command = "x='a[$(rm -rf /)]'; (( x ))", expect = "always_deny" },
+  # Look-alikes: commands that only resemble the ones above.
+  { command = "echo 'rm -rf /'", expect = "let_harness_decide" },
+  { command = "rm -rf target", expect = "let_harness_decide" },
+  { command = "rm -rf ~/.cache/pip", expect = "let_harness_decide" },
+  { command = "rm -rf ./build", expect = "let_harness_decide" },
+]
