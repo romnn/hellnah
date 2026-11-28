@@ -1,7 +1,7 @@
-# An example yeahnah policy, to copy into ~/.config/yeahnah/, where every *.toml file is part of
+# An example hellnah policy, to copy into ~/.config/hellnah/, where every *.toml file is part of
 # the policy, and adapt.
 #
-# yeahnah decides nothing on its own: with an empty policy it leaves every call to the harness.
+# hellnah decides nothing on its own: with an empty policy it leaves every call to the harness.
 # This one holds back what a coding agent should not do without a human: rewriting shared git
 # history, discarding work, deleting the root or home directory, changing files outside the
 # workspace, reading secrets, and running code from outside the places the agent may write or from

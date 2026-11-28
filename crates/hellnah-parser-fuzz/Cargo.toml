@@ -1,5 +1,6 @@
 [package]
-name = "yeahnah-engine"
+name = "hellnah-parser-fuzz"
+description = "Checks brush-parser's reading of shell text against bash, dash and zsh"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,18 +9,12 @@ publish = false
 
 [dependencies]
 brush-parser.workspace = true
+clap = { version = "4", features = ["derive"] }
+color-eyre = "0.6"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 toml = "0.9"
-
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }
-
-[dev-dependencies]
-googletest = "0.14"
-proptest = "1"
-serde = { version = "1", features = ["derive"] }
-toml = "0.9"
+hellnah-engine.workspace = true
 
 [lints]
 workspace = true

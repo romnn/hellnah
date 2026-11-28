@@ -1,6 +1,6 @@
 {
   "hooks": {
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh claude", "timeout": 5}]}],
-    "PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh claude", "timeout": 5}]}]
+    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/home/roman/dev/hellnah/research/harness-contracts/hook.sh claude", "timeout": 5}]}],
+    "PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": "/home/roman/dev/hellnah/research/harness-contracts/hook.sh claude", "timeout": 5}]}]
   }
 }

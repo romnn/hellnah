@@ -1,6 +1,6 @@
 # Research
 
-Findings from 2026-11-26 that shape yeahnah, the shared exec permission engine for coding agents.
+Findings from 2026-11-26 that shape hellnah, the shared exec permission engine for coding agents.
 
 - [existing-tools.md](existing-tools.md) surveys the tools that already gate agent shell commands,
   and what each does well.
@@ -35,7 +35,7 @@ Eleven tools were tested hands-on with their default configurations.
   reads through `cat`, `head`, `base64` and `cp`, and `find -delete`.
 
 Eight failure classes recur across the tools, listed in [eval/README.md](eval/README.md). They set
-the bar for yeahnah.
+the bar for hellnah.
 
 ## Requirements agreed so far
 

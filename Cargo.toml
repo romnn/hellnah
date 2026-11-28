@@ -9,10 +9,10 @@ resolver = "3"
 version = "0.0.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/romnn/yeahnah"
+repository = "https://github.com/romnn/hellnah"
 
 [workspace.dependencies]
-yeahnah-engine = { path = "crates/yeahnah-engine" }
+hellnah-engine = { path = "crates/hellnah-engine" }
 # Pinned exactly: brush's tree changes between minor versions, and the engine and the parser
 # fuzzer must read shell text with the same parser.
 brush-parser = "=0.5.0"

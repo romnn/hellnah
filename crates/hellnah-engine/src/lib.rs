@@ -5,7 +5,7 @@
 //! [`Decision`]s, treating anything it cannot establish as unknown rather than harmless.
 //!
 //! ```
-//! use yeahnah_engine::{Decision, Policy};
+//! use hellnah_engine::{Decision, Policy};
 //!
 //! let policy = Policy::parse(r#"
 //!     [[rule]]
@@ -16,7 +16,7 @@
 //! "#)?;
 //! let verdict = policy.decide_example("timeout 5 git push -fu origin main");
 //! assert_eq!(verdict.decision, Decision::AlwaysDeny);
-//! # Ok::<_, yeahnah_engine::PolicyError>(())
+//! # Ok::<_, hellnah_engine::PolicyError>(())
 //! ```
 
 mod decision;

@@ -17,7 +17,7 @@ function mode(): string {
 }
 
 export default {
-  id: "yeahnah-probe",
+  id: "hellnah-probe",
   async setup(ctx: any) {
     log("setup", { location: ctx.location?.directory })
     if (mode() === "setup-throw") throw new Error("probe plugin failed to load")

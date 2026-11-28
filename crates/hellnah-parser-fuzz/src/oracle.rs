@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 
 use color_eyre::eyre::{self, WrapErr as _};
-use yeahnah_parser_fuzz::compare::Oracle;
+use hellnah_parser_fuzz::compare::Oracle;
 
 /// The script the container runs; it reads NUL-terminated inputs on stdin.
 const SCRIPT: &str = include_str!("../oracle/oracle.sh");

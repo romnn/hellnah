@@ -1,7 +1,7 @@
-//! Command-line entry point for the `yeahnah` permission engine.
+//! Command-line entry point for the `hellnah` permission engine.
 //!
-//! - `yeahnah test` runs every example in the policy.
-//! - `yeahnah hook claude` answers a Claude Code `PreToolUse` hook.
+//! - `hellnah test` runs every example in the policy.
+//! - `hellnah hook claude` answers a Claude Code `PreToolUse` hook.
 //!
 //! A policy that fails to load is answered as `always_deny` with the error and how to repair
 //! it, and an internal error or panic exits with status 2 and a message on stderr, which Claude
@@ -19,14 +19,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use yeahnah_engine::{Decision, Policy, RealFilesystem, Verdict};
+use hellnah_engine::{Decision, Policy, RealFilesystem, Verdict};
 
 /// Decides whether coding agents may run shell commands and file-tool calls.
 #[derive(Debug, Parser)]
 #[command(version)]
 struct Cli {
     /// The policy: a file, or a directory whose `*.toml` files make up one policy
-    /// [default: ~/.config/yeahnah]
+    /// [default: ~/.config/hellnah]
     #[arg(long, global = true)]
     policy: Option<PathBuf>,
     #[command(subcommand)]
@@ -60,7 +60,7 @@ fn main() -> ExitCode {
     let home = std::env::var("HOME").ok();
     let policy_path = cli.policy.clone().or_else(|| {
         home.as_ref()
-            .map(|home| Path::new(home).join(".config/yeahnah"))
+            .map(|home| Path::new(home).join(".config/hellnah"))
     });
     match cli.command {
         Command::Test => test(policy_path.as_deref()),
@@ -143,7 +143,7 @@ fn test(path: Option<&Path>) -> ExitCode {
     let policy = match load(path) {
         Ok(policy) => policy,
         Err(message) => {
-            eprintln!("yeahnah: {message}");
+            eprintln!("hellnah: {message}");
             return ExitCode::FAILURE;
         }
     };
@@ -172,7 +172,7 @@ fn hook_claude(path: Option<&Path>, environment: &claude::Environment) -> ExitCo
                 .map(|message| (*message).to_owned())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown panic".to_owned());
-            Err(format!("yeahnah panicked: {message}"))
+            Err(format!("hellnah panicked: {message}"))
         }
     };
     match result {
@@ -181,13 +181,13 @@ fn hook_claude(path: Option<&Path>, environment: &claude::Environment) -> ExitCo
             Ok(written) if written == answer.len() => ExitCode::SUCCESS,
             Ok(written) => {
                 eprintln!(
-                    "yeahnah: wrote {written} of the answer's {} bytes; the call is blocked",
+                    "hellnah: wrote {written} of the answer's {} bytes; the call is blocked",
                     answer.len()
                 );
                 ExitCode::from(BLOCKED)
             }
             Err(err) => {
-                eprintln!("yeahnah: cannot write the answer: {err}; the call is blocked");
+                eprintln!("hellnah: cannot write the answer: {err}; the call is blocked");
                 ExitCode::from(BLOCKED)
             }
         },
@@ -225,19 +225,19 @@ fn answer_claude(
     let mut input = String::new();
     std::io::stdin()
         .read_to_string(&mut input)
-        .map_err(|err| format!("yeahnah: cannot read the hook payload: {err}"))?;
+        .map_err(|err| format!("hellnah: cannot read the hook payload: {err}"))?;
     let payload: claude::Payload = serde_json::from_str(&input)
-        .map_err(|err| format!("yeahnah: the hook payload is not a PreToolUse payload: {err}"))?;
+        .map_err(|err| format!("hellnah: the hook payload is not a PreToolUse payload: {err}"))?;
     let Some(request) = claude::request(&payload, environment)? else {
         return Ok(None);
     };
     let verdict = match load(path) {
-        Ok(policy) => yeahnah_engine::decide(&policy, &request, &RealFilesystem),
+        Ok(policy) => hellnah_engine::decide(&policy, &request, &RealFilesystem),
         // A broken policy cannot tell a hard deny from anything else, so it denies everything.
         Err(message) => Verdict {
             decision: Decision::AlwaysDeny,
             reasons: vec![format!(
-                "{message}. Fix it, then run `yeahnah test` to check it."
+                "{message}. Fix it, then run `hellnah test` to check it."
             )],
         },
     };

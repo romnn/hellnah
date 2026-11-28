@@ -761,7 +761,7 @@ mod tests {
 
         use super::{Entry, Filesystem, RealFilesystem};
 
-        let directory = std::env::temp_dir().join(format!("yeahnah-exec-{}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!("hellnah-exec-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let mut entries = Vec::new();
         for (name, mode) in [("owner", 0o700), ("nobody", 0o644)] {

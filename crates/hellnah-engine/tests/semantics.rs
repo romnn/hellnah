@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use googletest::prelude::*;
-use yeahnah_engine::{
+use hellnah_engine::{
     AbsPath, Action, Context, Decision, Dialect, Entry, FileAccess, Filesystem, Policy, Request,
     Truth,
 };
@@ -80,7 +80,7 @@ enum Expect {
 use Expect::{Allow, Ask, Defer, Deny, Unknown};
 
 /// Returns what a verdict gives, in the terms of [`Expect`].
-fn outcome(verdict: &yeahnah_engine::Verdict) -> Expect {
+fn outcome(verdict: &hellnah_engine::Verdict) -> Expect {
     match verdict.decision {
         Decision::AlwaysDeny => Deny,
         Decision::AskUser => Ask,
@@ -690,7 +690,7 @@ fn decide(action: Action) -> Result<Expect> {
         action,
         context: context(),
     };
-    Ok(outcome(&yeahnah_engine::decide(
+    Ok(outcome(&hellnah_engine::decide(
         &policy()?,
         &request,
         &OneFile,
@@ -853,7 +853,7 @@ fn rg_reads_its_configuration() -> Result<()> {
             action: shell(command, &[Dialect::Bash]),
             context: context.clone(),
         };
-        Ok(outcome(&yeahnah_engine::decide(
+        Ok(outcome(&hellnah_engine::decide(
             &policy()?,
             &request,
             &OneFile,

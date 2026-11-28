@@ -8,7 +8,7 @@ use crate::inputs::Input;
 
 /// The default image builds from `oracle/Dockerfile`; any image with bash
 /// works, and a missing dash, zsh or bash-oracle reads as "absent".
-const DEFAULT_IMAGE: &str = "yeahnah-parser-oracle";
+const DEFAULT_IMAGE: &str = "hellnah-parser-oracle";
 
 pub struct Oracle {
     pub bash_n: String,

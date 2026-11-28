@@ -220,7 +220,7 @@ impl Printer<'_> {
     fn command(&mut self, command: &Command) -> String {
         match command {
             Command::Simple(simple) => {
-                if yeahnah_engine::misread(simple, self.source).is_some() {
+                if hellnah_engine::misread(simple, self.source).is_some() {
                     self.printed.misread = true;
                 }
                 // bash prints the words first, then every redirection in source order.

@@ -3,7 +3,7 @@ name = "parser-spike"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "Throwaway comparison of shell parsers for yeahnah (phase 2)"
+description = "Throwaway comparison of shell parsers for hellnah (phase 2)"
 
 # Standalone: not a member of any workspace.
 [workspace]

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use serde_json::json;
-use yeahnah_engine::{Action, Context, Decision, Dialect, FileAccess, Request, Verdict};
+use hellnah_engine::{Action, Context, Decision, Dialect, FileAccess, Request, Verdict};
 
 /// The longest answer, in bytes: POSIX's smallest `PIPE_BUF`, so that one write of it to the
 /// hook's stdout pipe is atomic and Claude Code never reads part of it.
@@ -57,7 +57,7 @@ pub(crate) fn request(
     let required = |key: &str| {
         optional(key).ok_or_else(|| {
             format!(
-                "yeahnah: the {} payload has no string `{key}`",
+                "hellnah: the {} payload has no string `{key}`",
                 payload.tool_name
             )
         })
@@ -137,9 +137,9 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
         Decision::LetHarnessDecide => return None,
     };
     let mut reason = if verdict.reasons.is_empty() {
-        format!("yeahnah: {}", verdict.decision)
+        format!("hellnah: {}", verdict.decision)
     } else {
-        format!("yeahnah: {}", verdict.reasons.join(" "))
+        format!("hellnah: {}", verdict.reasons.join(" "))
     };
     if reason.len() > MAX_REASON_BYTES {
         let mut end = MAX_REASON_BYTES;
@@ -165,7 +165,7 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
         return Some(full);
     }
     Some(output(&format!(
-        "yeahnah: {}; the reason is too long to show",
+        "hellnah: {}; the reason is too long to show",
         verdict.decision
     )))
 }
@@ -173,7 +173,7 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{Environment, MAX_ANSWER_BYTES, Payload, answer, request};
-    use yeahnah_engine::{Action, Decision, Dialect, FileAccess, Verdict};
+    use hellnah_engine::{Action, Decision, Dialect, FileAccess, Verdict};
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {
         Payload {
@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(parsed["hookSpecificOutput"]["permissionDecision"], "deny");
         assert_eq!(
             parsed["hookSpecificOutput"]["permissionDecisionReason"],
-            "yeahnah: No."
+            "hellnah: No."
         );
         // A long reason is cut, and one that escaping lengthens past the bound is replaced.
         for reason in ["x".repeat(2000), "\"quoted\" ".repeat(200)] {

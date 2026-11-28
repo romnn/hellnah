@@ -21,9 +21,9 @@ use std::process::ExitCode;
 use clap::Parser as _;
 use color_eyre::eyre::{self, WrapErr as _};
 use serde::Deserialize;
-use yeahnah_parser_fuzz::compare::{self, Class, Finding, Reading};
-use yeahnah_parser_fuzz::printer::Fragments;
-use yeahnah_parser_fuzz::regressions::Cases;
+use hellnah_parser_fuzz::compare::{self, Class, Finding, Reading};
+use hellnah_parser_fuzz::printer::Fragments;
+use hellnah_parser_fuzz::regressions::Cases;
 
 use crate::generate::{Grammar, Rng};
 use crate::session::{Evaluation, Session};
@@ -34,7 +34,7 @@ const SEEDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/seeds.toml");
 #[derive(clap::Parser)]
 struct Options {
     /// The image built from `oracle/Dockerfile`.
-    #[arg(long, global = true, default_value = "yeahnah-parser-oracle")]
+    #[arg(long, global = true, default_value = "hellnah-parser-oracle")]
     image: String,
     /// How many oracle containers run at once.
     #[arg(long, global = true, default_value_t = 16)]

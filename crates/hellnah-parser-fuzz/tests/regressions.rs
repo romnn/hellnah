@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use yeahnah_parser_fuzz::compare::{self, Reading};
-use yeahnah_parser_fuzz::regressions::Cases;
+use hellnah_parser_fuzz::compare::{self, Reading};
+use hellnah_parser_fuzz::regressions::Cases;
 
 /// brush still reads every recorded input the way it did when the case was recorded: agreeing
 /// cases still agree, and known disagreements are still the same disagreements.

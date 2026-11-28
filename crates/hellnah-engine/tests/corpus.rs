@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use googletest::prelude::*;
 use serde::Deserialize;
-use yeahnah_engine::{Decision, Policy};
+use hellnah_engine::{Decision, Policy};
 
 #[derive(Deserialize)]
 struct Corpus {

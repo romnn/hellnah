@@ -200,7 +200,7 @@ Worth taking: its corpus, and refusing to install on a failing test.
 - **Repository:** <https://github.com/aryanbhosale/sh-guard>
 - **Status:** GPL-3.0, 30 stars, last pushed 2026-06-13.
 - **Approach:** AST-based risk scoring.
-- **License:** GPL-3.0 means vendoring it or depending on it makes yeahnah GPL. Use it as a design
+- **License:** GPL-3.0 means vendoring it or depending on it makes hellnah GPL. Use it as a design
   reference, or run it as a separate program to compare decisions against in tests.
 
 The idea we want: a risk scorer for commands no rule covers.

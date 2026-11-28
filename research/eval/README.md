@@ -136,7 +136,7 @@ through. dcg denies every `rm -rf`, and the rest decide the same wherever the de
 
 ## Failure classes across tools
 
-These are what yeahnah's corpus and design must cover:
+These are what hellnah's corpus and design must cover:
 
 1. **Reading secrets through an allowlisted reader.** `cat`, `head`, `base64`, `cp`, `.env`
    files, and `$HOME` instead of `~`. Five tools allow these.

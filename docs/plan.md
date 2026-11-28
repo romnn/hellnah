@@ -1,4 +1,4 @@
-# Plan: the yeahnah engine
+# Plan: the hellnah engine
 
 Status: draft, revised after the first adversarial review. Research behind it is in
 [../research/](../research/README.md).
@@ -62,7 +62,7 @@ zone.
 A human can still opt out with agy's `--dangerously-skip-permissions` or `opencode run --auto`,
 which the hook cannot see; that is the human's choice, not a safety model's.
 In Claude Code, any PermissionRequest hook that returns allow approves a hook `ask` without a
-prompt, so yeahnah must be the only approving PermissionRequest hook, which phase 4 achieves by
+prompt, so hellnah must be the only approving PermissionRequest hook, which phase 4 achieves by
 moving `permissions/` into the policy.
 
 ## Non-goals
@@ -73,7 +73,7 @@ moving `permissions/` into the policy.
   credentials, such as `curl --netrc` reading `~/.netrc` or ssh reading its keys: effects come only
   from paths the command line names. So does code an agent plants in configuration that a trusted
   program loads later, such as a git hook or a shell startup file.
-- **Protecting yeahnah's own files against a determined agent.** A policy can deny writes to the
+- **Protecting hellnah's own files against a determined agent.** A policy can deny writes to the
   policy and hook registrations as defense in depth; real protection is file permissions or the
   sandbox.
 - **Project-level policy files.** A repository is writable by the agent, so a policy found there
@@ -110,8 +110,8 @@ policy without rules every call is left to the harness.
 Only a definite match decides. Each execution on each path of the walk is matched against every
 rule, so `if p; then t=build; else t=.git; fi; rm -rf "$t"` is denied on the path where `t` is
 `.git`. A rule that matches `unknown` decides nothing, and an opaque execution matches every rule
-as `unknown`: asking is the exception, kept for what yeahnah is sure of, and what it cannot
-establish is the harness's to judge. A policy that wants an ask where yeahnah knows less says so
+as `unknown`: asking is the exception, kept for what hellnah is sure of, and what it cannot
+establish is the harness's to judge. A policy that wants an ask where hellnah knows less says so
 with a rule that matches definitely, such as one for an effect of unknown kind or for dynamic
 code.
 
@@ -317,7 +317,7 @@ downloaded into the workspace and run in a later call is the harness's and the s
 
 ## Harness adapters
 
-One binary, one subcommand per harness: `yeahnah hook claude`, `codex`, `agy`, `opencode`, `pi`.
+One binary, one subcommand per harness: `hellnah hook claude`, `codex`, `agy`, `opencode`, `pi`.
 Each reads its payload into a `Request` (shell command or file operation, dialect if known, working
 directory, workspace roots, environment) and writes back the native answer.
 
@@ -335,7 +335,7 @@ Each entry was probed live
 
 - **Codex cannot enforce the policy.** Only deny holds, every hook failure lets the call run, and
   `write_stdin` bypasses hooks. execpolicy and the sandbox stay the enforcing layer there, and
-  yeahnah adds denies and reasons.
+  hellnah adds denies and reasons.
 - **OpenCode needs two hooks.** `permission.evaluate`, the only hook that can allow or ask, sees the
   scanner's resources but not the command, cwd or shell. The plugin decides in
   `tool.execute.before`, which sees them, and answers in `permission.evaluate`, matched by call id.
@@ -348,7 +348,7 @@ Each entry was probed live
 
 - A policy that fails to load or check, and a panic, are answered as `always_deny` with the error
   and how to repair it. Neither can tell a hard deny from anything else, and an ask would put a
-  force push in front of the user looking like any other prompt. chezmoi runs `yeahnah test`
+  force push in front of the user looking like any other prompt. chezmoi runs `hellnah test`
   before deploying a policy, so a broken policy is rare.
 - A hook that cannot start or times out is configured to block where the harness supports it
   (Claude's `onFailure: "block"`). Where it does not, the native controls for that slice stay in
@@ -358,7 +358,7 @@ Each entry was probed live
 
 ## Policy file
 
-TOML in `~/.config/yeahnah/`, where every `*.toml` file directly in the directory is part of one
+TOML in `~/.config/hellnah/`, where every `*.toml` file directly in the directory is part of one
 policy, or in the one file `--policy` names. TOML costs no parser and gets editor support and error
 locations; the selectors inside it are the only grammar, and they name facts, not spellings.
 `policy/default.toml` is an example to copy and adapt.
@@ -428,7 +428,7 @@ not_match = ["ls ~/.ssh", "cat README.md"]
   An example may expect `unknown`: the rule matches it as unknown and never as `yes`, which leaves
   it to the harness.
 
-`yeahnah test` runs the example check and names each failing example's file; chezmoi and CI run
+`hellnah test` runs the example check and names each failing example's file; chezmoi and CI run
 it before deploying.
 
 ## Testing
@@ -468,7 +468,7 @@ it before deploying.
 2. **Parser choice.** Done: brush-parser, fuzzed against bash-oracle
    ([research/parser.md](../research/parser.md)).
 3. **Core engine and Claude Code.** The walk, the first command models, paths, the policy file with
-   its example check, `yeahnah test`, `yeahnah hook claude`, the parser fuzzer and the execution-coverage
+   its example check, `hellnah test`, `hellnah hook claude`, the parser fuzzer and the execution-coverage
    harness.
    Done when: the corpus passes exactly, every failure class has cases, properties hold, the
    fuzzer has run without a structural disagreement, latency holds.

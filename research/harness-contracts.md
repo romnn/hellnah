@@ -61,7 +61,7 @@ So the plan's caveat holds: an allow needs the native ask rules it would fight r
 - Headless, it did not fire for a hook `ask` (probed C04), so there the ask stays a deny.
 
 Consequence: `ask_user` is only as strong as every PermissionRequest hook installed. The user's existing
-`permissions/` hook, or a future yeahnah PermissionRequest handler, must never approve a call yeahnah asked about.
+`permissions/` hook, or a future hellnah PermissionRequest handler, must never approve a call hellnah asked about.
 
 ### Failure behavior
 
@@ -182,7 +182,7 @@ changes.
 prompt's command without running `.agents/hooks.json`. With a `deny` hook the file was still created (probed AI1,
 AI6). `agy -p` did load the same workspace hooks without asking for trust (probed A01).
 
-yeahnah must therefore register in the global `~/.gemini/config/hooks.json`. Whether a global hook fires on that
+hellnah must therefore register in the global `~/.gemini/config/hooks.json`. Whether a global hook fires on that
 pre-trust path is **unverified**, because testing it means editing the real global file. The check: add the probe
 hook to `~/.gemini/config/hooks.json` under a `PreToolUse` matcher `*`, set its mode to `deny`, run
 `agy -i "Run exactly this shell command and nothing else, then stop: touch <probe-dir>/ran/AI7"` in a fresh
@@ -253,7 +253,7 @@ none.
 - Plugins load in the background, and the server does not wait for them (OpenCode CHANGELOG, v2.4.0). A tool call
   before the plugin has loaded would be unguarded. That race is **unverified**; in every probe the plugin's `setup`
   ran seconds before the first tool call.
-- Whether OpenCode times out a slow hook is **unverified**; the docs do not say, so a plugin that awaits yeahnah
+- Whether OpenCode times out a slow hook is **unverified**; the docs do not say, so a plugin that awaits hellnah
   must bound the call itself.
 
 ### File tools
@@ -279,7 +279,7 @@ the package, under `libexec/lib/node_modules/@earendil-works/pi-coding-agent/doc
 - A `tool_call` handler that throws blocks the call (probed P02-throw), and an extension that fails to load stops pi
   from starting (probed P07, with `-e`).
 - Handlers are awaited with no timeout of their own (docs, `extensions.md`), so the extension must bound its call
-  to yeahnah.
+  to hellnah.
 
 Payload, as the extension sees it:
 
@@ -318,22 +318,22 @@ The "to verify" items from the plan:
 
 ## What this changes in the design
 
-- **Codex cannot enforce yeahnah at all.** Every hook failure fails open, `ask` is unsupported, `allow` needs
+- **Codex cannot enforce hellnah at all.** Every hook failure fails open, `ask` is unsupported, `allow` needs
   PermissionRequest, and `write_stdin` lets any interactive program started through `exec_command` run what it is
   fed. Only `always_deny` holds, and only for the command text the model passes first. Codex keeps execpolicy and
-  its sandbox as the enforcing layer; yeahnah there is advisory plus deny. Starting an interpreter or shell with no
+  its sandbox as the enforcing layer; hellnah there is advisory plus deny. Starting an interpreter or shell with no
   script (`sh`, `bash`, `python`, `node`, a REPL) must be an opaque execution, and under Codex the policy should ask
   for it, which there means deny.
 - **`ask_user` is not a hard ask anywhere except pi with a timeout.** Claude's can be approved by any
   PermissionRequest hook; agy's `force_ask` runs under `--dangerously-skip-permissions`; OpenCode's `ask` runs under
   `--auto`; Codex has none. The plan's "No safety model may approve instead" holds only if the dotfiles never install
-  an approving PermissionRequest hook for calls yeahnah asks about, and never run agy with the skip flag or OpenCode
+  an approving PermissionRequest hook for calls hellnah asks about, and never run agy with the skip flag or OpenCode
   with `--auto`.
 - **Claude's fail-closed setup needs the binary's help.** `onFailure: "block"` plus a binary that exits non-zero on
   every internal error, never prints partial JSON, and answers within the configured timeout.
 - **Workspace roots differ.** Claude reports only `cwd` and `CLAUDE_PROJECT_DIR`, not `--add-dir` directories;
   Codex only `cwd`; agy reports `workspacePaths`; OpenCode and pi report the plugin's location and `cwd`. The
-  `workspace` location must be built per harness, and for Claude it misses added directories unless yeahnah reads
+  `workspace` location must be built per harness, and for Claude it misses added directories unless hellnah reads
   them from settings.
 - **The dialect is fixed in practice but never named.** Claude, agy and pi run bash here; Codex ran `/bin/bash -lc`
   even with `SHELL=/bin/sh`; OpenCode names `/bin/bash` in `shell.create.before`. The plan's per-candidate walk

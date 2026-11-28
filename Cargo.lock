@@ -572,6 +572,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "hellnah"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "googletest",
+ "hellnah-engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "hellnah-engine"
+version = "0.0.0"
+dependencies = [
+ "brush-parser",
+ "googletest",
+ "proptest",
+ "rustix",
+ "serde",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "hellnah-parser-fuzz"
+version = "0.0.0"
+dependencies = [
+ "brush-parser",
+ "clap",
+ "color-eyre",
+ "hellnah-engine",
+ "serde",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "ident_case"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1321,43 +1358,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "yeahnah"
-version = "0.0.0"
-dependencies = [
- "clap",
- "googletest",
- "serde",
- "serde_json",
- "yeahnah-engine",
-]
-
-[[package]]
-name = "yeahnah-engine"
-version = "0.0.0"
-dependencies = [
- "brush-parser",
- "googletest",
- "proptest",
- "rustix",
- "serde",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "yeahnah-parser-fuzz"
-version = "0.0.0"
-dependencies = [
- "brush-parser",
- "clap",
- "color-eyre",
- "serde",
- "thiserror",
- "toml",
- "yeahnah-engine",
 ]
 
 [[package]]

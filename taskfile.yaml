@@ -41,22 +41,22 @@ tasks:
         cmds:
             # The binary runs docker itself, so it runs directly: `cargo run` would pass on a
             # DOCKER_HOST that Cargo's configuration may set to a daemon without the image.
-            - cargo build --release -p yeahnah-parser-fuzz
-            - '"${CARGO_TARGET_DIR:-target}/release/yeahnah-parser-fuzz" run {{.CLI_ARGS}}'
+            - cargo build --release -p hellnah-parser-fuzz
+            - '"${CARGO_TARGET_DIR:-target}/release/hellnah-parser-fuzz" run {{.CLI_ARGS}}'
 
     fuzz:record:
         desc: "re-record the parser regression corpus, adding the fuzzer's findings"
         deps: [fuzz:oracle]
         cmds:
-            - cargo build --release -p yeahnah-parser-fuzz
+            - cargo build --release -p hellnah-parser-fuzz
             - >-
-                "${CARGO_TARGET_DIR:-target}/release/yeahnah-parser-fuzz" record --findings
+                "${CARGO_TARGET_DIR:-target}/release/hellnah-parser-fuzz" record --findings
                 target/parser-fuzz/findings.toml {{.CLI_ARGS}}
 
     fuzz:oracle:
         desc: "build the oracle image with bash, dash, zsh and bash-oracle"
         cmds:
-            - docker build -t yeahnah-parser-oracle crates/yeahnah-parser-fuzz/oracle
+            - docker build -t hellnah-parser-oracle crates/hellnah-parser-fuzz/oracle
 
     lint:
         desc: "lint the workspace with clippy"

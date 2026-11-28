@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use color_eyre::eyre;
-use yeahnah_parser_fuzz::compare::{self, Finding, Oracle, Reading};
-use yeahnah_parser_fuzz::printer::{self, Fragments};
-use yeahnah_parser_fuzz::regressions::{Case, Fragment};
+use hellnah_parser_fuzz::compare::{self, Finding, Oracle, Reading};
+use hellnah_parser_fuzz::printer::{self, Fragments};
+use hellnah_parser_fuzz::regressions::{Case, Fragment};
 
 use crate::oracle;
 

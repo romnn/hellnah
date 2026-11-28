@@ -10,9 +10,9 @@ fn default_policy() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../policy/default.toml")
 }
 
-/// Runs `yeahnah` with a policy and stdin, in a session whose project is `/w`.
+/// Runs `hellnah` with a policy and stdin, in a session whose project is `/w`.
 fn run(args: &[&str], policy: &PathBuf, stdin: &str) -> Result<Output> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_yeahnah"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
         .args(args)
         .arg("--policy")
         .arg(policy)
@@ -107,7 +107,7 @@ fn broken_policies_deny() -> Result<()> {
     let reason = answer
         .pointer("/hookSpecificOutput/permissionDecisionReason")
         .and_then(serde_json::Value::as_str);
-    expect_that!(reason, some(contains_substring("yeahnah test")));
+    expect_that!(reason, some(contains_substring("hellnah test")));
     Ok(())
 }
 
@@ -133,7 +133,7 @@ fn malformed_payloads_block() -> Result<()> {
     Ok(())
 }
 
-/// `yeahnah test` passes on the example policy and fails on a broken example.
+/// `hellnah test` passes on the example policy and fails on a broken example.
 #[gtest]
 fn tests_policies() -> Result<()> {
     let output = run(&["test"], &default_policy(), "")?;

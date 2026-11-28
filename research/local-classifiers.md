@@ -42,5 +42,5 @@ different league.
 3. When the classifier is unsure, a human decides.
 4. Every decision is logged for audit or retraining.
 
-For yeahnah, the classifier may only escalate a command, to `ask_user` or `always_deny`, and never
+For hellnah, the classifier may only escalate a command, to `ask_user` or `always_deny`, and never
 allow one.

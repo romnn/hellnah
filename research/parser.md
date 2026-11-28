@@ -1,6 +1,6 @@
 # Parser choice (phase 2)
 
-Which Rust parser should yeahnah build its walk on? Three candidates were run over 272 inputs: 139
+Which Rust parser should hellnah build its walk on? Three candidates were run over 272 inputs: 139
 hand-picked cases and the 133 command lines of `corpus/cases.toml` (canonicals, variants,
 lookalikes). Bash, running in an offline container, was the reference.
 
@@ -16,7 +16,7 @@ The spike is in [parser-spike/](parser-spike/). It is a standalone crate, not pa
 ```sh
 cd research/parser-spike
 export CARGO_TARGET_DIR="$PWD/../../target/parser-spike"
-docker build -t yeahnah-parser-oracle oracle/   # bash 5.3 fork bash-oracle, bash, dash, zsh
+docker build -t hellnah-parser-oracle oracle/   # bash 5.3 fork bash-oracle, bash, dash, zsh
 cargo run --release -- --details > report.txt   # every input; without --details: disagreements only
 cargo run --release -- heredoc                  # only inputs whose id contains "heredoc"
 cargo run --release --features longline -- for-cmdsub   # also print longline's lowering
@@ -292,7 +292,7 @@ bottleneck, at around 1 ms each. Run one container per core. The container needs
 
 ## Fuzzing results (2026-11-27)
 
-The fuzzer in `crates/yeahnah-parser-fuzz` compared brush with bash-oracle, `bash -n`, `zsh -n`
+The fuzzer in `crates/hellnah-parser-fuzz` compared brush with bash-oracle, `bash -n`, `zsh -n`
 and `dash -n` on about 1.1 million generated and mutated inputs, in runs of 100,000 to 252,000.
 A run of 252,000 inputs takes about 8 minutes with 32 containers.
 Every disagreement is minimized and kept in `regressions.toml`, which a normal test checks without

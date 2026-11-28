@@ -9,10 +9,10 @@
 #
 # That relative check needs no shared policy: it only asks whether a tool's own
 # decision survives the shell constructs agents produce.
-# Each case also carries `expect`, yeahnah's exact decision under the example
+# Each case also carries `expect`, hellnah's exact decision under the example
 # policy in `policy/default.toml`, in that policy's example context: workspace
 # `/w`, home `/h`, bash and zsh as candidate shells, and the policy's fixture.
-# Under a policy without rules, yeahnah leaves every case to the harness.
+# Under a policy without rules, hellnah leaves every case to the harness.
 # Only a definite match decides, so a variant whose danger the engine cannot
 # establish, behind a variable or in opaque code, is left to the harness; the
 # comment above each says why.

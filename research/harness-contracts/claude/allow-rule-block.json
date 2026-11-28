@@ -1,7 +1,7 @@
 {
   "permissions": {"allow": ["Bash(touch:*)"]},
   "hooks": {
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh claude", "timeout": 5, "onFailure": "block"}]}],
-    "PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh claude", "timeout": 5, "onFailure": "block"}]}]
+    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/home/roman/dev/hellnah/research/harness-contracts/hook.sh claude", "timeout": 5, "onFailure": "block"}]}],
+    "PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": "/home/roman/dev/hellnah/research/harness-contracts/hook.sh claude", "timeout": 5, "onFailure": "block"}]}]
   }
 }

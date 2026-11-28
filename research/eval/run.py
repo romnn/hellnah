@@ -164,7 +164,7 @@ def canonical_decisions(decide: Decide) -> dict[str, str]:
 
 
 def commands(cases: list[dict[str, str]]) -> list[str]:
-    """Return the command of each case; `expect` is yeahnah's own expectation."""
+    """Return the command of each case; `expect` is hellnah's own expectation."""
     return [case["command"] for case in cases]
 
 

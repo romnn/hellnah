@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use color_eyre::eyre;
-use yeahnah_parser_fuzz::compare::Finding;
+use hellnah_parser_fuzz::compare::Finding;
 
 use crate::session::{Evaluation, Session};
 

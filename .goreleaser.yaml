@@ -5,7 +5,7 @@ dist: goreleaser-dist
 # The native Rust builder drives cargo-zigbuild, so every target builds from Linux.
 # Linux targets use musl, Windows targets use the GNU or gnullvm ABI, and macOS targets use Darwin.
 builds:
-    - id: &bin yeahnah
+    - id: &bin hellnah
       builder: rust
       binary: *bin
       tool: cargo
@@ -17,7 +17,7 @@ builds:
           - aarch64-apple-darwin
           - x86_64-pc-windows-gnu
           - aarch64-pc-windows-gnullvm
-      flags: ["--release", "--package=yeahnah"]
+      flags: ["--release", "--package=hellnah"]
 
 archives:
     - id: *bin
@@ -53,7 +53,7 @@ homebrew_casks:
             on_macos do
               if_path_exists "/usr/bin/xattr" do
                 run "/usr/bin/xattr",
-                    args:         ["-dr", "com.apple.quarantine", "{{ `{{staged_path}}` }}/yeahnah"],
+                    args:         ["-dr", "com.apple.quarantine", "{{ `{{staged_path}}` }}/hellnah"],
                     must_succeed: false
               end
             end

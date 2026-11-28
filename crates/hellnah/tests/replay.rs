@@ -2,7 +2,7 @@
 //! why calls ask, to measure what a policy costs in prompts, and why calls stay undecided.
 //!
 //! It is ignored by default and runs as
-//! `REPLAY_POLICY=<file or directory> REPLAY_OUT=<directory> cargo test --release -p yeahnah
+//! `REPLAY_POLICY=<file or directory> REPLAY_OUT=<directory> cargo test --release -p hellnah
 //! --test replay -- --ignored`.
 //! `REPLAY_TRANSCRIPTS` lists the transcript roots, separated by `:`, and defaults to
 //! `~/.claude/projects`.
@@ -19,7 +19,7 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use yeahnah_engine::{Action, Context, Decision, Dialect, Policy, RealFilesystem, Request};
+use hellnah_engine::{Action, Context, Decision, Dialect, Policy, RealFilesystem, Request};
 
 /// Rules whose unknown match tells what was unknown: a path in no location, or an effect of
 /// unknown kind, which matches every kind.
@@ -94,7 +94,7 @@ fn replay() -> Result<(), Box<dyn Error>> {
             gone += 1;
             continue;
         }
-        let verdict = yeahnah_engine::decide(&policy, &request(call), &RealFilesystem);
+        let verdict = hellnah_engine::decide(&policy, &request(call), &RealFilesystem);
         *decisions.entry(verdict.decision.to_string()).or_default() += 1;
         let (shape, names) = shape(&call.command);
         match (verdict.decision, verdict.reasons.first()) {
@@ -242,7 +242,7 @@ fn has_no_model(probes: &Policy, name: &str) -> bool {
 
 /// Returns what was not known where a rule matched as unknown, as the probe rules tell it.
 fn what_was_unknown(probes: &Policy, request: &Request) -> &'static str {
-    let probe = yeahnah_engine::decide(probes, request, &RealFilesystem);
+    let probe = hellnah_engine::decide(probes, request, &RealFilesystem);
     let found = |reason: &str| probe.reasons.iter().any(|given| given == reason);
     if found("could not rule out: path") {
         "an unknown path"

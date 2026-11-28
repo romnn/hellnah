@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh claude",
+            "command": "/home/roman/dev/hellnah/research/harness-contracts/hook.sh claude",
             "timeout": 5
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh claude",
+            "command": "/home/roman/dev/hellnah/research/harness-contracts/hook.sh claude",
             "timeout": 5
           }
         ]

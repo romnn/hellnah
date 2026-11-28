@@ -52,6 +52,6 @@ bash-oracle is GPL-3.0 and only ever runs as a test oracle in that container; no
 ## References
 
 - [research/parser.md](../research/parser.md) and `research/parser-spike/`
-- `crates/yeahnah-parser-fuzz/`, the fuzzer, and its `oracle/Dockerfile`, the oracle image
+- `crates/hellnah-parser-fuzz/`, the fuzzer, and its `oracle/Dockerfile`, the oracle image
 - [docs/plan.md](../docs/plan.md), "The walk" and "Testing"
 - <https://github.com/reubeno/brush>, <https://github.com/ldayton/bash-oracle>

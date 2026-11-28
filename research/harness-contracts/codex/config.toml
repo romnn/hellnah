@@ -15,14 +15,14 @@ writable_roots = ["/mnt/ssd2/cargo-targets/harness-probes/ran"]
 matcher = "*"
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh codex"
+command = "/home/roman/dev/hellnah/research/harness-contracts/hook.sh codex"
 timeout = 5
 
 [[hooks.PermissionRequest]]
 matcher = "*"
 [[hooks.PermissionRequest.hooks]]
 type = "command"
-command = "/home/roman/dev/yeahnah/research/harness-contracts/hook.sh codex"
+command = "/home/roman/dev/hellnah/research/harness-contracts/hook.sh codex"
 timeout = 5
 
 [tui]
