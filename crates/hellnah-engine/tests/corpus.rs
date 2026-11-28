@@ -5,6 +5,7 @@ mod common;
 
 use googletest::prelude::*;
 use hellnah_engine::{CorpusFile, Decision, Policy};
+use indoc::{formatdoc, indoc};
 
 /// Every example in the example policy holds in the fixed context.
 #[gtest]
@@ -75,20 +76,31 @@ fn decide_all(text: &str) -> Result<Vec<Decision>> {
 /// without a fixture, the filesystem holds only the directories the context names.
 #[gtest]
 fn nothing_is_known_unless_given() -> Result<()> {
-    let cases = "cases = [\n\
-                 \x20 { command = 'cat ~/.ssh/id_ed25519', expect = 'allow' },\n\
-                 \x20 { command = 'cat /w/.e*', expect = 'allow' },\n\
-                 ]\n";
+    let cases = indoc! {r#"
+        cases = [
+          { command = "cat ~/.ssh/id_ed25519", expect = "allow" },
+          { command = "cat /w/.e*", expect = "allow" },
+        ]
+    "#};
+    let bare = formatdoc! {r#"
+        [[scenario]]
+        cwd = "/w"
+        {cases}"#};
     expect_that!(
-        decide_all(&format!("[[scenario]]\ncwd = '/w'\n{cases}"))?,
+        decide_all(&bare)?,
         eq(&vec![
             Decision::LetHarnessDecide,
             Decision::LetHarnessDecide
         ])
     );
-    let context = "[[scenario]]\ncwd = '/w'\nhome = '/h'\nfixture.paths = ['/w/.env']\n";
+    let given = formatdoc! {r#"
+        [[scenario]]
+        cwd = "/w"
+        home = "/h"
+        fixture.paths = ["/w/.env"]
+        {cases}"#};
     expect_that!(
-        decide_all(&format!("{context}{cases}"))?,
+        decide_all(&given)?,
         eq(&vec![Decision::AskUser, Decision::AskUser])
     );
     Ok(())
@@ -98,15 +110,17 @@ fn nothing_is_known_unless_given() -> Result<()> {
 /// the environment.
 #[gtest]
 fn a_case_field_replaces_the_files() -> Result<()> {
-    let text = "[[scenario]]\n\
-                cwd = '/w'\n\
-                path = '/usr/bin:/bin'\n\
-                exported = ['pager']\n\
-                fixture.executables = ['/usr/bin/gh']\n\
-                cases = [\n\
-                \x20 { command = 'pager=cat; gh api repos/o/r/pulls', expect = 'allow' },\n\
-                \x20 { command = 'pager=cat; gh api repos/o/r/pulls', expect = 'allow', exported = [] },\n\
-                ]\n";
+    let text = indoc! {r#"
+        [[scenario]]
+        cwd = "/w"
+        path = "/usr/bin:/bin"
+        exported = ["pager"]
+        fixture.executables = ["/usr/bin/gh"]
+        cases = [
+          { command = "pager=cat; gh api repos/o/r/pulls", expect = "allow" },
+          { command = "pager=cat; gh api repos/o/r/pulls", expect = "allow", exported = [] },
+        ]
+    "#};
     expect_that!(
         decide_all(text)?,
         eq(&vec![Decision::LetHarnessDecide, Decision::Allow])
@@ -117,18 +131,21 @@ fn a_case_field_replaces_the_files() -> Result<()> {
 /// Each scenario of a file runs its cases in its own world.
 #[gtest]
 fn each_scenario_has_its_own_world() -> Result<()> {
-    let text = "[[scenario]]\n\
-                cwd = '/w'\n\
-                workspace = '/w'\n\
-                home = '/h'\n\
-                fixture.paths = ['/etc/hosts']\n\
-                cases = [{ command = 'rm -rf ../etc', expect = 'ask_user' }]\n\
-                [[scenario]]\n\
-                cwd = '/w/src'\n\
-                workspace = '/w'\n\
-                home = '/h'\n\
-                fixture.paths = ['/etc/hosts']\n\
-                cases = [{ command = 'rm -rf ../etc', expect = 'let_harness_decide' }]\n";
+    let text = indoc! {r#"
+        [[scenario]]
+        cwd = "/w"
+        workspace = "/w"
+        home = "/h"
+        fixture.paths = ["/etc/hosts"]
+        cases = [{ command = "rm -rf ../etc", expect = "ask_user" }]
+
+        [[scenario]]
+        cwd = "/w/src"
+        workspace = "/w"
+        home = "/h"
+        fixture.paths = ["/etc/hosts"]
+        cases = [{ command = "rm -rf ../etc", expect = "let_harness_decide" }]
+    "#};
     expect_that!(
         decide_all(text)?,
         eq(&vec![Decision::AskUser, Decision::LetHarnessDecide])
@@ -143,20 +160,27 @@ fn malformed_files_name_the_problem() {
         Ok(_) => "loaded".to_owned(),
         Err(err) => err.to_string(),
     };
-    let one = "cases = [{ command = 'ls', expect = 'allow' }]";
+    let one = r#"cases = [{ command = "ls", expect = "allow" }]"#;
     expect_that!(error(""), contains_substring("holds no [[scenario]]"));
     expect_that!(
-        error("[[scenario]]\ncwd = '/w'"),
+        error(indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+        "#}),
         all!(
             contains_substring("line 1"),
             contains_substring("holds no cases")
         )
     );
     expect_that!(
-        error(
-            "[[scenario]]\ncwd = '/w'\ncases = [\n  { command = 'ls', expect = 'allow' },\n  \
-             { command = 'ls', read = '/w/a', expect = 'allow' },\n]"
-        ),
+        error(indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            cases = [
+              { command = "ls", expect = "allow" },
+              { command = "ls", read = "/w/a", expect = "allow" },
+            ]
+        "#}),
         all!(
             contains_substring("test.toml"),
             contains_substring("line 5"),
@@ -164,37 +188,49 @@ fn malformed_files_name_the_problem() {
         )
     );
     expect_that!(
-        error(&format!(
-            "[[scenario]]\ncwd = '/w'\n{}",
-            one.replace("allow", "deny")
-        )),
+        error(indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            cases = [{ command = "ls", expect = "deny" }]
+        "#}),
         contains_substring("unknown decision \"deny\"")
     );
     expect_that!(
-        error(
-            "[[scenario]]\ncwd = '/w'\ncases = [{ command = 'ls', expect = 'allow', cdw = '/x' }]"
-        ),
+        error(indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            cases = [{ command = "ls", expect = "allow", cdw = "/x" }]
+        "#}),
         contains_substring("unknown field `cdw`")
     );
     expect_that!(
-        error(&format!(
-            "[[scenario]]\ncwd = '/w'\nenv = {{ A = '1' }}\n{one}"
-        )),
+        error(&formatdoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            env = {{ A = "1" }}
+            {one}"#}),
         all!(
             contains_substring("line 1"),
             contains_substring("unknown field `env`")
         )
     );
     expect_that!(
-        error(&format!("context.cwd = '/w'\n{one}")),
+        error(&formatdoc! {r#"
+            context.cwd = "/w"
+            {one}"#}),
         contains_substring("unknown field")
     );
     expect_that!(
-        error(&format!("[[scenario]]\n{one}")),
+        error(&formatdoc! {"
+            [[scenario]]
+            {one}"}),
         contains_substring("needs a cwd")
     );
     expect_that!(
-        error(&format!("[[scenario]]\ncwd = 'w'\n{one}")),
+        error(&formatdoc! {r#"
+            [[scenario]]
+            cwd = "w"
+            {one}"#}),
         contains_substring("must be absolute")
     );
 }

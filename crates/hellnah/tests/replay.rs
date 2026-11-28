@@ -20,6 +20,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use hellnah_engine::{Action, Context, Decision, Dialect, Policy, RealFilesystem, Request};
+use indoc::formatdoc;
 
 /// Rules whose unknown match tells what was unknown: a path in no location, or an effect of
 /// unknown kind, which matches every kind.
@@ -119,10 +120,14 @@ fn replay() -> Result<(), Box<dyn Error>> {
     }
 
     let total = calls.len() - gone;
-    let mut summary = format!(
-        "policy {}\ncommands {total}, and {gone} more whose directory is gone\n\ndecisions\n",
+    let mut summary = formatdoc! {"
+        policy {}
+        commands {total}, and {gone} more whose directory is gone
+
+        decisions
+        ",
         policy_path.display()
-    );
+    };
     for (decision, count) in &decisions {
         writeln!(
             summary,
