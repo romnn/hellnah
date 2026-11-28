@@ -15,7 +15,7 @@ The spike is in [parser-spike/](parser-spike/). It is a standalone crate, not pa
 
 ```sh
 cd research/parser-spike
-export CARGO_TARGET_DIR=/mnt/ssd2/cargo-targets/yeahnah-parser-spike
+export CARGO_TARGET_DIR="$PWD/../../target/parser-spike"
 docker build -t yeahnah-parser-oracle oracle/   # bash 5.3 fork bash-oracle, bash, dash, zsh
 cargo run --release -- --details > report.txt   # every input; without --details: disagreements only
 cargo run --release -- heredoc                  # only inputs whose id contains "heredoc"
@@ -289,6 +289,57 @@ bottleneck, at around 1 ms each. Run one container per core. The container needs
 - `--network none`, a read-only root, and a tmpfs work directory;
 - a pids limit and a non-root user;
 - `timeout` on every input, because broken-out fuzz inputs do run there.
+
+## Fuzzing results (2026-11-27)
+
+The fuzzer in `crates/yeahnah-parser-fuzz` compared brush with bash-oracle, `bash -n`, `zsh -n`
+and `dash -n` on about 1.1 million generated and mutated inputs, in runs of 100,000 to 252,000.
+A run of 252,000 inputs takes about 8 minutes with 32 containers.
+Every disagreement is minimized and kept in `regressions.toml`, which a normal test checks without
+docker.
+
+brush misreads valid input or accepts invalid input in these groups:
+
+| # | Construct | brush reads | Impact on the walk |
+| --- | --- | --- | --- |
+| 1 | `ls<(:)` | `ls` plus a separate process substitution; bash runs `ls/dev/fd/63` | wrongly allows a workspace file run as a command |
+| 2 | `{fd}>/dev/null rm -rf ~` | `{fd}` as the program | deny miss |
+| 3 | `a=()./x` | an assignment, then `./x`; bash runs the path `a=()./x` | wrongly allows, narrow |
+| 4 | `a[ 0 ]=1 rm -rf ~` | program `a[` with the rest as arguments | deny miss |
+| 5 | `! time cmd` | command `time cmd` | none while the `time` wrapper model runs its operand |
+| 6 | `time \|\| x`, `(!)` | accepted | stricter |
+| 7 | `for i in;` | a loop over `"$@"`; bash loops over nothing | stricter |
+| 8 | `coproc o }` | accepted | stricter |
+| 9 | `t> (f)` | a process substitution | stricter |
+| 10 | `>3>-` | two file redirections | stricter |
+| 11 | `${<(}` | accepted | stricter |
+| 12 | here-documents inside substitutions | rejected, or an unknown word | none found |
+
+"Stricter" means bash rejects the line and runs nothing from it on, so the walk sees more than bash
+runs.
+The walk detects groups 1 to 4 from brush's spans and word text and treats them as opaque.
+Groups 5, 7, 9 and 10 are trivial upstream fixes, and groups 1, 2 and 4 need tokenizer changes.
+
+rable 0.2.2 ran through the same comparison on the same 504,000 inputs (seeds 4 and 5):
+
+| | brush | rable |
+| --- | --- | --- |
+| agrees with every shell | 286,351 | 276,682 |
+| accepts invalid input, bug class | 1,922 | 23,490 |
+| different tree, bug class | 20,376 | 48,873 |
+| rejects valid input | 48,180 | 15,773 |
+
+rable reads groups 1, 2, 3, 5 and 7 correctly, and rejects far less valid input.
+It has gaps of its own:
+
+- the here-document of a `for (( ))` loop loses its body, so `bash` fed by it looks idle;
+- redirections without a target, a bare `function` and `f()` without a body are accepted;
+- a function whose body starts on the next line and holds a `case` is rejected;
+- its reprint of substitution text differs from bash's, sometimes losing a redirection.
+
+The switch was rejected: rable agrees with the shells no more often than brush, its own lost
+here-document can wrongly allow, and its words keep quoting as text, while every dangerous brush
+group can be detected from the tree.
 
 ## What the walk must handle with any parser
 

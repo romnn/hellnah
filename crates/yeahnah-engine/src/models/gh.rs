@@ -1,0 +1,295 @@
+//! The gh model: the proof that a `gh api` call only reads.
+//!
+//! The proof follows the dotfiles' `permissions/gh_api.py` hook rule for rule.
+//! A call only reads when it is `gh api` with exactly one endpoint, only flags `gh api --help`
+//! lists, and:
+//!
+//! - no method other than GET, and no field without an explicit GET, since a field turns the
+//!   request into a POST;
+//! - no `--input` body, no `-F key=@path` file field, and no graphql endpoint;
+//! - no `--cache`, which writes to disk, and no `--hostname`;
+//! - only headers that shape the response;
+//! - no `--jq` that reads the environment, which holds the token;
+//! - no endpoint that names another host, or that a placeholder could turn into one.
+
+use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse};
+use super::{Behavior, Child, fallback, literal};
+use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
+use crate::truth::Truth;
+
+/// Returns the facts a gh command defines.
+pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
+    match subcommand.first().map(String::as_str) {
+        Some("api") => &["read_only"],
+        Some(_) | None => &[],
+    }
+}
+
+/// gh's own commands, which no alias can hide; any other name may be an alias or an
+/// extension, which can run anything.
+const COMMANDS: &str = "\
+    alias api attestation auth browse cache codespace completion config extension gist \
+    gpg-key help issue label org pr project release repo ruleset run search secret ssh-key \
+    status variable version workflow";
+
+pub(super) fn behavior(args: &[Arg]) -> Behavior {
+    let Some((first, rest)) = args.split_first() else {
+        return Behavior::nothing();
+    };
+    let Some(command) = first.literal() else {
+        return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
+    };
+    // gh reads no options before its command but help and the version.
+    if command.starts_with('-') {
+        return match args {
+            [Arg::Literal(flag)] if matches!(flag.as_str(), "--help" | "-h" | "--version") => {
+                Behavior::nothing()
+            }
+            _ => Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args),
+        };
+    }
+    let subcommand = Subcommand::Known(vec![command.to_owned()]);
+    if command == "api" {
+        return Behavior {
+            subcommand,
+            ..api(rest)
+        };
+    }
+    let mut behavior = fallback(rest);
+    behavior.subcommand = subcommand;
+    if !COMMANDS.split_whitespace().any(|known| known == command) {
+        behavior
+            .children
+            .push(Child::Opaque("a gh alias or extension"));
+    }
+    behavior
+}
+
+/// `gh api`, with its read-only proof and the files it reads.
+///
+/// Its operand is an endpoint rather than a path, so only the files its options name are
+/// effects.
+fn api(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        long("allow-escape-sequences", Takes::Nothing),
+        long("cache", Takes::Value),
+        both('F', "field", Takes::Value),
+        both('H', "header", Takes::Value),
+        long("hostname", Takes::Value),
+        both('i', "include", Takes::Nothing),
+        long("input", Takes::Value),
+        both('q', "jq", Takes::Value),
+        both('X', "method", Takes::Value),
+        long("paginate", Takes::Nothing),
+        both('p', "preview", Takes::Value),
+        both('f', "raw-field", Takes::Value),
+        long("silent", Takes::Nothing),
+        long("slurp", Takes::Nothing),
+        both('t', "template", Takes::Value),
+        long("verbose", Takes::Nothing),
+    ];
+    let parsed = parse(
+        args,
+        &Syntax {
+            style: Style::Pflag,
+            options: OPTIONS,
+            stop_at_operand: false,
+        },
+    );
+    if parsed.uncertain {
+        return Behavior::unknown(Subcommand::Known(Vec::new()), &["read_only"], args);
+    }
+    let mut behavior = Behavior::nothing();
+    for input in parsed.values("input") {
+        if input.literal() != Some("-") {
+            behavior = behavior.on_each(EffectKind::Read, [input], Recursion::No);
+        }
+    }
+    for field in parsed.values("field") {
+        match field.literal().and_then(|text| text.split_once("=@")) {
+            Some((_, "-")) | None => {}
+            Some((_, path)) => {
+                behavior = behavior.on_each(EffectKind::Read, [&literal(path)], Recursion::No);
+            }
+        }
+    }
+    behavior.facts = vec![("read_only", only_reads(&parsed))];
+    behavior
+}
+
+/// Returns whether the parsed request can only send a GET.
+fn only_reads(parsed: &Parsed) -> Truth {
+    let operands = parsed.operands();
+    if parsed.ended_options() || operands.len() != 1 {
+        return Truth::No;
+    }
+    let Some(endpoint) = operands.first().and_then(|operand| operand.literal()) else {
+        return Truth::Unknown;
+    };
+    let path = endpoint
+        .split('?')
+        .next()
+        .unwrap_or_default()
+        .trim_matches('/')
+        .to_lowercase();
+    // A full URL can reach another host, and GraphQL is always a POST.
+    if endpoint.contains("://") || path == "graphql" || !fixed_shape(endpoint) {
+        return Truth::No;
+    }
+    let present = |name: &str| {
+        parsed.items.iter().any(|item| match item {
+            Item::Flag { option, .. } => option.is(name),
+            Item::Operand(_) | Item::EndOfOptions => false,
+        })
+    };
+    // `--input` sends a body whatever the method, `--hostname` can hand a token to another
+    // host, and `--cache` writes the response to disk.
+    if present("input") || present("hostname") || present("cache") {
+        return Truth::No;
+    }
+    let mut result = Truth::Yes;
+    for item in &parsed.items {
+        let Item::Flag { option, value, .. } = item else {
+            continue;
+        };
+        let value = value.as_ref().and_then(Arg::literal);
+        let check = match (option.long.unwrap_or_default(), value) {
+            ("method" | "field" | "header" | "jq", None) => Truth::Unknown,
+            ("method", Some(method)) => {
+                Truth::from_bool(method.is_ascii() && method.eq_ignore_ascii_case("GET"))
+            }
+            ("field", Some(field)) => Truth::from_bool(
+                !field
+                    .split_once('=')
+                    .is_some_and(|(_, value)| value.starts_with('@')),
+            ),
+            ("header", Some(header)) => {
+                let name = header
+                    .split(':')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_lowercase();
+                Truth::from_bool(SAFE_HEADERS.contains(&name.as_str()))
+            }
+            ("jq", Some(filter)) => Truth::from_bool(!reads_environment(filter)),
+            _ => Truth::Yes,
+        };
+        result = result.and(check);
+    }
+    // gh switches to POST when it sees a field, unless a method was passed.
+    if (present("field") || present("raw-field")) && !present("method") {
+        return Truth::No;
+    }
+    result
+}
+
+/// Headers that only shape the response; any other may ask the server for another method.
+const SAFE_HEADERS: &[&str] = &[
+    "accept",
+    "if-modified-since",
+    "if-none-match",
+    "x-github-api-version",
+];
+
+/// Returns whether filling in the endpoint's placeholders keeps it a REST path.
+///
+/// gh fills placeholders anywhere in the endpoint before it checks for `://` and graphql.
+/// A filled-in owner or repo holds no `/`, and a branch neither `:` nor `//`.
+/// So with a literal first segment, placeholders that are whole later segments, none in the
+/// query, and no literal `//`, the endpoint keeps its first segment and cannot become a URL.
+fn fixed_shape(endpoint: &str) -> bool {
+    let (path, query) = endpoint.split_once('?').unwrap_or((endpoint, ""));
+    let mut segments = path.trim_matches('/').split('/');
+    let first = segments.next().unwrap_or_default();
+    if endpoint.contains("//") || has_placeholder(query) || has_placeholder(first) {
+        return false;
+    }
+    segments.all(|segment| !has_placeholder(segment) || is_placeholder(segment))
+}
+
+/// Returns whether gh's placeholder pattern `:(owner|repo|branch)\b|\{[a-z]+\}` occurs.
+fn has_placeholder(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    (0..bytes.len()).any(|start| {
+        let rest = text.get(start..).unwrap_or_default();
+        let colon = ["owner", "repo", "branch"].iter().any(|name| {
+            rest.strip_prefix(':')
+                .and_then(|after| after.strip_prefix(name))
+                .is_some_and(|after| {
+                    !after.starts_with(|character: char| {
+                        character.is_ascii_alphanumeric() || character == '_'
+                    })
+                })
+        });
+        colon || brace_placeholder_length(rest).is_some()
+    })
+}
+
+/// Returns the length of a `{name}` placeholder at the start of `text`.
+fn brace_placeholder_length(text: &str) -> Option<usize> {
+    let inner = text.strip_prefix('{')?;
+    let length = inner.find('}')?;
+    let name = inner.get(..length)?;
+    (!name.is_empty() && name.chars().all(|character| character.is_ascii_lowercase()))
+        .then_some(length + 2)
+}
+
+/// Returns whether a whole segment is one placeholder.
+fn is_placeholder(segment: &str) -> bool {
+    matches!(segment, ":owner" | ":repo" | ":branch")
+        || brace_placeholder_length(segment) == Some(segment.len())
+}
+
+/// Returns whether a jq filter reads the environment through `$ENV` or `env`.
+///
+/// gh evaluates `--jq` with the process environment, which holds tokens such as `GH_TOKEN`.
+/// A field named env, read as `.env`, is not the builtin.
+fn reads_environment(filter: &str) -> bool {
+    let is_word = |character: char| character.is_ascii_alphanumeric() || character == '_';
+    let boundary_after = |end: usize| {
+        filter
+            .get(end..)
+            .and_then(|rest| rest.chars().next())
+            .is_none_or(|next| !is_word(next))
+    };
+    filter
+        .match_indices("$ENV")
+        .any(|(start, matched)| boundary_after(start + matched.len()))
+        || filter.match_indices("env").any(|(start, matched)| {
+            let before = filter
+                .get(..start)
+                .and_then(|text| text.chars().next_back());
+            let free_before = before.is_none_or(|character| {
+                !is_word(character) && character != '.' && character != '$'
+            });
+            free_before && boundary_after(start + matched.len())
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fixed_shape, reads_environment};
+
+    /// Placeholders may only be whole segments after a literal first segment.
+    #[test]
+    fn endpoint_shapes() {
+        assert!(fixed_shape("repos/:owner/:repo/pulls"));
+        assert!(fixed_shape("repos/{owner}/{repo}/issues?per_page=5"));
+        assert!(!fixed_shape(":owner/x"));
+        assert!(!fixed_shape("repos/x:owner/y"));
+        assert!(!fixed_shape("repos/a//b"));
+        assert!(!fixed_shape("repos/a?ref={branch}"));
+    }
+
+    /// `$ENV` and the `env` builtin read the environment; a field named env does not.
+    #[test]
+    fn jq_environment() {
+        assert!(reads_environment("env"));
+        assert!(reads_environment("$ENV.GH_TOKEN"));
+        assert!(reads_environment(".a | env"));
+        assert!(!reads_environment(".env"));
+        assert!(!reads_environment(".environment"));
+        assert!(!reads_environment(".[].name"));
+    }
+}

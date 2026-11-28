@@ -1,0 +1,81 @@
+//! Deciding one request: every reading of a shell command, or one file operation.
+
+use std::cell::Cell;
+
+use crate::decision::Verdict;
+use crate::execution::{Arg, EffectKind, Execution, Recursion, Run};
+use crate::fs::{Changes, Filesystem, FsView};
+use crate::models::EffectSpec;
+use crate::path::{AbsPath, Place};
+use crate::policy::{Evaluator, Locations, Outcome, Policy, combine};
+use crate::request::{Action, Dialect, FileAccess, Request};
+use crate::shell;
+
+/// Decides a request under a policy, reading paths from `fs`.
+#[must_use]
+pub fn decide(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> Verdict {
+    decide_outcome(policy, request, fs).verdict
+}
+
+/// Decides a request and reports which rules decided it.
+pub(crate) fn decide_outcome(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> Outcome {
+    let locations = Locations::new(policy, &request.context);
+    let cwd = AbsPath::parse(&request.context.cwd).map_or(Place::Unknown, Place::Exact);
+    let changes = Changes::default();
+    let work = Cell::new(0);
+    let view = FsView {
+        fs,
+        changes: &changes,
+        work: &work,
+    };
+    match &request.action {
+        Action::Shell { command, shells } => {
+            let mut dialects = shells.clone();
+            dialects.sort();
+            dialects.dedup();
+            if dialects.is_empty() {
+                dialects.push(Dialect::Unmodeled("an unnamed shell".to_owned()));
+            }
+            let mut outcomes = Vec::new();
+            for dialect in &dialects {
+                let mut evaluator = Evaluator::new(policy, &locations);
+                if let Dialect::Unmodeled(name) = dialect {
+                    let reason =
+                        format!("the command runs in {name}, which the engine does not model");
+                    evaluator.observe(&Execution::Opaque { reason }, view);
+                } else {
+                    let context = &request.context;
+                    shell::analyze(command, dialect, &cwd, context, fs, &mut evaluator);
+                }
+                outcomes.push(evaluator.finish());
+            }
+            combine(outcomes)
+        }
+        Action::File { access, path } => {
+            // A content search or listing walks the tree without following symlinks inside it.
+            let (kind, recursion) = match access {
+                FileAccess::Read => (EffectKind::Read, Recursion::No),
+                FileAccess::Write => (EffectKind::Write, Recursion::No),
+                FileAccess::Search => (EffectKind::Read, Recursion::Physical),
+                FileAccess::List => (EffectKind::List, Recursion::Physical),
+            };
+            let spec = EffectSpec {
+                kind,
+                path: Arg::Literal(path.clone()),
+                recursion,
+                follow: true,
+            };
+            let run = Run {
+                program: None,
+                facts: Vec::new(),
+                effects: shell::resolve_file_effect(&spec, &cwd, &view)
+                    .into_iter()
+                    .collect(),
+                transparent: false,
+            };
+            let mut evaluator = Evaluator::new(policy, &locations);
+            evaluator.observe(&Execution::Run(run), view);
+            evaluator.finish()
+        }
+    }
+}

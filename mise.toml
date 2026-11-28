@@ -1,0 +1,23 @@
+[settings]
+lockfile = true
+lockfile_platforms = ["linux-x64", "macos-arm64", "windows-x64"]
+
+[tools]
+# Developer tools
+task = "latest"
+typos = "latest"
+# actionlint and cooldown run locally only, so CI never installs them.
+actionlint = "latest"
+# romnn's tools opt out of the global 24-hour release delay, which guards third-party releases.
+"github:romnn/cooldown" = { version = "latest", minimum_release_age = "0" }
+"github:romnn/bumpversion" = { version = "latest", matching = "bumpversion", minimum_release_age = "0" }
+
+# Cargo plugins and test tools
+"aqua:nextest-rs/nextest/cargo-nextest" = "latest"
+"github:romnn/cargo-feature-combinations" = { version = "latest", matching = "cargo-fc", minimum_release_age = "0" }
+"aqua:rustsec/rustsec/cargo-audit" = "latest"
+"github:est31/cargo-udeps" = "latest"
+
+# Non-host cargo-fc targets are built with cargo-zigbuild, which needs zig.
+zig = "latest"
+"github:rust-cross/cargo-zigbuild" = "latest"

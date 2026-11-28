@@ -1,0 +1,599 @@
+//! Builtins: which names a dialect runs in the shell itself, and what the ones that change the
+//! shell's own state do, such as `cd`, `eval`, `source`, assignments and options.
+//!
+//! A builtin runs in the shell, so a builtin the walk does not model may change anything the
+//! walk tracks, and is opaque.
+
+use super::command::{is_declaration, logical_place, physical_place};
+use super::state::{Cwd, Outcomes, State, Value};
+use super::walk::{Ran, Walker};
+use crate::execution::{Arg, EffectKind, Recursion, Stream};
+use crate::models::{EffectSpec, is_plain_letter, is_plain_option, is_plain_shopt_option};
+use crate::path::Place;
+use crate::request::Dialect;
+use crate::truth::Truth;
+
+/// The builtins of bash 5.2, as `compgen -b` lists them.
+const BASH: &str = "\
+    . : [ alias bg bind break builtin caller cd command compgen complete compopt continue \
+    declare dirs disown echo enable eval exec exit export false fc fg getopts hash help \
+    history jobs kill let local logout mapfile popd printf pushd pwd read readarray readonly \
+    return set shift shopt source suspend test times trap true type typeset ulimit umask \
+    unalias unset wait";
+
+/// The builtins of zsh 5.9, as `${(k)builtins}` lists them.
+const ZSH: &str = "\
+    - . : [ alias autoload bg bindkey break builtin bye cd chdir command compadd \
+    comparguments compcall compctl compdescribe compfiles compgroups compquote compset \
+    comptags comptry compvalues continue declare dirs disable disown echo echotc echoti \
+    emulate enable eval exec exit export false fc fg float functions getln getopts hash \
+    history integer jobs kill let limit local log logout noglob popd print printf private \
+    pushd pushln pwd r read readonly rehash return sched set setopt shift source suspend test \
+    times trap true ttyctl type typeset ulimit umask unalias unfunction unhash unlimit unset \
+    unsetopt vared wait whence where which zcompile zformat zle zmodload zparseopts \
+    zregexparse zstyle";
+
+/// Builtins that change nothing the walk tracks and run no code, so their models give their
+/// effects as for a program.
+const PLAIN: &str = "\
+    : [ test true false echo printf print pwd exit bye logout shift times type which whence \
+    where ulimit unlimit limit umask kill jobs disown suspend fg bg dirs history log ttyctl \
+    echotc echoti rehash help caller bind complete compopt";
+
+fn listed(list: &str, name: &str) -> bool {
+    list.split_whitespace().any(|listed| listed == name)
+}
+
+/// The forms of `cd` with a known target.
+enum CdTarget {
+    /// `cd` alone, which enters `$HOME`.
+    Home,
+    /// `cd DIR`, `cd -- DIR`, or either after `-L` or, with `physical`, `-P`.
+    Dir { text: String, physical: bool },
+}
+
+/// Returns the target of a `cd` argv, or `None` for any form but `cd`, `cd DIR`, `cd -- DIR`
+/// and those after one `-L` or `-P`.
+///
+/// `-` is `$OLDPWD`, and zsh reads a name starting with `+` or `-` as a directory stack entry
+/// even after `--`, so neither is a known target.
+fn cd_target(args: &[Arg], dialect: &Dialect) -> Option<CdTarget> {
+    let words: Vec<&str> = args.iter().map(Arg::literal).collect::<Option<_>>()?;
+    let (physical, rest) = match words.as_slice() {
+        [] => return Some(CdTarget::Home),
+        ["-P", rest @ ..] => (true, rest),
+        ["-L", rest @ ..] | rest => (false, rest),
+    };
+    let (text, ended) = match rest {
+        [text] => (*text, false),
+        ["--", text] => (*text, true),
+        _ => return None,
+    };
+    let stack = *dialect == Dialect::Zsh && text.starts_with(['+', '-']);
+    let option = !ended && text.starts_with('-');
+    if text.is_empty() || text == "-" || stack || option {
+        return None;
+    }
+    Some(CdTarget::Dir {
+        text: text.to_owned(),
+        physical,
+    })
+}
+
+/// Returns whether `CDPATH` is skipped for a `cd` target, as for a name that starts with `/`,
+/// `./` or `../`, or is `.` or `..`.
+fn skips_cdpath(text: &str) -> bool {
+    text.starts_with('/')
+        || matches!(text, "." | "..")
+        || text.starts_with("./")
+        || text.starts_with("../")
+}
+
+impl Walker<'_, '_> {
+    /// Returns whether a name is a builtin of the dialect, which runs ahead of any program of
+    /// that name.
+    ///
+    /// `sh` may be dash or bash, so both shells' builtins count there: bash's, and dash's
+    /// `chdir`.
+    pub(super) fn is_builtin(&self, name: &str) -> bool {
+        match &self.dialect {
+            Dialect::Bash => listed(BASH, name),
+            Dialect::Sh => listed(BASH, name) || name == "chdir",
+            Dialect::Zsh => listed(ZSH, name),
+            Dialect::Unmodeled(_) => false,
+        }
+    }
+
+    /// Returns whether a name is a keyword of zsh that brush reads as a command name, such as
+    /// `repeat 3 git push -f`.
+    pub(super) fn is_unread_keyword(&self, name: &str) -> bool {
+        self.dialect == Dialect::Zsh
+            && matches!(name, "repeat" | "foreach" | "end" | "select" | "always")
+    }
+
+    /// Runs a builtin that acts on the shell, or returns `None` for one that does not.
+    pub(super) fn builtin(
+        &mut self,
+        mut state: State,
+        name: &str,
+        args: &[Arg],
+        stdin: &Stream,
+    ) -> Option<Ran> {
+        let outcomes = match name {
+            "cd" | "pushd" | "popd" | "chdir" => {
+                self.emit_builtin(&state, name, &[]);
+                self.cd(state, name, args)
+            }
+            "eval" => {
+                let words: Option<Vec<&str>> = args.iter().map(Arg::literal).collect();
+                match words {
+                    // A first word with a dash may be an option or `--`, which bash drops.
+                    Some(words) if !words.first().is_some_and(|word| word.starts_with('-')) => {
+                        let dialect = self.dialect.clone();
+                        return Some(self.run_code(&words.join(" "), &dialect, state, stdin));
+                    }
+                    Some(_) | None => {
+                        self.opaque_here(&mut state, "eval of code that is not literal");
+                        Outcomes::both(vec![state])
+                    }
+                }
+            }
+            "source" | "." => {
+                // A name without a slash is searched in `PATH` first.
+                let script = match args.first() {
+                    Some(Arg::Literal(text)) if text.contains('/') => Arg::Literal(text.clone()),
+                    Some(_) | None => Arg::unknown(),
+                };
+                let execute = EffectSpec {
+                    kind: EffectKind::Execute,
+                    path: script,
+                    recursion: Recursion::No,
+                    follow: true,
+                };
+                self.emit_builtin(&state, name, &[execute]);
+                // The script runs in this shell and can change anything in it.
+                state.clobber();
+                Outcomes::both(vec![state])
+            }
+            // The walk runs every command of a loop or function to its end, so a jump out of
+            // one leaves a state the walk did not follow.
+            "break" | "continue" | "return" => {
+                self.opaque_here(&mut state, "a jump out of a loop or function");
+                Outcomes::both(vec![state])
+            }
+            "trap" if sets_trap(args) => {
+                self.opaque_here(
+                    &mut state,
+                    "a trap runs code later, in a state the walk cannot see",
+                );
+                Outcomes::both(vec![state])
+            }
+            "hash" if args.iter().any(|arg| arg.literal() != Some("-r")) => {
+                self.opaque_here(&mut state, "hash changes which program a name runs");
+                Outcomes::both(vec![state])
+            }
+            _ => {
+                let before = state.clone();
+                if !self.adjust(&mut state, name, args) {
+                    return None;
+                }
+                self.emit_builtin(&before, name, &[]);
+                Outcomes::both(vec![state])
+            }
+        };
+        Some(Ran {
+            outcomes,
+            stdout: Stream::Unknown,
+        })
+    }
+
+    /// Runs a builtin that only adjusts the shell's state, returning `false` for any other
+    /// name.
+    fn adjust(&mut self, state: &mut State, name: &str, args: &[Arg]) -> bool {
+        match name {
+            name if is_declaration(name) => self.declare(state, name, args),
+            "unset" => self.unset(state, args),
+            "set" => self.set(state, args),
+            "shopt" => shopt(state, args),
+            // zsh options can change globbing and parsing in many ways.
+            "setopt" | "unsetopt" | "emulate" => {
+                if !args.is_empty() {
+                    state.parser_changed = true;
+                }
+            }
+            "alias" | "unalias" => {
+                let defines = args.iter().any(|arg| {
+                    arg.literal()
+                        .is_none_or(|text| text.contains('=') || name == "unalias")
+                });
+                state.parser_changed |= defines;
+            }
+            "read" | "mapfile" | "readarray" | "getopts" | "vared" | "wait" => {
+                self.read_into(state, name, args);
+            }
+            "printf" if args.first().and_then(Arg::literal) == Some("-v") => match args.get(1) {
+                Some(Arg::Literal(variable)) => state.set_var(variable, Value::Unknown),
+                Some(_) | None => state.clobber_vars(),
+            },
+            // zsh's `print -v` assigns, `-z` and `-s` feed the editor and the history.
+            "print"
+                if args.iter().any(|arg| {
+                    arg.literal()
+                        .is_none_or(|text| text.starts_with('-') && text.contains(['v', 'z', 's']))
+                }) =>
+            {
+                self.opaque_here(state, "print writes to a variable or the editor");
+            }
+            "functions" if args.iter().any(|arg| arg.literal().is_none_or(is_option)) => {
+                self.opaque_here(state, "functions changes or copies functions");
+            }
+            "let" => {
+                for arg in args {
+                    match arg {
+                        Arg::Literal(text) => self.arithmetic(state, text),
+                        Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => {
+                            self.opaque_here(state, "arithmetic on a value that is not known");
+                        }
+                    }
+                }
+            }
+            // What is left of these only lists, resets or forgets the command hash.
+            "trap" | "functions" | "hash" => {}
+            name if listed(PLAIN, name) => return false,
+            _ => self.opaque_here(state, "a builtin the walk does not model"),
+        }
+        true
+    }
+
+    /// `cd`, which forks into a path where it worked and one where it did not, since even an
+    /// existing directory may refuse entry.
+    ///
+    /// Only the forms [`cd_target`] reads have a known target; any other, and `pushd`, `popd`
+    /// and `chdir`, leave the directory unknown where they worked.
+    fn cd(&self, state: State, name: &str, args: &[Arg]) -> Outcomes {
+        let target = if name == "cd" {
+            cd_target(args, &self.dialect)
+        } else {
+            None
+        };
+        let cwd = match target {
+            Some(CdTarget::Home) => match self.var(&state, "HOME") {
+                Value::Literal(home) if !home.is_empty() => self.entered(&state, &home, false),
+                Value::Literal(_) | Value::Unset | Value::Integer | Value::Unknown => {
+                    Cwd::unknown()
+                }
+            },
+            // `CDPATH` can send a relative name anywhere.
+            Some(CdTarget::Dir { text, physical }) => {
+                let searched = !skips_cdpath(&text)
+                    && !matches!(self.var(&state, "CDPATH"), Value::Unset)
+                    && self.var(&state, "CDPATH") != Value::Literal(String::new());
+                if searched {
+                    Cwd::unknown()
+                } else {
+                    self.entered(&state, &text, physical)
+                }
+            }
+            None => Cwd::unknown(),
+        };
+        let exists = match &cwd.physical {
+            Place::Exact(path) => self.view(&state).is_directory(path),
+            Place::Below(_) | Place::Unknown => Truth::Unknown,
+        };
+        let mut moved = state.clone();
+        match state.cwd.logical.exact() {
+            Some(old) => moved.set_var("OLDPWD", Value::Literal(old.as_str().to_owned())),
+            None => moved.set_var("OLDPWD", Value::Unknown),
+        }
+        moved.cwd = cwd;
+        moved.forget_var("PWD");
+        match exists {
+            Truth::No => Outcomes::fail_only(vec![state]),
+            Truth::Yes | Truth::Unknown => Outcomes {
+                ok: vec![moved],
+                fail: vec![state],
+            },
+        }
+    }
+
+    /// Returns the working directory `cd` enters for `text` where it works.
+    ///
+    /// With `-P` the kernel resolves the text from the directory itself.
+    /// Otherwise bash enters the name it keeps, with `..` applied to it, and where that name
+    /// leads to no directory it falls back to the text from the directory itself.
+    fn entered(&self, state: &State, text: &str, physical: bool) -> Cwd {
+        let view = self.view(state);
+        let direct = physical_place(&view, &state.cwd, text, true);
+        let fallback = Cwd {
+            logical: direct.clone(),
+            physical: direct.clone(),
+        };
+        if physical {
+            return fallback;
+        }
+        let logical = logical_place(&state.cwd.logical, text);
+        let Place::Exact(name) = &logical else {
+            return Cwd::unknown();
+        };
+        let Some(through_name) = view.resolve(name.as_str(), true) else {
+            return Cwd::unknown();
+        };
+        match view.is_directory(&through_name) {
+            Truth::Yes => Cwd {
+                logical,
+                physical: Place::Exact(through_name),
+            },
+            Truth::No => fallback,
+            Truth::Unknown if direct == Place::Exact(through_name.clone()) => Cwd {
+                logical,
+                physical: direct,
+            },
+            Truth::Unknown => Cwd::unknown(),
+        }
+    }
+
+    /// `export`, `declare`, `local` and their kin, without options.
+    ///
+    /// Options set attributes such as read-only or integer, which change what later
+    /// assignments do, so they are opaque.
+    /// A name without a value keeps its value at the top level of bash, is unset in a bash
+    /// function and empty in zsh, so its value is unknown.
+    fn declare(&mut self, state: &mut State, name: &str, args: &[Arg]) {
+        if matches!(name, "readonly" | "integer" | "float") {
+            self.opaque_here(state, "a variable attribute the walk does not follow");
+            return;
+        }
+        for arg in args {
+            match arg {
+                Arg::Literal(text) if text.starts_with(['-', '+']) => {
+                    self.opaque_here(state, "a variable attribute the walk does not follow");
+                    return;
+                }
+                Arg::Literal(text) => {
+                    let (variable, value) = match text.split_once('=') {
+                        Some((variable, value)) => (variable, Some(value)),
+                        None => (text.as_str(), None),
+                    };
+                    let variable = variable.trim_end_matches('+');
+                    if name != "export" {
+                        state.locals.insert(variable.to_owned());
+                    }
+                    match value {
+                        Some(_) if text.contains("+=") => state.set_var(variable, Value::Unknown),
+                        Some(value) => state.set_var(variable, Value::Literal(value.to_owned())),
+                        None if name == "export" => {}
+                        None => state.set_var(variable, Value::Unknown),
+                    }
+                    if name == "export" {
+                        state.export(variable);
+                    }
+                }
+                Arg::Unknown { prefix } if prefix.contains('=') => {
+                    let variable = prefix.split('=').next().unwrap_or_default();
+                    if name != "export" {
+                        state.locals.insert(variable.to_owned());
+                    }
+                    state.set_var(variable, Value::Unknown);
+                    if name == "export" {
+                        state.export(variable);
+                    }
+                }
+                Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => {
+                    self.opaque_here(state, "a declaration of variables whose names are unknown");
+                    return;
+                }
+            }
+        }
+    }
+
+    /// `read` and its kin, which set the variables they name to input the engine cannot see.
+    ///
+    /// Every word that is not an option may name a variable, which only makes more variables
+    /// unknown; a callback option of `mapfile` runs code.
+    fn read_into(&mut self, state: &mut State, name: &str, args: &[Arg]) {
+        let takes_value: &[&str] = match name {
+            "read" => &["-a", "-d", "-i", "-n", "-N", "-p", "-t", "-u"],
+            "mapfile" | "readarray" => &["-d", "-n", "-O", "-s", "-u", "-c"],
+            _ => &[],
+        };
+        let mut named = false;
+        let mut index = 0;
+        while let Some(arg) = args.get(index) {
+            index += 1;
+            match arg.literal() {
+                Some(option)
+                    if matches!(name, "mapfile" | "readarray")
+                        && option.starts_with('-')
+                        && option.contains('C') =>
+                {
+                    self.opaque_here(state, "mapfile -C runs a callback");
+                    return;
+                }
+                Some(option) if takes_value.contains(&option) => {
+                    if option == "-a"
+                        && let Some(Arg::Literal(array)) = args.get(index)
+                    {
+                        state.set_var(array, Value::Unknown);
+                        named = true;
+                    }
+                    index += 1;
+                }
+                Some(option) if option.starts_with('-') => {}
+                Some(variable) => {
+                    state.set_var(variable, Value::Unknown);
+                    named = true;
+                }
+                None => {
+                    state.clobber_vars();
+                    return;
+                }
+            }
+        }
+        if name == "getopts" {
+            state.set_var("OPTARG", Value::Unknown);
+            state.set_var("OPTIND", Value::Integer);
+        }
+        if !named {
+            for default in ["REPLY", "MAPFILE"] {
+                state.set_var(default, Value::Unknown);
+            }
+        }
+    }
+
+    /// `set`, whose options can change how the commands after it expand and run.
+    ///
+    /// Options that only trace, stop early or guard are ignored; any other, `noglob`
+    /// included, takes effect from the next command and makes every later one opaque.
+    fn set(&mut self, state: &mut State, args: &[Arg]) {
+        let mut index = 0;
+        while let Some(arg) = args.get(index) {
+            index += 1;
+            let Some(text) = arg.literal() else {
+                self.opaque_here(state, "a set option that is not literal");
+                return;
+            };
+            if text == "--" || !text.starts_with(['-', '+']) {
+                return;
+            }
+            let enable = text.starts_with('-');
+            for letter in text.chars().skip(1) {
+                let plain = if letter == 'o' {
+                    match args.get(index) {
+                        // `set -o` alone prints the options.
+                        None => return,
+                        Some(Arg::Literal(name)) => {
+                            index += 1;
+                            is_plain_option(&name.to_lowercase().replace('_', ""))
+                        }
+                        Some(_) => {
+                            self.opaque_here(state, "a set option that is not literal");
+                            return;
+                        }
+                    }
+                } else {
+                    is_plain_letter(letter, &self.dialect, enable)
+                };
+                if !plain {
+                    state.parser_changed = true;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// `unset`, which removes variables or, with `-f`, functions.
+    ///
+    /// Only `-f`, `-v` and `-n` and literal names are followed; unsetting a variable the shell
+    /// keeps read-only fails.
+    fn unset(&mut self, state: &mut State, args: &[Arg]) {
+        let mut functions = false;
+        for arg in args {
+            match arg.literal() {
+                Some("-f") => functions = true,
+                Some("-v" | "-n") => functions = false,
+                Some(name) if is_option(name) => {
+                    self.opaque_here(state, "an unset option the walk does not follow");
+                    return;
+                }
+                Some(name) if functions => {
+                    state.functions.remove(name);
+                }
+                Some(name) if super::command::is_read_only(name) => {}
+                Some(name) => state.set_var(name, Value::Unset),
+                None => {
+                    self.opaque_here(state, "an unset of names that are not known");
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// `shopt`, which only prints or tests unless `-s` or `-u` sets an option that
+/// [`is_plain_shopt_option`] rejects, which takes effect from the next command and makes every
+/// later one opaque.
+fn shopt(state: &mut State, args: &[Arg]) {
+    let words: Option<Vec<&str>> = args.iter().map(Arg::literal).collect();
+    let Some(words) = words else {
+        state.parser_changed = true;
+        return;
+    };
+    let (flags, names): (Vec<&str>, Vec<&str>) =
+        words.into_iter().partition(|word| word.starts_with('-'));
+    let sets = flags.iter().any(|flag| flag.contains(['s', 'u']));
+    let set_o = flags.iter().any(|flag| flag.contains('o'));
+    if sets && (set_o || !names.iter().all(|name| is_plain_shopt_option(name))) {
+        state.parser_changed = true;
+    }
+}
+
+fn is_option(text: &str) -> bool {
+    text.starts_with(['-', '+'])
+}
+
+/// Returns whether `trap` sets an action, rather than listing, resetting or ignoring signals.
+///
+/// A word whose text is unknown may be an action, so it sets one.
+fn sets_trap(args: &[Arg]) -> bool {
+    if args.iter().any(|arg| arg.literal().is_none()) {
+        return true;
+    }
+    let operands: Vec<&Arg> = args
+        .iter()
+        .skip_while(|arg| {
+            arg.literal()
+                .is_some_and(|text| text.starts_with('-') && text != "-")
+        })
+        .collect();
+    match operands.as_slice() {
+        [] | [_] => false,
+        [Arg::Literal(action), ..] => !(action.is_empty() || action == "-"),
+        [_, ..] => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CdTarget, cd_target};
+    use crate::execution::Arg;
+    use crate::request::Dialect;
+
+    fn target(text: &str, dialect: &Dialect) -> Option<String> {
+        let args: Vec<Arg> = text
+            .split_whitespace()
+            .map(|word| Arg::Literal(word.to_owned()))
+            .collect();
+        match cd_target(&args, dialect)? {
+            CdTarget::Home => Some("~".to_owned()),
+            CdTarget::Dir { text, physical } => {
+                Some(format!("{}{text}", if physical { "-P " } else { "" }))
+            }
+        }
+    }
+
+    /// Only the exact forms have a target: `--` makes a dashed name a directory in bash, while
+    /// zsh reads it as a stack entry.
+    #[test]
+    fn cd_forms() {
+        let bash = Dialect::Bash;
+        assert_eq!(target("", &bash).as_deref(), Some("~"));
+        assert_eq!(target("src", &bash).as_deref(), Some("src"));
+        assert_eq!(target("-P src", &bash).as_deref(), Some("-P src"));
+        assert_eq!(target("-L -- -x", &bash).as_deref(), Some("-x"));
+        assert_eq!(target("-- -x", &Dialect::Zsh), None);
+        assert_eq!(target("+1", &Dialect::Zsh), None);
+        assert_eq!(target("+1", &bash).as_deref(), Some("+1"));
+        for form in [
+            "-",
+            "-- -",
+            "-P",
+            "-x",
+            "-e src",
+            "-LP src",
+            "a b",
+            "-P -L src",
+        ] {
+            assert_eq!(target(form, &bash), None, "{form}");
+        }
+    }
+}

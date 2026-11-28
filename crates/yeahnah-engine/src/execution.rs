@@ -1,0 +1,180 @@
+//! What the walk hands to the policy: executions with their facts and path effects.
+
+use crate::path::Place;
+use crate::truth::Truth;
+
+/// One word of an argv after expansion.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Arg {
+    /// A word whose text is known.
+    Literal(String),
+    /// Zero or more words whose text is unknown.
+    ///
+    /// When `prefix` is not empty, the first of them exists and starts with it, which is
+    /// enough to recognize `--force-with-lease=$ref` as that flag.
+    Unknown { prefix: String },
+    /// One path at or below `root`, written starting with `root`, such as a match `find` passes
+    /// to `-exec`.
+    Below { root: String },
+    /// The path of a pipe that carries this content, from a process substitution.
+    Pipe(Stream),
+}
+
+impl Arg {
+    /// Returns the text, if known.
+    pub(crate) fn literal(&self) -> Option<&str> {
+        match self {
+            Self::Literal(text) => Some(text),
+            Self::Unknown { .. } | Self::Below { .. } | Self::Pipe(_) => None,
+        }
+    }
+
+    /// Returns an unknown run of words.
+    pub(crate) const fn unknown() -> Self {
+        Self::Unknown {
+            prefix: String::new(),
+        }
+    }
+}
+
+/// The data a program reads from a pipe, a here-document or a file descriptor.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Stream {
+    /// Exactly this text.
+    Literal(String),
+    /// Anything.
+    Unknown,
+}
+
+/// One program run, or a stretch of code the engine cannot analyze.
+#[derive(Clone, Debug)]
+pub(crate) enum Execution {
+    /// An execution of an unknown program with unknown arguments.
+    Opaque { reason: String },
+    /// An analyzed execution.
+    Run(Run),
+}
+
+/// An analyzed execution.
+#[derive(Clone, Debug)]
+pub(crate) struct Run {
+    /// The program, or `None` for effects of the shell itself, such as a redirection, and for
+    /// file tools.
+    pub(crate) program: Option<Program>,
+    /// The facts the program's model established, by name.
+    pub(crate) facts: Vec<(&'static str, Truth)>,
+    pub(crate) effects: Vec<Effect>,
+    /// Whether this run only wraps another, like `timeout 5`, and so needs no allow of its own.
+    pub(crate) transparent: bool,
+}
+
+/// A program as rules name it.
+#[derive(Clone, Debug)]
+pub(crate) struct Program {
+    /// The name, which is the last component of the command word.
+    pub(crate) name: String,
+    pub(crate) subcommand: Subcommand,
+    /// What actually runs under that name.
+    pub(crate) identity: Identity,
+}
+
+/// What actually runs when a command names a program.
+///
+/// Models apply by name, which only errs toward strict for deny and ask, while an allow needs
+/// the identity: a file the policy trusts.
+#[derive(Clone, Debug)]
+pub(crate) enum Identity {
+    /// A builtin of the shell, which no file can replace.
+    Builtin,
+    /// The file the kernel runs, `Unknown` when the walk cannot establish it.
+    File(Place),
+}
+
+/// The subcommand words a model recognized, such as `push` for `git push`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Subcommand {
+    /// Exactly these words.
+    Known(Vec<String>),
+    /// These words, followed by words the model could not establish.
+    Partial(Vec<String>),
+}
+
+/// What an execution does to one path.
+#[derive(Clone, Debug)]
+pub(crate) struct Effect {
+    pub(crate) kind: EffectKind,
+    pub(crate) target: Target,
+    pub(crate) recursion: Recursion,
+}
+
+/// Whether an effect also acts on everything below its path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Recursion {
+    /// Only the path itself.
+    No,
+    /// The tree below it, without following the symlinks inside, as `rm -r` walks it.
+    Physical,
+    /// The tree below it, through the symlinks inside, as `grep -R` walks it.
+    Following,
+    /// Maybe the tree below it, maybe through symlinks, as a program without a model may.
+    Unknown,
+}
+
+impl Recursion {
+    /// Returns whether the effect reaches below its path.
+    pub(crate) const fn reaches_below(self) -> Truth {
+        match self {
+            Self::No => Truth::No,
+            Self::Physical | Self::Following => Truth::Yes,
+            Self::Unknown => Truth::Unknown,
+        }
+    }
+
+    /// Returns whether the walk below the path may pass through a symlink to anywhere.
+    pub(crate) const fn may_follow_links(self) -> bool {
+        matches!(self, Self::Following | Self::Unknown)
+    }
+}
+
+/// The kinds of path effects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum EffectKind {
+    Read,
+    Write,
+    Delete,
+    Execute,
+    List,
+    /// An effect of a program without a model, which may be any of the others.
+    Unknown,
+}
+
+impl EffectKind {
+    /// Returns whether the effect may change the path.
+    pub(crate) const fn changes(self) -> bool {
+        matches!(self, Self::Write | Self::Delete | Self::Unknown)
+    }
+
+    /// Parses the name the policy file uses.
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "read" => Some(Self::Read),
+            "write" => Some(Self::Write),
+            "delete" => Some(Self::Delete),
+            "execute" => Some(Self::Execute),
+            "list" => Some(Self::List),
+            _ => None,
+        }
+    }
+}
+
+/// The path an effect acts on, both as written and as resolved.
+///
+/// A location rule matches either, so a read through a link named `.env` still matches a rule
+/// for `.env` files.
+#[derive(Clone, Debug)]
+pub(crate) struct Target {
+    /// The path as written, made absolute lexically.
+    pub(crate) name: Place,
+    /// The object the kernel will resolve it to.
+    pub(crate) object: Place,
+}

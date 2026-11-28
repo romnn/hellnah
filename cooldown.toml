@@ -1,0 +1,7 @@
+# Propose only releases at least 14 days old, so that a broken or compromised release
+# has time to surface before this repository adopts it.
+min-age = "14d"
+
+[global]
+# research/ holds throwaway spikes whose dependencies are not part of the product.
+exclude-folders = ["/research"]

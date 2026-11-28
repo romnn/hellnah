@@ -1,0 +1,270 @@
+//! Models for builtins that only print or test, and for programs whose file effects they spell
+//! out exactly: `rm`, `cat`, `ls` and `cp`.
+//!
+//! `rm`, `cat` and `ls` take only switches, so every word with a dash is one, and a word whose
+//! text is unknown may be several switches.
+//! `cp` lists the options it reads; any other option, or a word that may be one, leaves the
+//! argv to the fallback.
+
+use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
+use super::{Behavior, Invocation, fallback, join, literal};
+use crate::execution::{Arg, EffectKind, Recursion, Stream};
+use crate::truth::Truth;
+
+/// Returns the behavior of a file program, or `None` when the name is not one.
+pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
+    let args = invocation.args;
+    let behavior = match invocation.name {
+        name if is_plain_builtin(name) => Behavior::nothing(),
+        "echo" => echo(args),
+        "rm" => rm(args),
+        "cat" => cat(args, invocation.stdin),
+        "ls" => ls(args),
+        "cp" => cp(args),
+        _ => return None,
+    };
+    Some(behavior)
+}
+
+/// Returns whether a name is a shell builtin that does nothing a policy can see.
+///
+/// `printf` belongs here once the walk has handled `printf -v`.
+fn is_plain_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "true" | "false" | ":" | "test" | "[" | "pwd" | "printf" | "exit" | "shift"
+    )
+}
+
+/// Reads an argv with GNU conventions, or `None` when the reading is uncertain or asks only for
+/// help or the version, which runs nothing.
+pub(super) fn gnu(args: &[Arg], options: &'static [Opt]) -> Option<Parsed> {
+    let parsed = parse(
+        args,
+        &Syntax {
+            style: Style::Gnu,
+            options,
+            stop_at_operand: false,
+        },
+    );
+    (!parsed.uncertain).then_some(parsed)
+}
+
+/// Returns whether the argv only asks for help or the version.
+pub(super) fn informational(parsed: &Parsed) -> bool {
+    parsed.has("help") || parsed.has("version")
+}
+
+/// `echo`, whose output is known when every word is.
+///
+/// Backslashes are escapes to dash's and zsh's `echo` and literal to bash's, and only `-n` is
+/// a flag to every one, so anything else makes the output unknown.
+fn echo(args: &[Arg]) -> Behavior {
+    let (newline, words) = match args.split_first() {
+        Some((Arg::Literal(flag), rest)) if flag == "-n" => (false, rest),
+        _ => (true, args),
+    };
+    let texts: Option<Vec<&str>> = words.iter().map(Arg::literal).collect();
+    let stdout = match texts {
+        Some(texts)
+            if !texts
+                .iter()
+                .any(|text| text.contains('\\') || text.starts_with('-')) =>
+        {
+            let mut output = texts.join(" ");
+            if newline {
+                output.push('\n');
+            }
+            Stream::Literal(output)
+        }
+        Some(_) | None => Stream::Unknown,
+    };
+    Behavior {
+        stdout,
+        ..Behavior::nothing()
+    }
+}
+
+pub(super) const HELP: Opt = long("help", Takes::Nothing);
+pub(super) const VERSION: Opt = long("version", Takes::Nothing);
+
+/// The argv of a program whose options are all switches, split into switches and operands.
+struct Switches {
+    /// Bundles of short switches without the dash, such as `rf`.
+    short: Vec<String>,
+    /// Long switches without the dashes, such as `recursive`.
+    long: Vec<String>,
+    operands: Vec<Arg>,
+    /// Whether a word whose text is unknown may be a switch too.
+    unknown: bool,
+}
+
+impl Switches {
+    fn of(args: &[Arg]) -> Self {
+        let mut switches = Self {
+            short: Vec::new(),
+            long: Vec::new(),
+            operands: Vec::new(),
+            unknown: false,
+        };
+        let mut ended = false;
+        for arg in args {
+            match arg {
+                Arg::Literal(text) if !ended && text == "--" => ended = true,
+                Arg::Literal(text) if !ended && text.starts_with("--") => {
+                    switches
+                        .long
+                        .push(text.get(2..).unwrap_or_default().to_owned());
+                }
+                Arg::Literal(text) if !ended && text.len() > 1 && text.starts_with('-') => {
+                    switches
+                        .short
+                        .push(text.get(1..).unwrap_or_default().to_owned());
+                }
+                Arg::Unknown { .. } if !ended => {
+                    switches.unknown = true;
+                    switches.operands.push(Arg::unknown());
+                }
+                other => switches.operands.push(other.clone()),
+            }
+        }
+        switches
+    }
+
+    /// Returns whether one of `letters` or an abbreviation of `long` was given, unknown when a
+    /// word may be one.
+    fn has(&self, letters: &[char], long: &str) -> Truth {
+        let given = self.short.iter().any(|bundle| bundle.contains(letters))
+            || self.long.iter().any(|word| long.starts_with(word.as_str()));
+        if given {
+            Truth::Yes
+        } else if self.unknown {
+            Truth::Unknown
+        } else {
+            Truth::No
+        }
+    }
+}
+
+/// `rm`, which deletes each operand, recursively with `-r`.
+fn rm(args: &[Arg]) -> Behavior {
+    let switches = Switches::of(args);
+    let recursion = match switches.has(&['r', 'R'], "recursive") {
+        Truth::Yes => Recursion::Physical,
+        Truth::Unknown => Recursion::Unknown,
+        Truth::No => Recursion::No,
+    };
+    Behavior::nothing().on_each_link(EffectKind::Delete, &switches.operands, recursion)
+}
+
+/// `cat`, which reads each file and, without switches, passes a lone stdin through.
+fn cat(args: &[Arg], stdin: &Stream) -> Behavior {
+    let switches = Switches::of(args);
+    let files: Vec<&Arg> = switches
+        .operands
+        .iter()
+        .filter(|operand| operand.literal() != Some("-"))
+        .collect();
+    let stdout = if files.is_empty() && switches.short.is_empty() && switches.long.is_empty() {
+        stdin.clone()
+    } else {
+        Stream::Unknown
+    };
+    Behavior {
+        stdout,
+        ..Behavior::nothing().on_each(EffectKind::Read, files, Recursion::No)
+    }
+}
+
+/// `ls`, which lists each operand, or the working directory.
+///
+/// A word that an option takes as its value is listed too, which only lists more.
+fn ls(args: &[Arg]) -> Behavior {
+    let switches = Switches::of(args);
+    let recursion = match switches.has(&['R'], "recursive") {
+        Truth::Yes => Recursion::Physical,
+        Truth::Unknown => Recursion::Unknown,
+        Truth::No => Recursion::No,
+    };
+    let mut operands = switches.operands;
+    if operands.is_empty() {
+        operands.push(literal("."));
+    }
+    Behavior::nothing().on_each(EffectKind::List, &operands, recursion)
+}
+
+/// `cp` of files, which reads each source and writes the target.
+///
+/// Without the filesystem the model cannot tell whether the destination is a directory, so
+/// it writes both the destination and the name each source takes inside it; one of them is
+/// what `cp` writes, through any symlink already there.
+/// A recursive copy, or one that builds other paths, is left to the fallback.
+fn cp(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        long("backup", Takes::Optional),
+        short('b', Takes::Nothing),
+        long("debug", Takes::Nothing),
+        both('f', "force", Takes::Nothing),
+        both('i', "interactive", Takes::Nothing),
+        short('H', Takes::Nothing),
+        both('l', "link", Takes::Nothing),
+        both('L', "dereference", Takes::Nothing),
+        both('n', "no-clobber", Takes::Nothing),
+        both('P', "no-dereference", Takes::Nothing),
+        short('p', Takes::Nothing),
+        long("preserve", Takes::Optional),
+        long("no-preserve", Takes::Value),
+        long("remove-destination", Takes::Nothing),
+        long("sparse", Takes::Value),
+        long("strip-trailing-slashes", Takes::Nothing),
+        both('s', "symbolic-link", Takes::Nothing),
+        both('S', "suffix", Takes::Value),
+        both('t', "target-directory", Takes::Value),
+        both('T', "no-target-directory", Takes::Nothing),
+        both('u', "update", Takes::Optional),
+        both('v', "verbose", Takes::Nothing),
+        both('x', "one-file-system", Takes::Nothing),
+        HELP,
+        VERSION,
+    ];
+    let Some(parsed) = gnu(args, OPTIONS) else {
+        return fallback(args);
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    let mut operands: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
+    let targets: Vec<Arg> = if let Some(&directory) = parsed.values("target-directory").last() {
+        operands
+            .iter()
+            .map(|source| inside(directory, source))
+            .collect()
+    } else {
+        let Some(destination) = operands.pop() else {
+            return Behavior::nothing();
+        };
+        let mut targets = vec![destination.clone()];
+        if !parsed.has("no-target-directory") {
+            targets.extend(operands.iter().map(|source| inside(&destination, source)));
+        }
+        targets
+    };
+    Behavior::nothing()
+        .on_each(EffectKind::Read, &operands, Recursion::No)
+        .on_each(EffectKind::Write, &targets, Recursion::No)
+}
+
+/// Returns the path a source takes inside a destination directory.
+fn inside(directory: &Arg, source: &Arg) -> Arg {
+    match source {
+        Arg::Literal(text) => {
+            let name = text
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or_default();
+            join(directory, &literal(name))
+        }
+        Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => Arg::unknown(),
+    }
+}

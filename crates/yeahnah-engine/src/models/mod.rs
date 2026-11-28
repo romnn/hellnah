@@ -1,0 +1,326 @@
+//! Command models: what each program does with its argv.
+//!
+//! A model is the only place that knows a program's spelling, and it covers a program only as
+//! far as it can say exactly what the program does.
+//! Every other program, and every argv a model cannot read with certainty, gets the fallback:
+//! no facts, and each path a word may name an unknown effect on that path.
+
+mod files;
+mod find;
+mod gh;
+mod git;
+mod options;
+mod search;
+mod sed;
+mod shells;
+mod wrappers;
+
+pub(crate) use shells::{is_plain_letter, is_plain_option, is_plain_shopt_option};
+
+use std::collections::BTreeSet;
+
+use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
+use crate::request::Dialect;
+use crate::truth::Truth;
+
+/// One program invocation as a model sees it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Invocation<'a> {
+    /// The program name, the last component of the command word.
+    pub(crate) name: &'a str,
+    /// The arguments after the command word.
+    pub(crate) args: &'a [Arg],
+    pub(crate) stdin: &'a Stream,
+    /// The names of the variables in the environment the shell started with, which reach the
+    /// program unless the walk already made its run opaque.
+    pub(crate) exported: &'a BTreeSet<String>,
+}
+
+/// What one invocation does.
+#[derive(Clone, Debug)]
+pub(crate) struct Behavior {
+    pub(crate) subcommand: Subcommand,
+    pub(crate) facts: Vec<(&'static str, Truth)>,
+    pub(crate) effects: Vec<EffectSpec>,
+    pub(crate) children: Vec<Child>,
+    /// Whether the program only wraps its children, like `timeout`.
+    pub(crate) transparent: bool,
+    pub(crate) stdout: Stream,
+}
+
+impl Behavior {
+    /// A program that does nothing the policy can see.
+    pub(crate) const fn nothing() -> Self {
+        Self {
+            subcommand: Subcommand::Known(Vec::new()),
+            facts: Vec::new(),
+            effects: Vec::new(),
+            children: Vec::new(),
+            transparent: false,
+            stdout: Stream::Unknown,
+        }
+    }
+
+    /// A wrapper whose only role is to run its children.
+    pub(crate) fn wrapper(children: Vec<Child>) -> Self {
+        Self {
+            children,
+            transparent: true,
+            ..Self::nothing()
+        }
+    }
+
+    /// Adds an effect on each path, following a final symlink as opening a file does.
+    pub(crate) fn on_each<'a>(
+        mut self,
+        kind: EffectKind,
+        paths: impl IntoIterator<Item = &'a Arg>,
+        recursion: Recursion,
+    ) -> Self {
+        for path in paths {
+            self.effects.push(EffectSpec {
+                kind,
+                path: path.clone(),
+                recursion,
+                follow: true,
+            });
+        }
+        self
+    }
+
+    /// Adds an effect on each path, acting on a final symlink itself rather than its target.
+    pub(crate) fn on_each_link<'a>(
+        mut self,
+        kind: EffectKind,
+        paths: impl IntoIterator<Item = &'a Arg>,
+        recursion: Recursion,
+    ) -> Self {
+        for path in paths {
+            self.effects.push(EffectSpec {
+                kind,
+                path: path.clone(),
+                recursion,
+                follow: false,
+            });
+        }
+        self
+    }
+
+    /// Returns the fallback behavior with `facts` unknown, for an argv a model cannot read.
+    pub(crate) fn unknown(subcommand: Subcommand, facts: &[&'static str], args: &[Arg]) -> Self {
+        Self {
+            subcommand,
+            facts: facts.iter().map(|&fact| (fact, Truth::Unknown)).collect(),
+            ..fallback(args)
+        }
+    }
+}
+
+/// An effect on a path as written, before the walk resolves it.
+#[derive(Clone, Debug)]
+pub(crate) struct EffectSpec {
+    pub(crate) kind: EffectKind,
+    pub(crate) path: Arg,
+    pub(crate) recursion: Recursion,
+    /// Whether a final symlink is followed, as `cat` does and `rm` does not.
+    pub(crate) follow: bool,
+}
+
+/// Something a program runs.
+#[derive(Clone, Debug)]
+pub(crate) enum Child {
+    /// A program with an argv.
+    Command {
+        argv: Vec<Arg>,
+        cwd: ChildCwd,
+        stdin: Stream,
+    },
+    /// Shell code, run by a new shell.
+    Code {
+        code: Stream,
+        dialect: Dialect,
+        cwd: ChildCwd,
+    },
+    /// Code the engine cannot analyze.
+    Opaque(&'static str),
+}
+
+impl Child {
+    /// Runs `argv` in the parent's directory with the parent's stdin.
+    pub(crate) fn command(argv: Vec<Arg>, stdin: &Stream) -> Self {
+        Self::Command {
+            argv,
+            cwd: ChildCwd::Inherit,
+            stdin: stdin.clone(),
+        }
+    }
+}
+
+/// The working directory of a child.
+#[derive(Clone, Debug)]
+pub(crate) enum ChildCwd {
+    Inherit,
+    /// This directory, relative to the parent's.
+    Dir(Arg),
+}
+
+/// Returns what an invocation does.
+pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
+    let args = invocation.args;
+    wrappers::behavior(invocation)
+        .or_else(|| shells::behavior(invocation))
+        .or_else(|| files::behavior(invocation))
+        .or_else(|| search::behavior(invocation))
+        .or_else(|| sed::behavior(invocation))
+        .or_else(|| find::behavior(invocation))
+        .unwrap_or_else(|| match invocation.name {
+            "git" => git::behavior(args),
+            "gh" => gh::behavior(args),
+            _ => fallback(args),
+        })
+}
+
+/// Returns the facts a model defines for a program and subcommand, or none when the program has
+/// no model with facts.
+pub(crate) fn declared_facts(program: &str, subcommand: &[String]) -> &'static [&'static str] {
+    match program {
+        "git" => git::facts(subcommand),
+        "gh" => gh::facts(subcommand),
+        _ => &[],
+    }
+}
+
+/// Returns whether a program's model reads subcommands, so a rule may name one.
+pub(crate) fn has_subcommands(program: &str) -> bool {
+    matches!(program, "git" | "gh")
+}
+
+/// What a program without a model does: an unknown effect on every path its words may name,
+/// and on that path alone, since only a model knows that a program walks a tree.
+pub(crate) fn fallback(args: &[Arg]) -> Behavior {
+    let mut behavior = Behavior::nothing();
+    for arg in args {
+        let paths = match arg {
+            Arg::Literal(text) => match possible_paths(text) {
+                Some(paths) => paths.into_iter().map(literal).collect(),
+                None => vec![Arg::unknown()],
+            },
+            // An unknown word may hold a path, even after a dash.
+            Arg::Unknown { .. } => vec![Arg::unknown()],
+            other => vec![other.clone()],
+        };
+        for path in paths {
+            behavior.effects.push(EffectSpec {
+                kind: EffectKind::Unknown,
+                path,
+                recursion: Recursion::No,
+                follow: true,
+            });
+        }
+    }
+    behavior
+}
+
+/// What a program that can walk the tree below its operands does with an argv its model
+/// cannot read: the fallback's unknown effects, and one on the working directory, which such a
+/// program searches when no word names a path, each of which may reach the tree below its
+/// path.
+pub(crate) fn fallback_tree(args: &[Arg]) -> Behavior {
+    let mut behavior = fallback(args).on_each(EffectKind::Unknown, [&literal(".")], Recursion::No);
+    for effect in &mut behavior.effects {
+        effect.recursion = Recursion::Unknown;
+    }
+    behavior
+}
+
+/// How many parts of one word the fallback takes as separate possible paths.
+const MAX_PATHS_PER_WORD: usize = 16;
+
+/// The longest path a kernel opens, `PATH_MAX` on Linux.
+const MAX_PATH_BYTES: usize = 4096;
+
+/// Returns every part of a word that a program may take as a path: the word, unless it is an
+/// option, the text after each `=`, as in `--output=../x`, and every text that may be a
+/// value attached to a run of short options, as `-T/path` and `-ofile` are.
+///
+/// Returns `None`, so that the word is one unknown path, for a word longer than
+/// [`MAX_PATH_BYTES`] or with more than [`MAX_PATHS_PER_WORD`] parts, before any is copied.
+fn possible_paths(text: &str) -> Option<Vec<&str>> {
+    let attached = match text.strip_prefix('-') {
+        None => 1,
+        Some(letters) if !letters.starts_with('-') => letters.chars().count().saturating_sub(1),
+        Some(_) => 0,
+    };
+    if text.len() > MAX_PATH_BYTES || attached + text.matches('=').count() > MAX_PATHS_PER_WORD {
+        return None;
+    }
+    let mut paths = Vec::new();
+    match text.strip_prefix('-') {
+        None => paths.push(text),
+        // `-ofile` is `-o` with `file`, or `-of` with `ile`, depending on the program.
+        Some(letters) if !letters.starts_with('-') => paths.extend(
+            letters
+                .char_indices()
+                .skip(1)
+                .filter_map(|(index, _)| letters.get(index..)),
+        ),
+        Some(_) => {}
+    }
+    paths.extend(
+        text.match_indices('=')
+            .filter_map(|(index, _)| text.get(index + 1..)),
+    );
+    paths.retain(|path| !path.is_empty());
+    paths.sort_unstable();
+    paths.dedup();
+    Some(paths)
+}
+
+/// Joins a directory word and a name, as the program will.
+pub(crate) fn join(directory: &Arg, name: &Arg) -> Arg {
+    match (directory, name) {
+        (_, Arg::Literal(name)) if name.starts_with('/') => Arg::Literal(name.clone()),
+        (Arg::Literal(directory), Arg::Literal(name)) => {
+            Arg::Literal(format!("{}/{name}", directory.trim_end_matches('/')))
+        }
+        _ => Arg::unknown(),
+    }
+}
+
+/// Returns a word whose text is known as such.
+pub(crate) fn literal(text: &str) -> Arg {
+    Arg::Literal(text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fallback, literal, possible_paths};
+    use crate::execution::Arg;
+
+    /// The fallback keeps the value after `=` and every value a short option may have attached.
+    #[test]
+    fn keeps_every_possible_path() {
+        assert_eq!(possible_paths("build"), Some(vec!["build"]));
+        assert_eq!(possible_paths("--output=../x"), Some(vec!["../x"]));
+        assert_eq!(
+            possible_paths("-T/etc"),
+            Some(vec!["/etc", "c", "etc", "tc"])
+        );
+        assert_eq!(
+            possible_paths("DESTDIR=/usr"),
+            Some(vec!["/usr", "DESTDIR=/usr"])
+        );
+        assert_eq!(possible_paths("--release"), Some(Vec::new()));
+        assert_eq!(possible_paths("-v"), Some(Vec::new()));
+    }
+
+    /// A word with many candidates, or too long for a path, is one unknown path.
+    #[test]
+    fn collapses_long_words() {
+        let long = format!("-{}", "a".repeat(65_536));
+        let effects = fallback(&[literal(&long), literal(&"x".repeat(5000))]).effects;
+        let paths: Vec<&Arg> = effects.iter().map(|effect| &effect.path).collect();
+        assert_eq!(paths, vec![&Arg::unknown(), &Arg::unknown()]);
+        assert_eq!(possible_paths("-abcdefghijklmnopqr"), None);
+    }
+}

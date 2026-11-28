@@ -1,0 +1,1001 @@
+//! Simple commands: expansion, redirections, and dispatch to functions, builtins and models.
+
+use brush_parser::ast;
+use brush_parser::word;
+
+use super::misread;
+use super::parse;
+use super::state::{Cwd, Outcomes, State, Value};
+use super::walk::{MAX_DEPTH, Ran, Walker, merge_streams};
+use super::words::Mode;
+use crate::execution::{
+    Arg, Effect, EffectKind, Execution, Identity, Program, Recursion, Run, Stream, Subcommand,
+    Target,
+};
+use crate::fs::{Entry, FsView};
+use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation};
+use crate::path::{AbsPath, Place};
+use crate::request::Dialect;
+use crate::truth::Truth;
+
+/// How many argv readings one simple command may have before it is opaque.
+const MAX_ARGVS: usize = 16;
+
+/// The effects and streams a command's redirections give it.
+#[derive(Default)]
+pub(super) struct Redirected {
+    pub(super) effects: Vec<EffectSpec>,
+    /// The stdin a here-document, here-string or input file supplies.
+    pub(super) stdin: Option<Stream>,
+    /// Whether stdout no longer reaches a pipe as the command wrote it.
+    pub(super) stdout_moved: bool,
+}
+
+/// The builtins whose `NAME=value` arguments are assignments.
+pub(super) fn is_declaration(name: &str) -> bool {
+    matches!(
+        name,
+        "export" | "declare" | "typeset" | "local" | "readonly" | "integer" | "float"
+    )
+}
+
+/// Variables the shell keeps read-only from the start, so assigning one fails and leaves it
+/// as it was.
+pub(super) fn is_read_only(name: &str) -> bool {
+    matches!(
+        name,
+        "BASHOPTS" | "BASH_VERSINFO" | "EUID" | "PPID" | "SHELLOPTS" | "UID"
+    )
+}
+
+impl Walker<'_, '_> {
+    /// Walks a simple command in each state.
+    pub(super) fn simple(
+        &mut self,
+        command: &ast::SimpleCommand,
+        states: Vec<State>,
+        stdin: &Stream,
+    ) -> Ran {
+        let mut outcomes = Outcomes::default();
+        let mut streams = Vec::new();
+        for state in states {
+            let ran = self.simple_in(command, state, stdin);
+            outcomes.add(ran.outcomes);
+            streams.push(ran.stdout);
+        }
+        Ran {
+            outcomes: Outcomes {
+                ok: self.limit(outcomes.ok),
+                fail: self.limit(outcomes.fail),
+            },
+            stdout: merge_streams(streams),
+        }
+    }
+
+    fn simple_in(&mut self, command: &ast::SimpleCommand, mut state: State, stdin: &Stream) -> Ran {
+        if !self.step(&mut state) {
+            return Ran::both(vec![state]);
+        }
+        let name_text = command
+            .word_or_name
+            .as_ref()
+            .map(|word| word.value.as_str());
+        let declaration = name_text.is_some_and(is_declaration);
+        if let Some(reason) = misread::misread(command, &self.source) {
+            self.opaque_here(&mut state, reason);
+            return Ran::both(vec![state]);
+        }
+        // zsh's `noglob` turns off globbing for the words after it.
+        let word_mode = if self.dialect == Dialect::Zsh && name_text == Some("noglob") {
+            Mode::FieldsWithoutGlob
+        } else {
+            Mode::Fields
+        };
+        let mut assignments = Vec::new();
+        let mut words: Vec<Vec<Vec<Arg>>> = Vec::new();
+        let mut redirects = Vec::new();
+        let prefix = command.prefix.iter().flat_map(|prefix| &prefix.0);
+        let suffix = command.suffix.iter().flat_map(|suffix| &suffix.0);
+        for item in prefix {
+            match item {
+                ast::CommandPrefixOrSuffixItem::AssignmentWord(assignment, _) => {
+                    let (name, values) = self.assignment(&mut state, assignment);
+                    let values = values.into_iter().map(|value| vec![(name.clone(), value)]);
+                    assignments.push(values.collect());
+                }
+                other => self.item(&mut state, other, word_mode, &mut words, &mut redirects),
+            }
+        }
+        if let Some(name) = &command.word_or_name {
+            words.push(self.expand(&mut state, &name.value, Mode::Fields));
+        }
+        for item in suffix {
+            match item {
+                ast::CommandPrefixOrSuffixItem::AssignmentWord(_, word) if declaration => {
+                    words.push(self.expand(&mut state, &word.value, Mode::Single));
+                }
+                other => self.item(&mut state, other, word_mode, &mut words, &mut redirects),
+            }
+        }
+        // The shell performs redirections itself, before and whatever the command does.
+        let redirected = self.redirects(&mut state, &redirects);
+        let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
+        let state = self.apply_redirects(state, &redirected);
+        let (Some(readings), Some(argvs)) = (product(assignments), product(words)) else {
+            let mut state = state;
+            self.opaque_here(&mut state, "a command with too many possible readings");
+            return Ran::both(vec![state]);
+        };
+        let mut outcomes = Outcomes::default();
+        let mut streams = Vec::new();
+        for argv in &argvs {
+            for chosen in &readings {
+                let ran = self.dispatch(state.clone(), argv, chosen, &input);
+                outcomes.add(ran.outcomes);
+                streams.push(ran.stdout);
+            }
+        }
+        let stdout = if redirected.stdout_moved {
+            Stream::Unknown
+        } else {
+            merge_streams(streams)
+        };
+        Ran { outcomes, stdout }
+    }
+
+    /// Expands one word, process substitution or redirection of a simple command.
+    fn item<'item>(
+        &mut self,
+        state: &mut State,
+        item: &'item ast::CommandPrefixOrSuffixItem,
+        mode: Mode,
+        words: &mut Vec<Vec<Vec<Arg>>>,
+        redirects: &mut Vec<&'item ast::IoRedirect>,
+    ) {
+        match item {
+            // An assignment after the command name is an ordinary argument.
+            ast::CommandPrefixOrSuffixItem::Word(word)
+            | ast::CommandPrefixOrSuffixItem::AssignmentWord(_, word) => {
+                words.push(self.expand(state, &word.value, mode));
+            }
+            ast::CommandPrefixOrSuffixItem::IoRedirect(redirect) => redirects.push(redirect),
+            ast::CommandPrefixOrSuffixItem::ProcessSubstitution(_, subshell) => {
+                let content = self.process_substitution(state, subshell);
+                words.push(vec![vec![Arg::Pipe(content)]]);
+            }
+        }
+    }
+
+    /// Runs a process substitution in a subshell and returns what its pipe carries.
+    fn process_substitution(
+        &mut self,
+        state: &mut State,
+        subshell: &ast::SubshellCommand,
+    ) -> Stream {
+        let ran = self.list(&subshell.list, vec![state.clone()], &Stream::Unknown);
+        for after in ran.outcomes.all() {
+            state.changes.merge(&after.changes);
+        }
+        ran.stdout
+    }
+
+    /// Expands an assignment and returns the variable name and the values it may set.
+    pub(super) fn assignment(
+        &mut self,
+        state: &mut State,
+        assignment: &ast::Assignment,
+    ) -> (String, Vec<Value>) {
+        let name = match &assignment.name {
+            ast::AssignmentName::VariableName(name) => name.clone(),
+            ast::AssignmentName::ArrayElementName(name, index) => {
+                // An indexed array's subscript is arithmetic, which can run code.
+                self.arithmetic(state, index);
+                name.clone()
+            }
+        };
+        let values = match &assignment.value {
+            ast::AssignmentValue::Scalar(word) => self
+                .expand(state, &word.value, Mode::Single)
+                .iter()
+                .map(|alternative| match alternative.as_slice() {
+                    [Arg::Literal(text)] => Value::Literal(text.clone()),
+                    _ => Value::Unknown,
+                })
+                .collect(),
+            ast::AssignmentValue::Array(elements) => {
+                for (key, value) in elements {
+                    if let Some(key) = key {
+                        self.expand(state, &key.value, Mode::Single);
+                    }
+                    self.expand(state, &value.value, Mode::Fields);
+                }
+                vec![Value::Unknown]
+            }
+        };
+        // An assignment to a read-only variable fails and leaves it as it was.
+        if is_read_only(&name) || state.clobbered() {
+            return (name, vec![Value::Unknown]);
+        }
+        let existing = self.var(state, &name);
+        let mut values: Vec<Value> = values
+            .into_iter()
+            .map(|value| match (&assignment.name, assignment.append, value) {
+                (ast::AssignmentName::ArrayElementName(..), _, _) => Value::Unknown,
+                (_, true, Value::Literal(appended)) => match &existing {
+                    Value::Literal(existing) => Value::Literal(format!("{existing}{appended}")),
+                    Value::Unset => Value::Literal(appended),
+                    Value::Integer | Value::Unknown => Value::Unknown,
+                },
+                (_, true, _) => Value::Unknown,
+                (_, false, value) => value,
+            })
+            .collect();
+        values.sort();
+        values.dedup();
+        (name, values)
+    }
+
+    /// Evaluates redirections into effects and the streams they supply.
+    pub(super) fn redirects(
+        &mut self,
+        state: &mut State,
+        redirects: &[&ast::IoRedirect],
+    ) -> Redirected {
+        let mut redirected = Redirected::default();
+        for redirect in redirects.iter().copied() {
+            match redirect {
+                ast::IoRedirect::File(fd, kind, target) => {
+                    let reads = matches!(
+                        kind,
+                        ast::IoFileRedirectKind::Read
+                            | ast::IoFileRedirectKind::ReadAndWrite
+                            | ast::IoFileRedirectKind::DuplicateInput
+                    );
+                    let default_fd = i32::from(!reads);
+                    let fd = fd.unwrap_or(default_fd);
+                    let paths = match target {
+                        ast::IoFileRedirectTarget::Filename(word) => {
+                            self.redirect_targets(state, &word.value)
+                        }
+                        ast::IoFileRedirectTarget::Fd(_) => Vec::new(),
+                        // `>&word` with a word that is not a number writes to that file.
+                        ast::IoFileRedirectTarget::Duplicate(word) => {
+                            let arg = self.single_arg(state, &word.value);
+                            match arg.literal() {
+                                Some(text)
+                                    if text == "-"
+                                        || text
+                                            .chars()
+                                            .all(|character| character.is_ascii_digit()) =>
+                                {
+                                    Vec::new()
+                                }
+                                Some(_) | None => vec![arg],
+                            }
+                        }
+                        ast::IoFileRedirectTarget::ProcessSubstitution(_, subshell) => {
+                            self.process_substitution(state, subshell);
+                            Vec::new()
+                        }
+                    };
+                    // Whatever the target, the descriptor no longer carries what it did.
+                    match fd {
+                        0 => redirected.stdin = Some(Stream::Unknown),
+                        1 => redirected.stdout_moved = true,
+                        _ => {}
+                    }
+                    let kinds: &[EffectKind] = match kind {
+                        ast::IoFileRedirectKind::Read => &[EffectKind::Read],
+                        ast::IoFileRedirectKind::ReadAndWrite => {
+                            &[EffectKind::Read, EffectKind::Write]
+                        }
+                        ast::IoFileRedirectKind::Write
+                        | ast::IoFileRedirectKind::Append
+                        | ast::IoFileRedirectKind::Clobber
+                        | ast::IoFileRedirectKind::DuplicateInput
+                        | ast::IoFileRedirectKind::DuplicateOutput => &[EffectKind::Write],
+                    };
+                    for path in paths {
+                        for &kind in kinds {
+                            redirected.effects.push(EffectSpec {
+                                kind,
+                                path: path.clone(),
+                                recursion: Recursion::No,
+                                follow: true,
+                            });
+                        }
+                    }
+                }
+                ast::IoRedirect::HereDocument(fd, document) => {
+                    let content = self.here_document(state, document);
+                    match fd.unwrap_or(0) {
+                        0 => redirected.stdin = Some(content),
+                        1 => redirected.stdout_moved = true,
+                        _ => {}
+                    }
+                }
+                ast::IoRedirect::HereString(fd, word) => {
+                    let content = match self.single_arg(state, &word.value) {
+                        Arg::Literal(text) => Stream::Literal(format!("{text}\n")),
+                        Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => Stream::Unknown,
+                    };
+                    match fd.unwrap_or(0) {
+                        0 => redirected.stdin = Some(content),
+                        1 => redirected.stdout_moved = true,
+                        _ => {}
+                    }
+                }
+                ast::IoRedirect::OutputAndError(word, _) => {
+                    redirected.stdout_moved = true;
+                    for path in self.redirect_targets(state, &word.value) {
+                        redirected.effects.push(EffectSpec {
+                            kind: EffectKind::Write,
+                            path,
+                            recursion: Recursion::No,
+                            follow: true,
+                        });
+                    }
+                }
+            }
+        }
+        redirected
+    }
+
+    /// Emits and records the effects of redirections, which the shell performs itself.
+    pub(super) fn apply_redirects(&mut self, mut state: State, redirected: &Redirected) -> State {
+        if redirected.effects.is_empty() {
+            return state;
+        }
+        let effects = self.resolve_all(&state, &redirected.effects);
+        let run = Run {
+            program: None,
+            facts: Vec::new(),
+            effects,
+            transparent: true,
+        };
+        self.emit(&state, &Execution::Run(run.clone()));
+        record_changes(&mut state, &run.effects);
+        state
+    }
+
+    /// Resolves effect specs from the state's working directory, dropping those on no file.
+    fn resolve_all(&self, state: &State, specs: &[EffectSpec]) -> Vec<Effect> {
+        let view = self.view(state);
+        specs
+            .iter()
+            .filter_map(|spec| resolve_effect(&view, &state.cwd, spec))
+            .collect()
+    }
+
+    /// Expands a redirection target: bash and zsh glob it, and each word it may become is a
+    /// possible target, while POSIX `sh` takes it as one word.
+    fn redirect_targets(&mut self, state: &mut State, text: &str) -> Vec<Arg> {
+        let mode = if self.dialect == Dialect::Sh {
+            Mode::Single
+        } else {
+            Mode::Fields
+        };
+        let mut targets: Vec<Arg> = self
+            .expand(state, text, mode)
+            .into_iter()
+            .flatten()
+            .collect();
+        if targets.is_empty() {
+            targets.push(Arg::unknown());
+        }
+        targets
+    }
+
+    /// Returns a here-document's content; an unquoted delimiter means its expansions run.
+    fn here_document(&mut self, state: &mut State, document: &ast::IoHereDocument) -> Stream {
+        let body = if document.remove_tabs {
+            document
+                .doc
+                .value
+                .split_inclusive('\n')
+                .map(|line| line.trim_start_matches('\t'))
+                .collect()
+        } else {
+            document.doc.value.clone()
+        };
+        if !document.requires_expansion {
+            return Stream::Literal(body);
+        }
+        let Ok(pieces) = word::parse_heredoc(&body, &parse::options(&self.dialect)) else {
+            self.opaque_here(state, "a here-document brush cannot read");
+            return Stream::Unknown;
+        };
+        match self.literal_text(state, &pieces) {
+            Some(text) => Stream::Literal(text),
+            None => Stream::Unknown,
+        }
+    }
+
+    /// Expands a word into exactly one argument, as a here-string.
+    pub(super) fn single_arg(&mut self, state: &mut State, text: &str) -> Arg {
+        let alternatives = self.expand(state, text, Mode::Single);
+        match alternatives.as_slice() {
+            [single] => match single.as_slice() {
+                [arg] => arg.clone(),
+                _ => Arg::unknown(),
+            },
+            _ => Arg::unknown(),
+        }
+    }
+
+    /// Returns the value of a variable in `state`.
+    pub(super) fn var(&self, state: &State, name: &str) -> Value {
+        if let Some(value) = state.assigned(name) {
+            return value;
+        }
+        match name {
+            "PWD" => state.cwd.logical.exact().map_or(Value::Unknown, |cwd| {
+                Value::Literal(cwd.as_str().to_owned())
+            }),
+            "IFS" => Value::Literal(" \t\n".to_owned()),
+            _ => match self.context.environment.get(name) {
+                Some(Some(value)) => Value::Literal(value.clone()),
+                Some(None) => Value::Unset,
+                None => Value::Unknown,
+            },
+        }
+    }
+
+    /// Runs one argv reading of a simple command.
+    fn dispatch(
+        &mut self,
+        mut state: State,
+        argv: &[Arg],
+        assignments: &[(String, Value)],
+        stdin: &Stream,
+    ) -> Ran {
+        let Some((first, arguments)) = argv.split_first() else {
+            // Only assignments and redirections: they act on the shell itself.
+            for (name, value) in assignments {
+                state.set_var(name, value.clone());
+            }
+            return Ran::both(vec![state]);
+        };
+        let Arg::Literal(name) = first else {
+            self.opaque_here(&mut state, "the command name is not a literal word");
+            return Ran::both(vec![state]);
+        };
+        if self.is_unread_keyword(name) {
+            self.opaque_here(&mut state, "a zsh keyword brush reads as a command name");
+            return Ran::both(vec![state]);
+        }
+        self.run_named(state, name, arguments, assignments, stdin)
+    }
+
+    /// Runs a command by name: after any precommand modifiers, a function, builtin or program.
+    fn run_named(
+        &mut self,
+        mut state: State,
+        name: &str,
+        args: &[Arg],
+        assignments: &[(String, Value)],
+        stdin: &Stream,
+    ) -> Ran {
+        let zsh = self.dialect == Dialect::Zsh;
+        let mut name = name.to_owned();
+        let mut args = args;
+        let mut functions = true;
+        let mut builtins = true;
+        // Strip `command`, `builtin`, `exec` and zsh's modifiers, which run the rest of the
+        // words as a command.
+        loop {
+            match name.as_str() {
+                "command" | "builtin" | "exec" => {
+                    match modifier_options(&name, args) {
+                        Some(Modified::Run(rest)) => args = rest,
+                        Some(Modified::LookupOnly) => return Ran::both(vec![state]),
+                        None => {
+                            self.opaque_here(
+                                &mut state,
+                                "a precommand modifier option the walk does not follow",
+                            );
+                            return Ran::both(vec![state]);
+                        }
+                    }
+                    functions = false;
+                    // `exec` replaces the shell with a program.
+                    builtins &= name != "exec";
+                }
+                "noglob" | "nocorrect" | "-" if zsh => {}
+                _ => break,
+            }
+            let Some((first, tail)) = args.split_first() else {
+                // `exec` without a command only applies its redirections to the shell.
+                return Ran::both(vec![state]);
+            };
+            let Arg::Literal(next) = first else {
+                self.opaque_here(&mut state, "the command name is not a literal word");
+                return Ran::both(vec![state]);
+            };
+            name.clone_from(next);
+            args = tail;
+        }
+        if functions && let Some(&id) = state.functions.get(&name) {
+            return self.call_function(state, id, assignments, stdin);
+        }
+        if builtins && self.is_builtin(&name) {
+            // Assignments before a builtin last while it runs, or after it before a special
+            // builtin in POSIX `sh`, which the walk does not follow.
+            if !assignments.is_empty() {
+                self.opaque_here(&mut state, "assignments before a builtin");
+                return Ran::both(vec![state]);
+            }
+            if let Some(ran) = self.builtin(state.clone(), &name, args, stdin) {
+                return ran;
+            }
+            // A builtin that changes nothing the walk tracks, whose model gives its effects.
+            let (state, stdout) = self.run_program(state, &name, args, true, false, stdin);
+            return Ran {
+                outcomes: Outcomes::both(vec![state]),
+                stdout,
+            };
+        }
+        let changed_environment = !assignments.is_empty();
+        let (state, stdout) =
+            self.run_program(state, &name, args, false, changed_environment, stdin);
+        Ran {
+            outcomes: Outcomes::both(vec![state]),
+            stdout,
+        }
+    }
+
+    /// Calls a shell function, whose body runs in this shell.
+    fn call_function(
+        &mut self,
+        mut state: State,
+        id: usize,
+        assignments: &[(String, Value)],
+        stdin: &Stream,
+    ) -> Ran {
+        let Some((definition, source)) = self.functions.get(id).cloned() else {
+            self.opaque_here(&mut state, "a function the walk lost track of");
+            return Ran::both(vec![state]);
+        };
+        if self.depth >= MAX_DEPTH {
+            self.opaque_here(
+                &mut state,
+                "functions call each other too deeply to analyze",
+            );
+            return Ran::both(vec![state]);
+        }
+        let before = state.clone();
+        let outer_locals = std::mem::take(&mut state.locals);
+        // Assignments before a function reach the programs it runs.
+        for (name, value) in assignments {
+            state.set_var(name, value.clone());
+            state.export(name);
+        }
+        self.depth += 1;
+        let saved_source = std::mem::replace(&mut self.source, source);
+        let ast::FunctionBody(body, redirects) = &definition.body;
+        let outcomes = match redirects {
+            Some(redirects) => {
+                let redirected =
+                    self.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
+                let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
+                let entry = self.apply_redirects(state, &redirected);
+                self.compound(body, vec![entry], &input)
+            }
+            None => self.compound(body, vec![state], stdin),
+        };
+        self.source = saved_source;
+        self.depth -= 1;
+        // Locals and temporary assignments end with the call.
+        let restore = |mut after: State| {
+            let names: Vec<String> = after
+                .locals
+                .iter()
+                .cloned()
+                .chain(assignments.iter().map(|(name, _)| name.clone()))
+                .collect();
+            for name in names {
+                match before.assigned(&name) {
+                    Some(value) => after.set_var(&name, value),
+                    None => after.forget_var(&name),
+                }
+            }
+            for (name, _) in assignments {
+                after.restore_export(name, &before);
+            }
+            after.locals.clone_from(&outer_locals);
+            after
+        };
+        Ran {
+            outcomes: Outcomes {
+                ok: outcomes.ok.into_iter().map(restore).collect(),
+                fail: outcomes.fail.into_iter().map(restore).collect(),
+            },
+            stdout: Stream::Unknown,
+        }
+    }
+
+    /// Runs a program, or a builtin that changes nothing the walk tracks, through its model and
+    /// returns the state after it and its output.
+    ///
+    /// `changed_environment` says the command line itself sets variables for the program.
+    pub(super) fn run_program(
+        &mut self,
+        mut state: State,
+        word: &str,
+        args: &[Arg],
+        builtin: bool,
+        changed_environment: bool,
+        stdin: &Stream,
+    ) -> (State, Stream) {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        let behavior = models::behavior(&Invocation {
+            name,
+            args,
+            stdin,
+            exported: &self.context.exported,
+        });
+        let mut specs = behavior.effects.clone();
+        let identity = if builtin {
+            Identity::Builtin
+        } else if word.contains('/') {
+            // Running a program named by a path executes that file.
+            specs.push(EffectSpec {
+                kind: EffectKind::Execute,
+                path: Arg::Literal(word.to_owned()),
+                recursion: Recursion::No,
+                follow: true,
+            });
+            Identity::File(self.executable(&state, word))
+        } else {
+            Identity::File(self.locate(&state, name))
+        };
+        let effects = self.resolve_all(&state, &specs);
+        let run = Run {
+            program: Some(Program {
+                name: name.to_owned(),
+                subcommand: behavior.subcommand.clone(),
+                identity,
+            }),
+            facts: behavior.facts.clone(),
+            effects,
+            transparent: behavior.transparent,
+        };
+        self.emit(&state, &Execution::Run(run.clone()));
+        record_changes(&mut state, &run.effects);
+        // A builtin runs in the shell, which no environment variable redirects.
+        if !builtin && (changed_environment || state.environment_changed(&self.context.exported)) {
+            self.opaque_child(
+                &mut state,
+                "the command sets environment variables, which can change what a program runs",
+            );
+        }
+        let Behavior {
+            children, stdout, ..
+        } = behavior;
+        for child in children {
+            self.run_child(&mut state, child);
+        }
+        (state, stdout)
+    }
+
+    /// Returns the file a path-named command runs: the object the path resolves to, when it
+    /// is a file every user may execute.
+    fn executable(&self, state: &State, word: &str) -> Place {
+        let view = self.view(state);
+        match physical_place(&view, &state.cwd, word, true) {
+            Place::Exact(physical)
+                if view.entry_of(&physical)
+                    == Some(Entry::File {
+                        executable: Truth::Yes,
+                    }) =>
+            {
+                Place::Exact(physical)
+            }
+            Place::Exact(_) | Place::Below(_) | Place::Unknown => Place::Unknown,
+        }
+    }
+
+    /// Looks a command name up in `PATH` as the shell does, returning the object of the first
+    /// file there that every user may execute, or unknown when the search depends on
+    /// something the walk does not know or finds nothing.
+    ///
+    /// The shell passes over a file nobody may execute, as it passes over a directory.
+    fn locate(&self, state: &State, name: &str) -> Place {
+        let Value::Literal(path) = self.var(state, "PATH") else {
+            return Place::Unknown;
+        };
+        let view = self.view(state);
+        for directory in path.split(':') {
+            // An empty entry is the working directory.
+            let directory = if directory.is_empty() { "." } else { directory };
+            let candidate = format!("{}/{name}", directory.trim_end_matches('/'));
+            let Place::Exact(physical) = physical_place(&view, &state.cwd, &candidate, true) else {
+                return Place::Unknown;
+            };
+            match view.entry_of(&physical) {
+                Some(Entry::File {
+                    executable: Truth::Yes,
+                }) => return Place::Exact(physical),
+                Some(
+                    Entry::Missing
+                    | Entry::Directory
+                    | Entry::File {
+                        executable: Truth::No,
+                    },
+                ) => {}
+                Some(
+                    Entry::Device
+                    | Entry::Symlink(_)
+                    | Entry::File {
+                        executable: Truth::Unknown,
+                    },
+                )
+                | None => return Place::Unknown,
+            }
+        }
+        Place::Unknown
+    }
+
+    /// Runs something a program starts, in a process of its own.
+    fn run_child(&mut self, state: &mut State, child: Child) {
+        match child {
+            Child::Opaque(reason) => self.opaque_child(state, reason),
+            Child::Command { argv, cwd, stdin } => {
+                let Some((first, args)) = argv.split_first() else {
+                    return;
+                };
+                let Arg::Literal(word) = first else {
+                    self.opaque_child(state, "a program runs a command whose name is not literal");
+                    return;
+                };
+                if self.depth >= MAX_DEPTH {
+                    self.opaque_child(state, "programs nest too deeply to analyze");
+                    return;
+                }
+                let child_cwd = self.child_cwd(state, &cwd);
+                let child_state = State::process(child_cwd, state.changes.clone());
+                self.depth += 1;
+                let (after, _) = self.run_program(child_state, word, args, false, false, &stdin);
+                self.depth -= 1;
+                state.changes.merge(&after.changes);
+            }
+            Child::Code { code, dialect, cwd } => {
+                let Stream::Literal(code) = code else {
+                    self.opaque_child(state, "a program runs shell code that is not literal");
+                    return;
+                };
+                let child_cwd = self.child_cwd(state, &cwd);
+                let child_state = State::process(child_cwd, state.changes.clone());
+                let ran = self.run_code(&code, &dialect, child_state, &Stream::Unknown);
+                for after in ran.outcomes.all() {
+                    state.changes.merge(&after.changes);
+                }
+            }
+        }
+    }
+
+    /// Returns the working directory a child starts in: a new process has only the physical
+    /// directory, so its name is that directory too.
+    ///
+    /// A directory somewhere below a path, as `find -execdir` gives, is unknown, since a
+    /// relative path from it can reach any object through a symlink there.
+    fn child_cwd(&self, state: &State, cwd: &ChildCwd) -> Cwd {
+        let place = match cwd {
+            ChildCwd::Inherit => return state.cwd.clone(),
+            ChildCwd::Dir(Arg::Literal(text)) => {
+                physical_place(&self.view(state), &state.cwd, text, true)
+            }
+            ChildCwd::Dir(Arg::Below { .. } | Arg::Unknown { .. } | Arg::Pipe(_)) => Place::Unknown,
+        };
+        Cwd {
+            logical: place.clone(),
+            physical: place,
+        }
+    }
+
+    /// Emits a builtin as an execution of its own name.
+    pub(super) fn emit_builtin(&mut self, state: &State, name: &str, specs: &[EffectSpec]) {
+        let effects = self.resolve_all(state, specs);
+        let run = Run {
+            program: Some(Program {
+                name: name.to_owned(),
+                subcommand: Subcommand::Known(Vec::new()),
+                identity: Identity::Builtin,
+            }),
+            facts: Vec::new(),
+            effects,
+            transparent: false,
+        };
+        self.emit(state, &Execution::Run(run));
+    }
+}
+
+/// Returns the place a path text names, made absolute lexically against `cwd`.
+///
+/// A relative path from a directory that is not known exactly is unknown.
+pub(super) fn logical_place(cwd: &Place, text: &str) -> Place {
+    if let Some(path) = AbsPath::parse(text) {
+        return Place::Exact(path);
+    }
+    match cwd {
+        Place::Exact(cwd) => Place::Exact(cwd.join_lexically(text)),
+        Place::Below(_) | Place::Unknown => Place::Unknown,
+    }
+}
+
+/// Returns the object a path text resolves to, from the physical working directory, as the
+/// kernel resolves it.
+///
+/// A relative path from a directory that is not known exactly is unknown.
+pub(super) fn physical_place(view: &FsView<'_>, cwd: &Cwd, text: &str, follow: bool) -> Place {
+    let full = match (&cwd.physical, text.starts_with('/')) {
+        (_, true) => text.to_owned(),
+        (Place::Exact(cwd), false) => format!("{cwd}/{text}"),
+        (Place::Below(_) | Place::Unknown, false) => return Place::Unknown,
+    };
+    view.resolve(&full, follow)
+        .map_or(Place::Unknown, Place::Exact)
+}
+
+/// Returns whether an effect only uses a device that holds no file data, such as
+/// `/dev/null`, which the filesystem must show to be a device.
+fn is_stream_device(view: &FsView<'_>, kind: EffectKind, object: &Place) -> bool {
+    let Place::Exact(path) = object else {
+        return false;
+    };
+    matches!(kind, EffectKind::Read | EffectKind::Write)
+        && matches!(
+            path.as_str(),
+            "/dev/null" | "/dev/zero" | "/dev/full" | "/dev/random" | "/dev/urandom" | "/dev/tty"
+        )
+        && view.entry_of(path) == Some(Entry::Device)
+}
+
+/// Resolves an effect's path both as written and as the kernel will, or returns `None` when
+/// it acts on no file.
+pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) -> Option<Effect> {
+    let target = match &spec.path {
+        Arg::Literal(text) => {
+            if text.is_empty() {
+                return None;
+            }
+            let object = physical_place(view, cwd, text, spec.follow);
+            if is_stream_device(view, spec.kind, &object) {
+                return None;
+            }
+            Target {
+                name: logical_place(&cwd.logical, text),
+                object,
+            }
+        }
+        Arg::Below { root } => {
+            let name = match logical_place(&cwd.logical, root) {
+                Place::Exact(path) | Place::Below(path) => Place::Below(path),
+                Place::Unknown => Place::Unknown,
+            };
+            // A path below that is followed may be a symlink to anywhere.
+            let object = if spec.follow {
+                Place::Unknown
+            } else {
+                match physical_place(view, cwd, root, true) {
+                    Place::Exact(path) | Place::Below(path) => Place::Below(path),
+                    Place::Unknown => Place::Unknown,
+                }
+            };
+            Target { name, object }
+        }
+        Arg::Unknown { .. } => Target {
+            name: Place::Unknown,
+            object: Place::Unknown,
+        },
+        Arg::Pipe(_) => return None,
+    };
+    Some(Effect {
+        kind: spec.kind,
+        target,
+        recursion: spec.recursion,
+    })
+}
+
+/// Records the paths effects may have changed.
+fn record_changes(state: &mut State, effects: &[Effect]) {
+    for effect in effects.iter().filter(|effect| effect.kind.changes()) {
+        for place in [&effect.target.name, &effect.target.object] {
+            match place {
+                Place::Exact(path) | Place::Below(path) => state.changes.record(path),
+                Place::Unknown => state.changes.record_everything(),
+            }
+        }
+    }
+}
+
+/// What a precommand modifier leaves to run.
+enum Modified<'a> {
+    /// The command in these words.
+    Run(&'a [Arg]),
+    /// Nothing: `command -v` only looks a name up.
+    LookupOnly,
+}
+
+/// Reads the options of `command`, `builtin` or `exec`, or returns `None` for any option but
+/// `command -v` and `-V`, `exec -l` and `-a NAME`, and `--`.
+///
+/// `command -p` searches a default `PATH`, and `exec -c` empties the environment.
+fn modifier_options<'a>(modifier: &str, args: &'a [Arg]) -> Option<Modified<'a>> {
+    let mut rest = args;
+    loop {
+        let Some((first, tail)) = rest.split_first() else {
+            return Some(Modified::Run(rest));
+        };
+        let Arg::Literal(word) = first else {
+            return None;
+        };
+        if word == "--" {
+            return Some(Modified::Run(tail));
+        }
+        if !word.starts_with('-') || word == "-" {
+            return Some(Modified::Run(rest));
+        }
+        match (modifier, word.as_str()) {
+            ("command", "-v" | "-V") => return Some(Modified::LookupOnly),
+            ("exec", "-l") => rest = tail,
+            ("exec", "-a") => rest = tail.get(1..)?,
+            _ => return None,
+        }
+    }
+}
+
+/// Returns every reading of a command, one alternative per item combined, or `None` beyond
+/// [`MAX_ARGVS`] readings.
+fn product<T: Clone>(items: Vec<Vec<Vec<T>>>) -> Option<Vec<Vec<T>>> {
+    let count = items
+        .iter()
+        .map(Vec::len)
+        .try_fold(1_usize, usize::checked_mul)?;
+    if count > MAX_ARGVS {
+        return None;
+    }
+    let mut readings: Vec<Vec<T>> = vec![Vec::new()];
+    for alternatives in items {
+        let mut next = Vec::new();
+        for reading in &readings {
+            for alternative in &alternatives {
+                let mut combined = reading.clone();
+                combined.extend(alternative.iter().cloned());
+                next.push(combined);
+            }
+        }
+        readings = next;
+    }
+    Some(readings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::product;
+    use crate::execution::Arg;
+
+    fn word(text: &str) -> Arg {
+        Arg::Literal(text.to_owned())
+    }
+
+    /// Words with alternatives combine into every argv, and too many are no reading at all.
+    #[test]
+    fn combines_alternatives() {
+        let argvs = product(vec![
+            vec![vec![word("rm")]],
+            vec![vec![word("a")], vec![word("b")]],
+        ]);
+        assert_eq!(
+            argvs,
+            Some(vec![
+                vec![word("rm"), word("a")],
+                vec![word("rm"), word("b")]
+            ])
+        );
+        let many: Vec<Vec<Arg>> = (0..20)
+            .map(|index| vec![word(&index.to_string())])
+            .collect();
+        assert_eq!(product(vec![vec![vec![word("rm")]], many]), None);
+    }
+}

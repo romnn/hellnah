@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3d546d410fc18ee959aac0fa590c6faee43ff425f390387a17c58f0743b4ce80 # shrinks to index = Index(4903564880353171949), wrapper = "timeout 5"
+cc 235c334001d102522b6ee3d637a612fc052b4b33f7bbb4b093997fe0c363718d # shrinks to index = Index(10392531872512423446), before = false
+cc e0ddb934d75a33f5e4609f5bdc1ff70747d2b117097b83b2edb23661b5662c5a # shrinks to index = Index(17500757198134702816), wrapper = "timeout 5"
+cc 1034a2a5b80752b0f060bdf3df7b3b474f7ea7000f9b7725ea673d88d4b55bb6 # shrinks to index = Index(10724851205645088149), wrapper = "timeout 5"
+cc 2d80f21380a5ae883965164fefe4780560f390fb8d0d41bac482f79d11cea76e # shrinks to index = Index(10724851205645088149), position = Index(0)
+cc 22d16625264b8dab4b43aa4f19c22d45af060618091c7583b458b8dd21a19ecd # shrinks to index = Index(11519145862622121752), before = false

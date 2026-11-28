@@ -1,0 +1,69 @@
+//! The shell walk: from command text to the executions it can cause.
+
+mod arithmetic;
+mod builtins;
+mod command;
+pub(crate) mod misread;
+mod parse;
+mod state;
+mod walk;
+mod words;
+
+use crate::execution::{Effect, Stream};
+use crate::fs::{Changes, Filesystem, FsView};
+use crate::models::EffectSpec;
+use crate::path::Place;
+use crate::policy::Evaluator;
+use crate::request::{Context, Dialect};
+
+use state::{Cwd, State};
+use walk::Walker;
+
+/// Returns the working directory a harness reports, as the shell starts in it.
+pub(crate) fn start_cwd(cwd: &Place, view: &FsView<'_>) -> Cwd {
+    let physical = match cwd {
+        Place::Exact(path) => view
+            .resolve(path.as_str(), true)
+            .map_or(Place::Unknown, Place::Exact),
+        Place::Below(_) | Place::Unknown => Place::Unknown,
+    };
+    Cwd {
+        logical: cwd.clone(),
+        physical,
+    }
+}
+
+/// Walks a command line in one dialect, handing every execution to the evaluator.
+///
+/// The context gives the environment the shell starts with.
+pub(crate) fn analyze(
+    command: &str,
+    dialect: &Dialect,
+    cwd: &Place,
+    context: &Context,
+    fs: &dyn Filesystem,
+    evaluator: &mut Evaluator<'_>,
+) {
+    let mut walker = Walker::new(fs, context, evaluator, dialect.clone());
+    let changes = Changes::default();
+    let cwd = start_cwd(
+        cwd,
+        &FsView {
+            fs,
+            changes: &changes,
+            work: &walker.work,
+        },
+    );
+    let state = State::process(cwd, changes);
+    // What reaches the command's stdin is unknown: the harness or a later write may feed it.
+    walker.run_code(command, dialect, state, &Stream::Unknown);
+}
+
+/// Resolves the effect of a file tool on its path, from the working directory.
+pub(crate) fn resolve_file_effect(
+    spec: &EffectSpec,
+    cwd: &Place,
+    view: &FsView<'_>,
+) -> Option<Effect> {
+    command::resolve_effect(view, &start_cwd(cwd, view), spec)
+}

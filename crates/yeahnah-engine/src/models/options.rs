@@ -1,0 +1,421 @@
+//! Reading an argv's options the way the program's own parser does, keeping their order.
+//!
+//! The parse keeps every option and operand in argv order, so a model can let a later option
+//! override an earlier one.
+//! It is uncertain whenever it cannot know what a word does: an option the model does not
+//! list, an ambiguous abbreviation, a missing value, or a word whose text is unknown where an
+//! option could stand or taken as a value.
+//! An unknown word may be any number of words, so it may hold options, or leave an option's
+//! value to the word after it.
+//! Such a word may negate an earlier option, select a mode, or take the next word as its value,
+//! so a model must treat every fact and effect as unknown once the parse is uncertain.
+
+use crate::execution::Arg;
+
+/// Whether an option takes a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Takes {
+    Nothing,
+    /// A value, attached or as the next word.
+    Value,
+    /// A value only when attached, as in `--color=always` or `-d10`.
+    Optional,
+}
+
+/// One option a program accepts.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Opt {
+    pub(crate) short: Option<char>,
+    pub(crate) long: Option<&'static str>,
+    pub(crate) takes: Takes,
+}
+
+impl Opt {
+    /// Returns whether `name`, a long name or a short letter, names this option.
+    pub(crate) fn is(&self, name: &str) -> bool {
+        self.long == Some(name)
+            || self
+                .short
+                .is_some_and(|short| name.len() == short.len_utf8() && name.starts_with(short))
+    }
+}
+
+/// An option with a short and a long spelling.
+pub(crate) const fn both(short: char, long: &'static str, takes: Takes) -> Opt {
+    Opt {
+        short: Some(short),
+        long: Some(long),
+        takes,
+    }
+}
+
+/// An option with only a short spelling.
+pub(crate) const fn short(short: char, takes: Takes) -> Opt {
+    Opt {
+        short: Some(short),
+        long: None,
+        takes,
+    }
+}
+
+/// An option with only a long spelling.
+pub(crate) const fn long(long: &'static str, takes: Takes) -> Opt {
+    Opt {
+        short: None,
+        long: Some(long),
+        takes,
+    }
+}
+
+/// The conventions of a program's option parser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Style {
+    /// GNU `getopt_long`: long options may be abbreviated to a unique prefix.
+    Gnu,
+    /// git's parse-options: like GNU, and `--no-name` negates `--name`.
+    Git,
+    /// Go's pflag, as gh uses it: no abbreviations, and `--name=false` for a switch.
+    Pflag,
+}
+
+/// How a program reads its argv.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Syntax {
+    pub(crate) style: Style,
+    pub(crate) options: &'static [Opt],
+    /// Whether options end at the first operand, as for a wrapper whose operand is a command.
+    pub(crate) stop_at_operand: bool,
+}
+
+/// One word, or the option a word spells, in argv order.
+#[derive(Clone, Debug)]
+pub(crate) enum Item {
+    Flag {
+        option: &'static Opt,
+        value: Option<Arg>,
+        /// Whether it was spelled `--no-name`.
+        negated: bool,
+    },
+    Operand(Arg),
+    /// `--`, after which every word is an operand.
+    EndOfOptions,
+}
+
+/// An argv read by [`parse`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Parsed {
+    pub(crate) items: Vec<Item>,
+    /// Whether some word's meaning is unknown, which makes every fact unknown.
+    pub(crate) uncertain: bool,
+}
+
+impl Parsed {
+    /// Returns the operands in order.
+    pub(crate) fn operands(&self) -> Vec<&Arg> {
+        self.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Operand(arg) => Some(arg),
+                Item::Flag { .. } | Item::EndOfOptions => None,
+            })
+            .collect()
+    }
+
+    /// Returns whether the last spelling of the option `name` turns it on.
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.items
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                Item::Flag {
+                    option, negated, ..
+                } if option.is(name) => Some(!negated),
+                Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => None,
+            })
+            .unwrap_or(false)
+    }
+
+    /// Returns the values given to the option `name`, in order.
+    pub(crate) fn values(&self, name: &str) -> Vec<&Arg> {
+        self.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Flag {
+                    option,
+                    value: Some(value),
+                    negated: false,
+                } if option.is(name) => Some(value),
+                Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => None,
+            })
+            .collect()
+    }
+
+    /// Returns the last of the named options that is on, as a model chooses between modes.
+    pub(crate) fn last_of(&self, names: &[&str]) -> Option<&'static Opt> {
+        self.items.iter().rev().find_map(|item| match item {
+            Item::Flag {
+                option,
+                negated: false,
+                ..
+            } if names.iter().any(|name| option.is(name)) => Some(*option),
+            Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => None,
+        })
+    }
+
+    /// Returns whether `--` appeared.
+    pub(crate) fn ended_options(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| matches!(item, Item::EndOfOptions))
+    }
+
+    /// Returns the operands before `--` and after it.
+    pub(crate) fn split_operands(&self) -> (Vec<&Arg>, Vec<&Arg>) {
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        let mut ended = false;
+        for item in &self.items {
+            match item {
+                Item::EndOfOptions => ended = true,
+                Item::Operand(arg) if ended => after.push(arg),
+                Item::Operand(arg) => before.push(arg),
+                Item::Flag { .. } => {}
+            }
+        }
+        (before, after)
+    }
+}
+
+/// Reads `args` with a program's option syntax.
+pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
+    let mut parsed = Parsed::default();
+    let mut index = 0;
+    let mut options_ended = false;
+    while let Some(arg) = args.get(index) {
+        index += 1;
+        if options_ended {
+            parsed.items.push(Item::Operand(arg.clone()));
+            continue;
+        }
+        match arg {
+            Arg::Literal(text) if text == "--" => {
+                options_ended = true;
+                parsed.items.push(Item::EndOfOptions);
+            }
+            Arg::Literal(text) if text.len() > 2 && text.starts_with("--") => {
+                let body = text.get(2..).unwrap_or_default();
+                let (name, attached) = match body.split_once('=') {
+                    Some((name, value)) => (name, Some(Arg::Literal(value.to_owned()))),
+                    None => (body, None),
+                };
+                index += long_option(syntax, name, attached, args.get(index), &mut parsed);
+            }
+            Arg::Literal(text) if text.len() > 1 && text.starts_with('-') => {
+                let cluster = text.get(1..).unwrap_or_default();
+                index += short_options(syntax, cluster, args.get(index), &mut parsed);
+            }
+            Arg::Unknown { .. } => {
+                parsed.uncertain = true;
+                parsed.items.push(Item::Operand(arg.clone()));
+            }
+            Arg::Literal(_) | Arg::Below { .. } | Arg::Pipe(_) => {
+                parsed.items.push(Item::Operand(arg.clone()));
+                options_ended = syntax.stop_at_operand;
+            }
+        }
+    }
+    parsed
+}
+
+/// Reads a `--name` option, returning how many following words it took as its value.
+fn long_option(
+    syntax: &Syntax,
+    name: &str,
+    attached: Option<Arg>,
+    next: Option<&Arg>,
+    parsed: &mut Parsed,
+) -> usize {
+    let mut negated = false;
+    let mut option = find_long(syntax, name);
+    if option.is_none()
+        && syntax.style == Style::Git
+        && let Some(positive) = name.strip_prefix("no-")
+    {
+        option = find_long(syntax, positive).filter(|option| option.takes != Takes::Value);
+        negated = option.is_some();
+    }
+    let Some(option) = option else {
+        parsed.uncertain = true;
+        return 0;
+    };
+    let (value, consumed) = match (option.takes, attached, negated) {
+        (_, None, true) | (Takes::Nothing | Takes::Optional, None, false) => (None, 0),
+        (Takes::Value, None, false) => {
+            if let Some(next) = next {
+                parsed.uncertain |= matches!(next, Arg::Unknown { .. });
+                (Some(next.clone()), 1)
+            } else {
+                parsed.uncertain = true;
+                (None, 0)
+            }
+        }
+        (Takes::Value | Takes::Optional, Some(value), false) => (Some(value), 0),
+        // pflag lets a switch say `--name=false`.
+        (Takes::Nothing, Some(value), false) if syntax.style == Style::Pflag => {
+            match value.literal() {
+                Some("true") => (None, 0),
+                Some("false") => {
+                    negated = true;
+                    (None, 0)
+                }
+                _ => {
+                    parsed.uncertain = true;
+                    (None, 0)
+                }
+            }
+        }
+        (Takes::Nothing, Some(_), _) | (_, Some(_), true) => {
+            parsed.uncertain = true;
+            (None, 0)
+        }
+    };
+    parsed.items.push(Item::Flag {
+        option,
+        value,
+        negated,
+    });
+    consumed
+}
+
+/// Finds a long option by its exact name or, where the parser allows, a unique prefix.
+fn find_long(syntax: &Syntax, name: &str) -> Option<&'static Opt> {
+    let options = syntax.options;
+    if let Some(exact) = options.iter().find(|option| option.long == Some(name)) {
+        return Some(exact);
+    }
+    if syntax.style == Style::Pflag || name.is_empty() {
+        return None;
+    }
+    let mut candidates = options
+        .iter()
+        .filter(|option| option.long.is_some_and(|long| long.starts_with(name)));
+    // An ambiguous prefix is an error to the program, and unknown here.
+    match (candidates.next(), candidates.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    }
+}
+
+/// Reads a bundle of short options such as `-rf` or `-n10`, returning how many following words
+/// it took as a value.
+fn short_options(syntax: &Syntax, cluster: &str, next: Option<&Arg>, parsed: &mut Parsed) -> usize {
+    for (offset, character) in cluster.char_indices() {
+        let Some(option) = syntax
+            .options
+            .iter()
+            .find(|option| option.short == Some(character))
+        else {
+            parsed.uncertain = true;
+            return 0;
+        };
+        let rest = cluster
+            .get(offset + character.len_utf8()..)
+            .unwrap_or_default();
+        match option.takes {
+            Takes::Value | Takes::Optional if !rest.is_empty() => {
+                let value = match syntax.style {
+                    Style::Pflag => rest.strip_prefix('=').unwrap_or(rest),
+                    Style::Gnu | Style::Git => rest,
+                };
+                parsed.items.push(Item::Flag {
+                    option,
+                    value: Some(Arg::Literal(value.to_owned())),
+                    negated: false,
+                });
+                return 0;
+            }
+            Takes::Nothing | Takes::Optional => parsed.items.push(Item::Flag {
+                option,
+                value: None,
+                negated: false,
+            }),
+            Takes::Value => {
+                let Some(next) = next else {
+                    parsed.uncertain = true;
+                    return 0;
+                };
+                parsed.uncertain |= matches!(next, Arg::Unknown { .. });
+                parsed.items.push(Item::Flag {
+                    option,
+                    value: Some(next.clone()),
+                    negated: false,
+                });
+                return 1;
+            }
+        }
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Style, Syntax, Takes, both, long, parse};
+    use crate::execution::Arg;
+
+    const PUSH: Syntax = Syntax {
+        style: Style::Git,
+        options: &[
+            both('f', "force", Takes::Nothing),
+            long("force-with-lease", Takes::Optional),
+            long("force-if-includes", Takes::Nothing),
+            both('o', "push-option", Takes::Value),
+            both('u', "set-upstream", Takes::Nothing),
+        ],
+        stop_at_operand: false,
+    };
+
+    fn words(text: &str) -> Vec<Arg> {
+        text.split_whitespace()
+            .map(|word| Arg::Literal(word.to_owned()))
+            .collect()
+    }
+
+    /// Bundles, attached values, negation and unique prefixes read as git reads them.
+    #[test]
+    fn reads_git_options() {
+        let parsed = parse(&words("-fu origin --force-w=main --no-force"), &PUSH);
+        assert!(!parsed.uncertain);
+        assert!(!parsed.has("force"));
+        assert!(parsed.has("set-upstream"));
+        assert_eq!(
+            parsed.values("force-with-lease"),
+            vec![&Arg::Literal("main".to_owned())]
+        );
+        assert_eq!(parsed.operands(), vec![&Arg::Literal("origin".to_owned())]);
+    }
+
+    /// An ambiguous abbreviation, an unknown option or a word that may be one is uncertain.
+    #[test]
+    fn uncertainty() {
+        assert!(parse(&words("--forc"), &PUSH).uncertain);
+        assert!(parse(&words("--frobnicate"), &PUSH).uncertain);
+        let mut unknown = words("--force");
+        unknown.push(Arg::unknown());
+        assert!(parse(&unknown, &PUSH).uncertain);
+        // An unknown word may be several, even with a known start, and so may a value.
+        let mut prefixed = words("origin");
+        prefixed.push(Arg::Unknown {
+            prefix: "main".to_owned(),
+        });
+        assert!(parse(&prefixed, &PUSH).uncertain);
+        let mut value = words("-o");
+        value.push(Arg::unknown());
+        assert!(parse(&value, &PUSH).uncertain);
+        // After `--`, an unknown word is an operand.
+        let mut operand = words("--force --");
+        operand.push(Arg::unknown());
+        assert!(!parse(&operand, &PUSH).uncertain);
+        // `-o` takes the next word, so `--force` here is a push option.
+        assert!(!parse(&words("-o --force"), &PUSH).has("force"));
+    }
+}

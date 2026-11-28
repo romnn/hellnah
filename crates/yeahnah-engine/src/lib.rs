@@ -1,0 +1,41 @@
+//! Classifies coding-agent shell commands and file-tool calls as permission decisions.
+//!
+//! A [`Request`] names a shell command or file operation and where it runs.
+//! [`decide`] walks every reading of it under a [`Policy`] and answers one of the four
+//! [`Decision`]s, treating anything it cannot establish as unknown rather than harmless.
+//!
+//! ```
+//! use yeahnah_engine::{Decision, Policy};
+//!
+//! let policy = Policy::parse(r#"
+//!     [[rule]]
+//!     decision = "always_deny"
+//!     run = "git push"
+//!     if_any = ["force", "force_with_lease"]
+//!     reason = "Force pushes rewrite shared history."
+//! "#)?;
+//! let verdict = policy.decide_example("timeout 5 git push -fu origin main");
+//! assert_eq!(verdict.decision, Decision::AlwaysDeny);
+//! # Ok::<_, yeahnah_engine::PolicyError>(())
+//! ```
+
+mod decision;
+mod engine;
+mod execution;
+mod fs;
+mod models;
+mod path;
+mod pattern;
+mod policy;
+mod request;
+mod shell;
+mod truth;
+
+pub use decision::{Decision, Verdict};
+pub use engine::decide;
+pub use fs::{Entry, Filesystem, RealFilesystem};
+pub use path::AbsPath;
+pub use policy::{ExampleFailure, Policy, PolicyError};
+pub use request::{Action, Context, Dialect, FileAccess, Request};
+pub use shell::misread::misread;
+pub use truth::Truth;

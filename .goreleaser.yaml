@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+dist: goreleaser-dist
+
+# The native Rust builder drives cargo-zigbuild, so every target builds from Linux.
+# Linux targets use musl, Windows targets use the GNU or gnullvm ABI, and macOS targets use Darwin.
+builds:
+    - id: &bin yeahnah
+      builder: rust
+      binary: *bin
+      tool: cargo
+      command: zigbuild
+      targets:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+          - x86_64-apple-darwin
+          - aarch64-apple-darwin
+          - x86_64-pc-windows-gnu
+          - aarch64-pc-windows-gnullvm
+      flags: ["--release", "--package=yeahnah"]
+
+archives:
+    - id: *bin
+      ids: [*bin]
+      formats: ["tar.gz"]
+      name_template: "{{ .Binary }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+      files: [LICENSE]
+      format_overrides:
+          - goos: windows
+            formats: ["zip"]
+
+checksum:
+    name_template: "checksums.txt"
+
+changelog:
+    use: github
+    filters:
+        exclude: ["^ci:", "^docs:", "^test:"]
+
+# Publishes the cask to romnn/homebrew-tap, which must exist and accept TAP_GITHUB_TOKEN.
+homebrew_casks:
+    - name: *bin
+      ids: [*bin]
+      description: "Permission engine for coding-agent shell commands and file-tool calls."
+      # goreleaser expands the cask text before Homebrew reads it, so the Homebrew
+      # token must be escaped.
+      # Unsigned macOS binaries keep the quarantine attribute that Homebrew stages,
+      # so the cask clears it after install.
+      custom_block: |
+          os macos: "darwin", linux: "linux"
+
+          postflight_steps do
+            on_macos do
+              if_path_exists "/usr/bin/xattr" do
+                run "/usr/bin/xattr",
+                    args:         ["-dr", "com.apple.quarantine", "{{ `{{staged_path}}` }}/yeahnah"],
+                    must_succeed: false
+              end
+            end
+          end
+      directory: Casks
+      commit_author:
+          name: romnn
+          email: contact@romnn.com
+      repository:
+          owner: romnn
+          name: homebrew-tap
+          branch: main
+          token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+          pull_request:
+              enabled: false
+
+release:
+    draft: false

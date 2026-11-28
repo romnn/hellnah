@@ -1,0 +1,265 @@
+//! Models for `grep` and `rg`, which read files and the trees below directories.
+//!
+//! An argv either model cannot read gets the fallback's unknown effects, each of which may reach
+//! the tree below its path, since both programs can walk a tree.
+
+use std::collections::BTreeSet;
+
+use super::files::{HELP, gnu, informational};
+use super::options::{Opt, Takes, both, long, short};
+use super::{Behavior, Child, Invocation, fallback_tree, literal};
+use crate::execution::{Arg, EffectKind, Recursion, Stream};
+
+/// Returns the behavior of `grep` or `rg`, or `None` for another name.
+pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
+    match invocation.name {
+        "grep" => Some(grep(invocation.args)),
+        "rg" => Some(rg(invocation.args, invocation.exported)),
+        _ => None,
+    }
+}
+
+/// `grep`, which reads its files, recursively with `-r` or `-R`, hidden files included, and
+/// its pattern and exclude files.
+///
+/// `--include` and `--exclude` only narrow a recursive read, so the model reads every file.
+fn grep(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('E', "extended-regexp", Takes::Nothing),
+        both('F', "fixed-strings", Takes::Nothing),
+        both('G', "basic-regexp", Takes::Nothing),
+        both('P', "perl-regexp", Takes::Nothing),
+        both('e', "regexp", Takes::Value),
+        both('f', "file", Takes::Value),
+        both('i', "ignore-case", Takes::Nothing),
+        long("no-ignore-case", Takes::Nothing),
+        both('v', "invert-match", Takes::Nothing),
+        both('w', "word-regexp", Takes::Nothing),
+        both('x', "line-regexp", Takes::Nothing),
+        both('c', "count", Takes::Nothing),
+        long("color", Takes::Optional),
+        long("colour", Takes::Optional),
+        both('L', "files-without-match", Takes::Nothing),
+        both('l', "files-with-matches", Takes::Nothing),
+        both('m', "max-count", Takes::Value),
+        both('o', "only-matching", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing),
+        long("silent", Takes::Nothing),
+        both('s', "no-messages", Takes::Nothing),
+        both('b', "byte-offset", Takes::Nothing),
+        both('H', "with-filename", Takes::Nothing),
+        both('h', "no-filename", Takes::Nothing),
+        long("label", Takes::Value),
+        both('n', "line-number", Takes::Nothing),
+        both('T', "initial-tab", Takes::Nothing),
+        both('Z', "null", Takes::Nothing),
+        both('z', "null-data", Takes::Nothing),
+        both('a', "text", Takes::Nothing),
+        short('I', Takes::Nothing),
+        both('r', "recursive", Takes::Nothing),
+        both('R', "dereference-recursive", Takes::Nothing),
+        long("include", Takes::Value),
+        long("exclude", Takes::Value),
+        long("exclude-from", Takes::Value),
+        long("exclude-dir", Takes::Value),
+        both('A', "after-context", Takes::Value),
+        both('B', "before-context", Takes::Value),
+        both('C', "context", Takes::Value),
+        long("line-buffered", Takes::Nothing),
+        HELP,
+        both('V', "version", Takes::Nothing),
+    ];
+    let Some(parsed) = gnu(args, OPTIONS) else {
+        return fallback_tree(args);
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    let recursion = if parsed.has("R") {
+        Recursion::Following
+    } else if parsed.has("r") {
+        Recursion::Physical
+    } else {
+        Recursion::No
+    };
+    let operands = parsed.operands();
+    // The first operand is the pattern, unless `-e` or `-f` gave one.
+    let has_pattern = !parsed.values("regexp").is_empty() || !parsed.values("file").is_empty();
+    let mut files: Vec<Arg> = operands
+        .into_iter()
+        .skip(usize::from(!has_pattern))
+        .filter(|operand| operand.literal() != Some("-"))
+        .cloned()
+        .collect();
+    if files.is_empty() && recursion != Recursion::No {
+        files.push(literal("."));
+    }
+    let mut pattern_files: Vec<&Arg> = parsed.values("file");
+    pattern_files.extend(parsed.values("exclude-from"));
+    Behavior::nothing()
+        .on_each(EffectKind::Read, &files, recursion)
+        .on_each(EffectKind::Read, pattern_files, Recursion::No)
+}
+
+/// The options of `rg` the model reads.
+const RG_OPTIONS: &[Opt] = &[
+    both('i', "ignore-case", Takes::Nothing),
+    both('s', "case-sensitive", Takes::Nothing),
+    both('S', "smart-case", Takes::Nothing),
+    both('F', "fixed-strings", Takes::Nothing),
+    both('w', "word-regexp", Takes::Nothing),
+    both('x', "line-regexp", Takes::Nothing),
+    both('v', "invert-match", Takes::Nothing),
+    both('U', "multiline", Takes::Nothing),
+    long("multiline-dotall", Takes::Nothing),
+    both('P', "pcre2", Takes::Nothing),
+    long("engine", Takes::Value),
+    both('e', "regexp", Takes::Value),
+    both('f', "file", Takes::Value),
+    both('n', "line-number", Takes::Nothing),
+    both('N', "no-line-number", Takes::Nothing),
+    both('H', "with-filename", Takes::Nothing),
+    both('I', "no-filename", Takes::Nothing),
+    both('l', "files-with-matches", Takes::Nothing),
+    long("files-without-match", Takes::Nothing),
+    both('c', "count", Takes::Nothing),
+    long("count-matches", Takes::Nothing),
+    long("include-zero", Takes::Nothing),
+    both('o', "only-matching", Takes::Nothing),
+    both('q', "quiet", Takes::Nothing),
+    both('b', "byte-offset", Takes::Nothing),
+    long("column", Takes::Nothing),
+    long("no-column", Takes::Nothing),
+    long("heading", Takes::Nothing),
+    long("no-heading", Takes::Nothing),
+    both('p', "pretty", Takes::Nothing),
+    long("vimgrep", Takes::Nothing),
+    long("json", Takes::Nothing),
+    long("trim", Takes::Nothing),
+    both('0', "null", Takes::Nothing),
+    long("null-data", Takes::Nothing),
+    long("stats", Takes::Nothing),
+    long("passthru", Takes::Nothing),
+    both('a', "text", Takes::Nothing),
+    long("binary", Takes::Nothing),
+    long("crlf", Takes::Nothing),
+    long("line-buffered", Takes::Nothing),
+    long("block-buffered", Takes::Nothing),
+    long("no-messages", Takes::Nothing),
+    both('m', "max-count", Takes::Value),
+    both('A', "after-context", Takes::Value),
+    both('B', "before-context", Takes::Value),
+    both('C', "context", Takes::Value),
+    long("context-separator", Takes::Value),
+    long("field-match-separator", Takes::Value),
+    long("field-context-separator", Takes::Value),
+    long("path-separator", Takes::Value),
+    long("color", Takes::Value),
+    long("colors", Takes::Value),
+    both('r', "replace", Takes::Value),
+    both('M', "max-columns", Takes::Value),
+    long("max-columns-preview", Takes::Nothing),
+    long("sort", Takes::Value),
+    long("sortr", Takes::Value),
+    both('j', "threads", Takes::Value),
+    both('E', "encoding", Takes::Value),
+    both('g', "glob", Takes::Value),
+    long("iglob", Takes::Value),
+    both('t', "type", Takes::Value),
+    both('T', "type-not", Takes::Value),
+    long("type-add", Takes::Value),
+    both('d', "max-depth", Takes::Value),
+    long("max-filesize", Takes::Value),
+    long("hidden", Takes::Nothing),
+    short('.', Takes::Nothing),
+    both('u', "unrestricted", Takes::Nothing),
+    long("no-ignore", Takes::Nothing),
+    long("no-ignore-dot", Takes::Nothing),
+    long("no-ignore-exclude", Takes::Nothing),
+    long("no-ignore-files", Takes::Nothing),
+    long("no-ignore-global", Takes::Nothing),
+    long("no-ignore-parent", Takes::Nothing),
+    long("no-ignore-vcs", Takes::Nothing),
+    long("no-require-git", Takes::Nothing),
+    long("ignore-file", Takes::Value),
+    long("ignore-file-case-insensitive", Takes::Nothing),
+    both('L', "follow", Takes::Nothing),
+    long("one-file-system", Takes::Nothing),
+    long("files", Takes::Nothing),
+    long("pre", Takes::Value),
+    long("no-config", Takes::Nothing),
+    long("type-list", Takes::Nothing),
+    long("pcre2-version", Takes::Nothing),
+    both('h', "help", Takes::Nothing),
+    both('V', "version", Takes::Nothing),
+];
+
+/// `rg`, which reads the files it is given and every file below the directories it is given,
+/// or below the working directory when it is given none.
+///
+/// Hidden files count, since an ignore file can let rg search one, as `!.env` in `.ignore`
+/// does, and ignore files only narrow the search, so the options that skip them change
+/// nothing here.
+/// `--pre` runs its command on every file searched.
+/// A configuration file that `RIPGREP_CONFIG_PATH` names can add any option, so it makes the
+/// run opaque, while `--pre-glob`, `--search-zip` and every option the model does not list
+/// make its effects unknown.
+fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
+    let Some(parsed) = gnu(args, RG_OPTIONS) else {
+        return fallback_tree(args);
+    };
+    if informational(&parsed) || parsed.has("type-list") || parsed.has("pcre2-version") {
+        return Behavior::nothing();
+    }
+    if exported.contains("RIPGREP_CONFIG_PATH") && !parsed.has("no-config") {
+        return Behavior {
+            children: vec![Child::Opaque("rg reads options from RIPGREP_CONFIG_PATH")],
+            ..Behavior::nothing()
+        };
+    }
+    let listing = parsed.has("files");
+    // The first operand is the pattern, unless `-e`, `-f` or `--files` stands for it.
+    let has_pattern =
+        listing || !parsed.values("regexp").is_empty() || !parsed.values("file").is_empty();
+    let mut roots: Vec<Arg> = parsed
+        .operands()
+        .into_iter()
+        .skip(usize::from(!has_pattern))
+        .cloned()
+        .collect();
+    if roots.is_empty() {
+        roots.push(literal("."));
+    }
+    // `-` is stdin.
+    roots.retain(|root| root.literal() != Some("-"));
+    let recursion = if parsed.has("follow") {
+        Recursion::Following
+    } else {
+        Recursion::Physical
+    };
+    let kind = if listing {
+        EffectKind::List
+    } else {
+        EffectKind::Read
+    };
+    let mut read_files = parsed.values("file");
+    read_files.extend(parsed.values("ignore-file"));
+    let mut behavior = Behavior::nothing()
+        .on_each(kind, &roots, recursion)
+        .on_each(EffectKind::Read, read_files, Recursion::No);
+    if let Some(&command) = parsed.values("pre").last()
+        && !listing
+    {
+        behavior.children = roots
+            .iter()
+            .map(|root| {
+                let file = match root {
+                    Arg::Literal(root) => Arg::Below { root: root.clone() },
+                    other => other.clone(),
+                };
+                Child::command(vec![command.clone(), file], &Stream::Unknown)
+            })
+            .collect();
+    }
+    behavior
+}

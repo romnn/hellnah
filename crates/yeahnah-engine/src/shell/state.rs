@@ -1,0 +1,274 @@
+//! What the walk tracks along one path through a script, and the outcomes of a step.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::fs::Changes;
+use crate::path::Place;
+
+/// The variables with names in lower case that zsh or bash reads for itself: zsh's special
+/// parameters with every module loaded, its hook arrays, and bash's `auto_resume`.
+///
+/// Assigning `path` changes where zsh finds programs, and `functions[ls]` defines a function.
+const LOWER_CASE_SPECIALS: &str = "\
+    _ aliases argv auto_resume builtins cdpath chpwd_functions commands dirstack dis_aliases \
+    dis_builtins dis_functions dis_functions_source dis_galiases dis_patchars dis_reswords \
+    dis_saliases epochtime errnos fignore fpath funcfiletrace funcsourcetrace funcstack \
+    functions functions_source functrace galiases histchars history historywords jobdirs \
+    jobstates jobtexts keymaps langinfo mailpath manpath mapfile module_path modules nameddirs \
+    options parameters patchars path periodic_functions pipestatus precmd_functions \
+    preexec_functions prompt psvar reswords saliases signals status sysparams termcap terminfo \
+    userdirs usergroups watch widgets zsh_directory_name_functions zsh_eval_context \
+    zsh_scheduled_events zshaddhistory_functions zshexit_functions";
+
+/// Returns whether the shell may read a variable for itself in a way the walk does not follow,
+/// as it reads `PS4` or zsh's `path`.
+///
+/// Every name with an upper-case letter may be one, except those the walk reads as the shell
+/// does.
+fn may_be_special(name: &str) -> bool {
+    let followed = matches!(name, "CDPATH" | "HOME" | "IFS" | "OLDPWD" | "PATH" | "PWD");
+    !followed
+        && (name.chars().any(|character| character.is_ascii_uppercase())
+            || LOWER_CASE_SPECIALS
+                .split_whitespace()
+                .any(|special| special == name))
+}
+
+/// The value of a shell variable.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Value {
+    /// Definitely unset.
+    Unset,
+    /// Exactly this text.
+    Literal(String),
+    /// Some integer, as arithmetic leaves behind: safe to evaluate as arithmetic, but unknown
+    /// text.
+    Integer,
+    /// Anything.
+    Unknown,
+}
+
+/// A shell's working directory, as it names it and as the kernel holds it.
+///
+/// They differ after a `cd` through a symlink: `$PWD` keeps the link, while a relative path
+/// starts from the directory the link leads to.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Cwd {
+    /// The name, as `cd` keeps it in `$PWD`.
+    pub(crate) logical: Place,
+    /// The directory itself, with every symlink resolved.
+    pub(crate) physical: Place,
+}
+
+impl Cwd {
+    /// A working directory the walk cannot establish.
+    pub(crate) const fn unknown() -> Self {
+        Self {
+            logical: Place::Unknown,
+            physical: Place::Unknown,
+        }
+    }
+}
+
+/// The state of one shell along one path of the walk.
+///
+/// Paths that reach the same point with equal states merge, so everything here is ordered.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct State {
+    pub(crate) cwd: Cwd,
+    vars: BTreeMap<String, Value>,
+    /// Whether code the engine could not analyze ran in this shell, so any variable not in
+    /// `vars` may hold anything.
+    clobbered: bool,
+    /// Variables the walk exported, which every program it starts receives.
+    exported: BTreeSet<String>,
+    /// Function names and their ids in the walker's arena.
+    pub(crate) functions: BTreeMap<String, usize>,
+    /// Paths earlier commands may have changed.
+    pub(crate) changes: Changes,
+    /// Whether a command changed how the shell parses or expands the commands after it, which
+    /// makes every later one opaque.
+    pub(crate) parser_changed: bool,
+    /// Variables declared `local` in the function call that is running.
+    pub(crate) locals: BTreeSet<String>,
+}
+
+impl State {
+    /// Returns the state of a new shell process in `cwd`, which inherits the filesystem changes
+    /// made so far but no shell variables or functions.
+    pub(crate) fn process(cwd: Cwd, changes: Changes) -> Self {
+        Self {
+            cwd,
+            vars: BTreeMap::new(),
+            clobbered: false,
+            exported: BTreeSet::new(),
+            functions: BTreeMap::new(),
+            changes,
+            parser_changed: false,
+            locals: BTreeSet::new(),
+        }
+    }
+
+    /// Returns the value assigned in this shell, `None` when the variable comes from the
+    /// environment the shell started with, and `Unknown` after unanalyzable code ran.
+    pub(crate) fn assigned(&self, name: &str) -> Option<Value> {
+        match self.vars.get(name) {
+            Some(value) => Some(value.clone()),
+            None if self.clobbered => Some(Value::Unknown),
+            None => None,
+        }
+    }
+
+    pub(crate) fn set_var(&mut self, name: &str, value: Value) {
+        self.vars.insert(name.to_owned(), value);
+    }
+
+    /// Forgets an assignment, so the variable reads from the environment again.
+    pub(crate) fn forget_var(&mut self, name: &str) {
+        self.vars.remove(name);
+    }
+
+    /// Makes every variable unknown.
+    pub(crate) fn clobber_vars(&mut self) {
+        self.vars.clear();
+        self.clobbered = true;
+    }
+
+    /// Returns whether code the walk could not analyze ran in this shell, after which any
+    /// variable may hold anything, read-only attributes included.
+    pub(crate) const fn clobbered(&self) -> bool {
+        self.clobbered
+    }
+
+    /// Marks a variable as exported to the programs this shell starts.
+    pub(crate) fn export(&mut self, name: &str) {
+        self.exported.insert(name.to_owned());
+    }
+
+    /// Restores whether a variable is exported to what it was in `before`.
+    pub(crate) fn restore_export(&mut self, name: &str, before: &Self) {
+        if !before.exported.contains(name) {
+            self.exported.remove(name);
+        }
+    }
+
+    /// Returns whether programs this shell starts may get an environment other than the one
+    /// it started with, beyond `PWD` and `OLDPWD`, which follow the working directory, or may
+    /// run after an assignment to a variable the shell reads for itself.
+    ///
+    /// The shell exports every variable it started with, those in `exported`, so assigning or
+    /// unsetting one changes the environment, as exporting any variable does.
+    /// Any other assignment stays in the shell, unless the name may be one the shell reads.
+    pub(crate) fn environment_changed(&self, exported: &BTreeSet<String>) -> bool {
+        let inherited = |name: &&String| exported.contains(*name) || may_be_special(name);
+        self.clobbered
+            || self
+                .exported
+                .iter()
+                .chain(self.vars.keys().filter(inherited))
+                .any(|name| !matches!(name.as_str(), "PWD" | "OLDPWD"))
+    }
+
+    /// Records that code the engine could not analyze ran in this shell: it may have changed
+    /// the directory, any variable and any file.
+    pub(crate) fn clobber(&mut self) {
+        self.cwd = Cwd::unknown();
+        self.clobber_vars();
+        self.changes.record_everything();
+    }
+
+    /// Returns one state that holds every given state, with whatever differs made unknown.
+    ///
+    /// The second value is whether function definitions differed, which a state cannot
+    /// express as unknown.
+    pub(crate) fn join(states: &[Self]) -> Option<(Self, bool)> {
+        let (first, rest) = states.split_first()?;
+        let mut joined = first.clone();
+        let mut functions_differ = false;
+        for state in rest {
+            if joined.cwd.logical != state.cwd.logical {
+                joined.cwd.logical = Place::Unknown;
+            }
+            if joined.cwd.physical != state.cwd.physical {
+                joined.cwd.physical = Place::Unknown;
+            }
+            let names: BTreeSet<String> = joined
+                .vars
+                .keys()
+                .chain(state.vars.keys())
+                .cloned()
+                .collect();
+            for name in names {
+                if joined.vars.get(&name) != state.vars.get(&name) {
+                    joined.vars.insert(name, Value::Unknown);
+                }
+            }
+            joined.clobbered |= state.clobbered;
+            joined.exported.extend(state.exported.iter().cloned());
+            functions_differ |= joined.functions != state.functions;
+            joined.changes.merge(&state.changes);
+            joined.parser_changed |= state.parser_changed;
+            joined.locals.extend(state.locals.iter().cloned());
+        }
+        Some((joined, functions_differ))
+    }
+}
+
+/// The states a step can end in, split by whether it succeeded.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Outcomes {
+    pub(crate) ok: Vec<State>,
+    pub(crate) fail: Vec<State>,
+}
+
+impl Outcomes {
+    /// Returns outcomes where the step may have succeeded or failed in each state.
+    pub(crate) fn both(states: Vec<State>) -> Self {
+        Self {
+            ok: states.clone(),
+            fail: states,
+        }
+    }
+
+    /// Returns outcomes where the step succeeded in each state.
+    pub(crate) fn ok_only(states: Vec<State>) -> Self {
+        Self {
+            ok: states,
+            fail: Vec::new(),
+        }
+    }
+
+    /// Returns outcomes where the step failed in each state.
+    pub(crate) fn fail_only(states: Vec<State>) -> Self {
+        Self {
+            ok: Vec::new(),
+            fail: states,
+        }
+    }
+
+    pub(crate) fn add(&mut self, other: Self) {
+        self.ok.extend(other.ok);
+        self.fail.extend(other.fail);
+    }
+
+    /// Returns every state, deduplicated.
+    pub(crate) fn all(&self) -> Vec<State> {
+        let mut states: Vec<State> = self.ok.iter().chain(&self.fail).cloned().collect();
+        dedup(&mut states);
+        states
+    }
+
+    /// Swaps success and failure, as `!` does.
+    pub(crate) fn negate(self) -> Self {
+        Self {
+            ok: self.fail,
+            fail: self.ok,
+        }
+    }
+}
+
+/// Sorts and deduplicates states, which merges paths that reached the same state.
+pub(crate) fn dedup(states: &mut Vec<State>) {
+    states.sort();
+    states.dedup();
+}

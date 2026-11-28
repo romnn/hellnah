@@ -1,0 +1,2 @@
+# The regression corpus holds multi-line TOML strings, which must keep LF line endings.
+regressions.toml text eol=lf

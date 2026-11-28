@@ -44,10 +44,14 @@ bash-oracle is GPL-3.0 and only ever runs as a test oracle in that container; no
 - No parser reads zsh; the zsh reading comes from the bash tree, and zsh-only syntax is opaque.
 - Revisit in favor of rable if the fuzzer finds brush structurally wrong more often than the spike
   did.
+- That condition was evaluated on 2026-11-27 and brush stayed: rable agreed with the shells no more
+  often on the same inputs and has misreads of its own, while brush's dangerous misreads, groups 1
+  to 4 in [research/parser.md](../research/parser.md#fuzzing-results-2026-11-27), are detectable
+  and the walk marks them opaque.
 
 ## References
 
 - [research/parser.md](../research/parser.md) and `research/parser-spike/`
-- `research/parser-spike/oracle/Dockerfile`, the oracle image
+- `crates/yeahnah-parser-fuzz/`, the fuzzer, and its `oracle/Dockerfile`, the oracle image
 - [docs/plan.md](../docs/plan.md), "The walk" and "Testing"
 - <https://github.com/reubeno/brush>, <https://github.com/ldayton/bash-oracle>

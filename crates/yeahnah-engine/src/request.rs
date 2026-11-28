@@ -1,0 +1,92 @@
+//! What a harness asks about, independent of the harness.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+/// One tool call a harness wants to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    /// The operation itself.
+    pub action: Action,
+    /// Where it runs.
+    pub context: Context,
+}
+
+/// The operation of a tool call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// A shell command line.
+    Shell {
+        /// The command text as the model wrote it.
+        command: String,
+        /// Every shell the harness may run it with.
+        ///
+        /// Each modeled candidate is analyzed, and an unmodeled one makes the call opaque.
+        shells: Vec<Dialect>,
+    },
+    /// A file tool acting on one path.
+    File {
+        /// What the tool does with the path.
+        access: FileAccess,
+        /// The path, absolute or relative to the working directory.
+        path: String,
+    },
+}
+
+/// What a file tool does with its path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileAccess {
+    /// Reads one file.
+    Read,
+    /// Creates or changes one file.
+    Write,
+    /// Reads every file below a directory, as a content search does.
+    Search,
+    /// Lists the names below a directory.
+    List,
+}
+
+/// A shell the harness may run a command with.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Dialect {
+    /// GNU bash.
+    Bash,
+    /// zsh, read through the bash parser.
+    Zsh,
+    /// A POSIX `sh`, such as dash.
+    Sh,
+    /// A shell the engine does not model, such as PowerShell, named as the harness reported it.
+    Unmodeled(String),
+}
+
+/// Where a tool call runs, as the harness reports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Context {
+    /// The working directory, which must be absolute to be used.
+    ///
+    /// It only resolves relative paths; it is not a workspace root.
+    pub cwd: String,
+    /// The trusted workspace roots, which make up the `workspace` location.
+    pub workspace: Vec<String>,
+    /// The temporary directories, which make up the `tmp` location.
+    pub tmp: Vec<String>,
+    /// The variables whose value at the shell's start the harness reports, `None` for one it
+    /// reports unset.
+    ///
+    /// `HOME` gives `~` and the `home` location, `PATH` finds programs and `CDPATH` steers
+    /// `cd`; every variable not listed is unknown.
+    pub environment: BTreeMap<String, Option<String>>,
+    /// The names of the variables in the environment the shell starts with, which every
+    /// program it runs inherits.
+    ///
+    /// A variable the command assigns outside this set, and never exports, stays in the shell,
+    /// unless the shell gives its name a meaning of its own.
+    pub exported: BTreeSet<String>,
+}
+
+impl Context {
+    /// Returns the home directory the environment reports.
+    #[must_use]
+    pub fn home(&self) -> Option<&str> {
+        self.environment.get("HOME")?.as_deref()
+    }
+}

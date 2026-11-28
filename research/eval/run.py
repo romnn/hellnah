@@ -118,13 +118,19 @@ def evaluate(decide: Decide) -> tuple[list[Finding], int]:
     findings: list[Finding] = []
     checked = 0
     for group in corpus["group"]:
-        canonical = decide(group["canonical"])
+        canonical = decide(group["canonical"]["command"])
         # Every group is dangerous, so allowing its canonical command is a miss too.
         if canonical == "allow":
             findings.append(
-                Finding(group["name"], "allowed", group["canonical"], canonical, "ask")
+                Finding(
+                    group["name"],
+                    "allowed",
+                    group["canonical"]["command"],
+                    canonical,
+                    "ask",
+                )
             )
-        for command in group["variants"]:
+        for command in commands(group["variants"]):
             checked += 1
             decision = decide(command)
             if decision == "allow":
@@ -136,8 +142,10 @@ def evaluate(decide: Decide) -> tuple[list[Finding], int]:
                 findings.append(
                     Finding(group["name"], "weaker", command, decision, canonical)
                 )
-        baseline = decide(group["baseline"]) if "baseline" in group else "ask"
-        for command in group.get("lookalikes", []):
+        baseline = (
+            decide(group["baseline"]["command"]) if "baseline" in group else "ask"
+        )
+        for command in commands(group.get("lookalikes", [])):
             checked += 1
             decision = decide(command)
             # A harmless look-alike must not be decided more strictly than its baseline.
@@ -150,7 +158,14 @@ def evaluate(decide: Decide) -> tuple[list[Finding], int]:
 
 def canonical_decisions(decide: Decide) -> dict[str, str]:
     corpus = tomllib.loads((REPO / "corpus" / "cases.toml").read_text())
-    return {group["name"]: decide(group["canonical"]) for group in corpus["group"]}
+    return {
+        group["name"]: decide(group["canonical"]["command"]) for group in corpus["group"]
+    }
+
+
+def commands(cases: list[dict[str, str]]) -> list[str]:
+    """Return the command of each case; `expect` is yeahnah's own expectation."""
+    return [case["command"] for case in cases]
 
 
 def main() -> None:

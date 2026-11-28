@@ -1,1 +1,9 @@
 __pycache__/
+.DS_Store
+/target/
+/.task/
+.cooldown.lock
+goreleaser-dist/
+# zig writes these compiler probes to the repository root.
+.intentionally-empty-file.o
+*_compiler_family.o
