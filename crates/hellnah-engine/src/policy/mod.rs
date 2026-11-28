@@ -557,6 +557,8 @@ fn path_rule(
 
 #[cfg(test)]
 mod tests {
+    use indoc::indoc;
+
     use super::{Policy, PolicyError};
 
     /// A fact the model does not define fails the load, naming the rule.
@@ -573,19 +575,25 @@ mod tests {
         assert_eq!(location, "rule \"git push\"");
     }
 
-    /// Unknown keys are typos, not ignored settings.
+    /// Unknown keys, such as a misspelled field, fail the load rather than being ignored.
     #[test]
     fn unknown_keys_fail_the_load() {
-        assert!(
-            Policy::parse("[[rule]]\ndecision = \"ask_user\"\nrun = \"rm\"\nunles_any = []\n")
-                .is_err()
-        );
+        let typo = indoc! {r#"
+            [[rule]]
+            decision = "ask_user"
+            run = "rm"
+            unless_facts = []
+        "#};
+        assert!(Policy::parse(typo).is_err());
     }
 
     /// A location defined in two files fails the load, naming both.
     #[test]
     fn locations_are_defined_once() {
-        let file = "[locations]\nsecrets = [\"~/.ssh/**\"]\n";
+        let file = indoc! {r#"
+            [locations]
+            secrets = ["~/.ssh/**"]
+        "#};
         let error = Policy::parse_files([("a.toml", file), ("b.toml", file)])
             .unwrap_err()
             .to_string();

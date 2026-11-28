@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use googletest::prelude::*;
+use indoc::indoc;
 
 fn default_policy() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../policy/default.toml")
@@ -179,9 +180,17 @@ fn reads_policy_directories() -> Result<()> {
     std::fs::create_dir_all(directory.join("drafts"))?;
     std::fs::write(
         directory.join("locations.toml"),
-        "[locations]\nsecrets = [\"~/.ssh/**\"]\n",
+        indoc! {r#"
+            [locations]
+            secrets = ["~/.ssh/**"]
+        "#},
     )?;
-    let rule = "[[path]]\ndecision = \"ask_user\"\neffect = \"read\"\ninside = \"secrets\"\n";
+    let rule = indoc! {r#"
+        [[path]]
+        decision = "ask_user"
+        effect = "read"
+        inside = "secrets"
+    "#};
     std::fs::write(directory.join("secrets.toml"), rule)?;
     // Neither a subdirectory nor another kind of file is read.
     std::fs::write(directory.join("drafts/broken.toml"), "not toml")?;
@@ -191,7 +200,11 @@ fn reads_policy_directories() -> Result<()> {
     expect_that!(decision(&secret)?, eq("ask"));
 
     let duplicate = directory.join("more-locations.toml");
-    std::fs::write(&duplicate, "[locations]\nsecrets = [\"~/.aws/**\"]\n")?;
+    let locations = indoc! {r#"
+        [locations]
+        secrets = ["~/.aws/**"]
+    "#};
+    std::fs::write(&duplicate, locations)?;
     let output = run(&hook, &directory, &bash_payload("ls"))?;
     expect_that!(decision(&output)?, eq("deny"));
     expect_that!(reason(&output)?, contains_substring("more-locations.toml"));
@@ -217,8 +230,15 @@ fn tests_the_corpus() -> Result<()> {
     std::fs::create_dir_all(&corpus)?;
     std::fs::write(
         directory.join("policy.toml"),
-        "[locations]\nsecrets = [\"~/.ssh/**\"]\n\
-         [[path]]\ndecision = \"ask_user\"\neffect = \"read\"\ninside = \"secrets\"\n",
+        indoc! {r#"
+            [locations]
+            secrets = ["~/.ssh/**"]
+
+            [[path]]
+            decision = "ask_user"
+            effect = "read"
+            inside = "secrets"
+        "#},
     )?;
     // Without a corpus there is nothing to check besides the examples; an empty one fails.
     let output = run(&["test"], &directory, "")?;
@@ -231,10 +251,15 @@ fn tests_the_corpus() -> Result<()> {
     expect_that!(run(&["test"], &directory, "")?.status.code(), some(eq(0)));
 
     std::fs::create_dir(&corpus)?;
-    let cases = "[[scenario]]\ncwd = \"/w\"\nhome = \"/h\"\ncases = [\n\
-                 \x20 { read = \"/h/.ssh/Config\", expect = \"ask_user\" },\n\
-                 \x20 { read = \"/w/README.md\", expect = \"ask_user\" },\n\
-                 ]\n";
+    let cases = indoc! {r#"
+        [[scenario]]
+        cwd = "/w"
+        home = "/h"
+        cases = [
+          { read = "/h/.ssh/Config", expect = "ask_user" },
+          { read = "/w/README.md", expect = "ask_user" },
+        ]
+    "#};
     std::fs::write(corpus.join("reads.toml"), cases)?;
     let output = run(&["test"], &directory, "")?;
     expect_that!(output.status.code(), some(eq(1)));
