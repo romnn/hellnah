@@ -204,6 +204,8 @@ impl Parsed {
 /// A word that may give one is unknown: a bundle of short options that holds a listed letter, a
 /// prefix of a listed long option, which GNU and git programs accept, or a word whose text is
 /// unknown.
+/// So is every word after one whose text is unknown, which may be `--` and end the options,
+/// unless that word is a path known to start with a name, such as one `find` passes on.
 pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
     let mut result = Truth::No;
     for arg in args {
@@ -212,13 +214,15 @@ pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
             Arg::Literal(word) => word.as_str(),
             // A process substitution is a path, never an option.
             Arg::Pipe(_) => continue,
-            Arg::Unknown { .. } | Arg::Below { .. } => {
-                result = result.or(Truth::Unknown);
-                continue;
-            }
+            Arg::Below { root } if !root.is_empty() && !root.starts_with('-') => continue,
+            Arg::Unknown { .. } | Arg::Below { .. } => return Truth::Unknown,
         };
         for option in options {
-            result = result.or(gives(word, option.as_ref()));
+            match gives(word, option.as_ref()) {
+                Truth::Yes => return Truth::Yes,
+                Truth::Unknown => result = Truth::Unknown,
+                Truth::No => {}
+            }
         }
     }
     result
@@ -447,6 +451,28 @@ mod tests {
         assert_eq!(given(&["--in"]), Truth::Unknown);
         assert_eq!(given(&["-n", "--", "-i"]), Truth::No);
         assert_eq!(given(&["--include", "x"]), Truth::No);
+    }
+
+    /// A word whose text is unknown may be `--`, so an option after it is given at most as
+    /// unknown, while one before it still counts.
+    #[test]
+    fn options_after_an_unknown_word() {
+        let word = |text: &str| Arg::Literal(text.to_owned());
+        let options = ["-i", "--in-place"];
+        assert_eq!(
+            given(&[Arg::unknown(), word("-i"), word("f")], &options),
+            Truth::Unknown
+        );
+        assert_eq!(given(&[word("-i"), Arg::unknown()], &options), Truth::Yes);
+        assert_eq!(
+            given(&[Arg::unknown(), word("-n"), word("f")], &options),
+            Truth::Unknown
+        );
+        // A path known to start with `.` is neither an option nor `--`.
+        let below = Arg::Below {
+            root: ".".to_owned(),
+        };
+        assert_eq!(given(&[below, word("-i")], &options), Truth::Yes);
     }
 
     const PUSH: Syntax = Syntax {

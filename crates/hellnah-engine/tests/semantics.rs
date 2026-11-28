@@ -1016,6 +1016,10 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("sed --in-place=.bak s/a/b/ f", Ask),
         ("sed -ni p f", Unknown),
         ("sed -n p f", Defer),
+        // `$x` may be `--`, which would make `-i` the script.
+        ("sed \"$x\" -i s/a/b/ f", Unknown),
+        // `find` passes a path below `.`, which is no option, so `-p` still counts.
+        ("find . -type f -exec git add {} -p \\;", Ask),
         ("agentmux start --delegate codex x", Ask),
         ("timeout 5 agentmux start --help > /dev/null", Defer),
         ("agentmux start -h", Defer),
