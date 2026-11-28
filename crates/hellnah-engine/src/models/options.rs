@@ -204,8 +204,10 @@ impl Parsed {
 /// A word that may give one is unknown: a bundle of short options that holds a listed letter, a
 /// prefix of a listed long option, which GNU and git programs accept, or a word whose text is
 /// unknown.
+/// So is every word after one whose text is unknown, which may be `--` and end the options.
 pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
     let mut result = Truth::No;
+    let mut options_may_have_ended = false;
     for arg in args {
         let word = match arg {
             Arg::Literal(word) if word == "--" => break,
@@ -214,11 +216,17 @@ pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
             Arg::Pipe(_) => continue,
             Arg::Unknown { .. } | Arg::Below { .. } => {
                 result = result.or(Truth::Unknown);
+                options_may_have_ended = true;
                 continue;
             }
         };
         for option in options {
-            result = result.or(gives(word, option.as_ref()));
+            let gives = gives(word, option.as_ref());
+            result = result.or(if options_may_have_ended {
+                gives.and(Truth::Unknown)
+            } else {
+                gives
+            });
         }
     }
     result
@@ -447,6 +455,23 @@ mod tests {
         assert_eq!(given(&["--in"]), Truth::Unknown);
         assert_eq!(given(&["-n", "--", "-i"]), Truth::No);
         assert_eq!(given(&["--include", "x"]), Truth::No);
+    }
+
+    /// A word whose text is unknown may be `--`, so an option after it is given at most as
+    /// unknown, while one before it still counts.
+    #[test]
+    fn options_after_an_unknown_word() {
+        let word = |text: &str| Arg::Literal(text.to_owned());
+        let options = ["-i", "--in-place"];
+        assert_eq!(
+            given(&[Arg::unknown(), word("-i"), word("f")], &options),
+            Truth::Unknown
+        );
+        assert_eq!(given(&[word("-i"), Arg::unknown()], &options), Truth::Yes);
+        assert_eq!(
+            given(&[Arg::unknown(), word("-n"), word("f")], &options),
+            Truth::Unknown
+        );
     }
 
     const PUSH: Syntax = Syntax {

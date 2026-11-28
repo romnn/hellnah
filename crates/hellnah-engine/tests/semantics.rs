@@ -1016,6 +1016,8 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("sed --in-place=.bak s/a/b/ f", Ask),
         ("sed -ni p f", Unknown),
         ("sed -n p f", Defer),
+        // `$x` may be `--`, which would make `-i` the script.
+        ("sed \"$x\" -i s/a/b/ f", Unknown),
         ("agentmux start --delegate codex x", Ask),
         ("timeout 5 agentmux start --help > /dev/null", Defer),
         ("agentmux start -h", Defer),
