@@ -204,29 +204,25 @@ impl Parsed {
 /// A word that may give one is unknown: a bundle of short options that holds a listed letter, a
 /// prefix of a listed long option, which GNU and git programs accept, or a word whose text is
 /// unknown.
-/// So is every word after one whose text is unknown, which may be `--` and end the options.
+/// So is every word after one whose text is unknown, which may be `--` and end the options,
+/// unless that word is a path known to start with a name, such as one `find` passes on.
 pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
     let mut result = Truth::No;
-    let mut options_may_have_ended = false;
     for arg in args {
         let word = match arg {
             Arg::Literal(word) if word == "--" => break,
             Arg::Literal(word) => word.as_str(),
             // A process substitution is a path, never an option.
             Arg::Pipe(_) => continue,
-            Arg::Unknown { .. } | Arg::Below { .. } => {
-                result = result.or(Truth::Unknown);
-                options_may_have_ended = true;
-                continue;
-            }
+            Arg::Below { root } if !root.is_empty() && !root.starts_with('-') => continue,
+            Arg::Unknown { .. } | Arg::Below { .. } => return Truth::Unknown,
         };
         for option in options {
-            let gives = gives(word, option.as_ref());
-            result = result.or(if options_may_have_ended {
-                gives.and(Truth::Unknown)
-            } else {
-                gives
-            });
+            match gives(word, option.as_ref()) {
+                Truth::Yes => return Truth::Yes,
+                Truth::Unknown => result = Truth::Unknown,
+                Truth::No => {}
+            }
         }
     }
     result
@@ -472,6 +468,11 @@ mod tests {
             given(&[Arg::unknown(), word("-n"), word("f")], &options),
             Truth::Unknown
         );
+        // A path known to start with `.` is neither an option nor `--`.
+        let below = Arg::Below {
+            root: ".".to_owned(),
+        };
+        assert_eq!(given(&[below, word("-i")], &options), Truth::Yes);
     }
 
     const PUSH: Syntax = Syntax {
