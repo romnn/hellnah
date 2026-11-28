@@ -94,6 +94,8 @@ pub(crate) enum Condition {
         if_any: Vec<String>,
         unless_any: Vec<String>,
         if_option: Vec<String>,
+        /// Exact argument lists after the named words, each of which excuses the call.
+        unless_args: Vec<Vec<String>>,
     },
     /// Effects on paths in or out of locations.
     Path {
@@ -165,6 +167,8 @@ struct CommandRuleFile {
     unless_any: Vec<String>,
     #[serde(default)]
     if_option: Vec<String>,
+    #[serde(default)]
+    unless_args: Vec<String>,
     reason: Option<String>,
     #[serde(default, rename = "match")]
     matches: Vec<ExampleFile>,
@@ -466,6 +470,17 @@ fn command_rule(file: &str, rule: CommandRuleFile) -> Result<Rule, Problem> {
             format!("if_option names {option:?}, which is not an option"),
         ));
     }
+    let unless_args: Vec<Vec<String>> = rule
+        .unless_args
+        .iter()
+        .map(|args| args.split_whitespace().map(str::to_owned).collect())
+        .collect();
+    if unless_args.iter().any(Vec::is_empty) {
+        return Err(invalid(
+            label,
+            "unless_args holds an empty entry, which would excuse a call without arguments",
+        ));
+    }
     Ok(Rule {
         decision,
         reason: rule.reason,
@@ -475,6 +490,7 @@ fn command_rule(file: &str, rule: CommandRuleFile) -> Result<Rule, Problem> {
             if_any: rule.if_any,
             unless_any: rule.unless_any,
             if_option: rule.if_option,
+            unless_args,
         },
         label,
         file: file.to_owned(),

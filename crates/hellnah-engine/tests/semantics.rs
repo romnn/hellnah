@@ -934,7 +934,8 @@ fn moves_tees_and_links() -> Result<()> {
 }
 
 /// Rules name several programs, a program without a subcommand model by its leading words,
-/// and options by their raw words; the gh, git and kubectl models read the facts below.
+/// and options by their raw words, which can excuse a call too; the gh, git and kubectl
+/// models read the facts below.
 #[gtest]
 fn rules_read_programs_options_and_facts() -> Result<()> {
     let policy = Policy::parse(
@@ -954,6 +955,11 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         decision = "ask_user"
         run = "sed"
         if_option = ["-i", "--in-place"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = ["node", "agentmux start"]
+        unless_args = ["-h", "--help"]
 
         [[rule]]
         decision = "ask_user"
@@ -1010,6 +1016,17 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("sed --in-place=.bak s/a/b/ f", Ask),
         ("sed -ni p f", Unknown),
         ("sed -n p f", Defer),
+        ("agentmux start --delegate codex x", Ask),
+        ("timeout 5 agentmux start --help > /dev/null", Defer),
+        ("agentmux start -h", Defer),
+        // Only the exact words excuse a call, so an option that takes `--help` as its value
+        // does not, and neither does one before the subcommand.
+        ("agentmux start --file --help", Ask),
+        ("agentmux start --help x", Ask),
+        ("agentmux --json start --help", Unknown),
+        ("agentmux start \"$x\"", Unknown),
+        // Another entry's words never excuse a program: node runs the script `start`.
+        ("node start --help", Ask),
         ("gh pr merge 5 --squash -d", Ask),
         ("gh pr merge 5 --delete-branch=false", Defer),
         ("gh pr checks 5 --watch", Ask),
