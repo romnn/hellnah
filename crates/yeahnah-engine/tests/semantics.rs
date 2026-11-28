@@ -222,6 +222,8 @@ fn redirections_act_on_their_own() -> Result<()> {
         ("echo hi > .gi*", Ask),
         ("echo hi > /dev/null", Defer),
         ("echo hi > /dev/nul*", Defer),
+        // Only root may replace a node in `/dev`, so opaque code before does not reach it.
+        ("eval \"$x\"; ls 2>/dev/null", Unknown),
     ])?;
     Ok(())
 }
@@ -332,6 +334,8 @@ fn plain_variables_stay_in_the_shell() -> Result<()> {
 fn searches_read_trees() -> Result<()> {
     assert_decisions(&[
         ("grep -rn TODO .", Ask),
+        // A filter may skip any file below, so none there is read for certain.
+        ("grep -rn --include='*.rs' TODO .", Unknown),
         ("grep -rn TODO config", Defer),
         ("grep --directories=recurse TODO .", Unknown),
         ("rg TODO config", Defer),
@@ -391,7 +395,7 @@ fn names_and_objects_both_match() -> Result<()> {
 #[gtest]
 fn changes_invalidate_later_resolution() -> Result<()> {
     assert_decisions(&[
-        ("ln -sfn /etc link && rm -f link/hosts", Unknown),
+        ("touch link && rm -f link/hosts", Unknown),
         ("rm -f link/hosts", Defer),
         ("touch config/.env && cat config/.*", Unknown),
         ("cat config/.*", Defer),
@@ -894,6 +898,25 @@ fn dynamic_code_is_a_fact() -> Result<()> {
     Ok(())
 }
 
+/// `mv` deletes its sources and writes where they land, `tee` writes its files, and a symlink
+/// `ln` makes is resolved through by the commands after it.
+#[gtest]
+fn moves_tees_and_links() -> Result<()> {
+    assert_decisions(&[
+        ("mv sample ../trash/", Ask),
+        ("mv build/out.o build/old.o", Defer),
+        ("tee ../x < /dev/null", Ask),
+        ("tee -a out.log", Defer),
+        ("ln -sfn /etc link && rm -f link/hosts", Ask),
+        ("ln -s config/.env x && cat x", Ask),
+        // `out` is a link to /etc, which `ln` enters, while `-T` with `-f` replaces it.
+        ("ln -s x out", Ask),
+        ("ln -sfT /tmp out && rm -f out/x", Defer),
+        ("ln -sfn /tmp new && rm -f new/x", Defer),
+    ])?;
+    Ok(())
+}
+
 /// Rules name several programs, a program without a subcommand model by its leading words,
 /// and options by their raw words; the gh, git and kubectl models read the facts below.
 #[gtest]
@@ -993,6 +1016,7 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("kubectl get --raw /x", Ask),
         ("kubectl -A get pods", Unknown),
         ("kubectl config view", Defer),
+        ("kubectl config view --raw", Ask),
         ("kubectl get secret,cm x -o yaml", Ask),
         ("kubectl get secret x --template '{{.data}}'", Ask),
         ("kubectl get secrets", Defer),

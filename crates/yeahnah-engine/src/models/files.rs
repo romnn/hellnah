@@ -1,13 +1,13 @@
 //! Models for builtins that only print or test, and for programs whose file effects they spell
-//! out exactly: `rm`, `cat`, `ls` and `cp`.
+//! out exactly: `rm`, `cat`, `ls`, `cp`, `mv`, `ln` and `tee`.
 //!
 //! `rm`, `cat` and `ls` take only switches, so every word with a dash is one, and a word whose
 //! text is unknown may be several switches.
-//! `cp` lists the options it reads; any other option, or a word that may be one, leaves the
-//! argv to the fallback.
+//! The others list the options they read, those GNU and BSD share or GNU alone has; any other
+//! option, or a word that may be one, leaves the argv to the fallback.
 
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Invocation, fallback, join, literal};
+use super::{Behavior, Invocation, Link, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Stream};
 use crate::truth::Truth;
 
@@ -21,6 +21,9 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
         "cat" => cat(args, invocation.stdin),
         "ls" => ls(args),
         "cp" => cp(args),
+        "mv" => mv(args),
+        "ln" => ln(args),
+        "tee" => tee(args, invocation.stdin),
         _ => return None,
     };
     Some(behavior)
@@ -233,25 +236,150 @@ fn cp(args: &[Arg]) -> Behavior {
     if informational(&parsed) {
         return Behavior::nothing();
     }
-    let mut operands: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
-    let targets: Vec<Arg> = if let Some(&directory) = parsed.values("target-directory").last() {
-        operands
+    let (sources, targets) = landings(&parsed);
+    Behavior::nothing()
+        .on_each(EffectKind::Read, &sources, Recursion::No)
+        .on_each(EffectKind::Write, &targets, Recursion::No)
+}
+
+/// Returns the sources of `cp`, `mv` or `ln` and the paths they may land on: inside the `-t`
+/// directory, or the last operand and, unless `-T`, the name each source takes inside it.
+fn landings(parsed: &Parsed) -> (Vec<Arg>, Vec<Arg>) {
+    let mut sources: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
+    if let Some(&directory) = parsed.values("target-directory").last() {
+        let targets = sources
             .iter()
             .map(|source| inside(directory, source))
-            .collect()
-    } else {
-        let Some(destination) = operands.pop() else {
-            return Behavior::nothing();
-        };
-        let mut targets = vec![destination.clone()];
-        if !parsed.has("no-target-directory") {
-            targets.extend(operands.iter().map(|source| inside(&destination, source)));
-        }
-        targets
+            .collect();
+        return (sources, targets);
+    }
+    let Some(destination) = sources.pop() else {
+        return (Vec::new(), Vec::new());
     };
+    let mut targets = vec![destination.clone()];
+    if !parsed.has("no-target-directory") {
+        targets.extend(sources.iter().map(|source| inside(&destination, source)));
+    }
+    (sources, targets)
+}
+
+/// `mv`, which deletes each source and writes where it lands, with the tree below a
+/// directory, acting on a symlink itself.
+fn mv(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        long("backup", Takes::Optional),
+        short('b', Takes::Nothing),
+        both('f', "force", Takes::Nothing),
+        both('i', "interactive", Takes::Nothing),
+        both('n', "no-clobber", Takes::Nothing),
+        long("strip-trailing-slashes", Takes::Nothing),
+        both('S', "suffix", Takes::Value),
+        both('t', "target-directory", Takes::Value),
+        both('T', "no-target-directory", Takes::Nothing),
+        both('u', "update", Takes::Optional),
+        both('v', "verbose", Takes::Nothing),
+        HELP,
+        VERSION,
+    ];
+    let Some(parsed) = gnu(args, OPTIONS) else {
+        return fallback(args);
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    let (sources, targets) = landings(&parsed);
     Behavior::nothing()
-        .on_each(EffectKind::Read, &operands, Recursion::No)
-        .on_each(EffectKind::Write, &targets, Recursion::No)
+        .on_each_link(EffectKind::Delete, &sources, Recursion::Physical)
+        .on_each_link(EffectKind::Write, &targets, Recursion::Physical)
+}
+
+/// `ln`, which writes each link it makes and leaves the target alone.
+///
+/// A symbolic link is known to later commands where the walk can tell its path: always under
+/// `-t`, `-T`, a lone target or several targets, and for `ln TARGET LINK` only where `LINK`
+/// is not a directory to enter.
+fn ln(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        long("backup", Takes::Optional),
+        short('b', Takes::Nothing),
+        both('f', "force", Takes::Nothing),
+        both('i', "interactive", Takes::Nothing),
+        both('L', "logical", Takes::Nothing),
+        both('n', "no-dereference", Takes::Nothing),
+        both('P', "physical", Takes::Nothing),
+        both('r', "relative", Takes::Nothing),
+        both('s', "symbolic", Takes::Nothing),
+        both('S', "suffix", Takes::Value),
+        both('t', "target-directory", Takes::Value),
+        both('T', "no-target-directory", Takes::Nothing),
+        both('v', "verbose", Takes::Nothing),
+        HELP,
+        VERSION,
+    ];
+    let Some(parsed) = gnu(args, OPTIONS) else {
+        return fallback(args);
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    let operands = parsed.operands();
+    let into_named = !parsed.values("target-directory").is_empty();
+    let alone = operands.len() == 1 && !into_named;
+    let (sources, targets) = if alone {
+        let sources: Vec<Arg> = operands.into_iter().cloned().collect();
+        let targets = sources
+            .iter()
+            .map(|source| inside(&literal("."), source))
+            .collect();
+        (sources, targets)
+    } else {
+        landings(&parsed)
+    };
+    let mut behavior = Behavior::nothing().on_each_link(EffectKind::Write, &targets, Recursion::No);
+    if !parsed.has("symbolic") {
+        return behavior;
+    }
+    // Several targets land inside the last operand, which comes first among the paths.
+    let skip = usize::from(!into_named && sources.len() > 1);
+    // `ln TARGET LINK` enters `LINK` when that is a directory, so only there the path is a guess.
+    let exact = alone || into_named || sources.len() > 1 || parsed.has("no-target-directory");
+    let replaces_symlink = parsed.has("force") && (exact || parsed.has("no-dereference"));
+    for (source, path) in sources.iter().zip(targets.iter().skip(skip)) {
+        // `-r` rewrites a relative target against the link's directory.
+        if let Some(target) = source.literal()
+            && (!parsed.has("relative") || target.starts_with('/'))
+        {
+            behavior.links.push(Link {
+                path: path.clone(),
+                target: target.to_owned(),
+                replaces_symlink,
+            });
+        }
+    }
+    behavior
+}
+
+/// `tee`, which writes each file it names, appending or not, and passes its input on.
+fn tee(args: &[Arg], stdin: &Stream) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('a', "append", Takes::Nothing),
+        both('i', "ignore-interrupts", Takes::Nothing),
+        short('p', Takes::Nothing),
+        long("output-error", Takes::Optional),
+        HELP,
+        VERSION,
+    ];
+    let Some(parsed) = gnu(args, OPTIONS) else {
+        return fallback(args);
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    Behavior {
+        stdout: stdin.clone(),
+        ..Behavior::nothing()
+    }
+    .on_each(EffectKind::Write, parsed.operands(), Recursion::No)
 }
 
 /// Returns the path a source takes inside a destination directory.

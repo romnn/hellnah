@@ -133,7 +133,7 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
     };
     behavior.facts = vec![
         ("read_only", read_only(verb, second, rest)),
-        ("reads_secrets", reads_secrets(verb, rest)),
+        ("reads_secrets", reads_secrets(verb, second, rest)),
     ];
     behavior
 }
@@ -160,10 +160,14 @@ fn read_only(verb: &str, second: Option<&str>, rest: &[Arg]) -> Truth {
 /// Returns whether a command prints a secret's data: `get` of secrets, or a `--raw` path to
 /// them, in an output that shows the data.
 ///
-/// `describe secret` prints only the size of each key.
-fn reads_secrets(verb: &str, rest: &[Arg]) -> Truth {
-    if verb != "get" {
-        return Truth::No;
+/// `describe secret` prints only the size of each key, while `config view --raw` prints the
+/// credentials in the kubeconfig.
+fn reads_secrets(verb: &str, second: Option<&str>, rest: &[Arg]) -> Truth {
+    match (verb, second) {
+        ("get", _) => {}
+        ("config", Some("view")) => return given(rest, &["--raw"]),
+        ("config", None) => return Truth::Unknown,
+        _ => return Truth::No,
     }
     let parsed = parse(
         rest,

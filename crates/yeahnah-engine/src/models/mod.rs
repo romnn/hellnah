@@ -50,6 +50,19 @@ pub(crate) struct Behavior {
     /// Whether the program only wraps its children, like `timeout`.
     pub(crate) transparent: bool,
     pub(crate) stdout: Stream,
+    /// The symlinks it makes, which later commands resolve through.
+    pub(crate) links: Vec<Link>,
+}
+
+/// A symlink a program makes.
+#[derive(Clone, Debug)]
+pub(crate) struct Link {
+    /// Where the link is made, unless something it does not replace is there already.
+    pub(crate) path: Arg,
+    /// The target as the link holds it.
+    pub(crate) target: String,
+    /// Whether a symlink already at `path` is replaced, rather than kept or entered.
+    pub(crate) replaces_symlink: bool,
 }
 
 impl Behavior {
@@ -62,6 +75,7 @@ impl Behavior {
             children: Vec::new(),
             transparent: false,
             stdout: Stream::Unknown,
+            links: Vec::new(),
         }
     }
 

@@ -13,7 +13,7 @@ use crate::execution::{
     Target,
 };
 use crate::fs::{Entry, FsView};
-use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, fallback};
+use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -683,7 +683,15 @@ impl Walker<'_, '_> {
             transparent: behavior.transparent,
         };
         self.emit(&state, &Execution::Run(run.clone()));
+        let links: Vec<(AbsPath, String)> = behavior
+            .links
+            .iter()
+            .filter_map(|link| self.new_link(&state, link))
+            .collect();
         record_changes(&mut state, &run.effects);
+        for (path, target) in links {
+            state.changes.link(path, target);
+        }
         // A variable set for a program also reaches the programs it starts, which the walk
         // reads without it.
         let reaches_children = !assigned.is_empty() && !behavior.children.is_empty();
@@ -705,6 +713,24 @@ impl Walker<'_, '_> {
             self.run_child(&mut state, child);
         }
         (state, stdout)
+    }
+
+    /// Returns where a symlink a program is about to make lands, when nothing it would keep or
+    /// enter is there yet.
+    fn new_link(&self, state: &State, link: &Link) -> Option<(AbsPath, String)> {
+        let view = self.view(state);
+        let Place::Exact(path) = physical_place(&view, &state.cwd, link.path.literal()?, false)
+        else {
+            return None;
+        };
+        match view.entry_of(&path)? {
+            Entry::Missing => {}
+            Entry::Symlink(_) if link.replaces_symlink => {}
+            Entry::Symlink(_) | Entry::Directory | Entry::Device | Entry::File { .. } => {
+                return None;
+            }
+        }
+        Some((path, link.target.clone()))
     }
 
     /// Returns the file a path-named command runs: the object the path resolves to, when it
@@ -875,16 +901,23 @@ pub(super) fn physical_place(view: &FsView<'_>, cwd: &Cwd, text: &str, follow: b
 
 /// Returns whether an effect only uses a device that holds no file data, such as
 /// `/dev/null`, which the filesystem must show to be a device.
-fn is_stream_device(view: &FsView<'_>, kind: EffectKind, object: &Place) -> bool {
-    let Place::Exact(path) = object else {
-        return false;
+///
+/// The path is the object, or the text when an earlier change left the object unknown: only
+/// root may replace a node in `/dev`, so no change the command makes reaches these.
+fn is_stream_device(view: &FsView<'_>, kind: EffectKind, text: &str, object: &Place) -> bool {
+    let path = match object {
+        Place::Exact(path) => path.clone(),
+        Place::Below(_) | Place::Unknown => match AbsPath::parse(text) {
+            Some(path) => path,
+            None => return false,
+        },
     };
     matches!(kind, EffectKind::Read | EffectKind::Write)
         && matches!(
             path.as_str(),
             "/dev/null" | "/dev/zero" | "/dev/full" | "/dev/random" | "/dev/urandom" | "/dev/tty"
         )
-        && view.entry_of(path) == Some(Entry::Device)
+        && view.is_device(&path)
 }
 
 /// Resolves an effect's path both as written and as the kernel will, or returns `None` when
@@ -896,7 +929,7 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
                 return None;
             }
             let object = physical_place(view, cwd, text, spec.follow);
-            if is_stream_device(view, spec.kind, &object) {
+            if is_stream_device(view, spec.kind, text, &object) {
                 return None;
             }
             Target {

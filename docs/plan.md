@@ -283,8 +283,10 @@ A resolution, glob expansion or recursive effect may only rely on filesystem sta
 earlier on the same path can have changed. A write, delete or unknown effect on a path changes that
 path, everything below it, and the listing of its parent directory; an opaque execution changes
 everything. A later path that passes through a changed path, or a glob or recursive effect that
-reads a changed listing, is unknown. So in `ln -sfn /outside link && rm -f link/x` the delete's
-location is unknown, and in `cp sample config/.env && cat config/.*` the glob is unknown.
+reads a changed listing, is unknown, so in `cp sample config/.env && cat config/.*` the glob is
+unknown. The one change that is known is a symlink `ln -s` makes where nothing was, or where
+`-f` replaces a symlink: a later path resolves through it, so `ln -sfn /outside link && rm -f
+link/x` deletes `/outside/x`.
 
 Locations are named sets of paths, written as glob patterns: a plain path names only that path,
 and `dir/**` names `dir` and everything below it.

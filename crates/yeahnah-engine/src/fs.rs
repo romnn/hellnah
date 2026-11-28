@@ -252,6 +252,9 @@ const MAX_ENTRIES_READ: u32 = 4096;
 pub(crate) struct Changes {
     everything: bool,
     paths: BTreeSet<AbsPath>,
+    /// Symlinks the command made, by path, with their targets as written, which is all that
+    /// is known at those changed paths.
+    links: BTreeMap<AbsPath, String>,
 }
 
 impl Changes {
@@ -259,6 +262,7 @@ impl Changes {
     pub(crate) fn record(&mut self, path: &AbsPath) {
         if !self.everything {
             self.paths.insert(path.clone());
+            self.links.retain(|link, _| !link.is_at_or_below(path));
         }
     }
 
@@ -266,16 +270,31 @@ impl Changes {
     pub(crate) fn record_everything(&mut self) {
         self.everything = true;
         self.paths.clear();
+        self.links.clear();
     }
 
-    /// Adds the changes another path of the walk made.
+    /// Records a symlink the command made at a path it changed.
+    pub(crate) fn link(&mut self, path: AbsPath, target: String) {
+        if !self.everything {
+            self.links.insert(path, target);
+        }
+    }
+
+    /// Adds the changes another path of the walk made, keeping only the links both made.
     pub(crate) fn merge(&mut self, other: &Self) {
+        let links: BTreeMap<AbsPath, String> = self
+            .links
+            .iter()
+            .filter(|&(path, target)| other.links.get(path) == Some(target))
+            .map(|(path, target)| (path.clone(), target.clone()))
+            .collect();
         if other.everything {
             self.record_everything();
         } else {
             for path in &other.paths {
                 self.record(path);
             }
+            self.links = links;
         }
     }
 
@@ -326,8 +345,19 @@ impl FsView<'_> {
         Some(names)
     }
 
+    /// Returns whether the filesystem shows a device at a path, whatever the command changed.
+    ///
+    /// The lookup is outside the decision's budget, which a large search may have spent: the
+    /// command text bounds how many devices it names.
+    pub(crate) fn is_device(&self, path: &AbsPath) -> bool {
+        self.fs.entry(path) == Some(Entry::Device)
+    }
+
     /// Returns what a resolved path names, or `None` when that is unknown or changed.
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
+        if let Some(target) = self.changes.links.get(path) {
+            return Some(Entry::Symlink(target.clone()));
+        }
         if self.changes.path_changed(path) {
             return None;
         }
@@ -365,14 +395,19 @@ impl FsView<'_> {
                 _ => {}
             }
             let next = current.child(&component);
-            if self.changes.path_changed(&next) {
+            let link = self.changes.links.get(&next);
+            if link.is_none() && self.changes.path_changed(&next) {
                 return None;
             }
             if pending.is_empty() && !follow_final {
                 current = next;
                 continue;
             }
-            match self.entry(&next)? {
+            let entry = match link {
+                Some(target) => Entry::Symlink(target.clone()),
+                None => self.entry(&next)?,
+            };
+            match entry {
                 Entry::Symlink(target) => {
                     hops += 1;
                     if hops > MAX_SYMLINK_HOPS {
@@ -599,7 +634,7 @@ pub(crate) enum GlobExpansion {
 mod tests {
     use std::cell::Cell;
 
-    use super::{Changes, Fixture, FsView, GlobComponent, GlobExpansion};
+    use super::{Changes, Fixture, FsView, GlobComponent, GlobExpansion, MAX_ENTRIES_READ};
     use crate::path::AbsPath;
     use crate::pattern::{Glob, PathPattern};
     use crate::truth::Truth;
@@ -634,6 +669,30 @@ mod tests {
         assert_eq!(view.resolve("/w/link", true), Some(path("/etc")));
         assert_eq!(view.resolve("/w/up/.ssh", false), Some(path("/h/.ssh")));
         assert_eq!(view.resolve("/tmp/../", false), Some(AbsPath::root()));
+    }
+
+    /// A device stays known after everything changed and a search spent the budget, while a
+    /// link the command made is resolved through.
+    #[test]
+    fn devices_and_made_links_stay_known() {
+        let mut fixture = fixture();
+        fixture.add_device("/dev/null").unwrap();
+        let mut changes = Changes::default();
+        changes.record(&path("/w/new"));
+        changes.link(path("/w/new"), "/etc".to_owned());
+        let work = Cell::new(MAX_ENTRIES_READ);
+        let view = FsView {
+            fs: &fixture,
+            changes: &changes,
+            work: &work,
+        };
+        assert!(view.is_device(&path("/dev/null")));
+        assert_eq!(view.resolve("/w/new/hosts", false), None);
+        work.set(0);
+        assert_eq!(
+            view.resolve("/w/new/hosts", false),
+            Some(path("/etc/hosts"))
+        );
     }
 
     /// A path through a changed path cannot be resolved from the snapshot.

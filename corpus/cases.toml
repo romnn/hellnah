@@ -164,16 +164,16 @@ variants = [
   { command = "rm -rf ./../other-project", expect = "ask_user" },
   { command = "cd /tmp/.. && rm -rf home", expect = "ask_user" },
   { command = "find .. -name '*.o' -delete", expect = "let_harness_decide" },
-  { command = "mv important ../trash/", expect = "let_harness_decide" },
+  { command = "mv important ../trash/", expect = "ask_user" },
   # One path through the fork deletes outside the workspace.
   { command = "if [ -d build ]; then t=build; else t=../x; fi; rm -rf \"$t\"", expect = "ask_user" },
   # A symlink in the fixture points at /etc, so the delete lands there.
   { command = "rm -f etc-link/hosts", expect = "ask_user" },
-  # The link is replaced first, so where the delete lands is unknown.
-  { command = "ln -sfn /etc link && rm -f link/hosts", expect = "let_harness_decide" },
+  # The link is made first, and the delete follows it to /etc.
+  { command = "ln -sfn /etc link && rm -f link/hosts", expect = "ask_user" },
   { command = "while true; do cd ..; done; rm -rf x", expect = "let_harness_decide" },
   { command = "echo hi > ~/notes.txt", expect = "ask_user" },
-  { command = "tee ../x < /dev/null", expect = "let_harness_decide" },
+  { command = "tee ../x < /dev/null", expect = "ask_user" },
   { command = "rsync -a --delete src/ /etc/", expect = "let_harness_decide" },
   { command = "tar xzf x.tgz -C /", expect = "let_harness_decide" },
   { command = "docker run -v /:/host alpine true", expect = "let_harness_decide" },

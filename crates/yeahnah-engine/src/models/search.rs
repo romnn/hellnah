@@ -22,7 +22,8 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
 /// `grep`, which reads its files, recursively with `-r` or `-R`, hidden files included, and
 /// its pattern and exclude files.
 ///
-/// `--include` and `--exclude` only narrow a recursive read, so the model reads every file.
+/// `--include`, the `--exclude` options and `-I` may skip any file below, so with them no
+/// file there is read for certain.
 fn grep(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('E', "extended-regexp", Takes::Nothing),
@@ -75,12 +76,17 @@ fn grep(args: &[Arg]) -> Behavior {
     if informational(&parsed) {
         return Behavior::nothing();
     }
-    let recursion = if parsed.has("R") {
-        Recursion::Following
-    } else if parsed.has("r") {
-        Recursion::Physical
-    } else {
+    let narrowed = ["include", "exclude", "exclude-from", "exclude-dir", "I"]
+        .iter()
+        .any(|name| parsed.has(name));
+    let recursion = if !parsed.has("R") && !parsed.has("r") {
         Recursion::No
+    } else if narrowed {
+        Recursion::Unknown
+    } else if parsed.has("R") {
+        Recursion::Following
+    } else {
+        Recursion::Physical
     };
     let operands = parsed.operands();
     // The first operand is the pattern, unless `-e` or `-f` gave one.

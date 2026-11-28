@@ -169,7 +169,7 @@ reason = "This changes files outside the workspace."
 match = [
   "rm -rf ../x",
   "env -C .. rm -rf x",
-  { command = "mv important ../trash/", expect = "unknown" },
+  "mv important ../trash/",
   "echo hi > ~/notes.txt",
   "git config --file ~/.gitconfig core.pager less",
   { command = "find .. -name '*.o' -delete", expect = "unknown" },
