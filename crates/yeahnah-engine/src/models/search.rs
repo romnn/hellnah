@@ -203,9 +203,9 @@ const RG_OPTIONS: &[Opt] = &[
 /// `rg`, which reads the files it is given and every file below the directories it is given,
 /// or below the working directory when it is given none.
 ///
-/// Hidden files count, since an ignore file can let rg search one, as `!.env` in `.ignore`
-/// does, and ignore files only narrow the search, so the options that skip them change
-/// nothing here.
+/// rg skips hidden files unless an ignore file lets it search one, as `!.env` in `.ignore`
+/// does, so a file below is read for certain only when `--hidden`, `-.` or `-uu` makes rg
+/// search hidden files and no glob, type or depth option narrows the search.
 /// `--pre` runs its command on every file searched.
 /// A configuration file that `RIPGREP_CONFIG_PATH` names can add any option, so it makes the
 /// run opaque, while `--pre-glob`, `--search-zip` and every option the model does not list
@@ -238,7 +238,20 @@ fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
     }
     // `-` is stdin.
     roots.retain(|root| root.literal() != Some("-"));
-    let recursion = if parsed.has("follow") {
+    let hidden = parsed.has("hidden") || parsed.has(".") || parsed.count("unrestricted") >= 2;
+    let narrowed = [
+        "glob",
+        "iglob",
+        "type",
+        "type-not",
+        "max-depth",
+        "max-filesize",
+    ]
+    .iter()
+    .any(|name| parsed.has(name));
+    let recursion = if !hidden || narrowed {
+        Recursion::Unknown
+    } else if parsed.has("follow") {
         Recursion::Following
     } else {
         Recursion::Physical

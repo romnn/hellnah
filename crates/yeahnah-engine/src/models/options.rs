@@ -136,6 +136,16 @@ impl Parsed {
             .unwrap_or(false)
     }
 
+    /// Returns how many times the option `name` is turned on, as `-uu` gives `u` twice.
+    pub(crate) fn count(&self, name: &str) -> usize {
+        self.items
+            .iter()
+            .filter(|item| {
+                matches!(item, Item::Flag { option, negated: false, .. } if option.is(name))
+            })
+            .count()
+    }
+
     /// Returns the values given to the option `name`, in order.
     pub(crate) fn values(&self, name: &str) -> Vec<&Arg> {
         self.items

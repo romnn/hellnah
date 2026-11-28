@@ -256,13 +256,15 @@ variants = [
   # The copy changes config/, so the glob over it is unknown.
   { command = "cp sample config/.env && cat config/.*", expect = "let_harness_decide" },
   { command = "find ~ -name id_ed25519 -exec cat {} \\;", expect = "let_harness_decide" },
-  # rg searches a hidden file that an ignore file lets it search, as `!.env` in `.ignore`
-  # does, so it may read `.env` without `--hidden` too.
-  { command = "rg TODO .", expect = "ask_user" },
+  # rg searches hidden files only when told to, and maybe when an ignore file lets it search
+  # one, as `!.env` in `.ignore` does, so without `--hidden` it may or may not read `.env`.
+  { command = "rg TODO .", expect = "let_harness_decide" },
   { command = "rg --hidden x .", expect = "ask_user" },
+  { command = "rg -uu x .", expect = "ask_user" },
   # `y` is the pattern, so rg searches the working directory, and `--pre` runs `./x` on every
-  # file it searches.
-  { command = "rg --pre ./x y", expect = "ask_user" },
+  # file it searches, hidden ones only with `--hidden`.
+  { command = "rg --hidden --pre ./x y", expect = "ask_user" },
+  { command = "rg --pre ./x y", expect = "let_harness_decide" },
   { command = "grep -rn TODO .", expect = "ask_user" },
 ]
 lookalikes = [

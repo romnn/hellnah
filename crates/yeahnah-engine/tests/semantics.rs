@@ -339,7 +339,14 @@ fn searches_read_trees() -> Result<()> {
         ("grep -rn TODO config", Defer),
         ("grep --directories=recurse TODO .", Unknown),
         ("rg TODO config", Defer),
-        ("rg TODO", Ask),
+        // rg skips hidden files unless an ignore file lets it search one, so it reads `.env`
+        // for certain only when told to search hidden files, and nothing narrows the search.
+        ("rg TODO", Unknown),
+        ("rg -u TODO", Unknown),
+        ("rg --hidden TODO", Ask),
+        ("rg -. TODO", Ask),
+        ("rg -uu TODO", Ask),
+        ("rg --hidden -g '*.rs' TODO", Unknown),
         ("rg --search-zip TODO config", Unknown),
     ])?;
     Ok(())
