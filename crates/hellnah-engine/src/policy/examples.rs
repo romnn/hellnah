@@ -1,19 +1,14 @@
 //! Running a policy's examples in a fixed context.
 //!
-//! Every example runs against the whole policy with workspace `/w`, home `/h`, the working
-//! directory `/w`, `PATH` set to `/usr/bin:/bin` and `CDPATH` unset, `HOME` and `PATH` the only
-//! variables in the environment, bash and zsh as candidate shells, and the policy's fixture as
-//! the filesystem.
+//! Every example runs against the whole policy in [`World::example`], with bash and zsh as
+//! candidate shells.
 
 use std::fmt;
 
 use super::Policy;
+use super::corpus::{World, shell};
 use super::evaluate::Outcome;
 use crate::decision::Verdict;
-use crate::engine;
-use crate::fs::Fixture;
-use crate::path::AbsPath;
-use crate::request::{Action, Context, Dialect, Request};
 use crate::truth::Truth;
 
 /// An example whose decision did not come out as its rule says.
@@ -39,50 +34,12 @@ impl fmt::Display for ExampleFailure {
     }
 }
 
-/// Returns the fixed request examples run in.
-fn example_request(command: &str) -> Request {
-    Request {
-        action: Action::Shell {
-            command: command.to_owned(),
-            shells: vec![Dialect::Bash, Dialect::Zsh],
-        },
-        context: Context {
-            cwd: "/w".to_owned(),
-            workspace: vec!["/w".to_owned()],
-            tmp: vec!["/tmp".to_owned()],
-            environment: [
-                ("HOME", Some("/h")),
-                ("PATH", Some("/usr/bin:/bin")),
-                ("CDPATH", None),
-            ]
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), value.map(str::to_owned)))
-            .collect(),
-            exported: ["HOME", "PATH"].into_iter().map(str::to_owned).collect(),
-        },
-    }
-}
-
 impl Policy {
-    /// Returns the filesystem examples run against: the fixture, with the workspace, home and
-    /// temporary directories present.
-    fn example_filesystem(&self) -> Fixture {
-        let mut fixture = self.fixture().clone();
-        for directory in ["w", "h", "tmp"] {
-            fixture.add_directory(AbsPath::root().child(directory));
-        }
-        fixture
-    }
-
-    fn decide_example_outcome(&self, command: &str) -> Outcome {
-        engine::decide_outcome(self, &example_request(command), &self.example_filesystem())
-    }
-
     /// Decides a command in the fixed example context, with the policy's fixture as the
     /// filesystem.
     #[must_use]
     pub fn decide_example(&self, command: &str) -> Verdict {
-        self.decide_example_outcome(command).verdict
+        World::example(self).decide(self, &shell(command)).verdict
     }
 
     /// Runs every rule's examples and returns those that failed.
@@ -94,10 +51,11 @@ impl Policy {
     /// else decides it, and whether or not its decision and program would let it apply.
     #[must_use]
     pub fn check_examples(&self) -> Vec<ExampleFailure> {
+        let world = World::example(self);
         let mut failures = Vec::new();
         for (index, rule) in self.rules().iter().enumerate() {
             for example in &rule.examples {
-                let outcome = self.decide_example_outcome(&example.command);
+                let outcome = world.decide(self, &shell(&example.command));
                 let decision = outcome.verdict.decision;
                 let problem = if example.matches && example.expects_unknown {
                     match outcome.matched.get(&index) {

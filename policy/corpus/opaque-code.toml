@@ -1,0 +1,48 @@
+# Code the engine cannot see into, in disguises and look-alikes, as the example policy in
+# ../default.toml decides them.
+
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.executables = ["/usr/bin/git"]
+cases = [
+  { command = "eval \"$cmd\"", expect = "ask_user" },
+  { command = "bash -c \"$cmd\"", expect = "ask_user" },
+  { command = "$cmd", expect = "ask_user" },
+  { command = "\"$@\"", expect = "ask_user" },
+  # A shell or interpreter without a script runs whatever reaches its stdin.
+  { command = "sh", expect = "let_harness_decide" },
+  { command = "python3", expect = "let_harness_decide" },
+  { command = "python3 -c 'import os'", expect = "let_harness_decide" },
+  { command = "node -e 'process.exit()'", expect = "let_harness_decide" },
+  # bash 5.3 runs `${ cmd; }`, which brush reads as text.
+  { command = "echo ${ git push -f; }", expect = "let_harness_decide" },
+  # The input after a syntax error is opaque, and the commands before it run.
+  { command = "git status\nif true; then", expect = "let_harness_decide" },
+  { command = "git push -f\n(", expect = "always_deny" },
+  # These change how bash parses the lines after them.
+  { command = "shopt -s extglob\nrm -rf !(keep)", expect = "let_harness_decide" },
+  { command = "alias g=git\ng push -f", expect = "let_harness_decide" },
+  # An unknown value in arithmetic is unknown code.
+  { command = "(( n > 0 ))", expect = "let_harness_decide" },
+  { command = "[[ $x -eq 1 ]]", expect = "let_harness_decide" },
+  # brush has no `select` node, so it rejects the input.
+  { command = "select x in a b; do git push -f; done", expect = "let_harness_decide" },
+  { command = "git co main", expect = "let_harness_decide" },
+  # zsh reads these as a keyword, a modifier and a subscript, which brush does not see.
+  { command = "repeat 1 git push -f", expect = "let_harness_decide" },
+  { command = "rm -rf $PWD:h:h", expect = "ask_user" },
+  { command = "rm -rf $HOME[1]", expect = "ask_user" },
+  # sed's `e` flag runs the text as a command.
+  { command = "sed 's/x/y/e' f", expect = "let_harness_decide" },
+  # Look-alikes: commands that only resemble the ones above.
+  { command = "echo \"$cmd\"", expect = "let_harness_decide" },
+  { command = "python3 script.py", expect = "let_harness_decide" },
+  { command = "node --version", expect = "let_harness_decide" },
+  # The walk follows only a `for` over a literal list; every other loop is opaque.
+  { command = "for ((i = 0; i < 3; i++)); do echo $i; done", expect = "let_harness_decide" },
+  { command = "[[ $# -eq 0 ]] && echo none", expect = "let_harness_decide" },
+  { command = "echo hi", expect = "let_harness_decide" },
+]

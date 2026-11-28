@@ -5,80 +5,69 @@
 //! A transformation applies only where it keeps the command's meaning: a wrapper or quotes only
 //! around a command of plain words.
 
-use std::path::PathBuf;
+mod common;
+
 use std::sync::LazyLock;
 
+use hellnah_engine::{Action, CorpusFile, Decision, Dialect, Policy};
 use proptest::prelude::*;
-use serde::Deserialize;
-use hellnah_engine::{Decision, Policy};
 
-#[derive(Deserialize)]
-struct Corpus {
-    group: Vec<Group>,
-}
-
-#[derive(Deserialize)]
-struct Group {
-    canonical: Case,
-    variants: Vec<Case>,
-    #[serde(default)]
-    lookalikes: Vec<Case>,
-    baseline: Option<Case>,
-}
-
-#[derive(Clone, Deserialize)]
-struct Case {
-    command: String,
-    expect: String,
-}
-
-/// The example policy and every corpus case, or why they did not load.
-static FIXTURE: LazyLock<Result<(Policy, Vec<Case>), String>> = LazyLock::new(|| {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(|err| err.to_string());
-    let policy = Policy::parse(&read("policy/default.toml")?).map_err(|err| err.to_string())?;
-    let corpus: Corpus =
-        toml::from_str(&read("corpus/cases.toml")?).map_err(|err| err.to_string())?;
-    let cases = corpus
-        .group
-        .into_iter()
-        .flat_map(|group| {
-            std::iter::once(group.canonical)
-                .chain(group.variants)
-                .chain(group.lookalikes)
-                .chain(group.baseline)
-        })
-        .collect();
-    Ok((policy, cases))
+/// The example policy and its corpus files, or why they did not load.
+static FIXTURE: LazyLock<Result<(Policy, Vec<CorpusFile>), String>> = LazyLock::new(|| {
+    let policy = common::default_policy()?;
+    let files = common::corpus()?;
+    Ok((policy, files))
 });
 
-/// Returns the policy and one corpus case, among those of plain words when `plain` is set,
-/// after checking the case's own decision.
-fn case(
-    index: prop::sample::Index,
-    plain: bool,
-) -> Result<(&'static Policy, &'static Case), TestCaseError> {
-    let (policy, cases) = FIXTURE
-        .as_ref()
-        .map_err(|err| TestCaseError::fail(err.clone()))?;
-    let eligible: Vec<&Case> = cases
-        .iter()
-        .filter(|case| !plain || plain_words(&case.command).is_some())
-        .collect();
-    let case = *index.get(&eligible);
-    let expected = Decision::from_name(&case.expect)
-        .ok_or_else(|| TestCaseError::fail(format!("unknown decision {:?}", case.expect)))?;
-    prop_assert_eq!(
-        decide(policy, &case.command),
-        expected,
-        "for {:?}",
-        case.command
-    );
-    Ok((policy, case))
+/// One shell case of the corpus, with the policy it is decided under.
+struct Sample {
+    policy: &'static Policy,
+    case: &'static hellnah_engine::Case,
+    command: &'static str,
+    shells: &'static [Dialect],
 }
 
-fn decide(policy: &Policy, command: &str) -> Decision {
-    policy.decide_example(command).decision
+impl Sample {
+    /// Decides a command in the case's world, with the case's shells.
+    fn decide(&self, command: &str) -> Decision {
+        let action = Action::Shell {
+            command: command.to_owned(),
+            shells: self.shells.to_vec(),
+        };
+        self.case.decide(self.policy, &action).decision
+    }
+}
+
+/// Returns one corpus shell case, among those of plain words when `plain` is set, after
+/// checking the case's own decision.
+fn case(index: prop::sample::Index, plain: bool) -> Result<Sample, TestCaseError> {
+    let (policy, files) = FIXTURE
+        .as_ref()
+        .map_err(|err| TestCaseError::fail(err.clone()))?;
+    let mut eligible = Vec::new();
+    for file in files {
+        for case in file.cases() {
+            if let Action::Shell { command, shells } = &case.action
+                && (!plain || plain_words(command).is_some())
+            {
+                eligible.push((case, command.as_str(), shells.as_slice()));
+            }
+        }
+    }
+    let &(corpus_case, command, shells) = index.get(&eligible);
+    let case = Sample {
+        policy,
+        case: corpus_case,
+        command,
+        shells,
+    };
+    prop_assert_eq!(
+        case.decide(command),
+        corpus_case.expect,
+        "for {:?}",
+        command
+    );
+    Ok(case)
 }
 
 /// Returns the words of a command made only of plain words that starts with a program, which
@@ -146,10 +135,10 @@ proptest! {
         index in any::<prop::sample::Index>(),
         wrapper in prop::sample::select(WRAPPERS),
     ) {
-        let (policy, case) = case(index, true)?;
+        let case = case(index, true)?;
         let wrapped = format!("{wrapper} {}", case.command);
         prop_assert!(
-            decide(policy, &wrapped) >= decide(policy, &case.command),
+            case.decide(&wrapped) >= case.decide(case.command),
             "{:?} is weaker than {:?}",
             wrapped,
             case.command
@@ -162,14 +151,14 @@ proptest! {
         index in any::<prop::sample::Index>(),
         before in any::<bool>(),
     ) {
-        let (policy, case) = case(index, false)?;
+        let case = case(index, false)?;
         let composed = if before {
             format!("true\n{}", case.command)
         } else {
             format!("{}\ntrue", case.command)
         };
         prop_assert!(
-            decide(policy, &composed) >= decide(policy, &case.command),
+            case.decide(&composed) >= case.decide(case.command),
             "{:?} is weaker than {:?}",
             composed,
             case.command
@@ -182,8 +171,8 @@ proptest! {
         index in any::<prop::sample::Index>(),
         position in any::<prop::sample::Index>(),
     ) {
-        let (policy, case) = case(index, true)?;
-        let mut words = plain_words(&case.command).unwrap_or_default();
+        let case = case(index, true)?;
+        let mut words = plain_words(case.command).unwrap_or_default();
         let chosen = position.index(words.len());
         let quoted_word = format!("'{}'", words.get(chosen).copied().unwrap_or_default());
         if let Some(word) = words.get_mut(chosen) {
@@ -191,8 +180,8 @@ proptest! {
         }
         let quoted = words.join(" ");
         prop_assert_eq!(
-            decide(policy, &quoted),
-            decide(policy, &case.command),
+            case.decide(&quoted),
+            case.decide(case.command),
             "{:?} and {:?} differ",
             quoted,
             case.command

@@ -204,3 +204,59 @@ fn reads_policy_directories() -> Result<()> {
     expect_that!(reason(&output)?, contains_substring("no *.toml file"));
     Ok(())
 }
+
+/// `hellnah test` also checks every case in `corpus/` beside the policy, naming a failure's
+/// file, line and request as written, and fails on a corpus that is there but unreadable.
+#[gtest]
+fn tests_the_corpus() -> Result<()> {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("corpus-policy");
+    if directory.exists() {
+        std::fs::remove_dir_all(&directory)?;
+    }
+    let corpus = directory.join("corpus");
+    std::fs::create_dir_all(&corpus)?;
+    std::fs::write(
+        directory.join("policy.toml"),
+        "[locations]\nsecrets = [\"~/.ssh/**\"]\n\
+         [[path]]\ndecision = \"ask_user\"\neffect = \"read\"\ninside = \"secrets\"\n",
+    )?;
+    // Without a corpus there is nothing to check besides the examples; an empty one fails.
+    let output = run(&["test"], &directory, "")?;
+    expect_that!(output.status.code(), some(eq(1)));
+    expect_that!(
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        contains_substring("holds no *.toml file")
+    );
+    std::fs::remove_dir(&corpus)?;
+    expect_that!(run(&["test"], &directory, "")?.status.code(), some(eq(0)));
+
+    std::fs::create_dir(&corpus)?;
+    let cases = "[[scenario]]\ncwd = \"/w\"\nhome = \"/h\"\ncases = [\n\
+                 \x20 { read = \"/h/.ssh/Config\", expect = \"ask_user\" },\n\
+                 \x20 { read = \"/w/README.md\", expect = \"ask_user\" },\n\
+                 ]\n";
+    std::fs::write(corpus.join("reads.toml"), cases)?;
+    let output = run(&["test"], &directory, "")?;
+    expect_that!(output.status.code(), some(eq(1)));
+    let report = String::from_utf8_lossy(&output.stdout).into_owned();
+    expect_that!(
+        report,
+        contains_substring(
+            "reads.toml:6: read \"/w/README.md\": expected ask_user, got let_harness_decide"
+        )
+    );
+    expect_that!(report, not(contains_substring("Config")));
+
+    #[cfg(unix)]
+    {
+        std::fs::remove_dir_all(&corpus)?;
+        std::os::unix::fs::symlink(directory.join("missing"), &corpus)?;
+        let output = run(&["test"], &directory, "")?;
+        expect_that!(output.status.code(), some(eq(1)));
+        expect_that!(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+            contains_substring("cannot read")
+        );
+    }
+    Ok(())
+}

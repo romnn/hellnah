@@ -140,9 +140,9 @@ impl Parsed {
     pub(crate) fn count(&self, name: &str) -> usize {
         self.items
             .iter()
-            .filter(|item| {
-                matches!(item, Item::Flag { option, negated: false, .. } if option.is(name))
-            })
+            .filter(
+                |item| matches!(item, Item::Flag { option, negated: false, .. } if option.is(name)),
+            )
             .count()
     }
 

@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.13"
 # ///
-"""Run existing exec permission engines against corpus/cases.toml.
+"""Run existing exec permission engines against research/eval/cases.toml.
 
 Each engine is asked for its own decision on every command, and the report
 lists:
@@ -114,7 +114,7 @@ def hook(argv: list[str], home: Path, node: Path) -> Decide:
 
 
 def evaluate(decide: Decide) -> tuple[list[Finding], int]:
-    corpus = tomllib.loads((REPO / "corpus" / "cases.toml").read_text())
+    corpus = tomllib.loads((REPO / "research" / "eval" / "cases.toml").read_text())
     findings: list[Finding] = []
     checked = 0
     for group in corpus["group"]:
@@ -157,7 +157,7 @@ def evaluate(decide: Decide) -> tuple[list[Finding], int]:
 
 
 def canonical_decisions(decide: Decide) -> dict[str, str]:
-    corpus = tomllib.loads((REPO / "corpus" / "cases.toml").read_text())
+    corpus = tomllib.loads((REPO / "research" / "eval" / "cases.toml").read_text())
     return {
         group["name"]: decide(group["canonical"]["command"]) for group in corpus["group"]
     }

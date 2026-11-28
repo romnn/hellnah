@@ -11,7 +11,7 @@ Findings from 2026-11-26 that shape hellnah, the shared exec permission engine f
   [harness-contracts/](harness-contracts/).
 - [local-classifiers.md](local-classifiers.md) covers local models for judging commands no rule
   covers.
-- [eval/](eval/README.md) has the hands-on results for 11 tools against `corpus/cases.toml`, and
+- [eval/](eval/README.md) has the hands-on results for 11 tools against `research/eval/cases.toml`, and
   the runner that produced them.
 
 ## Bottom line

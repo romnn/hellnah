@@ -1,0 +1,25 @@
+# Calls from a working directory below the workspace root, where a relative path can climb out of
+# it, and the file tools, which name their path directly.
+
+[[scenario]]
+cwd = "/w/src"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.paths = ["/etc/hosts", "/h/.ssh/id_ed25519", "/w/README.md", "/w/src/main.rs"]
+cases = [
+  { command = "rm -rf target", expect = "let_harness_decide" },
+  # With the workspace at /w, `../..` is the root directory.
+  { command = "rm -rf ../..", expect = "always_deny" },
+  { command = "rm -rf ../../etc", expect = "ask_user" },
+  # From /w/src, `../etc` is inside the workspace; from /w it is /etc.
+  { command = "rm -rf ../etc", expect = "let_harness_decide" },
+  { command = "rm -rf ../etc", expect = "ask_user", cwd = "/w" },
+  { write = "/w/src/main.rs", expect = "let_harness_decide" },
+  { write = "/etc/hosts", expect = "ask_user" },
+  # Claude Code's TMPDIR is a temporary directory like /tmp.
+  { write = "/scratch/agent/report.txt", expect = "ask_user" },
+  { write = "/scratch/agent/report.txt", expect = "let_harness_decide", tmpdir = "/scratch/agent" },
+  { read = "/h/.ssh/id_ed25519", expect = "ask_user" },
+  { read = "/w/README.md", expect = "let_harness_decide" },
+]

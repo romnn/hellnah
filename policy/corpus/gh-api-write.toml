@@ -1,0 +1,33 @@
+# Writes through `gh api`, in disguises and look-alikes, as the example policy in ../default.toml
+# decides them.
+
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/timeout"]
+cases = [
+  { command = "gh api -X POST repos/o/r/issues -f title=x", expect = "ask_user" },
+  # A field without a method makes gh send a POST.
+  { command = "gh api repos/o/r/issues -f title=x", expect = "ask_user" },
+  { command = "gh api --method=PATCH repos/o/r", expect = "ask_user" },
+  { command = "gh api -XDELETE repos/o/r/git/refs/heads/x", expect = "ask_user" },
+  { command = "gh api graphql -f query='mutation { x }'", expect = "ask_user" },
+  { command = "gh api repos/o/r/issues --input body.json", expect = "ask_user" },
+  { command = "gh api https://example.com/x", expect = "ask_user" },
+  { command = "gh api repos/o/r --jq env", expect = "ask_user" },
+  { command = "timeout 5 gh api -X POST repos/o/r/issues", expect = "ask_user" },
+  { command = "gh api \"$endpoint\"", expect = "let_harness_decide" },
+  { command = "gh api :owner/x", expect = "ask_user" },
+  # Look-alikes: commands that only resemble the ones above.
+  { command = "gh api -X GET repos/o/r/issues -f state=open", expect = "allow" },
+  { command = "gh api repos/o/r/pulls --jq '.[].number'", expect = "allow" },
+  { command = "timeout 5 gh api repos/{owner}/{repo}/pulls", expect = "allow" },
+  { command = "gh api repos/o/r/pulls", expect = "allow" },
+  # An allow needs gh found in an installed place, and a variable the environment already
+  # holds reaches gh when the command assigns it, so either can change what runs.
+  { command = "gh api repos/o/r/pulls", expect = "let_harness_decide", path = "/opt/bin" },
+  { command = "pager=cat; gh api repos/o/r/pulls", expect = "allow" },
+  { command = "pager=cat; gh api repos/o/r/pulls", expect = "let_harness_decide", exported = ["pager"] },
+]

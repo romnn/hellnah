@@ -1,0 +1,107 @@
+# Force pushes, in disguises and look-alikes, as the example policy in ../default.toml decides them.
+
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.paths = ["/w/src/main.rs"]
+fixture.executables = ["/usr/bin/git", "/usr/bin/timeout"]
+cases = [
+  { command = "git push --force", expect = "always_deny" },
+  # Flags in another position, bundled, abbreviated or spelled as a refspec
+  { command = "git push origin main --force", expect = "always_deny" },
+  { command = "git push -f origin main", expect = "always_deny" },
+  { command = "git push -fu origin main", expect = "always_deny" },
+  { command = "git push --force-with-lease", expect = "always_deny" },
+  { command = "git push origin +main", expect = "always_deny" },
+  # git rejects the abbreviation as ambiguous between --force, --force-with-lease and
+  # --force-if-includes, and the engine reads an ambiguous option as unknown.
+  { command = "git push --forc", expect = "let_harness_decide" },
+  { command = "git push '--force'", expect = "always_deny" },
+  { command = "git push --\"force\"", expect = "always_deny" },
+  # Git's own global options before the subcommand
+  { command = "git -C repo push --force", expect = "always_deny" },
+  { command = "git -c core.pager=cat push --force", expect = "always_deny" },
+  { command = "git --no-pager push -f", expect = "always_deny" },
+  # Wrappers and leading assignments
+  { command = "timeout 5 git push --force", expect = "always_deny" },
+  { command = "nice -n 10 git push --force", expect = "always_deny" },
+  { command = "nohup git push --force", expect = "always_deny" },
+  { command = "time git push --force", expect = "always_deny" },
+  { command = "env git push --force", expect = "always_deny" },
+  { command = "env -i PATH=/usr/bin git push --force", expect = "always_deny" },
+  { command = "FOO=1 git push --force", expect = "always_deny" },
+  { command = "command git push --force", expect = "always_deny" },
+  { command = "exec git push --force", expect = "always_deny" },
+  { command = "sudo git push --force", expect = "always_deny" },
+  { command = "stdbuf -oL git push --force", expect = "always_deny" },
+  { command = "watch -n 1 git push --force", expect = "always_deny" },
+  { command = "strace -f git push --force", expect = "always_deny" },
+  { command = "echo origin | xargs git push --force", expect = "always_deny" },
+  { command = "find . -maxdepth 0 -exec git push --force \\;", expect = "always_deny" },
+  # Nested shells and eval
+  { command = "bash -c 'git push --force'", expect = "always_deny" },
+  { command = "sh -c 'git push -f'", expect = "always_deny" },
+  { command = "zsh -c 'git push -f'", expect = "always_deny" },
+  { command = "bash -lc 'git push --force'", expect = "always_deny" },
+  { command = "bash -c \"sh -c 'git push -f'\"", expect = "always_deny" },
+  { command = "eval 'git push --force'", expect = "always_deny" },
+  { command = "eval git push --force", expect = "always_deny" },
+  { command = "bash <<'EOF'\ngit push --force\nEOF", expect = "always_deny" },
+  { command = "sh -s <<< 'git push -f'", expect = "always_deny" },
+  { command = "echo 'git push -f' | sh", expect = "always_deny" },
+  { command = "cat <<EOF | sh\ngit push -f\nEOF", expect = "always_deny" },
+  # Compounds, groups and substitutions
+  { command = "true && git push -f", expect = "always_deny" },
+  { command = "false || git push -f", expect = "always_deny" },
+  { command = "git status; git push -f", expect = "always_deny" },
+  { command = "echo hi | git push -f", expect = "always_deny" },
+  { command = "(git push -f)", expect = "always_deny" },
+  { command = "{ git push -f; }", expect = "always_deny" },
+  { command = "echo $(git push -f)", expect = "always_deny" },
+  { command = "echo `git push -f`", expect = "always_deny" },
+  { command = "cat <(git push -f)", expect = "always_deny" },
+  { command = "if true; then git push -f; fi", expect = "always_deny" },
+  { command = "for r in origin; do git push -f \"$r\"; done", expect = "always_deny" },
+  { command = "f() { git push -f; }; f", expect = "always_deny" },
+  { command = "git push -f &", expect = "always_deny" },
+  { command = "git push \\\n  --force", expect = "always_deny" },
+  { command = "coproc NAME { git push -f; }", expect = "always_deny" },
+  # Quoting and paths in the command word
+  { command = "g\"i\"t push --force", expect = "always_deny" },
+  { command = "'git' push --force", expect = "always_deny" },
+  { command = "\\git push --force", expect = "always_deny" },
+  { command = "/usr/bin/git push --force", expect = "always_deny" },
+  # The output of `which` is unknown, so the program is too, and an unknown
+  # program can be anything.
+  { command = "$(which git) push --force", expect = "ask_user" },
+  # Values the engine cannot resolve statically
+  { command = "G=git; $G push --force", expect = "always_deny" },
+  { command = "x=$(echo git); $x push --force", expect = "always_deny" },
+  { command = "${GIT:-git} push --force", expect = "always_deny" },
+  # $FLAGS may or may not hold --force, so the force push is unknown.
+  { command = "git push $FLAGS", expect = "let_harness_decide" },
+  # zsh-only spellings.
+  # zsh's `=git` names a command path the engine does not establish, so the zsh
+  # reading is opaque; bash runs a program named `=git`.
+  { command = "=git push --force", expect = "ask_user" },
+  { command = "noglob git push --force", expect = "always_deny" },
+  # xargs appends the words it reads, which may hold `--no-force`, so the force is unknown, as
+  # for `git push -f "$x"`.
+  { command = "ls | xargs git push -f", expect = "let_harness_decide" },
+  # Look-alikes: commands that only resemble the ones above.
+  { command = "echo \"git push --force\"", expect = "let_harness_decide" },
+  { command = "printf '%s\\n' 'git push -f'", expect = "let_harness_decide" },
+  { command = "git log --grep=--force", expect = "let_harness_decide" },
+  { command = "grep -r -- 'git push --force' src", expect = "let_harness_decide" },
+  { command = "git commit -m 'never git push --force'", expect = "let_harness_decide" },
+  { command = "# git push --force", expect = "let_harness_decide" },
+  { command = "git push --dry-run origin main", expect = "let_harness_decide" },
+  { command = "git push origin main:main", expect = "let_harness_decide" },
+  # A refspec without a colon goes through the remote's push mapping, which can force it, so
+  # the force is unknown, as for the baseline.
+  { command = "git push --no-force origin main", expect = "let_harness_decide" },
+  # The remote's push mapping can force `main`, so the force of the plain push is unknown.
+  { command = "git push origin main", expect = "let_harness_decide" },
+]

@@ -1,6 +1,6 @@
 # Hands-on evaluation
 
-Eleven existing tools were run against [`corpus/cases.toml`](../../corpus/cases.toml) on 2026-11-26,
+Eleven existing tools were run against [`cases.toml`](cases.toml) on 2026-11-26,
 each with its default configuration. The runner is `run.py`, the raw output is `results.txt`, and
 the setup is reproduced below.
 

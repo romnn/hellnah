@@ -20,10 +20,10 @@ use std::process::ExitCode;
 
 use clap::Parser as _;
 use color_eyre::eyre::{self, WrapErr as _};
-use serde::Deserialize;
 use hellnah_parser_fuzz::compare::{self, Class, Finding, Reading};
 use hellnah_parser_fuzz::printer::Fragments;
 use hellnah_parser_fuzz::regressions::Cases;
+use serde::Deserialize;
 
 use crate::generate::{Grammar, Rng};
 use crate::session::{Evaluation, Session};
