@@ -417,6 +417,11 @@ not_match = ["ls ~/.ssh", "cat README.md"]
 - **`if_option`** names options, read as raw words up to `--`: `yes` when a word is one or
   `--long=value` for one, `unknown` when a bundle of short options holds a listed letter, a word
   abbreviates a listed long option, or a word is not literal, and `no` otherwise.
+- **`unless_args`** names exact argument lists, each written as words separated by spaces, that
+  excuse a call when they are all that follows the rule's `run` words, as
+  `unless_args = ["--help"]` lets `agentmux start --help` through a rule on `agentmux start`.
+  Any other word, an option before the `run` words included, leaves the rule to apply, and a word
+  the walk cannot read leaves it unknown, since a raw `--help` elsewhere may be an option's value.
 - **`if_any`** and **`unless_any`** name facts of that program's model. A name the model does not
   define fails the load.
 - **`effect`** names effect kinds: `read`, `write`, `delete`, `execute`, `list`, and `unknown`,

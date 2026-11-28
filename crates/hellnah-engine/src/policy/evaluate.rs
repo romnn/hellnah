@@ -11,9 +11,9 @@
 
 use std::collections::BTreeMap;
 
-use super::{Condition, Locations, Policy, Rule};
+use super::{Condition, Locations, Named, Policy, Rule};
 use crate::decision::{Decision, Verdict};
-use crate::execution::{EffectKind, Execution, Identity, Program, Run, Subcommand};
+use crate::execution::{Arg, EffectKind, Execution, Identity, Program, Run, Subcommand};
 use crate::fs::FsView;
 use crate::models::options;
 use crate::truth::Truth;
@@ -153,6 +153,7 @@ impl<'policy> Evaluator<'policy> {
                 if_any,
                 unless_any,
                 if_option,
+                unless_args,
             } => {
                 let words = Truth::any(commands.iter().map(|named| {
                     // `*` names every execution, even one of a program nobody named.
@@ -191,16 +192,21 @@ impl<'policy> Evaluator<'policy> {
                 } else {
                     Truth::any(unless_any.iter().map(fact))
                 };
+                let args = run
+                    .program
+                    .as_ref()
+                    .map_or(&[][..], |program| &program.args);
                 let option = if if_option.is_empty() {
                     Truth::Yes
                 } else {
-                    let args = run
-                        .program
-                        .as_ref()
-                        .map_or(&[][..], |program| &program.args);
                     options::given(args, if_option)
                 };
-                words.and(wanted).and(option).and(excused.not())
+                let excused_by_args = excused_by_args(commands, unless_args, run);
+                words
+                    .and(wanted)
+                    .and(option)
+                    .and(excused.not())
+                    .and(excused_by_args.not())
             }
             Condition::Path {
                 effects,
@@ -260,6 +266,44 @@ fn add(reasons: &mut Vec<String>, reason: String) {
     if !reasons.contains(&reason) {
         reasons.push(reason);
     }
+}
+
+/// Returns whether a run's arguments are exactly one of `unless_args` after the words of a
+/// rule entry that names the program that runs; another entry's words never excuse it.
+fn excused_by_args(commands: &[Named], unless_args: &[Vec<String>], run: &Run) -> Truth {
+    let Some(program) = &run.program else {
+        return Truth::No;
+    };
+    Truth::any(
+        commands
+            .iter()
+            .filter(|named| named.program == "*" || named.program == program.name)
+            .flat_map(|named| {
+                unless_args
+                    .iter()
+                    .map(|words| exactly(&program.args, &named.subcommand, words))
+            }),
+    )
+}
+
+/// Returns whether `args` are exactly the named words followed by `words`.
+///
+/// A word the walk could not read may be any word, so it makes the answer unknown, never `yes`.
+/// Arguments that do not start with the named words, such as an option before them, are never
+/// excused.
+fn exactly(args: &[Arg], named: &[String], words: &[String]) -> Truth {
+    let wanted: Vec<&String> = named.iter().chain(words).collect();
+    if args.len() != wanted.len() {
+        return Truth::No;
+    }
+    args.iter()
+        .zip(wanted)
+        .map(|(arg, word)| match arg {
+            Arg::Literal(text) => Truth::from_bool(text == word),
+            Arg::Pipe(_) => Truth::No,
+            Arg::Unknown { .. } | Arg::Below { .. } => Truth::Unknown,
+        })
+        .fold(Truth::Yes, Truth::and)
 }
 
 /// Returns whether a rule's subcommand words match what the model recognized.
