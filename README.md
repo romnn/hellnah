@@ -23,8 +23,8 @@ of the way and the agent's own permission rules decide.
    ```bash
    brew install --cask romnn/tap/hellnah
 
-   # Or install from source
-   cargo install --locked --git https://github.com/romnn/hellnah hellnah
+   # Or install from crates.io
+   cargo install --locked hellnah
    ```
 
 2. **Start from the example.** Copy [`policy/default.toml`](policy/default.toml) and

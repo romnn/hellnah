@@ -1,3 +1,18 @@
 # Changelog
 
 ## Unreleased
+
+## v0.1.0
+
+The first release.
+
+- **`hellnah hook claude` decides Claude Code's Bash, Read, Write and Edit calls** against a TOML
+  policy: it denies, asks or allows when it is sure, and leaves the rest to Claude Code's own
+  permission rules.
+- **Commands are read as the shell reads them,** with brush-parser, and modeled for what they do to
+  files and which programs they start, through wrappers, pipes, `find -exec`, `xargs` and shells,
+  with models for git, gh, kubectl, tmux, coreutils, sed, rg and grep.
+- **`hellnah test` checks every rule's examples and a corpus of scenarios** beside the policy, so a
+  policy can be grown from past sessions and kept in CI.
+- **Installs from Homebrew and crates.io,** with `brew install --cask romnn/tap/hellnah` or
+  `cargo install hellnah`.

@@ -1,10 +1,13 @@
 [package]
 name = "hellnah"
+description = "Permission engine for coding-agent shell commands and file-tool calls"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+readme = "../../README.md"
+keywords = ["agent", "permissions", "shell", "policy", "claude"]
+categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
