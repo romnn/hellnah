@@ -894,6 +894,15 @@ fn dynamic_code_is_a_fact() -> Result<()> {
         ("python3 -c 'print(1)'", false),
         ("python3 - <<'EOF'\nprint(1)\nEOF", false),
         ("python3 x.py", false),
+        // After a run that may have changed any file, the test command `[` is still a literal
+        // name, since a `[` without a closing `]` does not glob.
+        ("X=1; ls; [ a ]", false),
+        ("X=1; ls; [ \"$(cat a)\" = b ]", false),
+        // A plain assignment cannot fail, so `$d` holds the value it was given, and the code
+        // after `||` never runs; a command substitution can fail.
+        ("s=/w && d='ls -la'; $d", false),
+        ("s=/w || $y", false),
+        ("s=$(ls) || $y", true),
     ] {
         let decision = policy.decide_example(command).decision;
         expect_that!(

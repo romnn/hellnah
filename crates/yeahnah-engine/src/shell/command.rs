@@ -94,11 +94,22 @@ impl Walker<'_, '_> {
         let mut assignments = Vec::new();
         let mut words: Vec<Vec<Vec<Arg>>> = Vec::new();
         let mut redirects = Vec::new();
+        // Whether every assignment is certain to succeed, which makes a command of only
+        // assignments succeed: a failed command substitution, a read-only variable or an
+        // array subscript can make it fail.
+        let mut assignments_succeed = !state.clobbered();
         let prefix = command.prefix.iter().flat_map(|prefix| &prefix.0);
         let suffix = command.suffix.iter().flat_map(|suffix| &suffix.0);
         for item in prefix {
             match item {
                 ast::CommandPrefixOrSuffixItem::AssignmentWord(assignment, _) => {
+                    assignments_succeed &= match (&assignment.name, &assignment.value) {
+                        (
+                            ast::AssignmentName::VariableName(name),
+                            ast::AssignmentValue::Scalar(word),
+                        ) => !is_read_only(name) && !word.value.contains(['`', '$']),
+                        _ => false,
+                    };
                     let (name, values) = self.assignment(&mut state, assignment);
                     let values = values.into_iter().map(|value| vec![(name.clone(), value)]);
                     assignments.push(values.collect());
@@ -134,6 +145,9 @@ impl Walker<'_, '_> {
                 outcomes.add(ran.outcomes);
                 streams.push(ran.stdout);
             }
+        }
+        if command.word_or_name.is_none() && redirects.is_empty() && assignments_succeed {
+            outcomes.fail.clear();
         }
         let stdout = if redirected.stdout_moved {
             Stream::Unknown

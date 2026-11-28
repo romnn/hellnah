@@ -665,6 +665,30 @@ impl Walker<'_, '_> {
         if !active || mode == Mode::FieldsWithoutGlob {
             return vec![vec![Arg::Literal(text)]];
         }
+        // dash reads `[^a]` as a set holding `^`, bash and zsh as `[!a]`.
+        let caret_negates = self.dialect != Dialect::Sh;
+        let components: Option<Vec<GlobComponent>> = field
+            .split(|&(character, _)| character == '/')
+            .filter(|component| !component.is_empty())
+            .map(|component| {
+                let glob = Glob::from_marked(component, caret_negates)?;
+                Some(match glob.literal() {
+                    Some(name) => GlobComponent::Literal(name),
+                    None => GlobComponent::Pattern(glob),
+                })
+            })
+            .collect();
+        // A `[` without a closing `]` is no wildcard, so a word such as the test command `[` is
+        // the word itself, whatever the filesystem holds.
+        // zsh refuses some of these words as a bad pattern and runs nothing, which this
+        // reading over-reports.
+        if let Some(components) = &components
+            && components
+                .iter()
+                .all(|component| matches!(component, GlobComponent::Literal(_)))
+        {
+            return vec![vec![Arg::Literal(text)]];
+        }
         // Code the walk could not analyze may have changed how the shell globs.
         if state.clobbered() {
             return vec![vec![Arg::unknown()]];
@@ -673,31 +697,13 @@ impl Walker<'_, '_> {
         if self.dialect == Dialect::Zsh && text.contains("**") {
             return vec![vec![Arg::unknown()]];
         }
-        let absolute = field
-            .first()
-            .is_some_and(|&(character, _)| character == '/');
-        // dash reads `[^a]` as a set holding `^`, bash and zsh as `[!a]`.
-        let caret_negates = self.dialect != Dialect::Sh;
-        let components: Option<Vec<GlobComponent>> = field
-            .split(|&(character, _)| character == '/')
-            .filter(|component| !component.is_empty())
-            .map(|component| {
-                let has_glob = component
-                    .iter()
-                    .any(|&(character, glob)| glob && matches!(character, '*' | '?' | '['));
-                if has_glob {
-                    Glob::from_marked(component, caret_negates).map(GlobComponent::Pattern)
-                } else {
-                    Some(GlobComponent::Literal(
-                        component.iter().map(|&(character, _)| character).collect(),
-                    ))
-                }
-            })
-            .collect();
         // A bracket expression the matcher cannot represent may match anything.
         let Some(components) = components else {
             return vec![vec![Arg::unknown()]];
         };
+        let absolute = field
+            .first()
+            .is_some_and(|&(character, _)| character == '/');
         let (prefix, start) = if absolute {
             ("/", AbsPath::root())
         } else {
