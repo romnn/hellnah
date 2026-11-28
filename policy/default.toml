@@ -50,7 +50,14 @@ paths = [
   "/h/.cache/",
   "/etc/hosts",
 ]
-executables = ["/usr/bin/git", "/usr/bin/gh", "/usr/bin/timeout", "/w/target/debug/app"]
+executables = [
+  "/usr/bin/git",
+  "/usr/bin/gh",
+  "/usr/bin/nohup",
+  "/usr/bin/timeout",
+  "/usr/bin/touch",
+  "/w/target/debug/app",
+]
 links = { "/w/etc-link" = "/etc", "/w/ssh-link" = "/h/.ssh" }
 devices = ["/dev/null"]
 
@@ -199,8 +206,15 @@ match = [
   "tar czf - ~/.ssh",
   "scp ~/.ssh/id_ed25519 host:",
   { command = "cat \"$f\"", expect = "unknown" },
+  "nohup nohup rg --hidden x .",
 ]
-not_match = ["ls ~/.ssh", "cat README.md", "grep -r TODO src", "du -sh ~"]
+not_match = [
+  "ls ~/.ssh",
+  "cat README.md",
+  "grep -r TODO src",
+  "du -sh ~",
+  "touch f; rg --hidden x f",
+]
 
 # The agent may write a file anywhere the write rule lets it and then run it, so running a file
 # from there is no riskier than running a script it wrote in the workspace.

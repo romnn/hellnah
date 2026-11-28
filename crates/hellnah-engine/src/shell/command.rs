@@ -778,6 +778,9 @@ impl Walker<'_, '_> {
     ///
     /// The shell passes over a file nobody may execute, as it passes over a directory.
     fn locate(&self, state: &State, name: &str) -> Place {
+        if self.path_unknown {
+            return Place::Unknown;
+        }
         let Value::Literal(path) = self.var(state, "PATH") else {
             return Place::Unknown;
         };
@@ -817,7 +820,12 @@ impl Walker<'_, '_> {
     fn run_child(&mut self, state: &mut State, child: Child) {
         match child {
             Child::Opaque(reason) => self.opaque_child(state, reason),
-            Child::Command { argv, cwd, stdin } => {
+            Child::Command {
+                argv,
+                cwd,
+                stdin,
+                own_path,
+            } => {
                 let Some((first, args)) = argv.split_first() else {
                     return;
                 };
@@ -832,7 +840,10 @@ impl Walker<'_, '_> {
                 let child_cwd = self.child_cwd(state, &cwd);
                 let child_state = State::process(child_cwd, state.changes.clone());
                 self.depth += 1;
+                let path_unknown = self.path_unknown;
+                self.path_unknown |= own_path;
                 let (after, _) = self.run_program(child_state, word, args, false, &[], &stdin);
+                self.path_unknown = path_unknown;
                 self.depth -= 1;
                 state.changes.merge(&after.changes);
             }

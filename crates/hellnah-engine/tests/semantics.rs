@@ -443,6 +443,11 @@ fn writes_keep_what_a_path_names() -> Result<()> {
         // A program named like a modeled one but not trusted may do anything to its operand,
         // such as make `staging` a directory to change into.
         ("./tee staging; cd ./staging && cat /w/.env", Ask),
+        // uv puts the project's environment first on `PATH`, so `tee` may be another program.
+        (
+            "uv run --no-sync tee staging; cd ./staging && cat /w/.env",
+            Ask,
+        ),
     ])?;
     Ok(())
 }

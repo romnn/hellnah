@@ -176,6 +176,9 @@ pub(crate) enum Child {
         argv: Vec<Arg>,
         cwd: ChildCwd,
         stdin: Stream,
+        /// Whether the program looks the command up in a `PATH` of its own, which the walk
+        /// does not know.
+        own_path: bool,
     },
     /// Shell code, run by a new shell.
     Code {
@@ -194,6 +197,7 @@ impl Child {
             argv,
             cwd: ChildCwd::Inherit,
             stdin: stdin.clone(),
+            own_path: false,
         }
     }
 }

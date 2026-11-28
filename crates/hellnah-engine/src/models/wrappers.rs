@@ -137,6 +137,7 @@ fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
             argv: words,
             cwd,
             stdin: stdin.clone(),
+            own_path: true,
         }])
     }
 }
@@ -250,6 +251,7 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         argv: words.to_vec(),
         cwd,
         stdin: stdin.clone(),
+        own_path: false,
     }];
     if assignments > 0
         || empties
@@ -308,10 +310,12 @@ fn sudo(args: &[Arg], stdin: &Stream) -> Behavior {
             .map_or(ChildCwd::Inherit, |directory| {
                 ChildCwd::Dir((*directory).clone())
             });
+        // The opaque child already leaves everything unknown, the lookup included.
         children.push(Child::Command {
             argv: words,
             cwd,
             stdin: stdin.clone(),
+            own_path: false,
         });
     } else if !parsed.has("login") && !parsed.has("shell") {
         // Listing, validating or forgetting credentials runs nothing.
