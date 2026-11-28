@@ -1,5 +1,5 @@
 //! Models for builtins that only print or test, and for programs whose file effects they spell
-//! out exactly: `rm`, `cat`, `ls`, `cp`, `mv`, `ln` and `tee`.
+//! out exactly: `rm`, `cat`, `ls`, `cp`, `mv`, `ln`, `tee` and `touch`.
 //!
 //! `rm`, `cat` and `ls` take only switches, so every word with a dash is one, and a word whose
 //! text is unknown may be several switches.
@@ -24,6 +24,7 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
         "mv" => mv(args),
         "ln" => ln(args),
         "tee" => tee(args, invocation.stdin),
+        "touch" => touch(args),
         _ => return None,
     };
     Some(behavior)
@@ -379,7 +380,41 @@ fn tee(args: &[Arg], stdin: &Stream) -> Behavior {
         stdout: stdin.clone(),
         ..Behavior::nothing()
     }
-    .on_each(EffectKind::Write, parsed.operands(), Recursion::No)
+    .on_each_output(EffectKind::Write, parsed.operands())
+}
+
+/// `touch FILE...`, which opens each file, creating an absent one unless `-c` is given, and sets
+/// its times, reading them from the `-r` file.
+///
+/// With `-h` it changes a symlink's own times, which this model reads as a change of unknown
+/// shape.
+fn touch(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        short('a', Takes::Nothing),
+        short('m', Takes::Nothing),
+        short('f', Takes::Nothing),
+        both('c', "no-create", Takes::Nothing),
+        both('h', "no-dereference", Takes::Nothing),
+        both('d', "date", Takes::Value),
+        both('r', "reference", Takes::Value),
+        short('t', Takes::Value),
+        long("time", Takes::Value),
+        HELP,
+        VERSION,
+    ];
+    let Some(parsed) = gnu(args, OPTIONS) else {
+        return fallback(args);
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    let behavior =
+        Behavior::nothing().on_each(EffectKind::Read, parsed.values("reference"), Recursion::No);
+    if parsed.has("no-dereference") {
+        behavior.on_each_link(EffectKind::Write, parsed.operands(), Recursion::No)
+    } else {
+        behavior.on_each_output(EffectKind::Write, parsed.operands())
+    }
 }
 
 /// Returns the path a source takes inside a destination directory.

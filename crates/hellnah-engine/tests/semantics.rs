@@ -398,17 +398,39 @@ fn names_and_objects_both_match() -> Result<()> {
     Ok(())
 }
 
-/// A later path through something an earlier command changed is unknown.
+/// A later path through something an earlier command changed in an unknown way is unknown.
 #[gtest]
 fn changes_invalidate_later_resolution() -> Result<()> {
     assert_decisions(&[
-        ("touch link && rm -f link/hosts", Unknown),
+        ("mystery link && rm -f link/hosts", Unknown),
         ("rm -f link/hosts", Defer),
         ("touch config/.env && cat config/.*", Unknown),
         ("cat config/.*", Defer),
         // A glob lists the directory a link leads to, which a change through another name
         // may have changed.
-        ("touch /etc/.env; cat out/.*", Unknown),
+        ("mystery /etc/.env; cat out/.*", Unknown),
+    ])?;
+    Ok(())
+}
+
+/// An open for output leaves what a path names: a written file stays a file, and an absent
+/// one becomes a file at most, while whether it exists afterwards stays unknown.
+#[gtest]
+fn writes_keep_what_a_path_names() -> Result<()> {
+    assert_decisions(&[
+        ("echo a > f; cat f", Defer),
+        ("echo a > f; echo b > f", Defer),
+        ("echo a | tee f; cat f", Defer),
+        ("touch f; cat f", Defer),
+        ("touch link && rm -f link/hosts", Defer),
+        // The write follows `out` to /etc.
+        ("echo a > out/x", Ask),
+        ("touch /etc/.env", Ask),
+        // A glob may or may not see the new file.
+        ("echo a > f; cat f*", Unknown),
+        // nohup appends to `nohup.out` at most, which a second nohup reaches the same way.
+        ("nohup cat .env", Ask),
+        ("nohup nohup cat .env", Ask),
     ])?;
     Ok(())
 }

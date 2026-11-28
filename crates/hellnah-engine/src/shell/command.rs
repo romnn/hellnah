@@ -317,6 +317,7 @@ impl Walker<'_, '_> {
                                 path: path.clone(),
                                 recursion: Recursion::No,
                                 follow: true,
+                                output_only: true,
                             });
                         }
                     }
@@ -348,6 +349,7 @@ impl Walker<'_, '_> {
                             path,
                             recursion: Recursion::No,
                             follow: true,
+                            output_only: true,
                         });
                     }
                 }
@@ -662,6 +664,7 @@ impl Walker<'_, '_> {
                 path: Arg::Literal(word.to_owned()),
                 recursion: Recursion::No,
                 follow: true,
+                output_only: false,
             });
             Identity::File(self.executable(&state, word))
         } else {
@@ -977,12 +980,23 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
         kind: spec.kind,
         target,
         recursion: spec.recursion,
+        output_only: spec.output_only,
     })
 }
 
 /// Records the paths effects may have changed.
+///
+/// An effect that only opens one known path for output records that path as written, which
+/// leaves what it names; the name as written is not recorded, since an open changes only what
+/// the name resolves to.
 fn record_changes(state: &mut State, effects: &[Effect]) {
     for effect in effects.iter().filter(|effect| effect.kind.changes()) {
+        if effect.output_only
+            && let Place::Exact(path) = &effect.target.object
+        {
+            state.changes.write(path);
+            continue;
+        }
         for place in [&effect.target.name, &effect.target.object] {
             match place {
                 Place::Exact(path) | Place::Below(path) => state.changes.record(path),

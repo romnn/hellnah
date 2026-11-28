@@ -101,6 +101,25 @@ impl Behavior {
                 path: path.clone(),
                 recursion,
                 follow: true,
+                output_only: false,
+            });
+        }
+        self
+    }
+
+    /// Adds an effect on each path that only opens it for output, following a final symlink.
+    pub(crate) fn on_each_output<'a>(
+        mut self,
+        kind: EffectKind,
+        paths: impl IntoIterator<Item = &'a Arg>,
+    ) -> Self {
+        for path in paths {
+            self.effects.push(EffectSpec {
+                kind,
+                path: path.clone(),
+                recursion: Recursion::No,
+                follow: true,
+                output_only: true,
             });
         }
         self
@@ -119,6 +138,7 @@ impl Behavior {
                 path: path.clone(),
                 recursion,
                 follow: false,
+                output_only: false,
             });
         }
         self
@@ -142,6 +162,9 @@ pub(crate) struct EffectSpec {
     pub(crate) recursion: Recursion,
     /// Whether a final symlink is followed, as `cat` does and `rm` does not.
     pub(crate) follow: bool,
+    /// Whether the effect only opens the path for output, as a redirection does: whatever the
+    /// path names keeps its kind, and an absent path may become a regular file.
+    pub(crate) output_only: bool,
 }
 
 /// Something a program runs.
@@ -258,6 +281,7 @@ pub(crate) fn fallback(args: &[Arg]) -> Behavior {
                 path,
                 recursion: Recursion::No,
                 follow: true,
+                output_only: false,
             });
         }
     }

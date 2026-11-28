@@ -150,6 +150,7 @@ impl Walker<'_, '_> {
                     path: script,
                     recursion: Recursion::No,
                     follow: true,
+                    output_only: false,
                 };
                 self.emit_builtin(&state, name, args, &[execute]);
                 if matches!(args.first(), Some(Arg::Pipe(Stream::Produced))) {

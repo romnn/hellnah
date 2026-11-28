@@ -196,7 +196,8 @@ fn nohup(args: &[Arg], stdin: &Stream) -> Behavior {
     if informational(&parsed) || words.is_empty() {
         return Behavior::nothing();
     }
-    run(words, stdin).on_each(EffectKind::Unknown, [&literal("nohup.out")], Recursion::No)
+    // nohup appends to `nohup.out` only when its output is a terminal, an open of unknown kind.
+    run(words, stdin).on_each_output(EffectKind::Unknown, [&literal("nohup.out")])
 }
 
 /// `env [-i] [-u NAME] [-C DIR] [-] [NAME=VALUE]... COMMAND`, where a lone `-` is `-i`.

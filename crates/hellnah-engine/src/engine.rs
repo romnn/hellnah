@@ -64,6 +64,7 @@ pub(crate) fn decide_outcome(policy: &Policy, request: &Request, fs: &dyn Filesy
                 path: Arg::Literal(path.clone()),
                 recursion,
                 follow: true,
+                output_only: false,
             };
             let run = Run {
                 program: None,

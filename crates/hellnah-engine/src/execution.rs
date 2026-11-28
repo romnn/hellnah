@@ -120,6 +120,10 @@ pub(crate) struct Effect {
     pub(crate) kind: EffectKind,
     pub(crate) target: Target,
     pub(crate) recursion: Recursion,
+    /// Whether the effect only opens the path for output, as [`EffectSpec`] says.
+    ///
+    /// [`EffectSpec`]: crate::models::EffectSpec
+    pub(crate) output_only: bool,
 }
 
 /// Whether an effect also acts on everything below its path.
