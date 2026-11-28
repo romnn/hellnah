@@ -18,7 +18,7 @@ jobs:
     tests:
         uses: ./.github/workflows/test.yaml
 
-    publish-crates:
+    publish-crate:
         runs-on: ubuntu-24.04
         needs: [tests]
         timeout-minutes: 30

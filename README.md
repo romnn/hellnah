@@ -18,12 +18,13 @@ of the way and the agent's own permission rules decide.
 
 ### Get started
 
-1. **Install it.**
+1. **Install it.** Pick one:
 
    ```bash
+   # With Homebrew
    brew install --cask romnn/tap/hellnah
 
-   # Or install from crates.io
+   # From source, which compiles it and takes a few minutes
    cargo install --locked hellnah
    ```
 

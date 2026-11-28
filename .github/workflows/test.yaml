@@ -68,3 +68,19 @@ jobs:
                   name: parser-fuzz-findings
                   path: target/parser-fuzz/findings.toml
                   if-no-files-found: ignore
+
+    publish:
+        name: publish (dry-run)
+        runs-on: ubuntu-24.04
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@v7
+            - uses: dtolnay/rust-toolchain@stable
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+            - name: Publish crates (dry-run)
+              uses: romnn/publish-crates@main
+              with:
+                  dry-run: true
+                  resolve-versions: true
