@@ -1,6 +1,6 @@
 //! The plan's semantics, case by case: the walk, paths, dialects, file tools and allow.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use googletest::prelude::*;
 use hellnah_engine::{
@@ -729,6 +729,7 @@ fn context() -> Context {
             .map(|(name, value)| (name.to_owned(), Some(value.to_owned())))
             .collect(),
         exported: ["HOME", "PATH"].into_iter().map(str::to_owned).collect(),
+        functions: BTreeSet::new(),
     }
 }
 
@@ -780,6 +781,28 @@ fn receive_pack_runs_a_program() -> Result<()> {
             eq(expected),
             "for {command:?}"
         );
+/// A name the shell defines as a function or alias at its start runs code the walk cannot
+/// see, unless `command` skips functions or the command defines its own.
+#[gtest]
+fn startup_functions_are_opaque() -> Result<()> {
+    let policy = policy()?;
+    let decide = |command: &str| {
+        let request = Request {
+            action: shell(command, &[Dialect::Bash, Dialect::Zsh]),
+            context: Context {
+                functions: ["git".to_owned()].into(),
+                ..context()
+            },
+        };
+        outcome(&hellnah_engine::decide(&policy, &request, &OneFile))
+    };
+    for (command, expected) in [
+        ("git push --force", Unknown),
+        ("command git push --force", Deny),
+        ("git() { command git push --force; }; git", Deny),
+        ("ls", Allow),
+    ] {
+        expect_that!(decide(command), eq(expected), "for {command:?}");
     }
     Ok(())
 }

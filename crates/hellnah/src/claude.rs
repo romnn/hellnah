@@ -8,6 +8,12 @@
 //! | `let_harness_decide` | no output |
 //!
 //! In log-only mode it answers nothing and records each decision as one JSON line instead.
+//!
+//! Claude Code sources a snapshot of the user's interactive shell before each Bash command, so
+//! the names it defines as functions or aliases are opaque to the walk; see [`snapshot_names`].
+
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use hellnah_engine::{
     Action, Context, Decision, Dialect, Environment, FileAccess, Request, Verdict,
@@ -206,9 +212,63 @@ pub(crate) fn log_line(decided: &Decided, time: u64) -> Option<String> {
     Some(format!("{}\n", serde_json::Value::Object(line)))
 }
 
+/// Claude Code's own wrapper functions, which its snapshots define after the user's: each
+/// passes its arguments on to the program of its name, or to the copy of it Claude Code embeds,
+/// so it is read as that program. Claude Code defines `rg` only where the user defines none.
+const WRAPPERS: &[&str] = &["find", "grep", "pkill", "rg"];
+
+/// Returns the names the shell snapshots in `directory` define as functions or aliases, but
+/// Claude Code's own wrappers.
+///
+/// The payload does not say which snapshot a call sources, so every one counts; one that
+/// cannot be read, a function that no snapshot holds, and a zsh global alias are missed.
+pub(crate) fn snapshot_names(directory: &Path) -> BTreeSet<String> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return BTreeSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .flat_map(|text| defined_names(&text))
+        .collect()
+}
+
+/// Returns the names one snapshot defines as functions or aliases, but Claude Code's wrappers.
+///
+/// The user's functions are written as `eval $'name () …'` or `name () {`, and aliases as
+/// `alias name=…`; Claude Code writes its wrappers as `function name {`, after the user's,
+/// so they replace a user's function of the same name, except `rg`.
+fn defined_names(text: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for line in text.lines() {
+        let (name, wrapper) = if let Some(rest) = line.strip_prefix("eval $'") {
+            (rest.split(" ()").next(), false)
+        } else if let Some(rest) = line.strip_prefix("function ") {
+            (rest.split([' ', '(', '{']).next(), true)
+        } else if let Some(rest) = line.strip_prefix("alias ") {
+            (rest.trim_start_matches("-- ").split('=').next(), false)
+        } else {
+            (
+                line.strip_suffix(" () {")
+                    .or_else(|| line.strip_suffix(" ()")),
+                false,
+            )
+        };
+        let Some(name) = name.filter(|name| !name.is_empty() && !name.contains([' ', '\''])) else {
+            continue;
+        };
+        let wraps = WRAPPERS.contains(&name);
+        // A wrapper is read as its program, and replaces a user's function of its name.
+        if !(wraps && (wrapper || name != "rg")) {
+            names.insert(name.to_owned());
+        }
+    }
+    names
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Environment, MAX_ANSWER_BYTES, Payload, answer, request};
+    use super::{Environment, MAX_ANSWER_BYTES, Payload, answer, defined_names, request};
     use hellnah_engine::{Action, Decision, Dialect, FileAccess, Verdict};
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {
@@ -323,5 +383,35 @@ mod tests {
             assert!(text.len() <= MAX_ANSWER_BYTES);
             assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok());
         }
+    }
+
+    /// The user's functions and aliases count, while Claude Code's wrappers are read as their
+    /// programs and replace a user's `find`, `grep` or `pkill`, but not `rg`.
+    #[test]
+    fn reads_snapshot_names() {
+        let snapshot = indoc::indoc! {r#"
+            unalias -a 2>/dev/null || true
+            shopt -s expand_aliases
+            eval $'gco () \n{ \n    git checkout "$@"\n}' > /dev/null 2>&1
+            eval $'grep () \n{ \n    command grep --color "$@"\n}' > /dev/null 2>&1
+            eval $'rg () \n{ \n    command rg -S "$@"\n}' > /dev/null 2>&1
+            alias ll='ls -l'
+            alias -- g=git
+            ls () {
+              command ls -F "$@"
+            }
+            function find {
+              command find ${1+"$@"}
+            }
+            function grep {
+              command grep ${1+"$@"}
+            }
+            function newwrap {
+              :
+            }
+            export PATH=/usr/bin
+        "#};
+        let names: Vec<String> = defined_names(snapshot).into_iter().collect();
+        assert_eq!(names, ["g", "gco", "ll", "ls", "newwrap", "rg"]);
     }
 }

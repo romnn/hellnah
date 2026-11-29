@@ -537,6 +537,13 @@ impl Walker<'_, '_> {
         if functions && let Some(&id) = state.functions.get(&name) {
             return self.call_function(state, id, assignments, stdin);
         }
+        if functions && self.context.functions.contains(&name) {
+            self.opaque_here(
+                &mut state,
+                "a function or alias the shell defines at its start",
+            );
+            return Ran::both(vec![state]);
+        }
         if builtins && self.is_builtin(&name) {
             // Assignments before a builtin last while it runs, or after it before a special
             // builtin in POSIX `sh`, which the walk does not follow.

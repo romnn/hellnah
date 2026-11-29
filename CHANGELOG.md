@@ -15,6 +15,9 @@
   redaction, and `kubectl get --raw ''` is an ordinary read.
 - **`cp`, `mv` and `ln` with a backup option may write anywhere,** since the backup's name
   depends on the mode and `SIMPLE_BACKUP_SUFFIX`; before, the backup was missed.
+- **`hellnah hook claude` reads Claude Code's shell snapshots,** so a call to one of your shell
+  functions or aliases is left to the harness instead of being judged as the program it shadows.
+  Claude Code's own `find`, `grep`, `rg` and `pkill` wrappers are still read as those programs.
 
 ## v0.1.1
 

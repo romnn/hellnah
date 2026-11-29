@@ -82,7 +82,15 @@ fn main() -> ExitCode {
         Command::Hook {
             harness: Harness::Claude { log_only },
         } => {
+            // Claude Code keeps its shell snapshots in its configuration directory.
+            let snapshots = std::env::var_os("CLAUDE_CONFIG_DIR")
+                .map(PathBuf::from)
+                .or_else(|| home.as_ref().map(|home| Path::new(home).join(".claude")))
+                .map(|directory| directory.join("shell-snapshots"));
             let environment = hellnah_engine::Environment {
+                functions: snapshots
+                    .map(|directory| claude::snapshot_names(&directory))
+                    .unwrap_or_default(),
                 home,
                 path: std::env::var("PATH").ok(),
                 cdpath: std::env::var("CDPATH").ok(),

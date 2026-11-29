@@ -286,6 +286,7 @@ impl ContextToml {
             project_dir: self.workspace,
             tmpdir: self.tmpdir,
             names,
+            functions: BTreeSet::new(),
         };
         let mut fixture = Fixture::default();
         if let Some(file) = &self.fixture {

@@ -233,6 +233,7 @@ fn base_context(home: String) -> Context {
         exported: std::env::vars_os()
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect(),
+        functions: BTreeSet::new(),
     }
 }
 
