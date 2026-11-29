@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A word after `--` counts as a path even when it starts with a dash,** so
+  `git checkout -- --a/../.env`, which acts on `.env`, meets a rule on `.env`.
 - **`if_option` for `git add`, `git stash`, `git branch` and `grep`, and the paths of
   `git add` and `git stash`, follow the program's own reading of its options,** so a value or a
   path that looks like an option is neither: `git add --end-of-options --patch` stages the file

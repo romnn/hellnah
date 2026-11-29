@@ -304,8 +304,16 @@ fn reads_own_options(program: &str) -> bool {
 /// and on that path alone, since only a model knows that a program walks a tree.
 pub(crate) fn fallback(args: &[Arg]) -> Behavior {
     let mut behavior = Behavior::nothing();
+    let mut operands = false;
     for arg in args {
         let paths = match arg {
+            // After `--` every word is an operand, even one that starts with a dash, as
+            // `git checkout -- --a/../.env` acts on `.env`.
+            Arg::Literal(text) if operands && text.len() <= MAX_PATH_BYTES => vec![literal(text)],
+            Arg::Literal(text) if text == "--" => {
+                operands = true;
+                continue;
+            }
             Arg::Literal(text) => match possible_paths(text) {
                 Some(paths) => paths.into_iter().map(literal).collect(),
                 None => vec![Arg::unknown()],

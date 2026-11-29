@@ -434,6 +434,17 @@ fn changes_invalidate_later_resolution() -> Result<()> {
     Ok(())
 }
 
+/// After `--` every word is an operand, so a pathspec that starts with a dash still names the
+/// path it resolves to.
+#[gtest]
+fn words_after_end_of_options_are_paths() -> Result<()> {
+    assert_decisions(&[
+        ("git checkout -- --a/../.git/HEAD", Unknown),
+        ("git checkout -- --a/../build/out.o", Defer),
+        ("git checkout --a/../.git/HEAD", Defer),
+    ])
+}
+
 /// An open for output leaves what a path names: a written file stays a file, and an absent
 /// one becomes a file at most, while whether it exists afterwards stays unknown.
 #[gtest]
