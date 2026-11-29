@@ -155,28 +155,32 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
 ///
 /// A file tool's line holds its path, never the content it writes.
 pub(crate) fn log_line(decided: &Decided, time: u64) -> Option<String> {
-    let mut line = json!({ "time": time });
+    let mut line = serde_json::Map::new();
+    line.insert("time".to_owned(), json!(time));
     if let Some(payload) = &decided.payload {
-        line["session_id"] = payload.session_id.clone();
-        line["tool_use_id"] = payload.tool_use_id.clone();
-        line["tool"] = json!(payload.tool_name);
-        line["cwd"] = json!(payload.cwd);
+        line.insert("session_id".to_owned(), payload.session_id.clone());
+        line.insert("tool_use_id".to_owned(), payload.tool_use_id.clone());
+        line.insert("tool".to_owned(), json!(payload.tool_name));
+        line.insert("cwd".to_owned(), json!(payload.cwd));
     }
     match &decided.outcome {
         Ok(None) => return None,
         Ok(Some((request, verdict))) => {
-            line["action"] = match &request.action {
+            let action = match &request.action {
                 Action::Shell { command, .. } => json!({ "command": command }),
                 Action::File { access, path } => {
                     json!({ "access": format!("{access:?}").to_lowercase(), "path": path })
                 }
             };
-            line["decision"] = json!(verdict.decision.to_string());
-            line["reasons"] = json!(verdict.reasons);
+            line.insert("action".to_owned(), action);
+            line.insert("decision".to_owned(), json!(verdict.decision.to_string()));
+            line.insert("reasons".to_owned(), json!(verdict.reasons));
         }
-        Err(message) => line["error"] = json!(message),
+        Err(message) => {
+            line.insert("error".to_owned(), json!(message));
+        }
     }
-    let mut line = line.to_string();
+    let mut line = serde_json::Value::Object(line).to_string();
     line.push('\n');
     Some(line)
 }
