@@ -1075,11 +1075,11 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
     Ok(())
 }
 
-/// A policy can deny killing the default tmux server in every spelling and allow every call to
-/// a private one, while any other call to the default server stays with the harness, since
-/// tmux may stop it in many ways the model does not read.
+/// A policy denies killing the default tmux server in every direct spelling, while every
+/// other call, an agent's own server included, stays with the harness and blocks an allow,
+/// since tmux may stop a server in many ways the model does not read.
 #[gtest]
-fn tmux_servers() -> Result<()> {
+fn tmux_default_server() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
         [locations]
         programs = ["/usr/bin/*"]
@@ -1090,8 +1090,7 @@ fn tmux_servers() -> Result<()> {
         [[rule]]
         decision = "always_deny"
         run = "tmux"
-        if_any = ["kills_server"]
-        unless_any = ["private_server"]
+        if_any = ["kills_default_server"]
 
         [[rule]]
         decision = "allow"
@@ -1099,16 +1098,14 @@ fn tmux_servers() -> Result<()> {
     "#})?;
     for (command, expected) in [
         ("tmux kill-server", Deny),
-        ("tmux kill-ser", Deny),
+        ("tmux -NLdefault -- kill-ser", Deny),
         ("tmux -q kill-server", Deny),
-        ("tmux -L default kill-server", Deny),
-        ("tmux new -d \\; kill-server", Deny),
-        ("tmux -L agent-fix kill-server", Allow),
-        ("tmux -L agent-fix ls", Allow),
+        ("tmux display-message ready \\; kill-server", Deny),
+        ("tmux -L agent-fix kill-server", Unknown),
+        ("tmux -L agent-fix ls", Unknown),
         ("tmux ls", Unknown),
         ("tmux source-file x.conf", Unknown),
-        ("tmux -L ./default kill-server", Unknown),
-        ("tmux -S /tmp/agent.sock kill-server", Unknown),
+        ("tmux -S /tmp/agent.sock -L default kill-server", Unknown),
         ("tmux \"$x\" kill-server", Unknown),
     ] {
         expect_that!(

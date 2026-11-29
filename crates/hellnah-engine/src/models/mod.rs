@@ -197,7 +197,7 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
             "git" => git::behavior(args, invocation.assigned),
             "gh" => gh::behavior(args),
             "kubectl" => kubectl::behavior(args),
-            "tmux" => tmux::behavior(invocation),
+            "tmux" => tmux::behavior(args),
             _ => fallback(args),
         });
     if !has_subcommands(invocation.name) {
