@@ -5,6 +5,7 @@
 //! Every execution gets the strictest decision among the rules that match it, and an
 //! exception is written as two rules that test the same fact in opposite ways.
 
+mod arity;
 mod corpus;
 mod evaluate;
 mod examples;
@@ -13,6 +14,8 @@ mod locations;
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+
+use arity::Arities;
 
 use crate::decision::Decision;
 use crate::execution::EffectKind;
@@ -32,6 +35,8 @@ pub struct Policy {
     locations: BTreeMap<String, Vec<String>>,
     /// The filesystem the examples run against.
     fixture: Fixture,
+    /// How many words the options of programs without a model take.
+    arities: Arities,
     rules: Vec<Rule>,
 }
 
@@ -135,6 +140,8 @@ struct PolicyFile {
     locations: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     fixture: FixtureFile,
+    #[serde(default)]
+    options: BTreeMap<String, BTreeMap<String, u8>>,
     #[serde(default)]
     rule: Vec<CommandRuleFile>,
     #[serde(default)]
@@ -251,6 +258,7 @@ impl Policy {
         let mut locations = BTreeMap::new();
         let mut defined_in: BTreeMap<String, &str> = BTreeMap::new();
         let mut fixture = Fixture::default();
+        let mut arities = Arities::default();
         let mut parsed = Vec::new();
         for (name, text) in files {
             let file: PolicyFile = toml::from_str(text).map_err(|error| PolicyError::Syntax {
@@ -268,6 +276,14 @@ impl Policy {
                 }
             }
             add_fixture(&mut fixture, &file.fixture).map_err(|problem| problem.in_file(name))?;
+            for (prefix, options) in file.options {
+                let label = format!("options {prefix:?}");
+                let prefix = check_options(&prefix, &options)
+                    .map_err(|problem| invalid(label.clone(), problem).in_file(name))?;
+                if !arities.insert(prefix, options) {
+                    return Err(invalid(label, "is listed in another file too").in_file(name));
+                }
+            }
             locations.extend(file.locations);
             parsed.push((name, file.rule, file.path));
         }
@@ -295,6 +311,7 @@ impl Policy {
         Ok(Self {
             locations,
             fixture,
+            arities,
             rules,
         })
     }
@@ -305,6 +322,10 @@ impl Policy {
 
     pub(crate) const fn fixture(&self) -> &Fixture {
         &self.fixture
+    }
+
+    pub(crate) const fn arities(&self) -> &Arities {
+        &self.arities
     }
 
     pub(crate) const fn location_patterns(&self) -> &BTreeMap<String, Vec<String>> {
@@ -347,6 +368,33 @@ fn check_location(name: &str, patterns: &[String]) -> Result<(), Problem> {
         }
     }
     Ok(())
+}
+
+/// Checks an `[options]` entry and returns its prefix with single spaces.
+///
+/// The prefix names a program without a model of its own subcommands, and each option is a
+/// dash spelling other than `--` that takes `0` or `1` words.
+fn check_options(prefix: &str, options: &BTreeMap<String, u8>) -> Result<String, String> {
+    let words: Vec<&str> = prefix.split_whitespace().collect();
+    let Some(program) = words.first() else {
+        return Err("needs a program name".to_owned());
+    };
+    if models::reads_own_options(program) {
+        return Err(format!("{program} has a model that reads its own options"));
+    }
+    for (option, &arity) in options {
+        if !option.starts_with('-') || option == "-" || option == "--" || option.contains('=') {
+            return Err(format!(
+                "{option:?} is not an option spelling such as -f or --file"
+            ));
+        }
+        if arity > 1 {
+            return Err(format!(
+                "{option:?} takes {arity} words; an option takes 0 or 1"
+            ));
+        }
+    }
+    Ok(words.join(" "))
 }
 
 /// Adds a file's fixture to the examples' filesystem.
@@ -585,6 +633,23 @@ mod tests {
             unless_facts = []
         "#};
         assert!(Policy::parse(typo).is_err());
+    }
+
+    /// An `[options]` entry names a program without its own model, dash spellings and arities
+    /// of 0 or 1, and each prefix once.
+    #[test]
+    fn options_are_checked() {
+        let error = |text: &str| Policy::parse(text).map(|_| ()).unwrap_err().to_string();
+        assert!(Policy::parse(r#"options."docker  compose" = { "-f" = 1 }"#).is_ok());
+        assert!(error(r#"options.git = { "-C" = 1 }"#).contains("reads its own options"));
+        assert!(error(r#"options.docker = { "f" = 1 }"#).contains("not an option spelling"));
+        assert!(error(r#"options.docker = { "--file=x" = 1 }"#).contains("not an option"));
+        assert!(error(r#"options.docker = { "-f" = 2 }"#).contains("0 or 1"));
+        let file = r#"options.docker = { "-H" = 1 }"#;
+        let error = Policy::parse_files([("a.toml", file), ("b.toml", file)])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("b.toml") && error.contains("another file"));
     }
 
     /// A location defined in two files fails the load, naming both.

@@ -6,6 +6,10 @@
   `run = "tmux"` with `if_any = ["kills_default_server"]` catches `tmux -q kill-server`,
   `tmux -L default kill-server` and `tmux new -d \; kill-server`, and leaves every other tmux call,
   such as stopping an agent's own `-L` server, to the harness.
+- **An optional `[options]` table lists the options a program takes,** so a rule such as
+  `run = "docker compose down"` matches `docker compose -f x.yaml down` instead of leaving it to
+  the harness. Without it, a call whose missing words cannot follow is now a definite non-match,
+  so `codex --version` no longer matches `run = "codex exec"` as unknown.
 
 ## v0.1.0
 

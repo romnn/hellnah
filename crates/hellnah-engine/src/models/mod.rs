@@ -228,7 +228,7 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
             "tmux" => tmux::behavior(args),
             _ => fallback(args),
         });
-    if !has_subcommands(invocation.name) {
+    if !reads_own_options(invocation.name) {
         behavior.subcommand = leading_words(args);
     }
     behavior
@@ -264,8 +264,9 @@ pub(crate) fn declared_facts(program: &str, subcommand: &[String]) -> &'static [
     }
 }
 
-/// Returns whether a program's model reads its subcommands itself.
-fn has_subcommands(program: &str) -> bool {
+/// Returns whether a program's model reads its subcommands and options itself, so the
+/// policy's `[options]` table does not apply to it.
+pub(crate) fn reads_own_options(program: &str) -> bool {
     matches!(program, "git" | "gh" | "kubectl")
 }
 
