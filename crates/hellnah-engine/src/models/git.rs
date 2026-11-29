@@ -415,6 +415,14 @@ fn pathspecs(parsed: &Parsed) -> Truth {
     let mut separated = parsed.ended_options();
     // After `--end-of-options`, checkout still reads the first `--` as the end of revisions.
     if !separated && let Some(at) = before.iter().position(|arg| arg.literal() == Some("--")) {
+        // A word of unknown text before it may be that first `--`.
+        if before
+            .iter()
+            .take(at)
+            .any(|arg| matches!(arg, Arg::Unknown { .. }))
+        {
+            return Truth::Unknown;
+        }
         after = before.split_off(at + 1);
         before.pop();
         separated = true;
@@ -529,41 +537,32 @@ const CONFIG_SUBCOMMANDS: &[&str] = &[
     "edit",
 ];
 
-/// Reads `git config`'s options as git does, up to the first operand, and when that names a
-/// subcommand such as `set`, again up to the first operand after it; or returns `None` when
-/// the reading is uncertain.
+/// Reads `git config`'s options as git does, or returns `None` when the reading is uncertain:
+/// a leading subcommand such as `set` selects its form, and either form's options end at its
+/// first operand.
 fn config_options(args: &[Arg]) -> Option<Parsed> {
     let syntax = Syntax {
         style: Style::Git,
         options: CONFIG_OPTIONS,
         stop_at_operand: true,
     };
-    let mut parsed = parse(args, &syntax);
-    let operands: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
-    // Every word from the first operand on is an operand, so the words before it end there.
-    let before = args.get(..args.len() - operands.len()).unwrap_or_default();
-    let ended = before
-        .iter()
-        .any(|arg| matches!(arg.literal(), Some("--" | END_OF_OPTIONS)));
-    if let Some((first, rest)) = operands.split_first()
-        && !ended
-        && first
-            .literal()
-            .is_some_and(|word| CONFIG_SUBCOMMANDS.contains(&word))
-    {
-        let after = parse(rest, &syntax);
-        parsed
-            .items
-            .retain(|item| !matches!(item, Item::Operand(_)));
-        parsed.items.push(Item::Operand(first.clone()));
-        parsed.items.extend(after.items);
-        parsed.uncertain |= after.uncertain;
-    }
+    let parsed = match args.split_first() {
+        Some((first, rest))
+            if first
+                .literal()
+                .is_some_and(|word| CONFIG_SUBCOMMANDS.contains(&word)) =>
+        {
+            let mut parsed = parse(rest, &syntax);
+            parsed.items.insert(0, Item::Operand(first.clone()));
+            parsed
+        }
+        _ => parse(args, &syntax),
+    };
     (!parsed.uncertain).then_some(parsed)
 }
 
-/// Returns whether `git config [SCOPE] NAME VALUE` or `git config set NAME VALUE` writes an
-/// identity key.
+/// Returns whether `git config [SCOPE] NAME VALUE [VALUE_PATTERN]` or `git config set NAME VALUE`
+/// writes an identity key.
 fn config_identity(args: &[Arg]) -> Truth {
     let Some(parsed) = config_options(args) else {
         return Truth::Unknown;
@@ -574,14 +573,14 @@ fn config_identity(args: &[Arg]) -> Truth {
         return Truth::Unknown;
     }
     let name = match operands.as_slice() {
-        [name, _]
+        [set, name, _] if set.literal() == Some("set") => name,
+        [name, _] | [name, _, _]
             if !["get", "get-all", "get-regexp", "list"]
                 .iter()
                 .any(|flag| parsed.has(flag)) =>
         {
             name
         }
-        [set, name, _] if set.literal() == Some("set") => name,
         _ => return Truth::No,
     };
     match name.literal() {

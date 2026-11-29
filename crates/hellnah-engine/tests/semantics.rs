@@ -408,12 +408,7 @@ fn names_and_objects_both_match() -> Result<()> {
         ("cp settings copy", Defer),
         ("cp -b settings copy", Unknown),
         ("cp --backup=simple --suffix \"$s\" settings copy", Unknown),
-        // `--receive-p` abbreviates `--receive-pack`, which names a program to run.
-        (
-            "git push --receive-p \"$r\" origin HEAD:refs/heads/x",
-            Unknown,
-        ),
-        ("git push origin HEAD:refs/heads/x", Defer),
+        ("cp --backup=none settings copy", Defer),
     ])?;
     Ok(())
 }
@@ -753,6 +748,39 @@ fn shell(command: &str, shells: &[Dialect]) -> Action {
         command: command.to_owned(),
         shells: shells.to_vec(),
     }
+}
+
+/// `--receive-pack`, abbreviated too, names a program a push runs, which leaves an allowed push
+/// to the harness.
+#[gtest]
+fn receive_pack_runs_a_program() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+
+        [[rule]]
+        decision = "allow"
+        run = "git push"
+
+        [[rule]]
+        decision = "always_deny"
+        run = "git push"
+        if_any = ["force"]
+    "#})?;
+    for (command, expected) in [
+        ("git push origin HEAD:refs/heads/x", Allow),
+        ("git push --receive-p x origin HEAD:refs/heads/x", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
 }
 
 /// Each candidate shell reads the command; deny and ask take the union of the readings.
@@ -1109,12 +1137,16 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
             Unknown,
         ),
         ("git config set --file f user.email a", Ask),
+        // A third operand is a pattern of the values the write replaces.
+        ("git config --file f user.email a --end-of-options", Ask),
         // A hidden option and the patch context options are in the tables.
         ("git commit --allow-empty -m x --author=y", Ask),
         ("git checkout -p -U0 -- f", Ask),
         // After `--end-of-options`, checkout still ends its revisions at `--`.
         ("git checkout --end-of-options HEAD --", Defer),
         ("git checkout --end-of-options HEAD -- f", Ask),
+        // `$rev` may be the first `--`, which makes the last one a path.
+        ("git checkout --end-of-options \"$rev\" --", Unknown),
         // A reference may make `"$ref"` several words, and declaring one is opaque.
         (
             "declare -n ref='a[@]'; git commit -m \"$ref\" --author=x",
