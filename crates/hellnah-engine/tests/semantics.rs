@@ -812,8 +812,6 @@ fn startup_functions_and_aliases_are_opaque() -> Result<()> {
             ("sh -c 'git push --force'", Deny),
             ("builtin cd /w; git status", Unknown),
             ("gp", Unknown),
-            // zsh expands an alias after a modifier too.
-            ("command gp", Unknown),
             ("function ls { :; }; ls", Unknown),
             ("exec git push --force", Deny),
         ] {
@@ -823,19 +821,37 @@ fn startup_functions_and_aliases_are_opaque() -> Result<()> {
                 "for {command:?} in {dialect:?}"
             );
         }
-        // An alias named like a reserved word changes how the whole command parses.
-        let request = Request {
-            action: shell("git push --force", std::slice::from_ref(&dialect)),
-            context: Context {
-                aliases: ["time".to_owned()].into(),
-                ..context()
-            },
-        };
-        expect_that!(
-            outcome(&hellnah_engine::decide(&policy, &request, &OneFile)),
-            eq(Unknown)
-        );
+        // An alias named like a reserved word changes how a command that uses it parses.
+        for (command, expected) in [
+            ("time git push --force", Unknown),
+            ("git push --force", Deny),
+        ] {
+            let request = Request {
+                action: shell(command, std::slice::from_ref(&dialect)),
+                context: Context {
+                    aliases: ["time".to_owned()].into(),
+                    ..context()
+                },
+            };
+            expect_that!(
+                outcome(&hellnah_engine::decide(&policy, &request, &OneFile)),
+                eq(expected),
+                "for {command:?} in {dialect:?}"
+            );
+        }
     }
+    // zsh expands an alias after `nocorrect` too.
+    let request = Request {
+        action: shell("nocorrect git push --force", &[Dialect::Zsh]),
+        context: Context {
+            aliases: ["git".to_owned()].into(),
+            ..context()
+        },
+    };
+    expect_that!(
+        outcome(&hellnah_engine::decide(&policy, &request, &OneFile)),
+        eq(Unknown)
+    );
     Ok(())
 }
 

@@ -265,13 +265,13 @@ pub(crate) fn snapshot_names(directory: &Path) -> Startup {
 fn defined_names(text: &str) -> Startup {
     let mut names = Startup::default();
     // Whether a single-quoted alias value runs on past the line before, whose lines are text.
-    let mut quoted = false;
+    let mut in_alias = false;
     for line in text.lines() {
-        let continued = quoted;
-        quoted = ends_quoted(line, quoted);
-        if continued {
+        if in_alias {
+            in_alias = ends_quoted(line, true);
             continue;
         }
+        in_alias = line.starts_with("alias ") && ends_quoted(line, false);
         let name = |rest: &str, end: &[char]| {
             rest.split(end)
                 .next()
@@ -458,7 +458,7 @@ mod tests {
         let snapshot = indoc::indoc! {r#"
             unalias -a 2>/dev/null || true
             shopt -s expand_aliases
-            eval $'gco () \n{ \n    git checkout "$@"\n}' > /dev/null 2>&1
+            eval $'gco () \n{ \n    printf \'%s\\n\' ok;\n    git checkout "$@"\n}' > /dev/null 2>&1
             eval $'grep () \n{ \n    command grep --color "$@"\n}' > /dev/null 2>&1
             eval $'rg () \n{ \n    command rg -S "$@"\n}' > /dev/null 2>&1
             alias ll='ls -l'

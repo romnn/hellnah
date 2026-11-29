@@ -65,11 +65,14 @@ pub(crate) fn analyze(
         state.functions.insert(name.clone(), Function::Startup);
     }
     state.aliases.clone_from(&context.aliases);
-    // An alias named like a reserved word changes how the shell parses the command itself.
-    state.parser_changed = context
-        .aliases
-        .iter()
-        .any(|alias| RESERVED_WORDS.split_whitespace().any(|word| word == alias));
+    // An alias named like a reserved word changes how the shell parses a command that uses it.
+    let words: Vec<&str> = command
+        .split(|character: char| character.is_whitespace() || ";&|()<>".contains(character))
+        .collect();
+    state.parser_changed = context.aliases.iter().any(|alias| {
+        RESERVED_WORDS.split_whitespace().any(|word| word == alias)
+            && words.contains(&alias.as_str())
+    });
     // What reaches the command's stdin is unknown: the harness or a later write may feed it.
     walker.run_code(command, dialect, state, &Stream::Unknown);
 }
