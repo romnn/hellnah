@@ -411,6 +411,7 @@ fn names_and_objects_both_match() -> Result<()> {
         ("cp --backup=none settings copy", Defer),
         // `--cache` writes the response into gh's cache directory.
         ("gh api user --cache 1h", Unknown),
+        ("gh api user --cache=0s", Defer),
         ("gh api user", Defer),
         ("cp -b --backup=none settings copy", Defer),
     ])?;
@@ -853,6 +854,10 @@ fn receive_pack_runs_a_program() -> Result<()> {
         ),
         (
             "git push --recurse-submodules=check origin HEAD:refs/heads/x",
+            Allow,
+        ),
+        (
+            "git push --recurse-submodules=off origin HEAD:refs/heads/x",
             Allow,
         ),
     ] {
@@ -1344,7 +1349,11 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("kubectl get pods --raw \"$route\"", Unknown),
         // A kubeconfig the command names can run a credential program.
         ("kubectl --kubeconfig \"$config\" get pods", Unknown),
+        ("kubectl describe pods --kubeconfig=\"$config\"", Unknown),
         ("kubectl get pods", Defer),
+        // An empty kubeconfig is the default one, and words after `--` are a remote command's.
+        ("kubectl get pods --kubeconfig=", Defer),
+        ("kubectl exec app -- tool --kubeconfig=/tmp/x", Ask),
         ("kubectl get secret,cm x -o yaml", Ask),
         ("kubectl get secret x --template '{{.data}}'", Ask),
         ("kubectl get secrets", Defer),

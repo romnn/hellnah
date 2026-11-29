@@ -164,13 +164,15 @@ fn api(args: &[Arg]) -> Behavior {
     if parsed.uncertain {
         return Behavior::unknown(Subcommand::Known(Vec::new()), &["read_only"], args);
     }
-    // `--cache` writes the response into gh's cache directory.
+    // `--cache` with a positive duration writes the response into gh's cache directory.
+    let caches = parsed.values("cache").last().is_some_and(|ttl| {
+        ttl.literal().is_none_or(|ttl| {
+            !ttl.starts_with('-') && ttl.contains(['1', '2', '3', '4', '5', '6', '7', '8', '9'])
+        })
+    });
     let cache = Arg::unknown();
-    let mut behavior = Behavior::nothing().on_each(
-        EffectKind::Write,
-        (!parsed.values("cache").is_empty()).then_some(&cache),
-        Recursion::No,
-    );
+    let mut behavior =
+        Behavior::nothing().on_each(EffectKind::Write, caches.then_some(&cache), Recursion::No);
     for input in parsed.values("input") {
         if input.literal() != Some("-") {
             behavior = behavior.on_each(EffectKind::Read, [input], Recursion::No);

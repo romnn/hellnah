@@ -134,14 +134,40 @@ fn raw_path(parsed: &Parsed) -> Option<&Arg> {
         .filter(|path| path.literal() != Some(""))
 }
 
+/// Returns whether the command may name a kubeconfig, which can run a credential program: a
+/// `--kubeconfig` with a value that is not empty, or a word whose text may be one, before `--`,
+/// after which the words are a remote command's.
+///
+/// The user's own kubeconfig can run one too, but that one is theirs.
+fn names_kubeconfig(args: &[Arg]) -> bool {
+    let flag = "--kubeconfig";
+    let mut words = args
+        .iter()
+        .take_while(|arg| arg.literal() != Some("--"))
+        .peekable();
+    while let Some(arg) = words.next() {
+        let names = match arg {
+            Arg::Literal(word) if word == flag => {
+                words.peek().is_none_or(|value| value.literal() != Some(""))
+            }
+            Arg::Literal(word) => word
+                .strip_prefix("--kubeconfig=")
+                .is_some_and(|value| !value.is_empty()),
+            Arg::Unknown { prefix, .. } => {
+                flag.starts_with(prefix.as_str()) || prefix.starts_with(flag)
+            }
+            Arg::Below { .. } | Arg::Pipe(_) => false,
+        };
+        if names {
+            return true;
+        }
+    }
+    false
+}
+
 pub(super) fn behavior(args: &[Arg]) -> Behavior {
     let mut behavior = fallback(args);
-    // A kubeconfig the command names can run a credential program, which the user's own one
-    // may too, but that one is the user's.
-    if args.iter().any(|arg| {
-        arg.literal()
-            .is_some_and(|word| word == "--kubeconfig" || word.starts_with("--kubeconfig="))
-    }) {
+    if names_kubeconfig(args) {
         behavior.children.push(Child::Opaque(
             "a kubeconfig the command names can run a program",
         ));

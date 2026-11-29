@@ -275,7 +275,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let (mut behavior, mut facts) = run_subcommand(&command, rest);
     facts.extend(word_facts(&command, rest, identity));
     if command == "push" && push_runs_programs(rest) {
-        opaque = Some("git push runs a program from its command line, or pushes submodules");
+        opaque = Some("git push may run a program from its command line or push submodules");
     }
     if let Some(directory) = &cwd {
         for effect in &mut behavior.effects {
@@ -317,16 +317,18 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
     }
 }
 
-/// Returns whether a push may run a program its command line names, with `--receive-pack` or
-/// `--exec` for a local remote, or push submodules, which `--recurse-submodules` with a mode
-/// other than `check` or `no` does under their own configuration, as a push whose options are
-/// uncertain may.
+/// Returns whether a push may run a program its command line names or push other repositories:
+/// with `--receive-pack` or `--exec`, which name the program a local remote runs, with
+/// `--recurse-submodules` other than a mode that pushes no submodule, or with options it cannot
+/// read.
 fn push_runs_programs(args: &[Arg]) -> bool {
     git_options(args, PUSH).is_none_or(|parsed| {
         let submodules = parsed
             .values("recurse-submodules")
             .last()
-            .is_some_and(|mode| !matches!(mode.literal(), Some("check" | "no")));
+            .is_some_and(|mode| {
+                !matches!(mode.literal(), Some("check" | "no" | "false" | "off" | "0"))
+            });
         !parsed.values("receive-pack").is_empty() || !parsed.values("exec").is_empty() || submodules
     })
 }
