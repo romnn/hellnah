@@ -1174,6 +1174,8 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("sed --in-place=.bak s/a/b/ f", Ask),
         ("sed -ni p f", Unknown),
         ("sed -n p f", Defer),
+        // An option before `--end-of-options` may take it as a value, so `-i` may be one.
+        ("sed --end-of-options -i s/a/b/ f", Unknown),
         // `$x` may be `--`, which would make `-i` the script.
         ("sed \"$x\" -i s/a/b/ f", Unknown),
         // `find` passes a path below `.`, which is no option, so `-p` still counts.
@@ -1197,7 +1199,10 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         // `--end-of-options` makes `--patch` a path, unless an option takes it as a value.
         ("git add --end-of-options --patch", Defer),
         ("timeout 5 git add -- --patch", Defer),
-        ("git stash push -m --end-of-options --patch", Unknown),
+        // `-m` takes `--end-of-options` as its message, so the stash prompts.
+        ("git stash push -m --end-of-options --patch", Ask),
+        ("git stash -m x -p", Ask),
+        ("git stash -m x show -p", Defer),
         ("git commit -am x", Defer),
         // `"$msg"` is one word, which `-m` takes, so the option after it still counts.
         ("git commit -m \"$msg\" --author=x", Ask),

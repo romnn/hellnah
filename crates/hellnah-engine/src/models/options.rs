@@ -206,12 +206,18 @@ impl Parsed {
 /// prefix of a listed long option, which GNU and git programs accept, or a word whose text is
 /// unknown.
 /// So is every word after one whose text is unknown, which may be `--` and end the options,
-/// unless that word is a path known to start with a name, such as one `find` passes on.
+/// unless that word is a path known to start with a name, such as one `find` passes on, and a
+/// word after git's `--end-of-options`, which an option before it may have taken as a value.
 pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
     let mut result = Truth::No;
+    let mut ended = false;
     for arg in args {
         let word = match arg {
             Arg::Literal(word) if word == "--" => break,
+            Arg::Literal(word) if word == END_OF_OPTIONS => {
+                ended = true;
+                continue;
+            }
             Arg::Literal(word) => word.as_str(),
             // A process substitution is a path, never an option.
             Arg::Pipe(_) => continue,
@@ -220,8 +226,8 @@ pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
         };
         for option in options {
             match gives(word, option.as_ref()) {
-                Truth::Yes => return Truth::Yes,
-                Truth::Unknown => result = Truth::Unknown,
+                Truth::Yes if !ended => return Truth::Yes,
+                Truth::Yes | Truth::Unknown => result = Truth::Unknown,
                 Truth::No => {}
             }
         }
