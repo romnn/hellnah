@@ -197,8 +197,8 @@ fn loops_follow_literal_lists() -> Result<()> {
         // A jump out of the loop leaves `x` at a value the walk did not follow to the end.
         ("for x in .git build; do break; done; : > \"$x/y\"", Unknown),
         ("while true; do rm -rf build; done", Unknown),
-        // The commands inside an opaque loop still get their rules.
-        ("while p; do git push -f; done", Deny),
+        // The walk does not know whether the body runs, so it stops at the loop.
+        ("while p; do git push -f; done", Unknown),
     ])?;
     Ok(())
 }
@@ -820,6 +820,114 @@ fn modifiers_set_the_next_lookup() -> Result<()> {
             outcome(&hellnah_engine::decide(&policy, &request, &OneFile)),
             eq(expected),
             "for {hook} with {command:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The walk goes on in a shell only where the shell does: `exec` with a command replaces it and
+/// `exit` ends it, while after a step the walk cannot follow, the commands after it are left to
+/// the harness. A child process ends only itself, with the status it ends with.
+#[gtest]
+fn walk_ends_where_the_shell_does() -> Result<()> {
+    let policy = policy()?;
+    let decide = |command: &str, dialect: Dialect| {
+        let request = Request {
+            action: shell(command, &[dialect]),
+            context: context(),
+        };
+        outcome(&hellnah_engine::decide(&policy, &request, &OneFile))
+    };
+    let both = [
+        ("exec git status; git push --force", Defer),
+        ("exec ls; git push --force", Allow),
+        // A redirection that fails keeps `exec` from running, and bash goes on to the push.
+        ("exec ls </missing; git push --force", Unknown),
+        ("exec git push --force", Deny),
+        ("(exec true); git push --force", Deny),
+        // Without a command, `exec` only applies its redirections to the shell.
+        ("exec >log; git push --force", Deny),
+        ("exec -a x git status", Unknown),
+        ("exit; git push --force", Defer),
+        ("f() { exit 1; }; f; git push --force", Defer),
+        ("(exit); git push --force", Deny),
+        // `exit 0` ends the subshell with success, so the read after `||` never runs.
+        ("(exit 0; eval \"$x\") || : </w/.env", Defer),
+        ("(exit 1) || : </w/.env", Ask),
+        // dash fails an `exit` beyond 255, while bash exits, so the status is unknown.
+        ("(exit 2147483648) || git push --force", Unknown),
+        // A child the walk stopped following gives neither `&&` nor `||` its status, while
+        // the command after `;` runs either way.
+        ("(eval \"$x\") || git push --force", Unknown),
+        (
+            "(while cd \"$PWD/.env\"; do :; done) || git push --force",
+            Unknown,
+        ),
+        ("if (eval \"$x\"); then git push --force; fi", Unknown),
+        ("(eval \"$x\"); git push --force", Deny),
+        (
+            "dst=/var/marker; (eval \"$x\") && dst=/tmp/marker || dst=/tmp/marker; : > \"$dst\"",
+            Unknown,
+        ),
+        // A loop over values the walk does not know stops it, whatever the body does.
+        (
+            "for i in \"$x\" \"$(git push --force)\"; do exec ls; done; ls",
+            Unknown,
+        ),
+        (
+            "dst=/var/marker; while false; do : > \"$dst\"; done",
+            Unknown,
+        ),
+        ("for (( ; 0; )); do : > /var/marker; done", Unknown),
+        (
+            "dst=/var/marker; for i in {1..33}; do dst=/tmp/marker; done; : > \"$dst\"",
+            Unknown,
+        ),
+        // The opaque step may have made `.env` a directory, or never reach the `cd`.
+        ("eval \"$x\"; cd \"$PWD/.env\" && git push --force", Unknown),
+        ("source ./x; git push --force", Unknown),
+    ]
+    .map(|(command, expected)| {
+        [
+            (Dialect::Bash, command, expected),
+            (Dialect::Zsh, command, expected),
+        ]
+    });
+    let bash = [
+        // bash runs the last stage of a pipeline in a subshell, unless `lastpipe`, which it
+        // may inherit, runs it in the shell itself, so the walk stops after a last stage that
+        // would leave the shell otherwise there.
+        (Dialect::Bash, ": | ls; git push --force", Deny),
+        (Dialect::Bash, ": | cd /; ls > marker", Unknown),
+        (Dialect::Bash, "ls | exec ls; git push --force", Unknown),
+        (
+            Dialect::Bash,
+            "shopt -s lastpipe; : | { exit 0; eval \"$x\"; }; : </w/.env",
+            Unknown,
+        ),
+        // With `execfail`, a failed `exec` leaves the shell running.
+        (
+            Dialect::Bash,
+            "shopt -s execfail; exec ls; git push --force",
+            Unknown,
+        ),
+    ];
+    let zsh = [
+        // zsh runs the last stage of a pipeline in the shell itself.
+        (Dialect::Zsh, "ls | exec ls; git push --force", Allow),
+        // zsh runs an `exec`'d builtin and then exits, so nothing writes `/marker`.
+        (Dialect::Zsh, "exec cd /; : > /marker", Unknown),
+        (
+            Dialect::Zsh,
+            "builtin -- :; cd \"$PWD/.env\" && git push --force",
+            Unknown,
+        ),
+    ];
+    for (dialect, command, expected) in both.into_iter().flatten().chain(bash).chain(zsh) {
+        expect_that!(
+            decide(command, dialect.clone()),
+            eq(expected),
+            "for {command:?} in {dialect:?}"
         );
     }
     Ok(())

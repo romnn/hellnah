@@ -104,17 +104,14 @@ impl Walker<'_, '_> {
             streams.push(ran.stdout);
         }
         Ran {
-            outcomes: Outcomes {
-                ok: self.limit(outcomes.ok),
-                fail: self.limit(outcomes.fail),
-            },
+            outcomes: self.limit_outcomes(outcomes),
             stdout: merge_streams(streams),
         }
     }
 
     fn simple_in(&mut self, command: &ast::SimpleCommand, mut state: State, stdin: &Stream) -> Ran {
-        if !self.step(&mut state) {
-            return Ran::both(vec![state]);
+        if !self.step() {
+            return self.stop(state, "the command is too large to analyze");
         }
         let name_text = command
             .word_or_name
@@ -122,8 +119,7 @@ impl Walker<'_, '_> {
             .map(|word| word.value.as_str());
         let declaration = name_text.is_some_and(is_declaration);
         if let Some(reason) = misread::misread(command, &self.source) {
-            self.opaque_here(&mut state, reason);
-            return Ran::both(vec![state]);
+            return self.stop(state, reason);
         }
         // zsh's `noglob` turns off globbing for the words after it.
         let word_mode = if self.dialect == Dialect::Zsh && name_text == Some("noglob") {
@@ -173,9 +169,7 @@ impl Walker<'_, '_> {
         let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
         let state = self.apply_redirects(state, &redirected);
         let (Some(readings), Some(argvs)) = (product(assignments), product(words)) else {
-            let mut state = state;
-            self.opaque_here(&mut state, "a command with too many possible readings");
-            return Ran::both(vec![state]);
+            return self.stop(state, "a command with too many possible readings");
         };
         let mut outcomes = Outcomes::default();
         let mut streams = Vec::new();
@@ -188,6 +182,9 @@ impl Walker<'_, '_> {
         }
         if command.word_or_name.is_none() && redirects.is_empty() && assignments_succeed {
             outcomes.fail.clear();
+        }
+        if !redirects.is_empty() {
+            outcomes = self.after_redirects(outcomes, state);
         }
         let stdout = if redirected.stdout_moved {
             Stream::Unknown
@@ -227,8 +224,8 @@ impl Walker<'_, '_> {
         subshell: &ast::SubshellCommand,
     ) -> Stream {
         let ran = self.list(&subshell.list, vec![state.clone()], &Stream::Unknown);
-        for after in ran.outcomes.all() {
-            state.changes.merge(&after.changes);
+        for changes in ran.outcomes.changes() {
+            state.changes.merge(changes);
         }
         ran.stdout
     }
@@ -415,6 +412,22 @@ impl Walker<'_, '_> {
         state
     }
 
+    /// Returns the outcomes of a command that ran after its redirections left `redirected`,
+    /// with a stopped path besides where the command ended one: a redirection that fails
+    /// keeps the command from running, and bash goes on even after `exec` or `exit`, while
+    /// dash exits.
+    pub(super) fn after_redirects(
+        &mut self,
+        mut outcomes: Outcomes,
+        redirected: State,
+    ) -> Outcomes {
+        if outcomes.ended.any() {
+            let reason = "a redirection that may fail and leave the shell running";
+            outcomes.add(self.stop(redirected, reason).outcomes);
+        }
+        outcomes
+    }
+
     /// Resolves effect specs from the state's working directory, dropping those on no file.
     fn resolve_all(&self, state: &State, specs: &[EffectSpec]) -> Vec<Effect> {
         let view = self.view(state);
@@ -515,12 +528,10 @@ impl Walker<'_, '_> {
         };
         let Arg::Literal(name) = first else {
             self.emit_dynamic_code(&state, None);
-            self.opaque_here(&mut state, "the command name is not a literal word");
-            return Ran::both(vec![state]);
+            return self.stop(state, "the command name is not a literal word");
         };
         if self.is_unread_keyword(name) {
-            self.opaque_here(&mut state, "a zsh keyword brush reads as a command name");
-            return Ran::both(vec![state]);
+            return self.stop(state, "a zsh keyword brush reads as a command name");
         }
         self.run_named(state, name, arguments, assignments, stdin)
     }
@@ -528,7 +539,7 @@ impl Walker<'_, '_> {
     /// Runs a command by name: after any precommand modifiers, a function, builtin or program.
     fn run_named(
         &mut self,
-        mut state: State,
+        state: State,
         name: &str,
         args: &[Arg],
         assignments: &[(String, Value)],
@@ -539,6 +550,8 @@ impl Walker<'_, '_> {
         let mut args = args;
         let mut lookup = Lookup::Anything;
         let mut nested = false;
+        // Whether an `exec` replaces the shell with the command.
+        let mut replaces = false;
         // Strip `command`, `builtin`, `exec` and zsh's modifiers, which run the rest of the
         // words as a command, unless an alias or a function of that name stands in for one.
         // Each sets how the name after it is looked up.
@@ -546,8 +559,7 @@ impl Walker<'_, '_> {
             // An alias replaces a command's first word before anything else reads it, and zsh
             // expands one after a modifier too.
             if state.aliases.contains(&name) {
-                self.opaque_here(&mut state, "an alias the shell defined at its start");
-                return Ran::both(vec![state]);
+                return self.stop(state, "an alias the shell defined at its start");
             }
             let modifier = match name.as_str() {
                 "command" | "builtin" | "exec" => zsh || lookup.finds_builtins(),
@@ -555,8 +567,7 @@ impl Walker<'_, '_> {
                 _ => false,
             };
             if let Some(reason) = self.unfollowed(&state, lookup, &name, modifier, nested, args) {
-                self.opaque_here(&mut state, reason);
-                return Ran::both(vec![state]);
+                return self.stop(state, reason);
             }
             if lookup == Lookup::Anything
                 && let Some(&function) = state.functions.get(&name)
@@ -564,8 +575,7 @@ impl Walker<'_, '_> {
                 return match function {
                     Function::Defined(id) => self.call_function(state, id, assignments, stdin),
                     Function::Startup => {
-                        self.opaque_here(&mut state, "a function the shell defined at its start");
-                        Ran::both(vec![state])
+                        self.stop(state, "a function the shell defined at its start")
                     }
                 };
             }
@@ -578,18 +588,15 @@ impl Walker<'_, '_> {
                         Some(Modified::Run(rest)) => args = rest,
                         Some(Modified::LookupOnly) => return Ran::both(vec![state]),
                         None => {
-                            self.opaque_here(
-                                &mut state,
-                                "a precommand modifier option the walk does not follow",
-                            );
-                            return Ran::both(vec![state]);
+                            let reason = "a precommand modifier option the walk does not follow";
+                            return self.stop(state, reason);
                         }
                     }
                     let Some(next) = Lookup::after(&name, &self.dialect) else {
-                        self.opaque_here(&mut state, "a modifier some shells lack");
-                        return Ran::both(vec![state]);
+                        return self.stop(state, "a modifier some shells lack");
                     };
                     lookup = next;
+                    replaces |= name == "exec";
                 }
                 "noglob" | "-" => lookup = Lookup::Anything,
                 _ => {}
@@ -600,8 +607,7 @@ impl Walker<'_, '_> {
             };
             let Arg::Literal(next) = first else {
                 self.emit_dynamic_code(&state, None);
-                self.opaque_here(&mut state, "the command name is not a literal word");
-                return Ran::both(vec![state]);
+                return self.stop(state, "the command name is not a literal word");
             };
             name.clone_from(next);
             args = tail;
@@ -610,15 +616,13 @@ impl Walker<'_, '_> {
         // A name the walk does not list may still be a builtin a module adds, such as zsh's
         // `zpty`, so it is neither a program nor known to fail.
         if lookup == Lookup::Builtins && !self.is_builtin(&name) {
-            self.opaque_here(&mut state, "a builtin the walk does not know");
-            return Ran::both(vec![state]);
+            return self.stop(state, "a builtin the walk does not know");
         }
         if lookup.finds_builtins() && self.is_builtin(&name) {
             // Assignments before a builtin last while it runs, or after it before a special
             // builtin in POSIX `sh`, which the walk does not follow.
             if !assignments.is_empty() {
-                self.opaque_here(&mut state, "assignments before a builtin");
-                return Ran::both(vec![state]);
+                return self.stop(state, "assignments before a builtin");
             }
             if let Some(ran) = self.builtin(state.clone(), &name, args, stdin) {
                 return ran;
@@ -631,10 +635,14 @@ impl Walker<'_, '_> {
             };
         }
         let (state, stdout) = self.run_program(state, &name, args, false, assignments, stdin);
-        Ran {
-            outcomes: Outcomes::both(vec![state]),
-            stdout,
-        }
+        // The program replaces the shell, or the shell exits when it cannot start it, so
+        // nothing after it runs.
+        let outcomes = if replaces {
+            Outcomes::ended(Truth::Unknown, state.changes)
+        } else {
+            Outcomes::both(vec![state])
+        };
+        Ran { outcomes, stdout }
     }
 
     /// Returns why the walk cannot follow how the shell looks `name` up under `lookup`, if it
@@ -678,15 +686,10 @@ impl Walker<'_, '_> {
         stdin: &Stream,
     ) -> Ran {
         let Some((definition, source)) = self.functions.get(id).cloned() else {
-            self.opaque_here(&mut state, "a function the walk lost track of");
-            return Ran::both(vec![state]);
+            return self.stop(state, "a function the walk lost track of");
         };
         if self.depth >= MAX_DEPTH {
-            self.opaque_here(
-                &mut state,
-                "functions call each other too deeply to analyze",
-            );
-            return Ran::both(vec![state]);
+            return self.stop(state, "functions call each other too deeply to analyze");
         }
         let before = state.clone();
         let outer_locals = std::mem::take(&mut state.locals);
@@ -704,7 +707,8 @@ impl Walker<'_, '_> {
                     self.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
                 let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
                 let entry = self.apply_redirects(state, &redirected);
-                self.compound(body, vec![entry], &input)
+                let outcomes = self.compound(body, vec![entry.clone()], &input);
+                self.after_redirects(outcomes, entry)
             }
             None => self.compound(body, vec![state], stdin),
         };
@@ -734,6 +738,8 @@ impl Walker<'_, '_> {
             outcomes: Outcomes {
                 ok: outcomes.ok.into_iter().map(restore).collect(),
                 fail: outcomes.fail.into_iter().map(restore).collect(),
+                unknown: outcomes.unknown.into_iter().map(restore).collect(),
+                ended: outcomes.ended,
             },
             stdout: Stream::Unknown,
         }
@@ -963,8 +969,8 @@ impl Walker<'_, '_> {
                 let child_cwd = self.child_cwd(state, &cwd);
                 let child_state = State::process(child_cwd, state.changes.clone());
                 let ran = self.run_code(&code, &dialect, child_state, &Stream::Unknown);
-                for after in ran.outcomes.all() {
-                    state.changes.merge(&after.changes);
+                for changes in ran.outcomes.changes() {
+                    state.changes.merge(changes);
                 }
             }
         }
@@ -1177,31 +1183,24 @@ enum Modified<'a> {
 }
 
 /// Reads the options of `command`, `builtin` or `exec`, or returns `None` for any option but
-/// `command -v` and `-V`, `exec -l` and `-a NAME`, and `--`.
+/// `command -v` and `-V`, and `--`.
 ///
-/// `command -p` searches a default `PATH`, and `exec -c` empties the environment.
+/// `command -p` searches a default `PATH`, and `exec -c`, `-l` and `-a NAME` change the
+/// environment or the name the program sees.
 fn modifier_options<'a>(modifier: &str, args: &'a [Arg]) -> Option<Modified<'a>> {
-    let mut rest = args;
-    loop {
-        let Some((first, tail)) = rest.split_first() else {
-            return Some(Modified::Run(rest));
-        };
-        let Arg::Literal(word) = first else {
-            return None;
-        };
-        if word == "--" {
-            return Some(Modified::Run(tail));
-        }
-        if !word.starts_with('-') || word == "-" {
-            return Some(Modified::Run(rest));
-        }
-        match (modifier, word.as_str()) {
-            ("command", "-v" | "-V") => return Some(Modified::LookupOnly),
-            ("exec", "-l") => rest = tail,
-            ("exec", "-a") => rest = tail.get(1..)?,
-            _ => return None,
-        }
+    let Some((first, tail)) = args.split_first() else {
+        return Some(Modified::Run(args));
+    };
+    let Arg::Literal(word) = first else {
+        return None;
+    };
+    if word == "--" {
+        return Some(Modified::Run(tail));
     }
+    if !word.starts_with('-') || word == "-" {
+        return Some(Modified::Run(args));
+    }
+    (modifier == "command" && matches!(word.as_str(), "-v" | "-V")).then_some(Modified::LookupOnly)
 }
 
 /// Returns every reading of a command, one alternative per item combined, or `None` beyond

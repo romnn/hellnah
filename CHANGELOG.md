@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **The walk stops where the shell does,** so a command that never runs no longer decides the
+  call: after `exec git status` or `exit`, `git push --force` is not denied. After a step the
+  walk cannot follow, such as `eval "$x"`, `source` or a builtin it does not model, the rest of
+  that shell is left to the harness, since the step may end the shell or change what a later
+  `cd` finds, and so is a loop over values the walk does not know. A subshell's `exec` or
+  `exit` ends only the subshell, with the status it exits with, while a subshell the walk
+  stopped following decides neither `&&` nor `||` nor `if`. In zsh the last stage of a pipeline
+  can end the shell itself, and in bash, which may inherit `lastpipe`, a last stage that would
+  change the shell, such as `cd`, leaves the rest to the harness. An `exec` with
+  a redirection, which bash skips when the redirection fails, `exec -a`, `-l` and `-c`, an
+  `exit` with a status beyond 255 or other words, and the commands after `shopt -s lastpipe` or
+  `execfail` are left to the harness.
 - **Options whose value can touch files or run programs keep that effect:** `gh api --cache`
   with a positive duration, or a cache header, writes to gh's cache, and
   `git push --recurse-submodules` with a mode that may push submodules makes the push opaque.

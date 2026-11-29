@@ -3,7 +3,9 @@
 //! The walk carries a set of states, one per distinct path through the code so far.
 //! It forks wherever the shell can go two ways, merges paths that reach a point with equal
 //! states, and hands every execution to the evaluator as it meets it.
-//! What it cannot follow exactly, such as a loop over values it does not know, is opaque.
+//! A path ends where the shell does, after `exec` or `exit`, and where the walk meets a step it
+//! cannot follow, such as `eval` of unknown code or a loop over values it does not know, which
+//! is opaque.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -126,8 +128,8 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         self.evaluator.observe(execution, view);
     }
 
-    /// Records an opaque execution in this shell: it may have changed anything, the directory
-    /// and variables included.
+    /// Records opaque code inside a command, such as an expansion the walk cannot read, after
+    /// which the shell goes on: it may have changed the directory, any variable and any file.
     pub(super) fn opaque_here(&mut self, state: &mut State, reason: &str) {
         self.emit(
             state,
@@ -136,6 +138,32 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             },
         );
         state.clobber();
+    }
+
+    /// Records a step in this shell the walk cannot follow to its end, which ends the path: the
+    /// step may change any file, and may even end the shell, so nothing after it is walked.
+    pub(super) fn stop(&mut self, state: State, reason: &str) -> Ran {
+        self.emit(
+            &state,
+            &Execution::Opaque {
+                reason: reason.to_owned(),
+            },
+        );
+        let mut changes = state.changes;
+        changes.record_everything();
+        Ran {
+            outcomes: Outcomes::stopped(changes),
+            stdout: Stream::Unknown,
+        }
+    }
+
+    /// Stops the walk in each state, as [`Self::stop`] does.
+    fn stop_all(&mut self, states: Vec<State>, reason: &str) -> Outcomes {
+        let mut outcomes = Outcomes::default();
+        for state in states {
+            outcomes.add(self.stop(state, reason).outcomes);
+        }
+        outcomes
     }
 
     /// Records that code made while the command runs runs here, by the builtin `name` with its
@@ -167,39 +195,50 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         state.changes.record_everything();
     }
 
-    /// Counts one analyzed command, returning `false` once the budget is spent.
-    pub(super) fn step(&mut self, state: &mut State) -> bool {
-        if self.exhausted {
-            state.clobber();
-            return false;
-        }
+    /// Counts one analyzed command, returning `false` once the budget is spent, after which
+    /// every command is opaque.
+    pub(super) fn step(&mut self) -> bool {
         self.steps += 1;
         if self.steps > MAX_STEPS {
             self.exhausted = true;
-            self.opaque_here(state, "the command is too large to analyze");
-            return false;
         }
-        true
+        !self.exhausted
     }
 
-    /// Merges equal states and bounds how many a point may hold.
-    pub(super) fn limit(&mut self, mut states: Vec<State>) -> Vec<State> {
+    /// Merges equal states and bounds how many a point may hold, adding the paths it stops to
+    /// `stopped`.
+    ///
+    /// Beyond the bound the budget is spent: the paths stop there, and every command after
+    /// them is opaque too.
+    pub(super) fn limit(&mut self, mut states: Vec<State>, stopped: &mut Outcomes) -> Vec<State> {
         dedup(&mut states);
         if states.len() <= MAX_STATES {
             return states;
         }
-        let Some((mut joined, _)) = State::join(&states) else {
-            return states;
-        };
-        self.opaque_here(&mut joined, "the command has too many paths to analyze");
-        vec![joined]
+        self.exhausted = true;
+        // One stop records that any file may have changed, which holds what every path changed.
+        if let Some(state) = states.pop() {
+            let reason = "the command has too many paths to analyze";
+            stopped.add(self.stop(state, reason).outcomes);
+        }
+        Vec::new()
     }
 
-    fn limit_outcomes(&mut self, outcomes: Outcomes) -> Outcomes {
-        Outcomes {
-            ok: self.limit(outcomes.ok),
-            fail: self.limit(outcomes.fail),
-        }
+    pub(super) fn limit_outcomes(&mut self, outcomes: Outcomes) -> Outcomes {
+        let Outcomes {
+            ok,
+            fail,
+            unknown,
+            ended,
+        } = outcomes;
+        let mut limited = Outcomes {
+            ended,
+            ..Outcomes::default()
+        };
+        limited.ok = self.limit(ok, &mut limited);
+        limited.fail = self.limit(fail, &mut limited);
+        limited.unknown = self.limit(unknown, &mut limited);
+        limited
     }
 
     /// Runs code in the shell whose state is `state`, in `dialect`.
@@ -207,53 +246,40 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         &mut self,
         code: &str,
         dialect: &Dialect,
-        mut state: State,
+        state: State,
         stdin: &Stream,
     ) -> Ran {
         if self.depth >= MAX_DEPTH {
-            self.opaque_here(&mut state, "code is nested too deeply to analyze");
-            return Ran::both(vec![state]);
+            return self.stop(state, "code is nested too deeply to analyze");
         }
         let Some(parsed) = parse::parse(code, dialect) else {
-            self.opaque_here(&mut state, "code too large or too deeply nested to parse");
-            return Ran::both(vec![state]);
+            return self.stop(state, "code too large or too deeply nested to parse");
         };
         if *dialect == Dialect::Zsh && parse::has_numeric_glob(code) {
-            self.opaque_here(
-                &mut state,
+            return self.stop(
+                state,
                 "a zsh numeric glob, which brush reads as redirections",
             );
-            return Ran::both(vec![state]);
         }
         let saved = std::mem::replace(&mut self.dialect, dialect.clone());
         let saved_source = std::mem::replace(&mut self.source, Rc::from(code));
         self.depth += 1;
-        let mut current = vec![state];
-        let mut ran = Ran {
-            outcomes: Outcomes::both(current.clone()),
-            stdout: Stream::Unknown,
-        };
+        let mut ran = Ran::both(vec![state]);
         let count = parsed.program.complete_commands.len();
-        let rest_opaque = parsed.rest_opaque;
         for (index, complete) in parsed.program.complete_commands.iter().enumerate() {
-            let result = self.list(complete, current, stdin);
-            current = result.outcomes.all();
-            ran = Ran {
-                stdout: if count == 1 && index == 0 {
-                    result.stdout
-                } else {
-                    Stream::Unknown
-                },
-                outcomes: result.outcomes,
+            let entry = ran.outcomes.take_returning();
+            let result = self.list(complete, entry, stdin);
+            ran.outcomes.add(result.outcomes);
+            ran.stdout = if count == 1 && index == 0 {
+                result.stdout
+            } else {
+                Stream::Unknown
             };
         }
-        if rest_opaque {
-            let mut states = Vec::new();
-            for mut state in current {
-                self.opaque_here(&mut state, "input after a syntax error");
-                states.push(state);
-            }
-            ran = Ran::both(states);
+        if parsed.rest_opaque {
+            let entry = ran.outcomes.take_returning();
+            let stopped = self.stop_all(entry, "input after a syntax error");
+            ran.outcomes.add(stopped);
         }
         self.depth -= 1;
         self.source = saved_source;
@@ -272,28 +298,25 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         let single = list.0.len() == 1;
         for item in &list.0 {
             let ast::CompoundListItem(and_or, separator) = item;
-            let entry = ran.outcomes.all();
-            ran = match separator {
+            let entry = ran.outcomes.take_returning();
+            match separator {
                 // A background job runs in a subshell and always succeeds.
                 ast::SeparatorOperator::Async => {
                     let inner = self.and_or(and_or, entry.clone(), stdin);
-                    Ran {
-                        outcomes: Outcomes::ok_only(with_changes(entry, &inner.outcomes)),
-                        stdout: Stream::Unknown,
-                    }
+                    let after = with_changes(entry, &inner.outcomes);
+                    ran.outcomes.add(Outcomes::ok_only(after));
+                    ran.stdout = Stream::Unknown;
                 }
                 ast::SeparatorOperator::Sequence => {
                     let result = self.and_or(and_or, entry, stdin);
-                    Ran {
-                        stdout: if single {
-                            result.stdout
-                        } else {
-                            Stream::Unknown
-                        },
-                        outcomes: result.outcomes,
-                    }
+                    ran.outcomes.add(result.outcomes);
+                    ran.stdout = if single {
+                        result.stdout
+                    } else {
+                        Stream::Unknown
+                    };
                 }
-            };
+            }
         }
         ran
     }
@@ -308,23 +331,22 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             Stream::Unknown
         };
         for next in &and_or.additional {
-            outcomes = match next {
+            // Where the status is unknown, the walk cannot tell which way the next operator goes,
+            // so the path stops there.
+            let guessed = std::mem::take(&mut outcomes.unknown);
+            let stopped = self.stop_all(guessed, "a command after a status the walk does not know");
+            outcomes.add(stopped);
+            let after = match next {
                 ast::AndOr::And(pipeline) => {
-                    let after = self.pipeline(pipeline, outcomes.ok, stdin).outcomes;
-                    let mut fail = outcomes.fail;
-                    fail.extend(after.fail);
-                    Outcomes { ok: after.ok, fail }
+                    let entry = std::mem::take(&mut outcomes.ok);
+                    self.pipeline(pipeline, entry, stdin).outcomes
                 }
                 ast::AndOr::Or(pipeline) => {
-                    let after = self.pipeline(pipeline, outcomes.fail, stdin).outcomes;
-                    let mut ok = outcomes.ok;
-                    ok.extend(after.ok);
-                    Outcomes {
-                        ok,
-                        fail: after.fail,
-                    }
+                    let entry = std::mem::take(&mut outcomes.fail);
+                    self.pipeline(pipeline, entry, stdin).outcomes
                 }
             };
+            outcomes.add(after);
             outcomes = self.limit_outcomes(outcomes);
         }
         Ran { outcomes, stdout }
@@ -332,9 +354,12 @@ impl<'run, 'policy> Walker<'run, 'policy> {
 
     /// Walks a pipeline, whose stages but the last run in subshells.
     ///
-    /// The last stage runs in the current shell under zsh, and under bash with `lastpipe`, so
-    /// the walk keeps both readings.
-    /// With `pipefail` any stage decides the status, so a pipeline may succeed or fail.
+    /// The last stage runs in the current shell under zsh, where it may end the shell, and in
+    /// a subshell under dash. Under bash it runs in a subshell unless `lastpipe` is on, which
+    /// the shell may inherit through `BASHOPTS`, so the walk stops where running it in the
+    /// current shell would leave that shell otherwise.
+    /// With `pipefail` any stage decides the status, so a pipeline that returns may succeed or
+    /// fail.
     fn pipeline(&mut self, pipeline: &ast::Pipeline, states: Vec<State>, stdin: &Stream) -> Ran {
         let Some((last, earlier)) = pipeline.seq.split_last() else {
             return Ran::both(states);
@@ -358,11 +383,29 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             input = ran.stdout.produced();
         }
         let ran = self.command(last, current.clone(), &input);
-        let mut ends = with_changes(current, &ran.outcomes);
-        ends.extend(ran.outcomes.all());
-        let ends = self.limit(ends);
+        let mut outcomes = match self.dialect {
+            Dialect::Zsh => ran.outcomes,
+            Dialect::Bash => {
+                let placement_matters = ran.outcomes.ended.any()
+                    || ran
+                        .outcomes
+                        .returning()
+                        .any(|after| !current.iter().any(|before| before.same_shell(after)));
+                let mut outcomes = ran.outcomes.in_parent(&current);
+                if placement_matters {
+                    let returning = outcomes.take_returning();
+                    let reason = "a pipeline's last stage, which bash may run in this shell";
+                    outcomes.add(self.stop_all(returning, reason));
+                }
+                outcomes
+            }
+            Dialect::Sh | Dialect::Unmodeled(_) => ran.outcomes.in_parent(&current),
+        };
+        let mut decided = std::mem::take(&mut outcomes.ok);
+        decided.append(&mut outcomes.fail);
+        outcomes.add(Outcomes::both(decided));
         Ran {
-            outcomes: Outcomes::both(ends),
+            outcomes: self.limit_outcomes(outcomes),
             stdout: ran.stdout,
         }
     }
@@ -375,13 +418,17 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         states: Vec<State>,
         stdin: &Stream,
     ) -> Ran {
+        if self.exhausted {
+            return Ran {
+                outcomes: self.stop_all(states, "the command is too large to analyze"),
+                stdout: Stream::Unknown,
+            };
+        }
         if states.iter().any(|state| state.parser_changed) {
-            let mut after = Vec::new();
-            for mut state in states {
-                self.opaque_here(&mut state, "a command after an option or alias changed");
-                after.push(state);
-            }
-            return Ran::both(after);
+            return Ran {
+                outcomes: self.stop_all(states, "a command after an option or alias changed"),
+                stdout: Stream::Unknown,
+            };
         }
         match command {
             ast::Command::Simple(simple) => self.simple(simple, states, stdin),
@@ -399,7 +446,8 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                         self.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
                     let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
                     let entry = self.apply_redirects(state, &redirected);
-                    outcomes.add(self.compound(compound, vec![entry], &input));
+                    let ran = self.compound(compound, vec![entry.clone()], &input);
+                    outcomes.add(self.after_redirects(ran, entry));
                 }
                 Ran {
                     outcomes: self.limit_outcomes(outcomes),
@@ -411,19 +459,21 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 self.functions
                     .push((Rc::new(definition.clone()), Rc::clone(&self.source)));
                 let name = definition.fname.value.clone();
-                let hook = is_hook(&name, &self.dialect);
-                let states = states
+                let states: Vec<State> = states
                     .into_iter()
                     .map(|mut state| {
-                        if hook {
-                            self.opaque_here(&mut state, "a function the shell runs by itself");
-                        }
                         state.functions.insert(name.clone(), Function::Defined(id));
                         state
                     })
                     .collect();
+                // The shell may run a hook before any later command, which may then not run.
+                let outcomes = if is_hook(&name, &self.dialect) {
+                    self.stop_all(states, "a function the shell runs by itself")
+                } else {
+                    Outcomes::ok_only(states)
+                };
                 Ran {
-                    outcomes: Outcomes::ok_only(states),
+                    outcomes,
                     stdout: Stream::Unknown,
                 }
             }
@@ -438,12 +488,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         stdin: &Stream,
     ) -> Outcomes {
         if self.depth >= MAX_DEPTH {
-            let mut after = Vec::new();
-            for mut state in states {
-                self.opaque_here(&mut state, "code nests too deeply to analyze");
-                after.push(state);
-            }
-            return Outcomes::both(after);
+            return self.stop_all(states, "code nests too deeply to analyze");
         }
         self.depth += 1;
         let outcomes = self.compound_body(compound, states, stdin);
@@ -461,13 +506,10 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             ast::CompoundCommand::BraceGroup(group) => {
                 self.list(&group.list, states, stdin).outcomes
             }
-            ast::CompoundCommand::Subshell(subshell) => {
-                let inner = self.list(&subshell.list, states.clone(), stdin).outcomes;
-                Outcomes {
-                    ok: with_changes(states.clone(), &Outcomes::ok_only(inner.ok)),
-                    fail: with_changes(states, &Outcomes::ok_only(inner.fail)),
-                }
-            }
+            ast::CompoundCommand::Subshell(subshell) => self
+                .list(&subshell.list, states.clone(), stdin)
+                .outcomes
+                .in_parent(&states),
             ast::CompoundCommand::Coprocess(coprocess) => {
                 let inner = self
                     .command(&coprocess.body, states.clone(), stdin)
@@ -477,12 +519,11 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             ast::CompoundCommand::IfClause(clause) => self.if_clause(clause, states, stdin),
             ast::CompoundCommand::CaseClause(clause) => self.case_clause(clause, states, stdin),
             ast::CompoundCommand::ForClause(clause) => self.for_clause(clause, states, stdin),
-            ast::CompoundCommand::WhileClause(ast::WhileOrUntilClauseCommand(test, body, _))
-            | ast::CompoundCommand::UntilClause(ast::WhileOrUntilClauseCommand(test, body, _)) => {
-                self.opaque_loop(states, stdin, &[test, &body.list])
-            }
-            ast::CompoundCommand::ArithmeticForClause(clause) => {
-                self.opaque_loop(states, stdin, &[&clause.body.list])
+            // The walk does not know how often these run, or with which values.
+            ast::CompoundCommand::WhileClause(_)
+            | ast::CompoundCommand::UntilClause(_)
+            | ast::CompoundCommand::ArithmeticForClause(_) => {
+                self.stop_all(states, "a loop the walk cannot follow")
             }
             ast::CompoundCommand::Arithmetic(command) => {
                 let mut after = Vec::new();
@@ -493,11 +534,11 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 Outcomes::both(after)
             }
             ast::CompoundCommand::ExtendedTest(test) => {
-                let mut after = Vec::new();
+                let mut outcomes = Outcomes::default();
                 for state in states {
-                    after.extend(self.extended_test(state, &test.expr));
+                    outcomes.add(self.extended_test(state, &test.expr));
                 }
-                Outcomes::both(after)
+                outcomes
             }
         }
     }
@@ -508,14 +549,24 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         states: Vec<State>,
         stdin: &Stream,
     ) -> Outcomes {
-        let condition = self.list(&clause.condition, states, stdin).outcomes;
-        let mut result = self.list(&clause.then, condition.ok, stdin).outcomes;
-        let mut remaining = condition.fail;
+        let reason = "a branch after a status the walk does not know";
+        let mut condition = self.list(&clause.condition, states, stdin).outcomes;
+        let then = std::mem::take(&mut condition.ok);
+        let mut remaining = std::mem::take(&mut condition.fail);
+        let guessed = std::mem::take(&mut condition.unknown);
+        // What is left are the paths the condition ended.
+        let mut result = condition;
+        result.add(self.stop_all(guessed, reason));
+        result.add(self.list(&clause.then, then, stdin).outcomes);
         for branch in clause.elses.iter().flatten() {
             if let Some(condition) = &branch.condition {
-                let tested = self.list(condition, remaining, stdin).outcomes;
-                result.add(self.list(&branch.body, tested.ok, stdin).outcomes);
-                remaining = tested.fail;
+                let mut tested = self.list(condition, remaining, stdin).outcomes;
+                let body = std::mem::take(&mut tested.ok);
+                remaining = std::mem::take(&mut tested.fail);
+                let guessed = std::mem::take(&mut tested.unknown);
+                result.add(tested);
+                result.add(self.stop_all(guessed, reason));
+                result.add(self.list(&branch.body, body, stdin).outcomes);
             } else {
                 result.add(self.list(&branch.body, remaining, stdin).outcomes);
                 remaining = Vec::new();
@@ -554,7 +605,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 unmatched = tested;
             }
             matched.extend(std::mem::take(&mut fallthrough));
-            let matched = self.limit(matched);
+            let matched = self.limit(matched, &mut result);
             let ran = match &item.cmd {
                 Some(list) => self.list(list, matched, stdin).outcomes,
                 None => Outcomes::both(matched),
@@ -563,15 +614,15 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 ast::CaseItemPostAction::ExitCase => result.add(ran),
                 // `;&` runs the next body, and `;;&` tests the next patterns, as if unmatched.
                 ast::CaseItemPostAction::UnconditionallyExecuteNextCaseItem => {
-                    fallthrough = ran.all();
+                    fallthrough = ran.returning().cloned().collect();
                     result.add(ran);
                 }
                 ast::CaseItemPostAction::ContinueEvaluatingCases => {
-                    unmatched.extend(ran.all());
+                    unmatched.extend(ran.returning().cloned());
                     result.add(ran);
                 }
             }
-            unmatched = self.limit(unmatched);
+            unmatched = self.limit(unmatched, &mut result);
         }
         // No pattern matched, which succeeds.
         result.add(Outcomes::ok_only(unmatched));
@@ -593,22 +644,22 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 .as_ref()
                 .and_then(|words| self.loop_values(&mut state, words));
             let Some(values) = values else {
-                result.add(self.opaque_loop(vec![state], stdin, &[&clause.body.list]));
+                result.add(self.stop(state, "a loop the walk cannot follow").outcomes);
                 continue;
             };
             // The loop's status is its last body's, or success when it ran no body.
             let mut current = Outcomes::ok_only(vec![state]);
             for value in values {
                 let entry: Vec<State> = current
-                    .all()
+                    .take_returning()
                     .into_iter()
                     .map(|mut state| {
                         state.set_var(name, Value::Literal(value.clone()));
                         state
                     })
                     .collect();
-                let entry = self.limit(entry);
-                current = self.list(&clause.body.list, entry, stdin).outcomes;
+                let entry = self.limit(entry, &mut current);
+                current.add(self.list(&clause.body.list, entry, stdin).outcomes);
             }
             result.add(current);
         }
@@ -630,36 +681,14 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         }
         (values.len() <= MAX_ITERATIONS).then_some(values)
     }
-
-    /// Walks a loop the walk cannot follow: it may run any number of times with values it
-    /// cannot see, so it is opaque, and its parts are walked once from that unknown state so
-    /// that the commands inside still get their rules.
-    fn opaque_loop(
-        &mut self,
-        states: Vec<State>,
-        stdin: &Stream,
-        parts: &[&ast::CompoundList],
-    ) -> Outcomes {
-        let mut after = Vec::new();
-        for mut state in states {
-            self.opaque_here(&mut state, "a loop the walk cannot follow");
-            let mut current = vec![state];
-            for part in parts {
-                current = self.list(part, current, stdin).outcomes.all();
-            }
-            after.extend(current);
-        }
-        let after = self.limit(after);
-        Outcomes::both(after)
-    }
 }
 
 /// Returns `states` with every filesystem change made in `inner`, as a subshell leaves them.
 pub(super) fn with_changes(states: Vec<State>, inner: &Outcomes) -> Vec<State> {
     let mut states = states;
     for state in &mut states {
-        for after in inner.ok.iter().chain(&inner.fail) {
-            state.changes.merge(&after.changes);
+        for changes in inner.changes() {
+            state.changes.merge(changes);
         }
     }
     dedup(&mut states);

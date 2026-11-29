@@ -7,7 +7,7 @@ use brush_parser::ast::{
 use brush_parser::{arithmetic, word};
 
 use super::parse;
-use super::state::{State, Value};
+use super::state::{Outcomes, State, Value};
 use super::walk::Walker;
 use super::words::Mode;
 
@@ -152,22 +152,23 @@ impl Walker<'_, '_> {
         &mut self,
         mut state: State,
         expression: &ExtendedTestExpr,
-    ) -> Vec<State> {
+    ) -> Outcomes {
         match expression {
             ExtendedTestExpr::And(left, right) | ExtendedTestExpr::Or(left, right) => {
-                let skipped = self.extended_test(state, left);
-                let mut states = skipped.clone();
-                for state in skipped {
-                    states.extend(self.extended_test(state, right));
+                let mut tested = self.extended_test(state, left);
+                let skipped = tested.take_returning();
+                for state in skipped.clone() {
+                    tested.add(self.extended_test(state, right));
                 }
-                self.limit(states)
+                tested.add(Outcomes::both(skipped));
+                self.limit_outcomes(tested)
             }
             ExtendedTestExpr::Not(inner) | ExtendedTestExpr::Parenthesized(inner) => {
                 self.extended_test(state, inner)
             }
             ExtendedTestExpr::UnaryTest(_, operand) => {
                 self.expand(&mut state, &operand.value, Mode::Single);
-                vec![state]
+                Outcomes::both(vec![state])
             }
             ExtendedTestExpr::BinaryTest(predicate, left, right) => {
                 let arithmetic = matches!(
@@ -197,7 +198,7 @@ impl Walker<'_, '_> {
                         ),
                     }
                 }
-                vec![state]
+                Outcomes::both(vec![state])
             }
         }
     }

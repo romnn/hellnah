@@ -276,8 +276,8 @@ impl Walker<'_, '_> {
     fn substitute(&mut self, state: &mut State, body: &str) -> Stream {
         let dialect = self.dialect.clone();
         let ran = self.run_code(body, &dialect, state.clone(), &Stream::Unknown);
-        for after in ran.outcomes.all() {
-            state.changes.merge(&after.changes);
+        for changes in ran.outcomes.changes() {
+            state.changes.merge(changes);
         }
         ran.stdout
     }
