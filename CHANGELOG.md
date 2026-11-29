@@ -5,6 +5,8 @@
 - **`hellnah hook claude --log-only FILE` records decisions without answering,** so a policy can
   run beside your existing controls and show what it would have asked or denied before it
   replaces them.
+- **git's `--end-of-options` ends the options,** so `git add --end-of-options --patch` stages the
+  file `--patch` and is no longer read as interactive.
 
 ## v0.1.1
 

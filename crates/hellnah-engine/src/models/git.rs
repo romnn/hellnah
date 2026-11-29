@@ -7,7 +7,9 @@
 //! Every subcommand's operands get the fallback's unknown effects, relative to `-C`, except
 //! for the `git config` forms whose only effect is on the file `--file` names.
 
-use super::options::{Opt, Parsed, Style, Syntax, Takes, both, given, long, parse, short};
+use super::options::{
+    END_OF_OPTIONS, Opt, Parsed, Style, Syntax, Takes, both, given, long, parse, short,
+};
 use super::{Behavior, Child, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
 use crate::truth::Truth;
@@ -63,6 +65,10 @@ const BRANCH_CHANGES: &[&str] = &[
 /// branches, or sets the identity its commits carry, which `identity` says git's own options
 /// or variables already do.
 fn word_facts(command: &str, rest: &[Arg], identity: Truth) -> Vec<(&'static str, Truth)> {
+    let rest = rest
+        .split(|arg| arg.literal() == Some(END_OF_OPTIONS))
+        .next()
+        .unwrap_or_default();
     let mut facts = match command {
         "stash" => vec![("interactive", stash_interactive(rest))],
         "rebase" | "merge" | "cherry-pick" | "revert" | "am" => {

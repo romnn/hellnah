@@ -1076,6 +1076,8 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("gh pr checks 5 --watch", Ask),
         ("gh run watch 1", Ask),
         ("git add -p", Ask),
+        // `--end-of-options` makes `--patch` a path.
+        ("git add --end-of-options --patch", Defer),
         ("git commit -am x", Defer),
         ("git stash -p", Ask),
         ("git stash show -p", Defer),

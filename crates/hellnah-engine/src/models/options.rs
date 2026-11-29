@@ -257,6 +257,9 @@ fn gives(word: &str, option: &str) -> Truth {
     }
 }
 
+/// git's second way to end the options, which unlike `--` does not mark what follows as paths.
+pub(crate) const END_OF_OPTIONS: &str = "--end-of-options";
+
 /// Reads `args` with a program's option syntax.
 pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
     let mut parsed = Parsed::default();
@@ -264,7 +267,9 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
     let mut options_ended = false;
     while let Some(arg) = args.get(index) {
         index += 1;
-        if options_ended {
+        // git's `--end-of-options` ends the options, but a `--` after it still separates
+        // revisions from paths.
+        if options_ended && (arg.literal() != Some("--") || parsed.ended_options()) {
             parsed.items.push(Item::Operand(arg.clone()));
             continue;
         }
@@ -272,6 +277,9 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
             Arg::Literal(text) if text == "--" => {
                 options_ended = true;
                 parsed.items.push(Item::EndOfOptions);
+            }
+            Arg::Literal(text) if text == END_OF_OPTIONS && syntax.style == Style::Git => {
+                options_ended = true;
             }
             Arg::Literal(text) if text.len() > 2 && text.starts_with("--") => {
                 let body = text.get(2..).unwrap_or_default();
@@ -530,5 +538,15 @@ mod tests {
         assert!(!parse(&operand, &PUSH).uncertain);
         // `-o` takes the next word, so `--force` here is a push option.
         assert!(!parse(&words("-o --force"), &PUSH).has("force"));
+    }
+
+    /// `--end-of-options` ends git's options, and a later `--` still separates paths.
+    #[test]
+    fn git_end_of_options() {
+        let parsed = parse(&words("--end-of-options --force main -- file"), &PUSH);
+        assert!(!parsed.has("force"));
+        let (before, after) = parsed.split_operands();
+        assert_eq!(before.len(), 2);
+        assert_eq!(after, vec![&Arg::Literal("file".to_owned())]);
     }
 }
