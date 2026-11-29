@@ -68,7 +68,8 @@ enum Lookup {
 
 impl Lookup {
     /// Returns how the name after the modifier `command`, `builtin` or `exec` is looked up, or
-    /// `None` for `builtin` in POSIX `sh`, which dash lacks and bash's POSIX mode has.
+    /// `None` for any other word, and for `builtin` in POSIX `sh`, which dash lacks and bash's
+    /// POSIX mode has.
     fn after(modifier: &str, dialect: &Dialect) -> Option<Self> {
         Some(match (modifier, dialect) {
             ("command", Dialect::Zsh) => Self::ZshCommand,
@@ -76,7 +77,8 @@ impl Lookup {
             ("command", _) => Self::NoFunctions,
             ("exec", _) => Self::Programs,
             ("builtin", Dialect::Sh) => return None,
-            _ => Self::Builtins,
+            ("builtin", _) => Self::Builtins,
+            _ => return None,
         })
     }
 
@@ -536,6 +538,7 @@ impl Walker<'_, '_> {
         let mut name = name.to_owned();
         let mut args = args;
         let mut lookup = Lookup::Anything;
+        let mut nested = false;
         // Strip `command`, `builtin`, `exec` and zsh's modifiers, which run the rest of the
         // words as a command, unless an alias or a function of that name stands in for one.
         // Each sets how the name after it is looked up.
@@ -551,18 +554,8 @@ impl Walker<'_, '_> {
                 "noglob" | "nocorrect" | "-" => zsh,
                 _ => false,
             };
-            // zsh's `POSIX_BUILTINS` option, which the walk does not know, decides these.
-            let undecided = match lookup {
-                Lookup::ZshCommand => modifier || self.is_builtin(&name),
-                Lookup::ZshExec => {
-                    modifier || self.is_builtin(&name) || state.functions.contains_key(&name)
-                }
-                Lookup::Anything | Lookup::NoFunctions | Lookup::Builtins | Lookup::Programs => {
-                    false
-                }
-            };
-            if undecided {
-                self.opaque_here(&mut state, "a name zsh's options decide how to look up");
+            if let Some(reason) = self.unfollowed(&state, lookup, &name, modifier, nested, args) {
+                self.opaque_here(&mut state, reason);
                 return Ran::both(vec![state]);
             }
             if lookup == Lookup::Anything
@@ -593,7 +586,7 @@ impl Walker<'_, '_> {
                         }
                     }
                     let Some(next) = Lookup::after(&name, &self.dialect) else {
-                        self.opaque_here(&mut state, "a builtin some shells lack");
+                        self.opaque_here(&mut state, "a modifier some shells lack");
                         return Ran::both(vec![state]);
                     };
                     lookup = next;
@@ -612,6 +605,7 @@ impl Walker<'_, '_> {
             };
             name.clone_from(next);
             args = tail;
+            nested = true;
         }
         // A name the walk does not list may still be a builtin a module adds, such as zsh's
         // `zpty`, so it is neither a program nor known to fail.
@@ -640,6 +634,38 @@ impl Walker<'_, '_> {
         Ran {
             outcomes: Outcomes::both(vec![state]),
             stdout,
+        }
+    }
+
+    /// Returns why the walk cannot follow how the shell looks `name` up under `lookup`, if it
+    /// cannot: zsh's `POSIX_BUILTINS` option decides it, zsh takes a `--` after `builtin` as the
+    /// builtin's name, or a `noglob` after another modifier comes after the walk expanded the
+    /// words.
+    fn unfollowed(
+        &self,
+        state: &State,
+        lookup: Lookup,
+        name: &str,
+        modifier: bool,
+        nested: bool,
+        args: &[Arg],
+    ) -> Option<&'static str> {
+        let options_decide = match lookup {
+            Lookup::ZshCommand => modifier || self.is_builtin(name),
+            Lookup::ZshExec => {
+                modifier || self.is_builtin(name) || state.functions.contains_key(name)
+            }
+            Lookup::Anything | Lookup::NoFunctions | Lookup::Builtins | Lookup::Programs => false,
+        };
+        let zsh = self.dialect == Dialect::Zsh;
+        if options_decide {
+            Some("a name zsh's options decide how to look up")
+        } else if zsh && name == "builtin" && args.first().and_then(Arg::literal) == Some("--") {
+            Some("a builtin named `--`")
+        } else if zsh && name == "noglob" && nested {
+            Some("a `noglob` after another modifier")
+        } else {
+            None
         }
     }
 

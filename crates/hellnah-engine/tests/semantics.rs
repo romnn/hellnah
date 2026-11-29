@@ -779,6 +779,18 @@ fn modifiers_set_the_next_lookup() -> Result<()> {
         (Dialect::Zsh, "f() { git push --force; }; exec f", Unknown),
         (Dialect::Zsh, "builtin exec git push --force", Deny),
         (Dialect::Sh, "builtin cd /w", Unknown),
+        // zsh looks up `--` as the builtin's name, and a `noglob` after another modifier comes
+        // after the walk expanded the words.
+        (
+            Dialect::Zsh,
+            "f() { git push --force; }; builtin -- noglob f",
+            Unknown,
+        ),
+        (
+            Dialect::Zsh,
+            "f() { git push --force; }; builtin noglob f",
+            Unknown,
+        ),
     ] {
         expect_that!(
             decide(command, dialect.clone()),
@@ -790,8 +802,8 @@ fn modifiers_set_the_next_lookup() -> Result<()> {
     // that runs as the shell exits leaves a definite deny, and `precmd` never runs.
     for (hook, command, expected) in [
         ("chpwd", "git status", Unknown),
-        // A definite deny stands, since the hook cannot keep the push from running.
-        ("chpwd", "git push --force", Deny),
+        // A failed `cd` skips the push, so even a deny would claim too much.
+        ("chpwd", "cd /w/.env && git push --force", Unknown),
         ("zshexit", "git push --force", Deny),
         ("zshexit", "git status", Unknown),
         ("precmd", "git status", Defer),

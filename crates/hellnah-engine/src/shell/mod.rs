@@ -89,15 +89,17 @@ pub(crate) fn analyze(
     // A hook from the shell's start runs by itself: one that can run before or between
     // commands leaves nothing known, and one that runs as the shell exits leaves what came
     // before it.
-    let hooks: Vec<HookTime> = context
-        .functions
-        .iter()
-        .filter_map(|name| hook_time(name, dialect))
-        .collect();
-    if hooks.contains(&HookTime::During) {
+    let hook = |time| {
+        context
+            .functions
+            .iter()
+            .any(|name| hook_time(name, dialect) == Some(time))
+    };
+    if hook(HookTime::During) {
         walker.opaque_here(&mut state, "a function the shell runs by itself");
+        return;
     }
-    let mut exit = hooks.contains(&HookTime::Exit).then(|| state.clone());
+    let mut exit = hook(HookTime::Exit).then(|| state.clone());
     state.aliases.clone_from(&context.aliases);
     // An alias named like a reserved word changes how the shell parses a command that uses it.
     let words: Vec<&str> = command
