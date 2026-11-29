@@ -205,6 +205,15 @@ impl State {
         self.changes.record_everything();
     }
 
+    /// Returns whether two states hold the same shell, whatever files each path changed.
+    pub(crate) fn same_shell(&self, other: &Self) -> bool {
+        let without_changes = |state: &Self| Self {
+            changes: Changes::default(),
+            ..state.clone()
+        };
+        without_changes(self) == without_changes(other)
+    }
+
     /// Returns one state that holds every given state, with whatever differs made unknown.
     ///
     /// The second value is whether function definitions differed, which a state cannot

@@ -8,8 +8,9 @@
   that shell is left to the harness, since the step may end the shell or change what a later
   `cd` finds, and so is a loop over values the walk does not know. A subshell's `exec` or
   `exit` ends only the subshell, with the status it exits with, while a subshell the walk
-  stopped following decides neither `&&` nor `||` nor `if`. The last stage of a pipeline can
-  end the shell itself, always in zsh and with an inherited `lastpipe` in bash. An `exec` with
+  stopped following decides neither `&&` nor `||` nor `if`. In zsh the last stage of a pipeline
+  can end the shell itself, and in bash, which may inherit `lastpipe`, a last stage that would
+  change the shell, such as `cd`, leaves the rest to the harness. An `exec` with
   a redirection, which bash skips when the redirection fails, `exec -a`, `-l` and `-c`, an
   `exit` with a status beyond 255 or other words, and the commands after `shopt -s lastpipe` or
   `execfail` are left to the harness.

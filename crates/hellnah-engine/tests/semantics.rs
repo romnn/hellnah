@@ -865,6 +865,10 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
         ),
         ("if (eval \"$x\"); then git push --force; fi", Unknown),
         ("(eval \"$x\"); git push --force", Deny),
+        (
+            "dst=/var/marker; (eval \"$x\") && dst=/tmp/marker || dst=/tmp/marker; : > \"$dst\"",
+            Unknown,
+        ),
         // A loop over values the walk does not know stops it, whatever the body does.
         (
             "for i in \"$x\" \"$(git push --force)\"; do exec ls; done; ls",
@@ -891,9 +895,11 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
     });
     let bash = [
         // bash runs the last stage of a pipeline in a subshell, unless `lastpipe`, which it
-        // may inherit, runs it in the shell itself.
-        (Dialect::Bash, "ls | exec ls; git push --force", Deny),
-        (Dialect::Bash, ": | cd /; ls > marker", Ask),
+        // may inherit, runs it in the shell itself, so the walk stops after a last stage that
+        // would leave the shell otherwise there.
+        (Dialect::Bash, ": | ls; git push --force", Deny),
+        (Dialect::Bash, ": | cd /; ls > marker", Unknown),
+        (Dialect::Bash, "ls | exec ls; git push --force", Unknown),
         (
             Dialect::Bash,
             "shopt -s lastpipe; : | { exit 0; eval \"$x\"; }; : </w/.env",

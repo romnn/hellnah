@@ -331,9 +331,9 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             Stream::Unknown
         };
         for next in &and_or.additional {
-            // Where the status is unknown, the walk cannot tell whether the next pipeline runs:
-            // it stops where it would, and the path that skips it goes on.
-            let guessed = outcomes.unknown.clone();
+            // Where the status is unknown, the walk cannot tell which way the next operator goes,
+            // so the path stops there.
+            let guessed = std::mem::take(&mut outcomes.unknown);
             let stopped = self.stop_all(guessed, "a command after a status the walk does not know");
             outcomes.add(stopped);
             let after = match next {
@@ -356,7 +356,8 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     ///
     /// The last stage runs in the current shell under zsh, where it may end the shell, and in
     /// a subshell under dash. Under bash it runs in a subshell unless `lastpipe` is on, which
-    /// the shell may inherit through `BASHOPTS`, so the walk keeps both readings.
+    /// the shell may inherit through `BASHOPTS`, so the walk stops where running it in the
+    /// current shell would leave that shell otherwise.
     /// With `pipefail` any stage decides the status, so a pipeline that returns may succeed or
     /// fail.
     fn pipeline(&mut self, pipeline: &ast::Pipeline, states: Vec<State>, stdin: &Stream) -> Ran {
@@ -385,8 +386,17 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         let mut outcomes = match self.dialect {
             Dialect::Zsh => ran.outcomes,
             Dialect::Bash => {
+                let placement_matters = ran.outcomes.ended.any()
+                    || ran
+                        .outcomes
+                        .returning()
+                        .any(|after| !current.iter().any(|before| before.same_shell(after)));
                 let mut outcomes = ran.outcomes.in_parent(&current);
-                outcomes.add(ran.outcomes);
+                if placement_matters {
+                    let returning = outcomes.take_returning();
+                    let reason = "a pipeline's last stage, which bash may run in this shell";
+                    outcomes.add(self.stop_all(returning, reason));
+                }
                 outcomes
             }
             Dialect::Sh | Dialect::Unmodeled(_) => ran.outcomes.in_parent(&current),
