@@ -7,6 +7,7 @@ use hellnah_engine::{
     AbsPath, Action, Context, Decision, Dialect, Entry, FileAccess, Filesystem, Policy, Request,
     Truth,
 };
+use indoc::indoc;
 
 /// A policy with one rule per kind of protection the tests below exercise.
 const POLICY: &str = r#"
@@ -1103,6 +1104,48 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("chpwd() { :; }", Unknown),
         ("command_not_found_handle() { :; }", Unknown),
         ("f() { :; }", Defer),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A policy denies killing the default tmux server in every direct spelling, while every
+/// other call, an agent's own server included, stays with the harness and blocks an allow,
+/// since tmux may stop a server in many ways the model does not read.
+#[gtest]
+fn tmux_default_server() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/tmux"]
+
+        [[rule]]
+        decision = "always_deny"
+        run = "tmux"
+        if_any = ["kills_default_server"]
+
+        [[rule]]
+        decision = "allow"
+        run = "tmux"
+    "#})?;
+    for (command, expected) in [
+        ("tmux kill-server", Deny),
+        ("tmux -NLdefault -- kill-ser", Deny),
+        ("tmux -q kill-server", Deny),
+        ("tmux display-message ready \\; kill-server", Deny),
+        ("tmux -L agent-fix kill-server", Unknown),
+        ("tmux -L agent-fix ls", Unknown),
+        ("tmux ls", Unknown),
+        ("tmux source-file x.conf", Unknown),
+        ("tmux -S /tmp/agent.sock -L default kill-server", Unknown),
+        ("tmux \"$x\" kill-server", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

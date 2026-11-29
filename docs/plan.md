@@ -219,7 +219,11 @@ Models are compiled into the binary, not configured. Each model turns an argv an
   `sets_identity` (`commit --author`, `-c user.*`, a `GIT_AUTHOR_*` assignment, `git config
   user.email …`); gh reads `delete_branch` for `pr merge` and `watch` for `pr checks` and
   `run watch`; kubectl reads `read_only`, `yes` only for a fixed list of reading commands, and
-  `reads_secrets`, for `get` of secrets in an output that shows their data;
+  `reads_secrets`, for `get` of secrets in an output that shows their data; tmux reads
+  `kills_default_server`, yes for `kill-server` or an unambiguous prefix of it anywhere in a
+  command sequence sent to the default server and unknown for every other call, since aliases,
+  config files, nested commands, the end of the last session and a socket that leads to the
+  default one can stop it too;
 - **path effects:** read, write, delete, execute, list, each on a resolved path, recursive or not;
 - **child executions:** what it runs, with their own context. This covers what the first draft
   called wrappers: `timeout` and `nice` run their operand; `env` runs its operand with assignments,
@@ -258,7 +262,7 @@ Glob expansion comes before a model sees the argv, as in the shell: a file named
 
 The first model set covers the corpus and the current dotfiles policy: coreutils, find, xargs,
 grep, rg, sed, diff, jq, the shells and interpreters, env, sudo, timeout, nice, watch, strace,
-`uv run`, git, gh, kubectl.
+`uv run`, git, gh, kubectl, tmux.
 
 ### Paths
 
