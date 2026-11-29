@@ -3,9 +3,10 @@ name = "hellnah"
 description = "Permission engine for coding-agent shell commands and file-tool calls"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
+readme.workspace = true
 repository.workspace = true
-readme = "../../README.md"
 keywords = ["agent", "permissions", "shell", "policy", "claude"]
 categories = ["command-line-utilities", "development-tools"]
 
