@@ -6,14 +6,14 @@
 use std::collections::BTreeSet;
 
 use super::files::{HELP, gnu, informational};
-use super::options::{Opt, Takes, both, long, short};
+use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, Invocation, fallback_tree, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Stream};
 
 /// Returns the behavior of `grep` or `rg`, or `None` for another name.
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
     match invocation.name {
-        "grep" => Some(grep(invocation.args)),
+        "grep" => Some(grep(invocation)),
         "rg" => Some(rg(invocation.args, invocation.exported)),
         _ => None,
     }
@@ -24,10 +24,11 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
 ///
 /// `--include`, the `--exclude` options and `-I` may skip any file below, so with them no
 /// file there is read for certain.
-fn grep(args: &[Arg]) -> Behavior {
+/// With `POSIXLY_CORRECT` set, GNU grep's options end at the first operand.
+fn grep(invocation: &Invocation<'_>) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('E', "extended-regexp", Takes::Nothing),
-        both('F', "fixed-strings", Takes::Nothing),
+        both('F', "fixed-strings", Takes::Nothing).alias("fixed-regexp"),
         both('G', "basic-regexp", Takes::Nothing),
         both('P', "perl-regexp", Takes::Nothing),
         both('e', "regexp", Takes::Value),
@@ -38,14 +39,12 @@ fn grep(args: &[Arg]) -> Behavior {
         both('w', "word-regexp", Takes::Nothing),
         both('x', "line-regexp", Takes::Nothing),
         both('c', "count", Takes::Nothing),
-        long("color", Takes::Optional),
-        long("colour", Takes::Optional),
+        long("color", Takes::Optional).alias("colour"),
         both('L', "files-without-match", Takes::Nothing),
         both('l', "files-with-matches", Takes::Nothing),
         both('m', "max-count", Takes::Value),
         both('o', "only-matching", Takes::Nothing),
-        both('q', "quiet", Takes::Nothing),
-        long("silent", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing).alias("silent"),
         both('s', "no-messages", Takes::Nothing),
         both('b', "byte-offset", Takes::Nothing),
         both('H', "with-filename", Takes::Nothing),
@@ -59,6 +58,7 @@ fn grep(args: &[Arg]) -> Behavior {
         short('I', Takes::Nothing),
         both('r', "recursive", Takes::Nothing),
         both('R', "dereference-recursive", Takes::Nothing),
+        both('D', "devices", Takes::Value),
         long("include", Takes::Value),
         long("exclude", Takes::Value),
         long("exclude-from", Takes::Value),
@@ -70,12 +70,42 @@ fn grep(args: &[Arg]) -> Behavior {
         HELP,
         both('V', "version", Takes::Nothing),
     ];
-    let Some(parsed) = gnu(args, OPTIONS) else {
-        return fallback_tree(args);
+    let args = invocation.args;
+    // getopt only asks whether the variable is set, whatever its value.
+    let posix = |name: &String| name == "POSIXLY_CORRECT";
+    let assigned = invocation.assigned.iter().any(posix);
+    let syntax = Syntax {
+        style: Style::Gnu,
+        options: OPTIONS,
+        stop_at_operand: assigned || invocation.exported.iter().any(posix),
     };
-    if informational(&parsed) {
-        return Behavior::nothing();
+    let parsed = parse(args, &syntax);
+    if parsed.uncertain {
+        return Behavior {
+            options: Reading::Unknown,
+            ..fallback_tree(args)
+        };
     }
+    let behavior = if informational(&parsed) {
+        Behavior::nothing()
+    } else {
+        grep_reads(&parsed)
+    };
+    // The command may have set or unset `POSIXLY_CORRECT`, which the walk does not follow
+    // into the environment, and such a call is opaque past this run anyway.
+    let options = if invocation.environment_changed && !assigned {
+        Reading::Unknown
+    } else {
+        Reading::Known(parsed)
+    };
+    Behavior {
+        options,
+        ..behavior
+    }
+}
+
+/// Returns what `grep` reads, given its argv as it reads it.
+fn grep_reads(parsed: &Parsed) -> Behavior {
     let narrowed = ["include", "exclude", "exclude-from", "exclude-dir", "I"]
         .iter()
         .any(|name| parsed.has(name));

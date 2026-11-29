@@ -421,7 +421,12 @@ not_match = ["ls ~/.ssh", "cat README.md"]
   word stops the reading; the match is then `unknown` while the missing words still occur in order
   after it, and `no` when they cannot, so `codex --version` is no `codex exec`. `*` names every
   execution.
-- **`if_option`** names options, read as raw words up to `--`: `yes` when a word is one or
+- **`if_option`** names options. For `git add`, `git stash push` and `save`, `git branch` and
+  `grep`, the model reads them as the program does: `yes` when the program takes one of them as an
+  option, however it is spelled, so `--patc` and the `p` in `-vp` give `--patch`, while
+  `--no-patch` gives only itself and `--name=value` also asks for that value; `no` when it does
+  not, as for `git add --end-of-options --patch`; and `unknown` when the model cannot read the
+  argv. For any other program they are read as raw words up to `--`: `yes` when a word is one or
   `--long=value` for one, `unknown` when a bundle of short options holds a listed letter, a word
   abbreviates a listed long option, or a word is not literal, and `no` otherwise. For a program
   the `[options]` table lists, a listed option the reading met gives it and a value an option took

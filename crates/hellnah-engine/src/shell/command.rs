@@ -13,6 +13,7 @@ use crate::execution::{
     Subcommand, Target,
 };
 use crate::fs::{Entry, FsView};
+use crate::models::options::Reading;
 use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
@@ -766,6 +767,7 @@ impl Walker<'_, '_> {
             stdin,
             exported: &self.context.exported,
             assigned: &names,
+            environment_changed: state.environment_changed(&self.context.exported),
         });
         let mut specs = behavior.effects.clone();
         let mut facts = behavior.facts.clone();
@@ -802,29 +804,28 @@ impl Walker<'_, '_> {
             specs.extend(fallback(&values).effects);
         }
         let effects = self.resolve_all(&state, &specs);
+        let program = Program {
+            name: name.to_owned(),
+            subcommand: behavior.subcommand.clone(),
+            args: args.to_vec(),
+            options: behavior.options,
+            identity,
+        };
+        // A model describes the program it is named after, which only a trusted file is.
+        let vouched = self.trusted(&program);
         let run = Run {
-            program: Some(Program {
-                name: name.to_owned(),
-                subcommand: behavior.subcommand.clone(),
-                args: args.to_vec(),
-                identity,
-            }),
+            program: Some(program),
             facts,
-            effects,
+            effects: effects.clone(),
             transparent: behavior.transparent,
         };
-        self.emit(&state, &Execution::Run(run.clone()));
+        self.emit(&state, &Execution::Run(run));
         let links: Vec<(AbsPath, String)> = behavior
             .links
             .iter()
             .filter_map(|link| self.new_link(&state, link))
             .collect();
-        // A model describes the program it is named after, which only a trusted file is.
-        let vouched = run
-            .program
-            .as_ref()
-            .is_some_and(|program| self.trusted(program));
-        record_changes(&mut state, &run.effects, vouched);
+        record_changes(&mut state, &effects, vouched);
         for (path, target) in links {
             state.changes.link(path, target);
         }
@@ -1009,6 +1010,7 @@ impl Walker<'_, '_> {
                 name: name.to_owned(),
                 subcommand: models::leading_words(args),
                 args: args.to_vec(),
+                options: Reading::Raw,
                 identity: Identity::Builtin,
             }),
             facts: Vec::new(),

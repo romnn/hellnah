@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`if_option` for `git add`, `git stash`, `git branch` and `grep`, and the paths of
+  `git add` and `git stash`, follow the program's own reading of its options,** so a value or a
+  path that looks like an option is neither: `git add --end-of-options --patch` stages the file
+  `--patch` without matching `if_option = ["--patch"]`, `grep -e --end-of-options -r` searches
+  recursively, and `git branch --format -D --list` lists branches instead of deleting one.
 - **The walk stops where the shell does,** so a command that never runs no longer decides the
   call: after `exec git status` or `exit`, `git push --force` is not denied. After a step the
   walk cannot follow, such as `eval "$x"`, `source` or a builtin it does not model, the rest of

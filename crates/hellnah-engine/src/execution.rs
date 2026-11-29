@@ -1,5 +1,6 @@
 //! What the walk hands to the policy: executions with their facts and path effects.
 
+use crate::models::options::Reading;
 use crate::path::Place;
 use crate::truth::Truth;
 
@@ -102,6 +103,8 @@ pub(crate) struct Program {
     pub(crate) subcommand: Subcommand,
     /// The words after the name, as the walk expanded them.
     pub(crate) args: Vec<Arg>,
+    /// How the program's model read the options in `args`.
+    pub(crate) options: Reading,
     /// What actually runs under that name.
     pub(crate) identity: Identity,
 }

@@ -11,6 +11,8 @@
 //! Such a word may negate an earlier option, select a mode, or take the next word as its value,
 //! so a model must treat every fact and effect as unknown once the parse is uncertain.
 
+use std::rc::Rc;
+
 use crate::execution::Arg;
 use crate::truth::Truth;
 
@@ -29,16 +31,41 @@ pub(crate) enum Takes {
 pub(crate) struct Opt {
     pub(crate) short: Option<char>,
     pub(crate) long: Option<&'static str>,
+    /// A second long name for the same option, as grep's `--silent` is `--quiet`.
+    alias: Option<&'static str>,
     pub(crate) takes: Takes,
 }
 
 impl Opt {
+    /// Returns the option with a second long name.
+    pub(crate) const fn alias(self, alias: &'static str) -> Self {
+        Self {
+            alias: Some(alias),
+            ..self
+        }
+    }
+
+    /// Returns the long names.
+    fn names(&self) -> impl Iterator<Item = &'static str> {
+        self.long.into_iter().chain(self.alias)
+    }
+
     /// Returns whether `name`, a long name or a short letter, names this option.
     pub(crate) fn is(&self, name: &str) -> bool {
-        self.long == Some(name)
+        self.names().any(|long| long == name)
             || self
                 .short
                 .is_some_and(|short| name.len() == short.len_utf8() && name.starts_with(short))
+    }
+
+    /// Returns whether `spelling`, such as `--patch` or `-p`, spells this option exactly.
+    pub(crate) fn spelled(&self, spelling: &str) -> bool {
+        if let Some(long) = spelling.strip_prefix("--") {
+            return self.names().any(|name| name == long);
+        }
+        let mut letters = spelling.strip_prefix('-').unwrap_or_default().chars();
+        let letter = letters.next().filter(|_| letters.next().is_none());
+        letter.is_some() && self.short == letter
     }
 }
 
@@ -47,6 +74,7 @@ pub(crate) const fn both(short: char, long: &'static str, takes: Takes) -> Opt {
     Opt {
         short: Some(short),
         long: Some(long),
+        alias: None,
         takes,
     }
 }
@@ -56,6 +84,7 @@ pub(crate) const fn short(short: char, takes: Takes) -> Opt {
     Opt {
         short: Some(short),
         long: None,
+        alias: None,
         takes,
     }
 }
@@ -65,6 +94,7 @@ pub(crate) const fn long(long: &'static str, takes: Takes) -> Opt {
     Opt {
         short: None,
         long: Some(long),
+        alias: None,
         takes,
     }
 }
@@ -95,8 +125,10 @@ pub(crate) enum Item {
     Flag {
         option: &'static Opt,
         value: Option<Arg>,
-        /// Whether it was spelled `--no-name`.
+        /// Whether it was spelled `--no-name`, or for pflag `--name=false`.
         negated: bool,
+        /// The word that gave it, which a bundle shares with the other options in it.
+        word: Rc<str>,
     },
     Operand(Arg),
     /// `--`, after which every word is an operand.
@@ -156,6 +188,7 @@ impl Parsed {
                     option,
                     value: Some(value),
                     negated: false,
+                    ..
                 } if option.is(name) => Some(value),
                 Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => None,
             })
@@ -196,6 +229,59 @@ impl Parsed {
         }
         (before, after)
     }
+
+    /// Returns whether the options give `spelling`, as a rule's `if_option` names one.
+    ///
+    /// An option gives each of its spellings, whatever word spelled it, so an abbreviation or a
+    /// letter in a bundle gives the long name, while `--no-name` gives only itself.
+    /// `--name=value` asks for that value too, and the exact word that gave an option always
+    /// matches, as `-vp` does.
+    /// A value or operand never gives an option, however it looks.
+    pub(crate) fn gives(&self, spelling: &str) -> Truth {
+        Truth::any(self.items.iter().map(|item| {
+            let Item::Flag {
+                option,
+                value,
+                negated,
+                word,
+            } = item
+            else {
+                return Truth::No;
+            };
+            if **word == *spelling {
+                return Truth::Yes;
+            }
+            let (name, wanted) = match spelling.split_once('=') {
+                Some((name, wanted)) if name.starts_with("--") => (name, Some(wanted)),
+                _ => (spelling, None),
+            };
+            let named = if *negated && word.starts_with("--no-") {
+                name.strip_prefix("--no-")
+                    .is_some_and(|positive| option.names().any(|long| long == positive))
+            } else {
+                option.spelled(name)
+            };
+            match (named, wanted, value) {
+                (true, None, _) => Truth::Yes,
+                (true, Some(wanted), Some(Arg::Literal(value))) => {
+                    Truth::from_bool(wanted == value)
+                }
+                (true, Some(_), Some(_)) => Truth::Unknown,
+                _ => Truth::No,
+            }
+        }))
+    }
+}
+
+/// How a model read the options of an invocation, which a rule's `if_option` asks about.
+#[derive(Clone, Debug)]
+pub(crate) enum Reading {
+    /// No model read them, so a rule reads the raw words.
+    Raw,
+    /// The model read every word the way the program does.
+    Known(Parsed),
+    /// The model cannot tell which words are options.
+    Unknown,
 }
 
 /// Returns whether an argv gives one of `options`, read as raw words up to `--`, without a
@@ -288,11 +374,10 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
                     Some((name, value)) => (name, Some(Arg::Literal(value.to_owned()))),
                     None => (body, None),
                 };
-                index += long_option(syntax, name, attached, args.get(index), &mut parsed);
+                index += long_option(syntax, text, name, attached, args.get(index), &mut parsed);
             }
             Arg::Literal(text) if text.len() > 1 && text.starts_with('-') => {
-                let cluster = text.get(1..).unwrap_or_default();
-                index += short_options(syntax, cluster, args.get(index), &mut parsed);
+                index += short_options(syntax, text, args.get(index), &mut parsed);
             }
             Arg::Unknown { .. } => {
                 parsed.uncertain = true;
@@ -307,21 +392,31 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
     parsed
 }
 
-/// Reads a `--name` option, returning how many following words it took as its value.
+/// Reads a `--name` option from `word`, returning how many following words it took as its
+/// value.
 fn long_option(
     syntax: &Syntax,
+    word: &str,
     name: &str,
     attached: Option<Arg>,
     next: Option<&Arg>,
     parsed: &mut Parsed,
 ) -> usize {
     let mut negated = false;
-    let mut option = find_long(syntax, name);
+    // git resolves an abbreviation among its `no-` names and the negations of every other
+    // option at once, and some options refuse negation, so only an exact `--no-name` is read.
+    let negation =
+        syntax.style == Style::Git && (name.starts_with("no-") || "no-".starts_with(name));
+    let mut option = if negation {
+        find_exact(syntax.options, name)
+    } else {
+        find_long(syntax, name)
+    };
     if option.is_none()
-        && syntax.style == Style::Git
+        && negation
         && let Some(positive) = name.strip_prefix("no-")
     {
-        option = find_long(syntax, positive).filter(|option| option.takes != Takes::Value);
+        option = find_exact(syntax.options, positive).filter(|option| option.takes != Takes::Value);
         negated = option.is_some();
     }
     let Some(option) = option else {
@@ -363,14 +458,23 @@ fn long_option(
         option,
         value,
         negated,
+        word: Rc::from(word),
     });
     consumed
 }
 
-/// Finds a long option by its exact name or, where the parser allows, a unique prefix.
+/// Finds a long option by its exact name.
+fn find_exact(options: &'static [Opt], name: &str) -> Option<&'static Opt> {
+    options
+        .iter()
+        .find(|option| option.names().any(|long| long == name))
+}
+
+/// Finds a long option by its exact name or, where the parser allows, a unique prefix, which
+/// an option's two names share.
 fn find_long(syntax: &Syntax, name: &str) -> Option<&'static Opt> {
     let options = syntax.options;
-    if let Some(exact) = options.iter().find(|option| option.long == Some(name)) {
+    if let Some(exact) = find_exact(options, name) {
         return Some(exact);
     }
     if syntax.style == Style::Pflag || name.is_empty() {
@@ -378,7 +482,7 @@ fn find_long(syntax: &Syntax, name: &str) -> Option<&'static Opt> {
     }
     let mut candidates = options
         .iter()
-        .filter(|option| option.long.is_some_and(|long| long.starts_with(name)));
+        .filter(|option| option.names().any(|long| long.starts_with(name)));
     // An ambiguous prefix is an error to the program, and unknown here.
     match (candidates.next(), candidates.next()) {
         (Some(only), None) => Some(only),
@@ -388,7 +492,9 @@ fn find_long(syntax: &Syntax, name: &str) -> Option<&'static Opt> {
 
 /// Reads a bundle of short options such as `-rf` or `-n10`, returning how many following words
 /// it took as a value.
-fn short_options(syntax: &Syntax, cluster: &str, next: Option<&Arg>, parsed: &mut Parsed) -> usize {
+fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut Parsed) -> usize {
+    let cluster = word.get(1..).unwrap_or_default();
+    let word: Rc<str> = Rc::from(word);
     for (offset, character) in cluster.char_indices() {
         let Some(option) = syntax
             .options
@@ -411,6 +517,7 @@ fn short_options(syntax: &Syntax, cluster: &str, next: Option<&Arg>, parsed: &mu
                     option,
                     value: Some(Arg::Literal(value.to_owned())),
                     negated: false,
+                    word: Rc::clone(&word),
                 });
                 return 0;
             }
@@ -418,6 +525,7 @@ fn short_options(syntax: &Syntax, cluster: &str, next: Option<&Arg>, parsed: &mu
                 option,
                 value: None,
                 negated: false,
+                word: Rc::clone(&word),
             }),
             Takes::Value => {
                 let Some(next) = next else {
@@ -429,6 +537,7 @@ fn short_options(syntax: &Syntax, cluster: &str, next: Option<&Arg>, parsed: &mu
                     option,
                     value: Some(next.clone()),
                     negated: false,
+                    word: Rc::clone(&word),
                 });
                 return 1;
             }
