@@ -1156,6 +1156,72 @@ fn tmux_default_server() -> Result<()> {
     Ok(())
 }
 
+/// With the options a program takes listed, a rule matches its words past options before them,
+/// and a value an option takes is neither a command word nor an option.
+#[gtest]
+fn options_before_the_subcommand() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/docker", "/usr/bin/codex", "/usr/bin/agentmux"]
+
+        [options]
+        "docker compose" = { "-f" = 1, "--file" = 1, "--dry-run" = 0 }
+        codex = { "-m" = 1 }
+        agentmux = { "--json" = 0 }
+
+        [[rule]]
+        decision = "ask_user"
+        run = ["docker compose down", "codex exec"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "agentmux start"
+        unless_args = ["--help"]
+
+        [[rule]]
+        decision = "allow"
+        run = ["docker compose ps", "codex"]
+
+        [[rule]]
+        decision = "allow"
+        run = "docker compose"
+        if_option = ["--dry-run"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "docker compose"
+        if_option = ["--file=prod.yaml"]
+    "#})?;
+    for (command, expected) in [
+        ("docker compose -f x.yaml down", Ask),
+        ("docker compose --file=x.yaml ps", Allow),
+        // `ps` is the file `-f` reads.
+        ("docker compose -f ps down", Ask),
+        ("docker compose --dry-run up", Allow),
+        ("docker compose -f --dry-run up", Defer),
+        // `--env-file`, which the table does not list, may take `--dry-run` as its file.
+        ("docker compose -f x.yaml up --env-file --dry-run", Defer),
+        ("docker compose --file=prod.yaml ps", Ask),
+        ("codex -m model exec x", Ask),
+        ("codex --version", Allow),
+        ("codex -m \"$m\" exec x", Unknown),
+        ("agentmux --json start x", Ask),
+        // Only the exact argument list `start --help` is excused.
+        ("agentmux start --help", Defer),
+        ("agentmux --json start --help", Ask),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A negative example fails on a matching condition even where the program is not trusted,
 /// so the allow would not apply.
 #[gtest]

@@ -416,11 +416,30 @@ not_match = ["ls ~/.ssh", "cat README.md"]
 
 - **`run`** names a program and subcommand, or a list of them; the model skips global flags before
   the subcommand. For a program whose model reads no subcommands, the words after the name are
-  matched literally up to the first option, and an option before them makes the match `unknown`,
-  so `run = "docker volume rm"` works without a docker model. `*` names every execution.
+  read front to back, past the options the `[options]` table lists, so `run = "docker volume rm"`
+  works without a docker model. An option the table does not list, `-`, `--` or an unreadable
+  word stops the reading; the match is then `unknown` while the missing words still occur in order
+  after it, and `no` when they cannot, so `codex --version` is no `codex exec`. `*` names every
+  execution.
 - **`if_option`** names options, read as raw words up to `--`: `yes` when a word is one or
   `--long=value` for one, `unknown` when a bundle of short options holds a listed letter, a word
-  abbreviates a listed long option, or a word is not literal, and `no` otherwise.
+  abbreviates a listed long option, or a word is not literal, and `no` otherwise. For a program
+  the `[options]` table lists, a listed option the reading met gives it and a value an option took
+  never does; in the unread rest, a word that may give it, or a `--`, makes it `unknown`, since an
+  option there that the table does not list may take that word as its value.
+- **`[options]`** is optional and only makes matches more precise. Each entry names a command
+  prefix and maps option spellings at that prefix to the words they take, `0` for a switch and
+  `1` for an option with a value, which may also start with a dash; a long option of arity `1`
+  may carry its value as `--file=x.yaml`. Only the exact spellings listed count, at exactly that
+  prefix. A listing also says the option does not change which command runs, so only a program
+  without a model can be listed; a model, such as git's or python's, reads its own options:
+
+  ```toml
+  [options]
+  "docker compose" = { "-f" = 1, "--file" = 1 }
+  codex = { "-m" = 1, "--model" = 1 }
+  agentmux = { "--json" = 0 }
+  ```
 - **`unless_args`** names exact argument lists, each written as words separated by spaces, that
   excuse a call when they are all that follows the rule's `run` words, as
   `unless_args = ["--help"]` lets `agentmux start --help` through a rule on `agentmux start`.

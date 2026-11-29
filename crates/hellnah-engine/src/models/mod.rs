@@ -212,26 +212,49 @@ pub(crate) enum ChildCwd {
 }
 
 /// Returns what an invocation does.
+///
+/// A program without a model gets the fallback, and its words are left to the policy's
+/// `[options]` table to read.
 pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
+    let Some(mut behavior) = modeled(invocation) else {
+        return fallback(invocation.args);
+    };
+    if !reads_own_options(invocation.name) {
+        behavior.subcommand = leading_words(invocation.args);
+    }
+    behavior
+}
+
+/// Returns whether a program has a model, which reads its argv instead of the policy's
+/// `[options]` table.
+pub(crate) fn has_model(program: &str) -> bool {
+    modeled(&Invocation {
+        name: program,
+        args: &[],
+        stdin: &Stream::Unknown,
+        exported: &BTreeSet::new(),
+        assigned: &[],
+    })
+    .is_some()
+}
+
+/// Returns what a program's model says an invocation does, or `None` without a model.
+fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
     let args = invocation.args;
-    let mut behavior = wrappers::behavior(invocation)
+    wrappers::behavior(invocation)
         .or_else(|| shells::behavior(invocation))
         .or_else(|| files::behavior(invocation))
         .or_else(|| search::behavior(invocation))
         .or_else(|| sed::behavior(invocation))
         .or_else(|| find::behavior(invocation))
         .or_else(|| text::behavior(invocation))
-        .unwrap_or_else(|| match invocation.name {
-            "git" => git::behavior(args, invocation.assigned),
-            "gh" => gh::behavior(args),
-            "kubectl" => kubectl::behavior(args),
-            "tmux" => tmux::behavior(args),
-            _ => fallback(args),
-        });
-    if !has_subcommands(invocation.name) {
-        behavior.subcommand = leading_words(args);
-    }
-    behavior
+        .or_else(|| match invocation.name {
+            "git" => Some(git::behavior(args, invocation.assigned)),
+            "gh" => Some(gh::behavior(args)),
+            "kubectl" => Some(kubectl::behavior(args)),
+            "tmux" => Some(tmux::behavior(args)),
+            _ => None,
+        })
 }
 
 /// Returns the words an argv starts with, before its first option or word whose text is
@@ -265,7 +288,7 @@ pub(crate) fn declared_facts(program: &str, subcommand: &[String]) -> &'static [
 }
 
 /// Returns whether a program's model reads its subcommands itself.
-fn has_subcommands(program: &str) -> bool {
+fn reads_own_options(program: &str) -> bool {
     matches!(program, "git" | "gh" | "kubectl")
 }
 

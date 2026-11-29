@@ -24,9 +24,12 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
         "watch" => watch(args),
         "strace" => strace(args, stdin),
         "time" => time(args, stdin),
+        // Only `uv run` runs a command; the model owns every other form too, which the
+        // fallback describes.
         "uv" if args.first().and_then(Arg::literal) == Some("run") => {
             uv_run(args.get(1..).unwrap_or_default(), stdin)
         }
+        "uv" => super::fallback(args),
         _ => return None,
     };
     Some(behavior)

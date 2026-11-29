@@ -15,7 +15,7 @@ use super::{Condition, Locations, Named, Policy, Rule};
 use crate::decision::{Decision, Verdict};
 use crate::execution::{Arg, EffectKind, Execution, Identity, Program, Run, Subcommand};
 use crate::fs::FsView;
-use crate::models::options;
+use crate::models::{self, options};
 use crate::truth::Truth;
 
 /// The decision for a call and how each rule matched it.
@@ -164,7 +164,12 @@ impl<'policy> Evaluator<'policy> {
                         .as_ref()
                         .filter(|actual| actual.name == named.program)
                         .map_or(Truth::No, |actual| {
-                            subcommand_match(&actual.subcommand, &named.subcommand)
+                            if models::has_model(&actual.name) {
+                                subcommand_match(&actual.subcommand, &named.subcommand)
+                            } else {
+                                let arities = self.policy.arities();
+                                arities.words(&actual.name, &actual.args, &named.subcommand)
+                            }
                         })
                 }));
                 if words == Truth::No {
@@ -192,14 +197,14 @@ impl<'policy> Evaluator<'policy> {
                 } else {
                     Truth::any(unless_any.iter().map(fact))
                 };
-                let args = run
-                    .program
-                    .as_ref()
-                    .map_or(&[][..], |program| &program.args);
-                let option = if if_option.is_empty() {
-                    Truth::Yes
-                } else {
-                    options::given(args, if_option)
+                let option = match &run.program {
+                    _ if if_option.is_empty() => Truth::Yes,
+                    None => options::given(&[], if_option),
+                    Some(program) => self
+                        .policy
+                        .arities()
+                        .option(&program.name, &program.args, if_option)
+                        .unwrap_or_else(|| options::given(&program.args, if_option)),
                 };
                 let excused_by_args = excused_by_args(commands, unless_args, run);
                 words
