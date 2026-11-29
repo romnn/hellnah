@@ -1732,6 +1732,8 @@ fn models_read_their_own_options() -> Result<()> {
         ("git stash push a -- b", Deny),
         // `-` reads the pathspecs from stdin, and they may name any path.
         ("git add --pathspec-from-file -", Unknown),
+        // An abbreviated negation leaves `git config` unread, so `--patch` may be its file.
+        ("git config --no-glo --file --patch --list", Unknown),
     ] {
         expect_that!(
             outcome(&paths.decide_example(command)),

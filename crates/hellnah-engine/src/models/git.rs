@@ -717,8 +717,9 @@ fn config_identity(args: &[Arg]) -> Truth {
 ///
 /// Any other form gets the fallback's effects.
 fn config(args: &[Arg]) -> Behavior {
+    // A word that looks like an option may be the file `--file` names.
     let Some(parsed) = config_options(args) else {
-        return fallback(args);
+        return fallback(args).on_each(EffectKind::Unknown, [&Arg::unknown()], Recursion::No);
     };
     let file = parsed.values("file").last().map(|&file| file.clone());
     let flagged = ["get", "get-all", "get-regexp", "list"]
