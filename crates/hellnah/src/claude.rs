@@ -296,8 +296,14 @@ fn defined_names(text: &str) -> Startup {
                     names.functions.insert(function);
                 }
             }
-        } else if let Some(rest) = line.strip_prefix("eval $'") {
-            names.functions.extend(name(rest, &[' ']));
+        } else if let Some(rest) = line
+            .strip_prefix("eval $'")
+            .or_else(|| line.strip_prefix("eval -- $'"))
+        {
+            // bash quotes a name with `$'…'`, escaping bytes outside the locale's characters.
+            names
+                .functions
+                .extend(name(rest, &[' ']).and_then(|function| unescape(&function)));
         } else if let Some(rest) = line
             .strip_suffix(" () {")
             .or_else(|| line.strip_suffix(" ()"))
@@ -306,6 +312,46 @@ fn defined_names(text: &str) -> Startup {
         }
     }
     names
+}
+
+/// Returns the text a `$'…'` escape sequence stands for, such as `\303\251` for `é`, or
+/// `None` when it is no UTF-8 text.
+fn unescape(text: &str) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character != '\\' {
+            let mut buffer = [0; 4];
+            bytes.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
+            continue;
+        }
+        let (radix, digits) = match characters.peek() {
+            Some('x') => {
+                characters.next();
+                (16, 2)
+            }
+            Some('0'..='7') => (8, 3),
+            Some(_) => {
+                let escaped = characters.next()?;
+                let mut buffer = [0; 4];
+                bytes.extend_from_slice(escaped.encode_utf8(&mut buffer).as_bytes());
+                continue;
+            }
+            None => return None,
+        };
+        let mut value: u32 = 0;
+        for _ in 0..digits {
+            match characters.peek().and_then(|digit| digit.to_digit(radix)) {
+                Some(digit) => {
+                    value = value * radix + digit;
+                    characters.next();
+                }
+                None => break,
+            }
+        }
+        bytes.push(u8::try_from(value).ok()?);
+    }
+    String::from_utf8(bytes).ok()
 }
 
 /// Returns whether a line of shell text ends inside single quotes, starting inside them when
@@ -492,6 +538,13 @@ mod tests {
         let aliases: Vec<&str> = names.aliases.iter().map(String::as_str).collect();
         // An alias's lines are its value, even one that reads `unalias -a`.
         assert_eq!(aliases, ["g", "ll", "q", "zz"]);
+        // bash writes a name with a dash after `--`, and escapes bytes under `LC_ALL=C`.
+        let odd = defined_names(indoc::indoc! {r"
+            eval -- $'-date () \n{ \n    :\n}' > /dev/null 2>&1
+            eval $'\303\251 () \n{ \n    :\n}' > /dev/null 2>&1
+        "});
+        let functions: Vec<&str> = odd.functions.iter().map(String::as_str).collect();
+        assert_eq!(functions, ["-date", "é"]);
         // Without Claude Code's wrapper, the user's `grep` stands.
         let alone = defined_names("eval $'grep () \\n{ \\n    :\\n}' > /dev/null 2>&1\n");
         assert!(alone.functions.contains("grep"));
