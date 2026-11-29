@@ -409,6 +409,7 @@ fn names_and_objects_both_match() -> Result<()> {
         ("cp -b settings copy", Unknown),
         ("cp --backup=simple --suffix \"$s\" settings copy", Unknown),
         ("cp --backup=none settings copy", Defer),
+        ("cp -b --backup=none settings copy", Defer),
     ])?;
     Ok(())
 }
@@ -1147,6 +1148,7 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("git checkout --end-of-options HEAD -- f", Ask),
         // `$rev` may be the first `--`, which makes the last one a path.
         ("git checkout --end-of-options \"$rev\" --", Unknown),
+        ("git checkout --end-of-options \"refs/heads/$b\" -- f", Ask),
         // A reference may make `"$ref"` several words, and declaring one is opaque.
         (
             "declare -n ref='a[@]'; git commit -m \"$ref\" --author=x",

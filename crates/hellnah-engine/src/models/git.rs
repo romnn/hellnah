@@ -415,17 +415,14 @@ fn pathspecs(parsed: &Parsed) -> Truth {
     let mut separated = parsed.ended_options();
     // After `--end-of-options`, checkout still reads the first `--` as the end of revisions.
     if !separated && let Some(at) = before.iter().position(|arg| arg.literal() == Some("--")) {
-        // A word of unknown text before it may be that first `--`.
-        if before
-            .iter()
-            .take(at)
-            .any(|arg| matches!(arg, Arg::Unknown { .. }))
-        {
-            return Truth::Unknown;
-        }
         after = before.split_off(at + 1);
         before.pop();
         separated = true;
+        // A word of unknown text before it may be that first `--`, which makes this one a
+        // path; the words after it are paths either way.
+        if after.is_empty() && before.iter().any(|arg| matches!(arg, Arg::Unknown { .. })) {
+            return Truth::Unknown;
+        }
     }
     if !after.is_empty() || before.len() > 1 {
         return Truth::Yes;

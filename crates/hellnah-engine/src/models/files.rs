@@ -244,7 +244,7 @@ fn cp(args: &[Arg]) -> Behavior {
 }
 
 /// Returns what `cp`, `mv` or `ln` does before its landings: back up a file it replaces, unless
-/// `--backup=none` or `off` says not to, under a name the backup mode and
+/// the last `--backup` is `none` or `off`, even with `-b` or `--suffix`, under a name the backup mode and
 /// `SIMPLE_BACKUP_SUFFIX` decide, which the model does not follow, so the backup's path is
 /// unknown.
 fn backups(parsed: &Parsed) -> Behavior {
@@ -252,9 +252,8 @@ fn backups(parsed: &Parsed) -> Behavior {
         .values("backup")
         .last()
         .is_some_and(|control| matches!(control.literal(), Some("none" | "off")));
-    let backs_up = (parsed.has("backup") && !disabled)
-        || parsed.has("b")
-        || !parsed.values("suffix").is_empty();
+    let backs_up = !disabled
+        && (parsed.has("backup") || parsed.has("b") || !parsed.values("suffix").is_empty());
     let backup = Arg::unknown();
     Behavior::nothing().on_each(
         EffectKind::Write,
