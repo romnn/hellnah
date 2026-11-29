@@ -2,22 +2,14 @@
 
 ## Unreleased
 
-- **`git stash` reads its options from a table,** so `git stash push -m --end-of-options --patch`
-  prompts, as git reads it, instead of being unknown.
-- **`builtin NAME` runs nothing when `NAME` is no builtin,** zsh's `exec` can run a shell
-  function, and a hook function from the shell's start, such as zsh's `chpwd`, makes a call
-  opaque, since the shell runs it by itself.
-- **Each precommand modifier sets how the name after it is looked up,** so
-  `builtin exec git push --force` runs git, and zsh's `exec` can run a shell function. A hook
-  function from the shell's start counts where the shell runs it: zsh's `chpwd` at `cd`, and
-  exit hooks, traps and missing-command handlers at any time.
 - **Each precommand modifier sets how the name after it is looked up,** as bash and zsh do, so
   `builtin exec git push --force` runs git. A name zsh's `POSIX_BUILTINS` option decides, such
   as a builtin after zsh's `command` or a function after its `exec`, and an unlisted name after
   `builtin` are left to the harness. A hook function from the shell's start counts: one that can
   run between commands, such as zsh's `chpwd`, leaves nothing known, `zshexit` leaves what came
   before it, and the prompt hooks never run for `zsh -c`.
-
+- **`git stash` reads its options from a table,** so `git stash push -m --end-of-options --patch`
+  prompts, as git reads it, instead of being unknown.
 - **`hellnah hook claude --log-only FILE` records decisions without answering,** so a policy can
   run beside your existing controls and show what it would have asked or denied before it
   replaces them.
