@@ -134,8 +134,8 @@ impl Walker<'_, '_> {
                     }
                     Some(_) | None => {
                         self.emit_dynamic_code(&state, Some(("eval", args)));
-                        self.opaque_here(&mut state, "eval of code that is not literal");
-                        Outcomes::both(vec![state])
+                        self.stop(state, "eval of code that is not literal")
+                            .outcomes
                     }
                 }
             }
@@ -157,33 +157,39 @@ impl Walker<'_, '_> {
                     self.emit_dynamic_code(&state, Some((name, args)));
                 }
                 // The script runs in this shell and can change anything in it.
-                state.clobber();
-                Outcomes::both(vec![state])
+                self.stop(state, "a script the walk does not read").outcomes
+            }
+            // With at most a status, `exit` ends the shell; with other words it fails, or in
+            // bash prints an error and goes on.
+            "exit" if ends_shell(args) => {
+                self.emit_builtin(&state, name, args, &[]);
+                Outcomes::ended(state.changes)
             }
             // The walk runs every command of a loop or function to its end, so a jump out of
             // one leaves a state the walk did not follow.
             "break" | "continue" | "return" => {
-                self.opaque_here(&mut state, "a jump out of a loop or function");
-                Outcomes::both(vec![state])
+                self.stop(state, "a jump out of a loop or function")
+                    .outcomes
             }
             "trap" if sets_trap(args) => {
-                self.opaque_here(
-                    &mut state,
-                    "a trap runs code later, in a state the walk cannot see",
-                );
-                Outcomes::both(vec![state])
+                let reason = "a trap runs code later, in a state the walk cannot see";
+                self.stop(state, reason).outcomes
             }
             "hash" if args.iter().any(|arg| arg.literal() != Some("-r")) => {
-                self.opaque_here(&mut state, "hash changes which program a name runs");
-                Outcomes::both(vec![state])
+                self.stop(state, "hash changes which program a name runs")
+                    .outcomes
             }
             _ => {
                 let before = state.clone();
-                if !self.adjust(&mut state, name, args) {
+                let adjusted = self.adjust(&mut state, name, args);
+                if adjusted == Ok(false) {
                     return None;
                 }
                 self.emit_builtin(&before, name, args, &[]);
-                Outcomes::both(vec![state])
+                match adjusted {
+                    Ok(_) => Outcomes::both(vec![state]),
+                    Err(reason) => self.stop(state, reason).outcomes,
+                }
             }
         };
         Some(Ran {
@@ -193,12 +199,17 @@ impl Walker<'_, '_> {
     }
 
     /// Runs a builtin that only adjusts the shell's state, returning `false` for any other
-    /// name.
-    fn adjust(&mut self, state: &mut State, name: &str, args: &[Arg]) -> bool {
+    /// name, or why the walk cannot follow it.
+    fn adjust(
+        &mut self,
+        state: &mut State,
+        name: &str,
+        args: &[Arg],
+    ) -> Result<bool, &'static str> {
         match name {
-            name if is_declaration(name) => self.declare(state, name, args),
-            "unset" => self.unset(state, args),
-            "set" => self.set(state, args),
+            name if is_declaration(name) => declare(state, name, args)?,
+            "unset" => unset(state, args)?,
+            "set" => self.set(state, args)?,
             "shopt" => shopt(state, args),
             // zsh options can change globbing and parsing in many ways.
             "setopt" | "unsetopt" | "emulate" => {
@@ -214,7 +225,7 @@ impl Walker<'_, '_> {
                 state.parser_changed |= defines;
             }
             "read" | "mapfile" | "readarray" | "getopts" | "vared" | "wait" => {
-                self.read_into(state, name, args);
+                read_into(state, name, args)?;
             }
             "printf" if args.first().and_then(Arg::literal) == Some("-v") => match args.get(1) {
                 Some(Arg::Literal(variable)) => state.set_var(variable, Value::Unknown),
@@ -227,27 +238,25 @@ impl Walker<'_, '_> {
                         .is_none_or(|text| text.starts_with('-') && text.contains(['v', 'z', 's']))
                 }) =>
             {
-                self.opaque_here(state, "print writes to a variable or the editor");
+                return Err("print writes to a variable or the editor");
             }
             "functions" if args.iter().any(|arg| arg.literal().is_none_or(is_option)) => {
-                self.opaque_here(state, "functions changes or copies functions");
+                return Err("functions changes or copies functions");
             }
             "let" => {
                 for arg in args {
-                    match arg {
-                        Arg::Literal(text) => self.arithmetic(state, text),
-                        Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => {
-                            self.opaque_here(state, "arithmetic on a value that is not known");
-                        }
-                    }
+                    let Arg::Literal(text) = arg else {
+                        return Err("arithmetic on a value that is not known");
+                    };
+                    self.arithmetic(state, text);
                 }
             }
             // What is left of these only lists, resets or forgets the command hash.
             "trap" | "functions" | "hash" => {}
-            name if listed(PLAIN, name) => return false,
-            _ => self.opaque_here(state, "a builtin the walk does not model"),
+            name if listed(PLAIN, name) => return Ok(false),
+            _ => return Err("a builtin the walk does not model"),
         }
-        true
+        Ok(true)
     }
 
     /// `cd`, which forks into a path where it worked and one where it did not, since even an
@@ -297,6 +306,7 @@ impl Walker<'_, '_> {
             Truth::Yes | Truth::Unknown => Outcomes {
                 ok: vec![moved],
                 fail: vec![state],
+                ended: Vec::new(),
             },
         }
     }
@@ -337,181 +347,172 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// `export`, `declare`, `local` and their kin, without options.
-    ///
-    /// Options set attributes such as read-only or integer, which change what later
-    /// assignments do, so they are opaque.
-    /// A name without a value keeps its value at the top level of bash, is unset in a bash
-    /// function and empty in zsh, so its value is unknown.
-    fn declare(&mut self, state: &mut State, name: &str, args: &[Arg]) {
-        if matches!(name, "readonly" | "integer" | "float") {
-            self.opaque_here(state, "a variable attribute the walk does not follow");
-            return;
-        }
-        for arg in args {
-            match arg {
-                Arg::Literal(text) if text.starts_with(['-', '+']) => {
-                    self.opaque_here(state, "a variable attribute the walk does not follow");
-                    return;
-                }
-                Arg::Literal(text) => {
-                    let (variable, value) = match text.split_once('=') {
-                        Some((variable, value)) => (variable, Some(value)),
-                        None => (text.as_str(), None),
-                    };
-                    let variable = variable.trim_end_matches('+');
-                    if name != "export" {
-                        state.locals.insert(variable.to_owned());
-                    }
-                    match value {
-                        Some(_) if text.contains("+=") => state.set_var(variable, Value::Unknown),
-                        Some(value) => state.set_var(variable, Value::Literal(value.to_owned())),
-                        None if name == "export" => {}
-                        None => state.set_var(variable, Value::Unknown),
-                    }
-                    if name == "export" {
-                        state.export(variable);
-                    }
-                }
-                Arg::Unknown { prefix, .. } if prefix.contains('=') => {
-                    let variable = prefix.split('=').next().unwrap_or_default();
-                    if name != "export" {
-                        state.locals.insert(variable.to_owned());
-                    }
-                    state.set_var(variable, Value::Unknown);
-                    if name == "export" {
-                        state.export(variable);
-                    }
-                }
-                Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => {
-                    self.opaque_here(state, "a declaration of variables whose names are unknown");
-                    return;
-                }
-            }
-        }
-    }
-
-    /// `read` and its kin, which set the variables they name to input the engine cannot see.
-    ///
-    /// Every word that is not an option may name a variable, which only makes more variables
-    /// unknown; a callback option of `mapfile` runs code.
-    fn read_into(&mut self, state: &mut State, name: &str, args: &[Arg]) {
-        let takes_value: &[&str] = match name {
-            "read" => &["-a", "-d", "-i", "-n", "-N", "-p", "-t", "-u"],
-            "mapfile" | "readarray" => &["-d", "-n", "-O", "-s", "-u", "-c"],
-            _ => &[],
-        };
-        let mut named = false;
-        let mut index = 0;
-        while let Some(arg) = args.get(index) {
-            index += 1;
-            match arg.literal() {
-                Some(option)
-                    if matches!(name, "mapfile" | "readarray")
-                        && option.starts_with('-')
-                        && option.contains('C') =>
-                {
-                    self.opaque_here(state, "mapfile -C runs a callback");
-                    return;
-                }
-                Some(option) if takes_value.contains(&option) => {
-                    if option == "-a"
-                        && let Some(Arg::Literal(array)) = args.get(index)
-                    {
-                        state.set_var(array, Value::Unknown);
-                        named = true;
-                    }
-                    index += 1;
-                }
-                Some(option) if option.starts_with('-') => {}
-                Some(variable) => {
-                    state.set_var(variable, Value::Unknown);
-                    named = true;
-                }
-                None => {
-                    state.clobber_vars();
-                    return;
-                }
-            }
-        }
-        if name == "getopts" {
-            state.set_var("OPTARG", Value::Unknown);
-            state.set_var("OPTIND", Value::Integer);
-        }
-        if !named {
-            for default in ["REPLY", "MAPFILE"] {
-                state.set_var(default, Value::Unknown);
-            }
-        }
-    }
-
     /// `set`, whose options can change how the commands after it expand and run.
     ///
     /// Options that only trace, stop early or guard are ignored; any other, `noglob`
     /// included, takes effect from the next command and makes every later one opaque.
-    fn set(&mut self, state: &mut State, args: &[Arg]) {
+    fn set(&self, state: &mut State, args: &[Arg]) -> Result<(), &'static str> {
         let mut index = 0;
         while let Some(arg) = args.get(index) {
             index += 1;
             let Some(text) = arg.literal() else {
-                self.opaque_here(state, "a set option that is not literal");
-                return;
+                return Err("a set option that is not literal");
             };
             if text == "--" || !text.starts_with(['-', '+']) {
-                return;
+                return Ok(());
             }
             let enable = text.starts_with('-');
             for letter in text.chars().skip(1) {
                 let plain = if letter == 'o' {
                     match args.get(index) {
                         // `set -o` alone prints the options.
-                        None => return,
+                        None => return Ok(()),
                         Some(Arg::Literal(name)) => {
                             index += 1;
                             is_plain_option(&name.to_lowercase().replace('_', ""))
                         }
-                        Some(_) => {
-                            self.opaque_here(state, "a set option that is not literal");
-                            return;
-                        }
+                        Some(_) => return Err("a set option that is not literal"),
                     }
                 } else {
                     is_plain_letter(letter, &self.dialect, enable)
                 };
                 if !plain {
                     state.parser_changed = true;
-                    return;
+                    return Ok(());
                 }
             }
         }
+        Ok(())
     }
+}
 
-    /// `unset`, which removes variables or, with `-f`, functions.
-    ///
-    /// Only `-f`, `-v` and `-n` and literal names are followed; unsetting a variable the shell
-    /// keeps read-only fails.
-    fn unset(&mut self, state: &mut State, args: &[Arg]) {
-        let mut functions = false;
-        for arg in args {
-            match arg.literal() {
-                Some("-f") => functions = true,
-                Some("-v" | "-n") => functions = false,
-                Some(name) if is_option(name) => {
-                    self.opaque_here(state, "an unset option the walk does not follow");
-                    return;
+/// `export`, `declare`, `local` and their kin, without options.
+///
+/// Options set attributes such as read-only or integer, which change what later
+/// assignments do, so they are opaque.
+/// A name without a value keeps its value at the top level of bash, is unset in a bash
+/// function and empty in zsh, so its value is unknown.
+fn declare(state: &mut State, name: &str, args: &[Arg]) -> Result<(), &'static str> {
+    let attribute = "a variable attribute the walk does not follow";
+    if matches!(name, "readonly" | "integer" | "float") {
+        return Err(attribute);
+    }
+    for arg in args {
+        match arg {
+            Arg::Literal(text) if text.starts_with(['-', '+']) => return Err(attribute),
+            Arg::Literal(text) => {
+                let (variable, value) = match text.split_once('=') {
+                    Some((variable, value)) => (variable, Some(value)),
+                    None => (text.as_str(), None),
+                };
+                let variable = variable.trim_end_matches('+');
+                if name != "export" {
+                    state.locals.insert(variable.to_owned());
                 }
-                Some(name) if functions => {
-                    state.functions.remove(name);
+                match value {
+                    Some(_) if text.contains("+=") => state.set_var(variable, Value::Unknown),
+                    Some(value) => state.set_var(variable, Value::Literal(value.to_owned())),
+                    None if name == "export" => {}
+                    None => state.set_var(variable, Value::Unknown),
                 }
-                Some(name) if super::command::is_read_only(name) => {}
-                Some(name) => state.set_var(name, Value::Unset),
-                None => {
-                    self.opaque_here(state, "an unset of names that are not known");
-                    return;
+                if name == "export" {
+                    state.export(variable);
                 }
+            }
+            Arg::Unknown { prefix, .. } if prefix.contains('=') => {
+                let variable = prefix.split('=').next().unwrap_or_default();
+                if name != "export" {
+                    state.locals.insert(variable.to_owned());
+                }
+                state.set_var(variable, Value::Unknown);
+                if name == "export" {
+                    state.export(variable);
+                }
+            }
+            Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => {
+                return Err("a declaration of variables whose names are unknown");
             }
         }
     }
+    Ok(())
+}
+
+/// `read` and its kin, which set the variables they name to input the engine cannot see.
+///
+/// Every word that is not an option may name a variable, which only makes more variables
+/// unknown; a callback option of `mapfile` runs code.
+fn read_into(state: &mut State, name: &str, args: &[Arg]) -> Result<(), &'static str> {
+    let takes_value: &[&str] = match name {
+        "read" => &["-a", "-d", "-i", "-n", "-N", "-p", "-t", "-u"],
+        "mapfile" | "readarray" => &["-d", "-n", "-O", "-s", "-u", "-c"],
+        _ => &[],
+    };
+    let mut named = false;
+    let mut index = 0;
+    while let Some(arg) = args.get(index) {
+        index += 1;
+        match arg.literal() {
+            Some(option)
+                if matches!(name, "mapfile" | "readarray")
+                    && option.starts_with('-')
+                    && option.contains('C') =>
+            {
+                return Err("mapfile -C runs a callback");
+            }
+            Some(option) if takes_value.contains(&option) => {
+                if option == "-a"
+                    && let Some(Arg::Literal(array)) = args.get(index)
+                {
+                    state.set_var(array, Value::Unknown);
+                    named = true;
+                }
+                index += 1;
+            }
+            Some(option) if option.starts_with('-') => {}
+            Some(variable) => {
+                state.set_var(variable, Value::Unknown);
+                named = true;
+            }
+            None => {
+                state.clobber_vars();
+                return Ok(());
+            }
+        }
+    }
+    if name == "getopts" {
+        state.set_var("OPTARG", Value::Unknown);
+        state.set_var("OPTIND", Value::Integer);
+    }
+    if !named {
+        for default in ["REPLY", "MAPFILE"] {
+            state.set_var(default, Value::Unknown);
+        }
+    }
+    Ok(())
+}
+
+/// `unset`, which removes variables or, with `-f`, functions.
+///
+/// Only `-f`, `-v` and `-n` and literal names are followed; unsetting a variable the shell
+/// keeps read-only fails.
+fn unset(state: &mut State, args: &[Arg]) -> Result<(), &'static str> {
+    let mut functions = false;
+    for arg in args {
+        match arg.literal() {
+            Some("-f") => functions = true,
+            Some("-v" | "-n") => functions = false,
+            Some(name) if is_option(name) => {
+                return Err("an unset option the walk does not follow");
+            }
+            Some(name) if functions => {
+                state.functions.remove(name);
+            }
+            Some(name) if super::command::is_read_only(name) => {}
+            Some(name) => state.set_var(name, Value::Unset),
+            None => return Err("an unset of names that are not known"),
+        }
+    }
+    Ok(())
 }
 
 /// `shopt`, which only prints or tests unless `-s` or `-u` sets an option that
@@ -534,6 +535,18 @@ fn shopt(state: &mut State, args: &[Arg]) {
 
 fn is_option(text: &str) -> bool {
     text.starts_with(['-', '+'])
+}
+
+/// Returns whether `exit` with these words ends the shell: without a status, or with one in
+/// plain digits.
+fn ends_shell(args: &[Arg]) -> bool {
+    match args {
+        [] => true,
+        [Arg::Literal(status)] => {
+            status.bytes().all(|byte| byte.is_ascii_digit()) && status.parse::<u32>().is_ok()
+        }
+        _ => false,
+    }
 }
 
 /// Returns whether `trap` sets an action, rather than listing, resetting or ignoring signals.

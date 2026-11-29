@@ -241,11 +241,19 @@ impl State {
     }
 }
 
-/// The states a step can end in, split by whether it succeeded.
+/// The ways a step can finish its paths: by returning to this shell, split by whether it
+/// succeeded, or by ending the shell's walk.
+///
+/// A path ends where a step replaced or ended the shell, as `exec` and `exit` do, or where the
+/// walk cannot follow a step to its end, as for `eval` of unknown code: on that path nothing
+/// after the step runs in this shell, and only the files it changed reach the processes after
+/// it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Outcomes {
     pub(crate) ok: Vec<State>,
     pub(crate) fail: Vec<State>,
+    /// The files changed on each path that ended.
+    pub(crate) ended: Vec<Changes>,
 }
 
 impl Outcomes {
@@ -254,6 +262,7 @@ impl Outcomes {
         Self {
             ok: states.clone(),
             fail: states,
+            ended: Vec::new(),
         }
     }
 
@@ -261,28 +270,73 @@ impl Outcomes {
     pub(crate) fn ok_only(states: Vec<State>) -> Self {
         Self {
             ok: states,
-            fail: Vec::new(),
+            ..Self::default()
         }
     }
 
     /// Returns outcomes where the step failed in each state.
     pub(crate) fn fail_only(states: Vec<State>) -> Self {
         Self {
-            ok: Vec::new(),
             fail: states,
+            ..Self::default()
+        }
+    }
+
+    /// Returns the outcome of a step that ended its path with these file changes.
+    pub(crate) fn ended(changes: Changes) -> Self {
+        Self {
+            ended: vec![changes],
+            ..Self::default()
         }
     }
 
     pub(crate) fn add(&mut self, other: Self) {
         self.ok.extend(other.ok);
         self.fail.extend(other.fail);
+        self.ended.extend(other.ended);
     }
 
-    /// Returns every state, deduplicated.
-    pub(crate) fn all(&self) -> Vec<State> {
-        let mut states: Vec<State> = self.ok.iter().chain(&self.fail).cloned().collect();
+    /// Takes the states that go on to the next command in this shell, deduplicated, and
+    /// leaves only the paths that ended.
+    pub(crate) fn take_returning(&mut self) -> Vec<State> {
+        let mut states = std::mem::take(&mut self.ok);
+        states.append(&mut self.fail);
         dedup(&mut states);
         states
+    }
+
+    /// Returns the files changed on every path, which reach the processes after this shell
+    /// however it ended.
+    pub(crate) fn changes(&self) -> impl Iterator<Item = &Changes> {
+        let returning = self.ok.iter().chain(&self.fail);
+        returning.map(|state| &state.changes).chain(&self.ended)
+    }
+
+    /// Returns how a child process that started from each of `parent` ends in the parent
+    /// shell, with every file the child changed on the way.
+    ///
+    /// A path that returned keeps its status, while one that ended the child's walk returns
+    /// to the parent with a status the walk does not know.
+    pub(crate) fn in_parent(&self, parent: &[State]) -> Self {
+        let returns = |states: &[State]| {
+            if states.is_empty() && self.ended.is_empty() {
+                return Vec::new();
+            }
+            let mut after = parent.to_vec();
+            for state in &mut after {
+                let changes = states.iter().map(|state| &state.changes).chain(&self.ended);
+                for changes in changes {
+                    state.changes.merge(changes);
+                }
+            }
+            dedup(&mut after);
+            after
+        };
+        Self {
+            ok: returns(&self.ok),
+            fail: returns(&self.fail),
+            ended: Vec::new(),
+        }
     }
 
     /// Swaps success and failure, as `!` does.
@@ -290,6 +344,7 @@ impl Outcomes {
         Self {
             ok: self.fail,
             fail: self.ok,
+            ended: self.ended,
         }
     }
 }

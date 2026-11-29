@@ -96,10 +96,10 @@ pub(crate) fn analyze(
             .any(|name| hook_time(name, dialect) == Some(time))
     };
     if hook(HookTime::During) {
-        walker.opaque_here(&mut state, "a function the shell runs by itself");
+        walker.stop(state, "a function the shell runs by itself");
         return;
     }
-    let mut exit = hook(HookTime::Exit).then(|| state.clone());
+    let exit = hook(HookTime::Exit).then(|| state.clone());
     state.aliases.clone_from(&context.aliases);
     // An alias named like a reserved word changes how the shell parses a command that uses it.
     let words: Vec<&str> = command
@@ -111,8 +111,8 @@ pub(crate) fn analyze(
     });
     // What reaches the command's stdin is unknown: the harness or a later write may feed it.
     walker.run_code(command, dialect, state, &Stream::Unknown);
-    if let Some(state) = &mut exit {
-        walker.opaque_here(state, "a function the shell runs as it exits");
+    if let Some(state) = exit {
+        walker.stop(state, "a function the shell runs as it exits");
     }
 }
 

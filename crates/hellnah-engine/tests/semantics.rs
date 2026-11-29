@@ -825,6 +825,58 @@ fn modifiers_set_the_next_lookup() -> Result<()> {
     Ok(())
 }
 
+/// The walk goes on in a shell only where the shell does: `exec` with a command replaces it and
+/// `exit` ends it, while after a step the walk cannot follow, the commands after it are left to
+/// the harness. A child process ends only itself.
+#[gtest]
+fn walk_ends_where_the_shell_does() -> Result<()> {
+    let policy = policy()?;
+    let decide = |command: &str, dialect: Dialect| {
+        let request = Request {
+            action: shell(command, &[dialect]),
+            context: context(),
+        };
+        outcome(&hellnah_engine::decide(&policy, &request, &OneFile))
+    };
+    let both = [
+        ("exec git status; git push --force", Defer),
+        ("exec git push --force", Deny),
+        ("(exec true); git push --force", Deny),
+        // Without a command, `exec` only applies its redirections to the shell.
+        ("exec >log; git push --force", Deny),
+        ("exec -a x git status", Unknown),
+        ("exit; git push --force", Defer),
+        ("f() { exit 1; }; f; git push --force", Defer),
+        ("(exit); git push --force", Deny),
+        // The opaque step may have made `.env` a directory, or never reach the `cd`.
+        ("eval \"$x\"; cd \"$PWD/.env\" && git push --force", Unknown),
+        ("source ./x; git push --force", Unknown),
+    ]
+    .map(|(command, expected)| {
+        [
+            (Dialect::Bash, command, expected),
+            (Dialect::Zsh, command, expected),
+        ]
+    });
+    let zsh = [
+        // zsh runs an `exec`'d builtin and then exits, so nothing writes `/marker`.
+        (Dialect::Zsh, "exec cd /; : > /marker", Unknown),
+        (
+            Dialect::Zsh,
+            "builtin -- :; cd \"$PWD/.env\" && git push --force",
+            Unknown,
+        ),
+    ];
+    for (dialect, command, expected) in both.into_iter().flatten().chain(zsh) {
+        expect_that!(
+            decide(command, dialect.clone()),
+            eq(expected),
+            "for {command:?} in {dialect:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `--receive-pack`, abbreviated too, names a program a push runs, which leaves an allowed push
 /// to the harness.
 #[gtest]
