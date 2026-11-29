@@ -1,8 +1,10 @@
 ## hellnah
 
-[<img alt="build status" src="https://img.shields.io/github/actions/workflow/status/romnn/hellnah/build.yaml?label=build">](https://github.com/romnn/hellnah/actions/workflows/build.yaml)
-[<img alt="test status" src="https://img.shields.io/github/actions/workflow/status/romnn/hellnah/test.yaml?label=test">](https://github.com/romnn/hellnah/actions/workflows/test.yaml)
+[<img alt="build status" src="https://img.shields.io/github/actions/workflow/status/romnn/hellnah/build.yaml?branch=main&label=build">](https://github.com/romnn/hellnah/actions/workflows/build.yaml)
+[<img alt="test status" src="https://img.shields.io/github/actions/workflow/status/romnn/hellnah/test.yaml?branch=main&label=test">](https://github.com/romnn/hellnah/actions/workflows/test.yaml)
 [![dependency status](https://deps.rs/repo/github/romnn/hellnah/status.svg)](https://deps.rs/repo/github/romnn/hellnah)
+[<img alt="docs.rs" src="https://img.shields.io/docsrs/hellnah-engine/latest?label=docs.rs">](https://docs.rs/hellnah-engine)
+[<img alt="crates.io" src="https://img.shields.io/crates/v/hellnah">](https://crates.io/crates/hellnah)
 
 ```console
 $ git push --force origin main
