@@ -294,6 +294,29 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
                 let cluster = text.get(1..).unwrap_or_default();
                 index += short_options(syntax, cluster, args.get(index), &mut parsed);
             }
+            // One word whose known start is no option is an operand, and one that starts with
+            // `--name=` is that option with a value whose text is unknown.
+            Arg::Unknown {
+                prefix,
+                one_word: true,
+            } if !prefix.is_empty() && !prefix.starts_with('-') => {
+                parsed.items.push(Item::Operand(arg.clone()));
+                options_ended = syntax.stop_at_operand;
+            }
+            Arg::Unknown {
+                prefix,
+                one_word: true,
+            } if prefix.starts_with("--") && prefix.contains('=') => {
+                let (name, value) = prefix
+                    .get(2..)
+                    .and_then(|body| body.split_once('='))
+                    .unwrap_or_default();
+                let value = Arg::Unknown {
+                    prefix: value.to_owned(),
+                    one_word: true,
+                };
+                long_option(syntax, name, Some(value), None, &mut parsed);
+            }
             Arg::Unknown { .. } => {
                 parsed.uncertain = true;
                 parsed.items.push(Item::Operand(arg.clone()));
