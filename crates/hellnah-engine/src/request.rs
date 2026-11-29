@@ -81,9 +81,12 @@ pub struct Context {
     /// A variable the command assigns outside this set, and never exports, stays in the shell,
     /// unless the shell gives its name a meaning of its own.
     pub exported: BTreeSet<String>,
-    /// The names the shell defines as functions or aliases before the command runs, such as
-    /// those of the user's startup files, whose bodies are unknown; calling one is opaque.
+    /// The functions the shell defines before the command runs, such as the user's startup
+    /// files do, whose bodies are unknown; calling one is opaque.
     pub functions: BTreeSet<String>,
+    /// The aliases the shell defines before the command runs; a command named by one is
+    /// opaque.
+    pub aliases: BTreeSet<String>,
 }
 
 /// What a harness reports about the shell a call runs in, besides its working directory.
@@ -104,8 +107,6 @@ pub struct Environment {
     /// The name of every variable in the environment the shell starts with, whose values are
     /// unknown but for the ones above.
     pub names: BTreeSet<String>,
-    /// The names the shell defines as functions or aliases before the command runs.
-    pub functions: BTreeSet<String>,
 }
 
 impl Context {
@@ -137,7 +138,8 @@ impl Context {
             tmp,
             environment: values,
             exported: environment.names.clone(),
-            functions: environment.functions.clone(),
+            functions: BTreeSet::new(),
+            aliases: BTreeSet::new(),
         }
     }
 

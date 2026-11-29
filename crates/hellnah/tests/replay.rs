@@ -234,6 +234,7 @@ fn base_context(home: String) -> Context {
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect(),
         functions: BTreeSet::new(),
+        aliases: BTreeSet::new(),
     }
 }
 

@@ -120,23 +120,26 @@ not_match = ["git reset --soft HEAD~1"]
 
 Before each Bash command, Claude Code sources a snapshot of your interactive shell, from
 `~/.claude/shell-snapshots/` (or `$CLAUDE_CONFIG_DIR/shell-snapshots/`). A function or alias
-there can stand in for any program, so `hellnah hook claude` reads every snapshot in that
-directory and treats a call to a name one of them defines as opaque: it leaves the call to the
-harness, unless the command itself defines that function or skips functions with `command`.
+there can stand in for any program, so for a Bash call `hellnah hook claude` reads every snapshot
+in that directory and leaves a call to a name they define to the harness. A function stays
+defined until the command removes it with `unset -f` or defines its own, and a fresh shell such as
+`sh -c` starts without it; an alias replaces the command's name before any function is looked up.
 
-Claude Code's own `find`, `grep`, `rg` and `pkill` wrappers pass their arguments on to the
-program of the same name, or to the copy Claude Code embeds, so they are read as that program.
-Yours replace them only for `rg`, which Claude Code defines when you have none.
+Claude Code's own `find`, `grep`, `rg` and `pkill` wrappers are read as the programs of the same
+name. That is an approximation: they pass their arguments on to that program, or to the copy
+Claude Code embeds, but `grep`'s adds ignore and exclusion options and `pkill`'s can refuse a
+call. A snapshot without Claude Code's wrapper keeps your own function of that name.
 
 The hook payload does not say which snapshot a call sources, so every snapshot counts. That is a
 practical reading, not a proof, and it misses:
 
 - a function or alias that no snapshot in the directory holds, such as one Claude Code has not
   yet written down on a session's first command, or a snapshot hellnah cannot read;
-- a zsh global alias, which can stand anywhere in a command, not only as its name;
+- a zsh alias that stays global, which can stand anywhere in a command, not only as its name;
 - the snapshot's `PATH`, which the command runs with: hellnah finds programs on the hook's own
   `PATH`, which Claude Code usually shares;
-- shell options the snapshot sets.
+- the snapshot's shell options, and the variables it exports that the hook's environment lacks,
+  which the walk takes for plain shell variables.
 
 ### License
 

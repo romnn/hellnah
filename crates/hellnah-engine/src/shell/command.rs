@@ -5,7 +5,7 @@ use brush_parser::word;
 
 use super::misread;
 use super::parse;
-use super::state::{Cwd, Outcomes, State, Value, shell_reads};
+use super::state::{Cwd, Function, Outcomes, State, Value, shell_reads};
 use super::walk::{MAX_DEPTH, Ran, Walker, merge_streams};
 use super::words::Mode;
 use crate::execution::{
@@ -499,9 +499,23 @@ impl Walker<'_, '_> {
         let mut args = args;
         let mut functions = true;
         let mut builtins = true;
+        // An alias replaces the command's first word before anything else reads it.
+        if state.aliases.contains(&name) {
+            self.opaque_here(&mut state, "an alias the shell defined at its start");
+            return Ran::both(vec![state]);
+        }
         // Strip `command`, `builtin`, `exec` and zsh's modifiers, which run the rest of the
-        // words as a command.
+        // words as a command, unless a function of that name stands in for one.
         loop {
+            if functions && let Some(&function) = state.functions.get(&name) {
+                return match function {
+                    Function::Defined(id) => self.call_function(state, id, assignments, stdin),
+                    Function::Startup => {
+                        self.opaque_here(&mut state, "a function the shell defined at its start");
+                        Ran::both(vec![state])
+                    }
+                };
+            }
             match name.as_str() {
                 "command" | "builtin" | "exec" => {
                     match modifier_options(&name, args) {
@@ -533,16 +547,6 @@ impl Walker<'_, '_> {
             };
             name.clone_from(next);
             args = tail;
-        }
-        if functions && let Some(&id) = state.functions.get(&name) {
-            return self.call_function(state, id, assignments, stdin);
-        }
-        if functions && self.context.functions.contains(&name) {
-            self.opaque_here(
-                &mut state,
-                "a function or alias the shell defines at its start",
-            );
-            return Ran::both(vec![state]);
         }
         if builtins && self.is_builtin(&name) {
             // Assignments before a builtin last while it runs, or after it before a special

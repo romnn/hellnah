@@ -16,7 +16,7 @@ use crate::path::Place;
 use crate::policy::Evaluator;
 use crate::request::{Context, Dialect};
 
-use state::{Cwd, State};
+use state::{Cwd, Function, State};
 use walk::Walker;
 
 /// Returns the working directory a harness reports, as the shell starts in it.
@@ -54,7 +54,12 @@ pub(crate) fn analyze(
             work: &walker.work,
         },
     );
-    let state = State::process(cwd, changes);
+    let mut state = State::process(cwd, changes);
+    // What the shell defined at its start, which a fresh shell the command starts lacks.
+    for name in &context.functions {
+        state.functions.insert(name.clone(), Function::Startup);
+    }
+    state.aliases.clone_from(&context.aliases);
     // What reaches the command's stdin is unknown: the harness or a later write may feed it.
     walker.run_code(command, dialect, state, &Stream::Unknown);
 }

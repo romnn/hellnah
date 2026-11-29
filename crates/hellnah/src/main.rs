@@ -88,9 +88,6 @@ fn main() -> ExitCode {
                 .or_else(|| home.as_ref().map(|home| Path::new(home).join(".claude")))
                 .map(|directory| directory.join("shell-snapshots"));
             let environment = hellnah_engine::Environment {
-                functions: snapshots
-                    .map(|directory| claude::snapshot_names(&directory))
-                    .unwrap_or_default(),
                 home,
                 path: std::env::var("PATH").ok(),
                 cdpath: std::env::var("CDPATH").ok(),
@@ -100,7 +97,12 @@ fn main() -> ExitCode {
                     .map(|(name, _)| name.to_string_lossy().into_owned())
                     .collect(),
             };
-            hook_claude(policy_path.as_deref(), &environment, log_only.as_deref())
+            hook_claude(
+                policy_path.as_deref(),
+                &environment,
+                snapshots.as_deref(),
+                log_only.as_deref(),
+            )
         }
     }
 }
@@ -280,12 +282,13 @@ fn describe(action: &Action) -> String {
 fn hook_claude(
     path: Option<&Path>,
     environment: &hellnah_engine::Environment,
+    snapshots: Option<&Path>,
     log_only: Option<&Path>,
 ) -> ExitCode {
     // A panic is reported once, below, instead of by the default hook.
     std::panic::set_hook(Box::new(|_| {}));
-    let decided =
-        std::panic::catch_unwind(|| decide_claude(path, environment)).unwrap_or_else(|payload| {
+    let decided = std::panic::catch_unwind(|| decide_claude(path, environment, snapshots))
+        .unwrap_or_else(|payload| {
             let message = payload
                 .downcast_ref::<&str>()
                 .map(|message| (*message).to_owned())
@@ -397,6 +400,7 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 fn decide_claude(
     path: Option<&Path>,
     environment: &hellnah_engine::Environment,
+    snapshots: Option<&Path>,
 ) -> claude::Decided {
     let mut input = String::new();
     let payload = std::io::stdin()
@@ -416,7 +420,7 @@ fn decide_claude(
             };
         }
     };
-    let outcome = claude::request(&payload, environment).map(|request| {
+    let outcome = claude::request(&payload, environment, snapshots).map(|request| {
         request.map(|request| {
             let verdict = match load(path) {
                 Ok(policy) => hellnah_engine::decide(&policy, &request, &RealFilesystem),

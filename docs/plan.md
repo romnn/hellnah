@@ -566,7 +566,9 @@ case; chezmoi and CI run it before deploying.
   The Claude adapter reads every snapshot and makes the names they define as functions or aliases
   opaque, reading Claude Code's own `find`, `grep`, `rg` and `pkill` wrappers as their programs
   (README, "Claude Code's shell snapshot").
-  It misses a function no snapshot holds yet, zsh global aliases, the snapshot's own `PATH` and
-  its shell options; a payload field naming the snapshot would close those gaps.
+  It misses a function no snapshot holds yet, zsh aliases that stay global, the snapshot's own
+  `PATH` and its shell options, and the names it exports that the hook's environment lacks,
+  which the walk then takes for plain shell variables; a payload field naming the snapshot
+  would close those gaps.
 - Does a Codex PermissionRequest `allow` skip the `auto_review` model? Does agy run a global hook
   before the workspace is trusted? Both are probed when their adapter is built.

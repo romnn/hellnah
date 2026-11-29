@@ -730,6 +730,7 @@ fn context() -> Context {
             .collect(),
         exported: ["HOME", "PATH"].into_iter().map(str::to_owned).collect(),
         functions: BTreeSet::new(),
+        aliases: BTreeSet::new(),
     }
 }
 
@@ -783,26 +784,43 @@ fn receive_pack_runs_a_program() -> Result<()> {
         );
 /// A name the shell defines as a function or alias at its start runs code the walk cannot
 /// see, unless `command` skips functions or the command defines its own.
+/// A function or alias the shell defines at its start runs code the walk cannot see. A
+/// function stays until the command removes or replaces it and is missing from a fresh shell,
+/// while an alias replaces the command's name before any function is looked up.
 #[gtest]
-fn startup_functions_are_opaque() -> Result<()> {
+fn startup_functions_and_aliases_are_opaque() -> Result<()> {
     let policy = policy()?;
-    let decide = |command: &str| {
+    let decide = |command: &str, dialect: &Dialect| {
         let request = Request {
-            action: shell(command, &[Dialect::Bash, Dialect::Zsh]),
+            action: shell(command, std::slice::from_ref(dialect)),
             context: Context {
-                functions: ["git".to_owned()].into(),
+                functions: ["git".to_owned(), "command".to_owned()].into(),
+                aliases: ["gp".to_owned(), "ls".to_owned()].into(),
                 ..context()
             },
         };
         outcome(&hellnah_engine::decide(&policy, &request, &OneFile))
     };
-    for (command, expected) in [
-        ("git push --force", Unknown),
-        ("command git push --force", Deny),
-        ("git() { command git push --force; }; git", Deny),
-        ("ls", Allow),
-    ] {
-        expect_that!(decide(command), eq(expected), "for {command:?}");
+    for dialect in [Dialect::Bash, Dialect::Zsh] {
+        for (command, expected) in [
+            ("git push --force", Unknown),
+            // The startup `command` function stands in for the modifier.
+            ("git() { command git push --force; }; git", Unknown),
+            // A function the command defines replaces the startup one.
+            ("git() { echo; }; git push --force", Defer),
+            ("unset -f git; git push --force", Deny),
+            ("sh -c 'git push --force'", Deny),
+            ("builtin cd /w; git status", Unknown),
+            ("gp", Unknown),
+            ("ls() { :; }; ls", Unknown),
+            ("exec git push --force", Deny),
+        ] {
+            expect_that!(
+                decide(command, &dialect),
+                eq(expected),
+                "for {command:?} in {dialect:?}"
+            );
+        }
     }
     Ok(())
 }
