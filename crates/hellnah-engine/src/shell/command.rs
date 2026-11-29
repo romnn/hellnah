@@ -67,6 +67,19 @@ enum Lookup {
 }
 
 impl Lookup {
+    /// Returns how the name after the modifier `command`, `builtin` or `exec` is looked up, or
+    /// `None` for `builtin` in POSIX `sh`, which dash lacks and bash's POSIX mode has.
+    fn after(modifier: &str, dialect: &Dialect) -> Option<Self> {
+        Some(match (modifier, dialect) {
+            ("command", Dialect::Zsh) => Self::ZshCommand,
+            ("exec", Dialect::Zsh) => Self::ZshExec,
+            ("command", _) => Self::NoFunctions,
+            ("exec", _) => Self::Programs,
+            ("builtin", Dialect::Sh) => return None,
+            _ => Self::Builtins,
+        })
+    }
+
     /// Returns whether the name may be a builtin, which a precommand modifier outside zsh is.
     const fn finds_builtins(self) -> bool {
         matches!(self, Self::Anything | Self::NoFunctions | Self::Builtins)
@@ -579,18 +592,11 @@ impl Walker<'_, '_> {
                             return Ran::both(vec![state]);
                         }
                     }
-                    lookup = match (name.as_str(), &self.dialect) {
-                        ("command", Dialect::Zsh) => Lookup::ZshCommand,
-                        ("exec", Dialect::Zsh) => Lookup::ZshExec,
-                        ("command", _) => Lookup::NoFunctions,
-                        ("exec", _) => Lookup::Programs,
-                        // dash has no `builtin`, while bash's POSIX mode does.
-                        ("builtin", Dialect::Sh) => {
-                            self.opaque_here(&mut state, "a builtin some shells lack");
-                            return Ran::both(vec![state]);
-                        }
-                        _ => Lookup::Builtins,
+                    let Some(next) = Lookup::after(&name, &self.dialect) else {
+                        self.opaque_here(&mut state, "a builtin some shells lack");
+                        return Ran::both(vec![state]);
                     };
+                    lookup = next;
                 }
                 "noglob" | "-" => lookup = Lookup::Anything,
                 _ => {}
