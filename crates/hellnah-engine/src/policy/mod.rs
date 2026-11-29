@@ -645,6 +645,7 @@ mod tests {
         assert!(Policy::parse(r#"options."docker  compose" = { "-f" = 1 }"#).is_ok());
         assert!(error(r#"options.git = { "-C" = 1 }"#).contains("has a model"));
         assert!(error(r#"options.python3 = { "-m" = 1 }"#).contains("has a model"));
+        assert!(error(r#"options."uv run" = { "--frozen" = 0 }"#).contains("has a model"));
         assert!(error(r#"options.docker = { "f" = 1 }"#).contains("not an option spelling"));
         assert!(error(r#"options.docker = { "--file=x" = 1 }"#).contains("not an option"));
         assert!(error(r#"options.docker = { "-f" = 2 }"#).contains("0 or 1"));
