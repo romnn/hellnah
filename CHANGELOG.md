@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **A kubeconfig or kuberc the call chooses makes kubectl opaque,** since a kubeconfig's user
+  entry can name a credential program that kubectl runs, and a kuberc can give any option a
+  default: `kubectl --kubeconfig ./c.yaml get pods`, `KUBECONFIG=./c.yaml kubectl get pods`,
+  `kubectl --kuberc ./x get pods` and `KUBERC=./x kubectl get pods` are left to the harness,
+  while an empty `--kubeconfig`, a `--kubeconfig` after `exec`'s `--` and
+  `--kubeconfig x config view` are not. kubectl finds `--kuberc=` inside any word before `--`, so a word of unknown text there,
+  such as `-n "$ns"`, leaves a read to the harness too. kubectl reads the options of `exec`,
+  `logs`, `describe`, `top`, `events`, `version`, `rollout status`, `rollout history`,
+  `cluster-info dump`, `wait`, `auth can-i`, `api-resources` and `explain` from tables, so
+  `logs -f` stays a plain read, `cluster-info dump --output-directory` may write anywhere,
+  since the cluster names its files, and `kubectl config --kubeconfig x view` matches a rule for `kubectl config view`.
 - **A word after `--` that starts with a dash counts as a possible path too,** so
   `git checkout -- --a/../.env`, which acts on `.env`, meets a rule on `.env`.
 - **`if_option` for `git add`, `git stash`, `git branch` and `grep`, and the paths of
