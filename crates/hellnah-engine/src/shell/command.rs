@@ -738,6 +738,7 @@ impl Walker<'_, '_> {
             outcomes: Outcomes {
                 ok: outcomes.ok.into_iter().map(restore).collect(),
                 fail: outcomes.fail.into_iter().map(restore).collect(),
+                unknown: outcomes.unknown.into_iter().map(restore).collect(),
                 ended: outcomes.ended,
             },
             stdout: Stream::Unknown,

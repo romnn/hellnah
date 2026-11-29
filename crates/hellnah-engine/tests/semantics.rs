@@ -854,6 +854,17 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
         // `exit 0` ends the subshell with success, so the read after `||` never runs.
         ("(exit 0; eval \"$x\") || : </w/.env", Defer),
         ("(exit 1) || : </w/.env", Ask),
+        // dash fails an `exit` beyond 255, while bash exits, so the status is unknown.
+        ("(exit 2147483648) || git push --force", Unknown),
+        // A child the walk stopped following gives neither `&&` nor `||` its status, while
+        // the command after `;` runs either way.
+        ("(eval \"$x\") || git push --force", Unknown),
+        (
+            "(while cd \"$PWD/.env\"; do :; done) || git push --force",
+            Unknown,
+        ),
+        ("if (eval \"$x\"); then git push --force; fi", Unknown),
+        ("(eval \"$x\"); git push --force", Deny),
         // A loop over values the walk does not know stops it, whatever the body does.
         (
             "for i in \"$x\" \"$(git push --force)\"; do exec ls; done; ls",
@@ -879,8 +890,10 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
         ]
     });
     let bash = [
-        // bash runs the last stage of a pipeline in a subshell, unless `lastpipe` moves it.
+        // bash runs the last stage of a pipeline in a subshell, unless `lastpipe`, which it
+        // may inherit, runs it in the shell itself.
         (Dialect::Bash, "ls | exec ls; git push --force", Deny),
+        (Dialect::Bash, ": | cd /; ls > marker", Ask),
         (
             Dialect::Bash,
             "shopt -s lastpipe; : | { exit 0; eval \"$x\"; }; : </w/.env",

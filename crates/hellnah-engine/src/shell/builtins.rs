@@ -159,12 +159,16 @@ impl Walker<'_, '_> {
                 // The script runs in this shell and can change anything in it.
                 self.stop(state, "a script the walk does not read").outcomes
             }
-            // With at most a status, `exit` ends the shell; with other words it fails, or in
-            // bash prints an error and goes on.
-            "exit" if exit_status(args).is_some() => {
+            "exit" => {
                 self.emit_builtin(&state, name, args, &[]);
-                let succeeded = exit_status(args).unwrap_or(Truth::Unknown);
-                Outcomes::ended(succeeded, state.changes)
+                if let Some(succeeded) = exit_status(args) {
+                    Outcomes::ended(succeeded, state.changes)
+                } else {
+                    // bash goes on after `exit abc` or `exit 1 2` while dash exits, and they
+                    // read a status beyond 255 differently.
+                    self.stop(state, "an exit the shells read differently")
+                        .outcomes
+                }
             }
             // The walk runs every command of a loop or function to its end, so a jump out of
             // one leaves a state the walk did not follow.
@@ -538,20 +542,18 @@ fn is_option(text: &str) -> bool {
     text.starts_with(['-', '+'])
 }
 
-/// Returns whether the shell ends with success for `exit` with these words, or `None` when it
-/// does not end: `exit` ends it without a status or with one in plain digits.
+/// Returns whether the shell ends with success for `exit` with these words, or `None` for a
+/// form the shells read differently: `exit` ends it alike without a status, or with one from 0
+/// to 255 in plain digits.
 fn exit_status(args: &[Arg]) -> Option<Truth> {
     match args {
         // The status of the last command, which the walk does not keep.
         [] => Some(Truth::Unknown),
         [Arg::Literal(status)] if status.bytes().all(|byte| byte.is_ascii_digit()) => {
-            // The shell keeps the status modulo 256.
-            let status: i64 = status.parse().ok()?;
-            Some(if status % 256 == 0 {
-                Truth::Yes
-            } else {
-                Truth::No
-            })
+            match status.parse::<u8>().ok()? {
+                0 => Some(Truth::Yes),
+                _ => Some(Truth::No),
+            }
         }
         _ => None,
     }

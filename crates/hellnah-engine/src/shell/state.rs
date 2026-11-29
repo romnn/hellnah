@@ -242,8 +242,8 @@ impl State {
     }
 }
 
-/// The ways a step can finish its paths: by returning to this shell, split by whether it
-/// succeeded, or by ending the shell's walk.
+/// The ways a step can finish its paths: by returning to this shell, split by its status, or
+/// by ending the shell's walk.
 ///
 /// A path ends where a step replaced or ended the shell, as `exec` and `exit` do, or where the
 /// walk cannot follow a step to its end, as for `eval` of unknown code: on that path nothing
@@ -253,31 +253,45 @@ impl State {
 pub(crate) struct Outcomes {
     pub(crate) ok: Vec<State>,
     pub(crate) fail: Vec<State>,
+    /// Paths that returned from a child the walk stopped following, whose status is evidence
+    /// for neither `&&` nor `||`.
+    pub(crate) unknown: Vec<State>,
     pub(crate) ended: Ended,
 }
 
 /// What the paths that ended changed, merged by the status they ended the shell with, which a
 /// parent shell sees as the child's.
 ///
-/// A path that ended with a status the walk does not know counts under both.
+/// A path that may have ended either way counts under both `ok` and `fail`, while one the walk
+/// stopped following counts under `unknown`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ended {
     pub(crate) ok: Option<Changes>,
     pub(crate) fail: Option<Changes>,
+    pub(crate) unknown: Option<Changes>,
 }
 
 impl Ended {
     /// Returns whether any path ended.
     pub(crate) const fn any(&self) -> bool {
-        self.ok.is_some() || self.fail.is_some()
+        self.ok.is_some() || self.fail.is_some() || self.unknown.is_some()
     }
 
     fn add(&mut self, other: Self) {
-        for (slot, changes) in [(&mut self.ok, other.ok), (&mut self.fail, other.fail)] {
+        let slots = [
+            (&mut self.ok, other.ok),
+            (&mut self.fail, other.fail),
+            (&mut self.unknown, other.unknown),
+        ];
+        for (slot, changes) in slots {
             if let Some(changes) = changes {
                 merge_into(slot, &changes);
             }
         }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Changes> {
+        self.ok.iter().chain(&self.fail).chain(&self.unknown)
     }
 }
 
@@ -295,7 +309,7 @@ impl Outcomes {
         Self {
             ok: states.clone(),
             fail: states,
-            ended: Ended::default(),
+            ..Self::default()
         }
     }
 
@@ -321,6 +335,19 @@ impl Outcomes {
         let ended = Ended {
             ok: (succeeded != Truth::No).then(|| changes.clone()),
             fail: (succeeded != Truth::Yes).then_some(changes),
+            unknown: None,
+        };
+        Self {
+            ended,
+            ..Self::default()
+        }
+    }
+
+    /// Returns the outcome of a step the walk stopped following, with these file changes.
+    pub(crate) fn stopped(changes: Changes) -> Self {
+        let ended = Ended {
+            unknown: Some(changes),
+            ..Ended::default()
         };
         Self {
             ended,
@@ -331,6 +358,7 @@ impl Outcomes {
     pub(crate) fn add(&mut self, other: Self) {
         self.ok.extend(other.ok);
         self.fail.extend(other.fail);
+        self.unknown.extend(other.unknown);
         self.ended.add(other.ended);
     }
 
@@ -339,16 +367,21 @@ impl Outcomes {
     pub(crate) fn take_returning(&mut self) -> Vec<State> {
         let mut states = std::mem::take(&mut self.ok);
         states.append(&mut self.fail);
+        states.append(&mut self.unknown);
         dedup(&mut states);
         states
+    }
+
+    /// Returns the states that go on to the next command in this shell.
+    pub(crate) fn returning(&self) -> impl Iterator<Item = &State> {
+        self.ok.iter().chain(&self.fail).chain(&self.unknown)
     }
 
     /// Returns the files changed on every path, which reach the processes after this shell
     /// however it ended.
     pub(crate) fn changes(&self) -> impl Iterator<Item = &Changes> {
-        let returning = self.ok.iter().chain(&self.fail);
-        let ended = self.ended.ok.iter().chain(&self.ended.fail);
-        returning.map(|state| &state.changes).chain(ended)
+        let returning = self.returning().map(|state| &state.changes);
+        returning.chain(self.ended.iter())
     }
 
     /// Returns how a child process that started from each of `parent` ends in the parent
@@ -372,17 +405,18 @@ impl Outcomes {
         Self {
             ok: returns(&self.ok, &self.ended.ok),
             fail: returns(&self.fail, &self.ended.fail),
+            unknown: returns(&self.unknown, &self.ended.unknown),
             ended: Ended::default(),
         }
     }
 
-    /// Swaps success and failure, as `!` does, which leaves a status the shell ended with as
-    /// it was.
+    /// Swaps success and failure, as `!` does, which leaves an unknown status, and one the
+    /// shell ended with, as it was.
     pub(crate) fn negate(self) -> Self {
         Self {
             ok: self.fail,
             fail: self.ok,
-            ended: self.ended,
+            ..self
         }
     }
 }
