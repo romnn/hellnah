@@ -10,6 +10,10 @@
   `builtin` are left to the harness. A hook function from the shell's start counts: one that can
   run between commands, such as zsh's `chpwd`, leaves nothing known, `zshexit` leaves what came
   before it, and the prompt hooks never run for `zsh -c`.
+- **Options whose value can touch files or run programs keep that effect:** `gh api --cache`
+  writes to gh's cache, `git push --recurse-submodules` other than `check` or `no` pushes
+  submodules, and `kubectl --kubeconfig` can run the credential program its file names.
+
 - **`git stash` reads its options from a table,** so `git stash push -m --end-of-options --patch`
   prompts, as git reads it, instead of being unknown.
 - **`hellnah hook claude --log-only FILE` records decisions without answering,** so a policy can

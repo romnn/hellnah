@@ -164,7 +164,13 @@ fn api(args: &[Arg]) -> Behavior {
     if parsed.uncertain {
         return Behavior::unknown(Subcommand::Known(Vec::new()), &["read_only"], args);
     }
-    let mut behavior = Behavior::nothing();
+    // `--cache` writes the response into gh's cache directory.
+    let cache = Arg::unknown();
+    let mut behavior = Behavior::nothing().on_each(
+        EffectKind::Write,
+        (!parsed.values("cache").is_empty()).then_some(&cache),
+        Recursion::No,
+    );
     for input in parsed.values("input") {
         if input.literal() != Some("-") {
             behavior = behavior.on_each(EffectKind::Read, [input], Recursion::No);

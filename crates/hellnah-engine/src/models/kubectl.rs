@@ -136,6 +136,16 @@ fn raw_path(parsed: &Parsed) -> Option<&Arg> {
 
 pub(super) fn behavior(args: &[Arg]) -> Behavior {
     let mut behavior = fallback(args);
+    // A kubeconfig the command names can run a credential program, which the user's own one
+    // may too, but that one is the user's.
+    if args.iter().any(|arg| {
+        arg.literal()
+            .is_some_and(|word| word == "--kubeconfig" || word.starts_with("--kubeconfig="))
+    }) {
+        behavior.children.push(Child::Opaque(
+            "a kubeconfig the command names can run a program",
+        ));
+    }
     let before = parse(
         args,
         &Syntax {

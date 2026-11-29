@@ -409,6 +409,9 @@ fn names_and_objects_both_match() -> Result<()> {
         ("cp -b settings copy", Unknown),
         ("cp --backup=simple --suffix \"$s\" settings copy", Unknown),
         ("cp --backup=none settings copy", Defer),
+        // `--cache` writes the response into gh's cache directory.
+        ("gh api user --cache 1h", Unknown),
+        ("gh api user", Defer),
         ("cp -b --backup=none settings copy", Defer),
     ])?;
     Ok(())
@@ -843,6 +846,15 @@ fn receive_pack_runs_a_program() -> Result<()> {
     for (command, expected) in [
         ("git push origin HEAD:refs/heads/x", Allow),
         ("git push --receive-p x origin HEAD:refs/heads/x", Unknown),
+        // Pushing submodules runs pushes under their own configuration.
+        (
+            "git push --recurse-submodules \"$mode\" origin HEAD:refs/heads/x",
+            Unknown,
+        ),
+        (
+            "git push --recurse-submodules=check origin HEAD:refs/heads/x",
+            Allow,
+        ),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
@@ -1291,6 +1303,8 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         // After `--end-of-options`, checkout still ends its revisions at `--`.
         ("git checkout --end-of-options HEAD --", Defer),
         ("git checkout --end-of-options HEAD -- f", Ask),
+        // An empty pathspec file name reads no pathspecs.
+        ("git checkout --pathspec-from-file \"$f\"", Unknown),
         // `$rev` may be the first `--`, which makes the last one a path.
         ("git checkout --end-of-options \"$rev\" --", Unknown),
         ("git checkout --end-of-options \"refs/heads/$b\" -- f", Ask),
@@ -1328,6 +1342,9 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("kubectl --output \"$fmt\" get secret x", Unknown),
         // An empty `--raw` is an ordinary read, so one of unknown text may be.
         ("kubectl get pods --raw \"$route\"", Unknown),
+        // A kubeconfig the command names can run a credential program.
+        ("kubectl --kubeconfig \"$config\" get pods", Unknown),
+        ("kubectl get pods", Defer),
         ("kubectl get secret,cm x -o yaml", Ask),
         ("kubectl get secret x --template '{{.data}}'", Ask),
         ("kubectl get secrets", Defer),
