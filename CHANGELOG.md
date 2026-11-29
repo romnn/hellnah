@@ -7,6 +7,10 @@
 - **`builtin NAME` runs nothing when `NAME` is no builtin,** zsh's `exec` can run a shell
   function, and a hook function from the shell's start, such as zsh's `chpwd`, makes a call
   opaque, since the shell runs it by itself.
+- **Each precommand modifier sets how the name after it is looked up,** so
+  `builtin exec git push --force` runs git, and zsh's `exec` can run a shell function. A hook
+  function from the shell's start counts where the shell runs it: zsh's `chpwd` at `cd`, and
+  exit hooks, traps and missing-command handlers at any time.
 
 - **`hellnah hook claude --log-only FILE` records decisions without answering,** so a policy can
   run beside your existing controls and show what it would have asked or denied before it

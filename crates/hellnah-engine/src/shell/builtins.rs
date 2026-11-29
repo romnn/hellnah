@@ -5,7 +5,7 @@
 //! walk tracks, and is opaque.
 
 use super::command::{is_declaration, logical_place, physical_place};
-use super::state::{Cwd, Outcomes, State, Value};
+use super::state::{Cwd, Function, Outcomes, State, Value};
 use super::walk::{Ran, Walker};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::models::{EffectSpec, is_plain_letter, is_plain_option, is_plain_shopt_option};
@@ -122,6 +122,13 @@ impl Walker<'_, '_> {
         let outcomes = match name {
             "cd" | "pushd" | "popd" | "chdir" => {
                 self.emit_builtin(&state, name, args, &[]);
+                // zsh runs a `chpwd` from the shell's start once the directory changes.
+                let mut state = state;
+                if self.dialect == Dialect::Zsh
+                    && state.functions.get("chpwd") == Some(&Function::Startup)
+                {
+                    self.opaque_here(&mut state, "a function the shell runs by itself");
+                }
                 self.cd(state, name, args)
             }
             "eval" => {

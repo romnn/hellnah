@@ -63,10 +63,19 @@ pub(crate) fn analyze(
     // What the shell defined at its start, which a fresh shell the command starts lacks.
     for name in &context.functions {
         state.functions.insert(name.clone(), Function::Startup);
-        if walk::is_hook(name, dialect) {
-            walker.opaque_here(&mut state, "a function the shell runs by itself");
-        }
     }
+    // A hook from the shell's start that can run at any time, such as `zshexit`, a trap or a
+    // handler for a missing command, may run code the walk does not see, but leaves what the
+    // walk saw before it: zsh's `chpwd` runs at `cd`, and the prompt and history hooks never
+    // run for `zsh -c`.
+    let anytime = context.functions.iter().any(|name| {
+        walk::is_hook(name, dialect)
+            && !matches!(
+                name.as_str(),
+                "chpwd" | "precmd" | "preexec" | "periodic" | "zshaddhistory"
+            )
+    });
+    let mut entry = anytime.then(|| state.clone());
     state.aliases.clone_from(&context.aliases);
     // An alias named like a reserved word changes how the shell parses a command that uses it.
     let words: Vec<&str> = command
@@ -78,6 +87,9 @@ pub(crate) fn analyze(
     });
     // What reaches the command's stdin is unknown: the harness or a later write may feed it.
     walker.run_code(command, dialect, state, &Stream::Unknown);
+    if let Some(entry) = &mut entry {
+        walker.opaque_here(entry, "a function the shell runs by itself");
+    }
 }
 
 /// Resolves the effect of a file tool on its path, from the working directory.

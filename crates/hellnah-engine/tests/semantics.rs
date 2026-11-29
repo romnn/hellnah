@@ -815,8 +815,8 @@ fn startup_functions_and_aliases_are_opaque() -> Result<()> {
             ("builtin cd /w; git status", Unknown),
             ("gp", Unknown),
             ("function ls { :; }; ls", Unknown),
-            // `builtin` runs only a builtin, so nothing runs here.
-            ("builtin git push --force", Defer),
+            // Each modifier sets how the name after it is looked up.
+            ("builtin command git push --force", Deny),
         ] {
             expect_that!(
                 decide(command, &dialect),
@@ -844,26 +844,36 @@ fn startup_functions_and_aliases_are_opaque() -> Result<()> {
         }
     }
     // zsh's `exec` runs a function, bash's only a program.
-    for (dialect, expected) in [(Dialect::Bash, Deny), (Dialect::Zsh, Unknown)] {
-        expect_that!(
-            decide("exec git push --force", &dialect),
-            eq(expected),
-            "for exec in {dialect:?}"
-        );
+    for command in ["exec git push --force", "builtin exec git push --force"] {
+        for (dialect, expected) in [(Dialect::Bash, Deny), (Dialect::Zsh, Unknown)] {
+            expect_that!(
+                decide(command, &dialect),
+                eq(expected),
+                "for {command:?} in {dialect:?}"
+            );
+        }
     }
-    // A hook function from the shell's start runs by itself, as zsh's `chpwd` on `cd`.
-    for (dialect, expected) in [(Dialect::Bash, Defer), (Dialect::Zsh, Unknown)] {
+    // A hook function from the shell's start runs by itself where the shell calls it: zsh's
+    // `chpwd` at `cd`, `zshexit` at any time, which still leaves a definite deny, and `precmd`
+    // never for `zsh -c`.
+    for (hook, command, expected) in [
+        ("chpwd", "git status", Defer),
+        ("chpwd", "cd /w; git status", Unknown),
+        ("zshexit", "git status", Unknown),
+        ("zshexit", "git push --force", Deny),
+        ("precmd", "git status", Defer),
+    ] {
         let request = Request {
-            action: shell("git status", std::slice::from_ref(&dialect)),
+            action: shell(command, &[Dialect::Zsh]),
             context: Context {
-                functions: ["chpwd".to_owned()].into(),
+                functions: [hook.to_owned()].into(),
                 ..context()
             },
         };
         expect_that!(
             outcome(&hellnah_engine::decide(&policy, &request, &OneFile)),
             eq(expected),
-            "for chpwd in {dialect:?}"
+            "for {hook} with {command:?}"
         );
     }
     // zsh expands an alias after `nocorrect` too.

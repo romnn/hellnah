@@ -48,6 +48,18 @@ pub(super) fn is_read_only(name: &str) -> bool {
     )
 }
 
+/// What a command's name is looked up as, which each precommand modifier sets for the name
+/// after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lookup {
+    /// A function, a builtin or a program.
+    Anything,
+    /// A builtin or a program, after `command` or `builtin`.
+    NoFunctions,
+    /// Only a program, after bash's `exec`.
+    Programs,
+}
+
 impl Walker<'_, '_> {
     /// Walks a simple command in each state.
     pub(super) fn simple(
@@ -486,6 +498,9 @@ impl Walker<'_, '_> {
     }
 
     /// Runs a command by name: after any precommand modifiers, a function, builtin or program.
+    ///
+    /// A name that is no builtin the walk lists, after `builtin`, still runs as a program: a
+    /// module the command loads, such as zsh's `zsh/zpty`, can add builtins.
     fn run_named(
         &mut self,
         mut state: State,
@@ -497,11 +512,10 @@ impl Walker<'_, '_> {
         let zsh = self.dialect == Dialect::Zsh;
         let mut name = name.to_owned();
         let mut args = args;
-        let mut functions = true;
-        let mut builtins = true;
-        let mut only_builtins = false;
+        let mut lookup = Lookup::Anything;
         // Strip `command`, `builtin`, `exec` and zsh's modifiers, which run the rest of the
         // words as a command, unless an alias or a function of that name stands in for one.
+        // Each sets how the name after it is looked up.
         loop {
             // An alias replaces a command's first word before anything else reads it, and zsh
             // expands one after a modifier too.
@@ -509,7 +523,9 @@ impl Walker<'_, '_> {
                 self.opaque_here(&mut state, "an alias the shell defined at its start");
                 return Ran::both(vec![state]);
             }
-            if functions && let Some(&function) = state.functions.get(&name) {
+            if lookup == Lookup::Anything
+                && let Some(&function) = state.functions.get(&name)
+            {
                 return match function {
                     Function::Defined(id) => self.call_function(state, id, assignments, stdin),
                     Function::Startup => {
@@ -518,8 +534,8 @@ impl Walker<'_, '_> {
                     }
                 };
             }
-            match name.as_str() {
-                "command" | "builtin" | "exec" => {
+            lookup = match name.as_str() {
+                "command" | "builtin" | "exec" if lookup != Lookup::Programs => {
                     match modifier_options(&name, args) {
                         Some(Modified::Run(rest)) => args = rest,
                         Some(Modified::LookupOnly) => return Ran::both(vec![state]),
@@ -531,15 +547,16 @@ impl Walker<'_, '_> {
                             return Ran::both(vec![state]);
                         }
                     }
-                    // zsh's `exec` runs a function too.
-                    functions &= zsh && name == "exec";
-                    // `exec` replaces the shell with a program, and `builtin` runs only a builtin.
-                    builtins &= name != "exec";
-                    only_builtins |= name == "builtin";
+                    match name.as_str() {
+                        // zsh's `exec` runs a function or builtin too, bash's only a program.
+                        "exec" if zsh => Lookup::Anything,
+                        "exec" => Lookup::Programs,
+                        _ => Lookup::NoFunctions,
+                    }
                 }
-                "noglob" | "nocorrect" | "-" if zsh => {}
+                "noglob" | "nocorrect" | "-" if zsh => Lookup::Anything,
                 _ => break,
-            }
+            };
             let Some((first, tail)) = args.split_first() else {
                 // `exec` without a command only applies its redirections to the shell.
                 return Ran::both(vec![state]);
@@ -552,11 +569,7 @@ impl Walker<'_, '_> {
             name.clone_from(next);
             args = tail;
         }
-        if only_builtins && !self.is_builtin(&name) {
-            // The shell reports the name as no builtin and runs nothing.
-            return Ran::both(vec![state]);
-        }
-        if builtins && self.is_builtin(&name) {
+        if lookup != Lookup::Programs && self.is_builtin(&name) {
             // Assignments before a builtin last while it runs, or after it before a special
             // builtin in POSIX `sh`, which the walk does not follow.
             if !assignments.is_empty() {
