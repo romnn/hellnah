@@ -7,7 +7,11 @@
 //! Every subcommand's operands get the fallback's unknown effects, relative to `-C`, except
 //! for the `git config` forms whose only effect is on the file `--file` names.
 
-use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, given, long, parse, short};
+use super::options::{
+    END_OF_OPTIONS, Item, Opt, Parsed, Style, Syntax, Takes, both, given, long, parse, short,
+};
+use std::sync::LazyLock;
+
 use super::{Behavior, Child, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
 use crate::truth::Truth;
@@ -55,9 +59,9 @@ fn word_facts(command: &str, rest: &[Arg], identity: Truth) -> Vec<(&'static str
     let mut facts = match command {
         "stash" => vec![("interactive", stash_interactive(rest))],
         "rebase" | "merge" | "cherry-pick" | "revert" | "am" => {
-            vec![("abort", given(rest, &["--abort"]))]
+            vec![("abort", given_raw(rest, &["--abort"]))]
         }
-        "branch" => vec![("changes_branches", given(rest, BRANCH_CHANGES))],
+        "branch" => vec![("changes_branches", given_raw(rest, BRANCH_CHANGES))],
         _ => Vec::new(),
     };
     facts.push((
@@ -65,6 +69,24 @@ fn word_facts(command: &str, rest: &[Arg], identity: Truth) -> Vec<(&'static str
         identity.or(subcommand_identity(command, rest)),
     ));
     facts
+}
+
+/// Returns whether raw words give one of `options`, as [`given`] reads them, where a word after
+/// `--end-of-options` gives one at most as unknown: it is an operand, unless an option before
+/// it took `--end-of-options` as its value.
+fn given_raw(args: &[Arg], options: &[&str]) -> Truth {
+    let Some(end) = args
+        .iter()
+        .position(|arg| arg.literal() == Some(END_OF_OPTIONS))
+    else {
+        return given(args, options);
+    };
+    let (before, after) = args.split_at(end);
+    let after = match given(after, options) {
+        Truth::No => Truth::No,
+        Truth::Yes | Truth::Unknown => Truth::Unknown,
+    };
+    given(before, options).or(after)
 }
 
 /// Returns whether a variable set for git alone names the author or committer.
@@ -76,8 +98,8 @@ fn assigned_identity(assigned: &[String]) -> Truth {
     )
 }
 
-/// The options of `git stash push` and `save`, from git 2.56.
-const STASH_PUSH: &[Opt] = &[
+/// The options of `git stash save`, from git 2.56.
+const STASH_SAVE: &[Opt] = &[
     both('k', "keep-index", Takes::Nothing),
     both('S', "staged", Takes::Nothing),
     both('p', "patch", Takes::Nothing),
@@ -88,16 +110,27 @@ const STASH_PUSH: &[Opt] = &[
     both('u', "include-untracked", Takes::Nothing),
     both('a', "all", Takes::Nothing),
     both('m', "message", Takes::Value),
-    long("pathspec-from-file", Takes::Value),
-    long("pathspec-file-nul", Takes::Nothing),
 ];
+
+/// The options of `git stash push`, which are `save`'s and its pathspec options.
+static STASH_PUSH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let pathspec = [
+        long("pathspec-from-file", Takes::Value),
+        long("pathspec-file-nul", Takes::Nothing),
+    ];
+    [STASH_SAVE, &pathspec].concat()
+});
 
 /// Returns whether `git stash` prompts: `push` or `save` with `-p`, or options alone, which
 /// mean `push` and end at its first operand.
 fn stash_interactive(args: &[Arg]) -> Truth {
-    let (words, stop_at_operand) = match args.split_first() {
-        Some((Arg::Literal(word), rest)) if word == "push" || word == "save" => (rest, false),
-        Some((Arg::Literal(word), _)) if word.starts_with('-') => (args, true),
+    let (words, options, stop_at_operand): (&[Arg], &'static [Opt], bool) = match args.split_first()
+    {
+        Some((Arg::Literal(word), rest)) if word == "push" => (rest, STASH_PUSH.as_slice(), false),
+        Some((Arg::Literal(word), rest)) if word == "save" => (rest, STASH_SAVE, false),
+        Some((Arg::Literal(word), _)) if word.starts_with('-') => {
+            (args, STASH_PUSH.as_slice(), true)
+        }
         None | Some((Arg::Literal(_), _)) => return Truth::No,
         Some(_) => return Truth::Unknown,
     };
@@ -105,7 +138,7 @@ fn stash_interactive(args: &[Arg]) -> Truth {
         words,
         &Syntax {
             style: Style::Git,
-            options: STASH_PUSH,
+            options,
             stop_at_operand,
         },
     );

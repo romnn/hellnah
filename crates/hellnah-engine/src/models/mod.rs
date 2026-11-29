@@ -296,21 +296,12 @@ fn reads_own_options(program: &str) -> bool {
 /// and on that path alone, since only a model knows that a program walks a tree.
 pub(crate) fn fallback(args: &[Arg]) -> Behavior {
     let mut behavior = Behavior::nothing();
-    let mut ended = false;
     for arg in args {
         let paths = match arg {
-            Arg::Literal(text) => {
-                let mut paths: Vec<Arg> = match possible_paths(text) {
-                    Some(paths) => paths.into_iter().map(literal).collect(),
-                    None => vec![Arg::unknown()],
-                };
-                // After `--`, or git's `--end-of-options`, a word like an option is a path.
-                if ended && text.starts_with('-') {
-                    paths.push(literal(text));
-                }
-                ended |= text == "--" || text == options::END_OF_OPTIONS;
-                paths
-            }
+            Arg::Literal(text) => match possible_paths(text) {
+                Some(paths) => paths.into_iter().map(literal).collect(),
+                None => vec![Arg::unknown()],
+            },
             // An unknown word may hold a path, even after a dash.
             Arg::Unknown { .. } => vec![Arg::unknown()],
             other => vec![other.clone()],
@@ -437,16 +428,5 @@ mod tests {
         let paths: Vec<&Arg> = effects.iter().map(|effect| &effect.path).collect();
         assert_eq!(paths, vec![&Arg::unknown(), &Arg::unknown()]);
         assert_eq!(possible_paths("-abcdefghijklmnopqr"), None);
-    }
-
-    /// After `--` or `--end-of-options`, a word like an option is a path itself.
-    #[test]
-    fn options_after_the_end_are_paths() {
-        for end in ["--", "--end-of-options"] {
-            let effects = fallback(&[literal(end), literal("--patch")]).effects;
-            let paths: Vec<&Arg> = effects.iter().map(|effect| &effect.path).collect();
-            assert_eq!(paths, vec![&literal("--patch")]);
-        }
-        assert!(fallback(&[literal("--patch")]).effects.is_empty());
     }
 }

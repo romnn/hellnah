@@ -3,9 +3,8 @@
 ## Unreleased
 
 - **`git stash` reads its options from a table,** so `git stash push -m --end-of-options --patch`
-  prompts, as git reads it, instead of being unknown.
-- **A word like an option after `--` or `--end-of-options` is a possible path** for a program
-  without a model, and an option after `--end-of-options` is at most unknown to `if_option`.
+  prompts, as git reads it, instead of being unknown, and git's `--no-message` and the like
+  clear an option's value.
 - **`hellnah hook claude --log-only FILE` records decisions without answering,** so a policy can
   run beside your existing controls and show what it would have asked or denied before it
   replaces them.

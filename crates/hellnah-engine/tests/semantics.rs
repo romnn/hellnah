@@ -1174,8 +1174,6 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("sed --in-place=.bak s/a/b/ f", Ask),
         ("sed -ni p f", Unknown),
         ("sed -n p f", Defer),
-        // An option before `--end-of-options` may take it as a value, so `-i` may be one.
-        ("sed --end-of-options -i s/a/b/ f", Unknown),
         // `$x` may be `--`, which would make `-i` the script.
         ("sed \"$x\" -i s/a/b/ f", Unknown),
         // `find` passes a path below `.`, which is no option, so `-p` still counts.
@@ -1203,6 +1201,11 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("git stash push -m --end-of-options --patch", Ask),
         ("git stash -m x -p", Ask),
         ("git stash -m x show -p", Defer),
+        // `--no-message` clears the message and takes no word.
+        ("git stash push -m draft --no-message -p", Ask),
+        // `save` has no pathspec options, so git refuses this.
+        ("git stash save --pathspec-file-nul -qp", Unknown),
+        ("git commit --author=x --no-author -m y", Defer),
         ("git commit -am x", Defer),
         // `"$msg"` is one word, which `-m` takes, so the option after it still counts.
         ("git commit -m \"$msg\" --author=x", Ask),

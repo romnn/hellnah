@@ -147,19 +147,26 @@ impl Parsed {
             .count()
     }
 
-    /// Returns the values given to the option `name`, in order.
+    /// Returns the values given to the option `name`, in order, since the last `--no-name`,
+    /// which clears them.
     pub(crate) fn values(&self, name: &str) -> Vec<&Arg> {
-        self.items
-            .iter()
-            .filter_map(|item| match item {
-                Item::Flag {
-                    option,
-                    value: Some(value),
-                    negated: false,
-                } if option.is(name) => Some(value),
-                Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => None,
-            })
-            .collect()
+        let mut values = Vec::new();
+        for item in &self.items {
+            if let Item::Flag {
+                option,
+                value,
+                negated,
+            } = item
+                && option.is(name)
+            {
+                if *negated {
+                    values.clear();
+                } else if let Some(value) = value {
+                    values.push(value);
+                }
+            }
+        }
+        values
     }
 
     /// Returns the last of the named options that is on, as a model chooses between modes.
@@ -206,18 +213,12 @@ impl Parsed {
 /// prefix of a listed long option, which GNU and git programs accept, or a word whose text is
 /// unknown.
 /// So is every word after one whose text is unknown, which may be `--` and end the options,
-/// unless that word is a path known to start with a name, such as one `find` passes on, and a
-/// word after git's `--end-of-options`, which an option before it may have taken as a value.
+/// unless that word is a path known to start with a name, such as one `find` passes on.
 pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
     let mut result = Truth::No;
-    let mut ended = false;
     for arg in args {
         let word = match arg {
             Arg::Literal(word) if word == "--" => break,
-            Arg::Literal(word) if word == END_OF_OPTIONS => {
-                ended = true;
-                continue;
-            }
             Arg::Literal(word) => word.as_str(),
             // A process substitution is a path, never an option.
             Arg::Pipe(_) => continue,
@@ -226,8 +227,8 @@ pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
         };
         for option in options {
             match gives(word, option.as_ref()) {
-                Truth::Yes if !ended => return Truth::Yes,
-                Truth::Yes | Truth::Unknown => result = Truth::Unknown,
+                Truth::Yes => return Truth::Yes,
+                Truth::Unknown => result = Truth::Unknown,
                 Truth::No => {}
             }
         }
@@ -327,7 +328,7 @@ fn long_option(
         && syntax.style == Style::Git
         && let Some(positive) = name.strip_prefix("no-")
     {
-        option = find_long(syntax, positive).filter(|option| option.takes != Takes::Value);
+        option = find_long(syntax, positive);
         negated = option.is_some();
     }
     let Some(option) = option else {
