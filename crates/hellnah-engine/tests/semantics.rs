@@ -815,7 +815,8 @@ fn startup_functions_and_aliases_are_opaque() -> Result<()> {
             ("builtin cd /w; git status", Unknown),
             ("gp", Unknown),
             ("function ls { :; }; ls", Unknown),
-            ("exec git push --force", Deny),
+            // `builtin` runs only a builtin, so nothing runs here.
+            ("builtin git push --force", Defer),
         ] {
             expect_that!(
                 decide(command, &dialect),
@@ -841,6 +842,29 @@ fn startup_functions_and_aliases_are_opaque() -> Result<()> {
                 "for {command:?} in {dialect:?}"
             );
         }
+    }
+    // zsh's `exec` runs a function, bash's only a program.
+    for (dialect, expected) in [(Dialect::Bash, Deny), (Dialect::Zsh, Unknown)] {
+        expect_that!(
+            decide("exec git push --force", &dialect),
+            eq(expected),
+            "for exec in {dialect:?}"
+        );
+    }
+    // A hook function from the shell's start runs by itself, as zsh's `chpwd` on `cd`.
+    for (dialect, expected) in [(Dialect::Bash, Defer), (Dialect::Zsh, Unknown)] {
+        let request = Request {
+            action: shell("git status", std::slice::from_ref(&dialect)),
+            context: Context {
+                functions: ["chpwd".to_owned()].into(),
+                ..context()
+            },
+        };
+        expect_that!(
+            outcome(&hellnah_engine::decide(&policy, &request, &OneFile)),
+            eq(expected),
+            "for chpwd in {dialect:?}"
+        );
     }
     // zsh expands an alias after `nocorrect` too.
     let request = Request {

@@ -499,6 +499,7 @@ impl Walker<'_, '_> {
         let mut args = args;
         let mut functions = true;
         let mut builtins = true;
+        let mut only_builtins = false;
         // Strip `command`, `builtin`, `exec` and zsh's modifiers, which run the rest of the
         // words as a command, unless an alias or a function of that name stands in for one.
         loop {
@@ -530,9 +531,11 @@ impl Walker<'_, '_> {
                             return Ran::both(vec![state]);
                         }
                     }
-                    functions = false;
-                    // `exec` replaces the shell with a program.
+                    // zsh's `exec` runs a function too.
+                    functions &= zsh && name == "exec";
+                    // `exec` replaces the shell with a program, and `builtin` runs only a builtin.
                     builtins &= name != "exec";
+                    only_builtins |= name == "builtin";
                 }
                 "noglob" | "nocorrect" | "-" if zsh => {}
                 _ => break,
@@ -548,6 +551,10 @@ impl Walker<'_, '_> {
             };
             name.clone_from(next);
             args = tail;
+        }
+        if only_builtins && !self.is_builtin(&name) {
+            // The shell reports the name as no builtin and runs nothing.
+            return Ran::both(vec![state]);
         }
         if builtins && self.is_builtin(&name) {
             // Assignments before a builtin last while it runs, or after it before a special

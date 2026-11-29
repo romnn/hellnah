@@ -4,6 +4,10 @@
 
 - **`git stash` reads its options from a table,** so `git stash push -m --end-of-options --patch`
   prompts, as git reads it, instead of being unknown.
+- **`builtin NAME` runs nothing when `NAME` is no builtin,** zsh's `exec` can run a shell
+  function, and a hook function from the shell's start, such as zsh's `chpwd`, makes a call
+  opaque, since the shell runs it by itself.
+
 - **`hellnah hook claude --log-only FILE` records decisions without answering,** so a policy can
   run beside your existing controls and show what it would have asked or denied before it
   replaces them.

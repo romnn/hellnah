@@ -63,6 +63,9 @@ pub(crate) fn analyze(
     // What the shell defined at its start, which a fresh shell the command starts lacks.
     for name in &context.functions {
         state.functions.insert(name.clone(), Function::Startup);
+        if walk::is_hook(name, dialect) {
+            walker.opaque_here(&mut state, "a function the shell runs by itself");
+        }
     }
     state.aliases.clone_from(&context.aliases);
     // An alias named like a reserved word changes how the shell parses a command that uses it.
