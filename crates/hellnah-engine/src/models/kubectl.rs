@@ -8,7 +8,7 @@
 
 use std::sync::LazyLock;
 
-use super::options::{Opt, Style, Syntax, Takes, both, given, long, parse, short};
+use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, fallback, leading_words};
 use crate::execution::{Arg, Subcommand};
 use crate::truth::Truth;
@@ -94,6 +94,45 @@ static GET: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     [GLOBAL, &local].concat()
 });
 
+/// The options of `kubectl config view`, from its help, with the global ones.
+static CONFIG_VIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let local = [
+        long("allow-missing-template-keys", Takes::Nothing),
+        long("flatten", Takes::Nothing),
+        long("merge", Takes::Nothing),
+        long("minify", Takes::Nothing),
+        long("raw", Takes::Nothing),
+        long("show-managed-fields", Takes::Nothing),
+        long("template", Takes::Value),
+        short('h', Takes::Nothing),
+        long("help", Takes::Nothing),
+    ];
+    [GLOBAL, &local].concat()
+});
+
+/// Reads a command's options after its verb, or returns `None` when the reading is uncertain.
+fn command_options(rest: &[Arg], options: &'static [Opt]) -> Option<Parsed> {
+    let parsed = parse(
+        rest,
+        &Syntax {
+            style: Style::Pflag,
+            options,
+            stop_at_operand: false,
+        },
+    );
+    (!parsed.uncertain).then_some(parsed)
+}
+
+/// Returns the path `kubectl get --raw` requests, unless the last `--raw` is empty, which
+/// leaves the ordinary output.
+fn raw_path(parsed: &Parsed) -> Option<&Arg> {
+    parsed
+        .values("raw")
+        .last()
+        .copied()
+        .filter(|path| path.literal() != Some(""))
+}
+
 pub(super) fn behavior(args: &[Arg]) -> Behavior {
     let mut behavior = fallback(args);
     let before = parse(
@@ -147,7 +186,9 @@ fn read_only(verb: &str, second: Option<&str>, rest: &[Arg]) -> Truth {
         })
     };
     match verb {
-        "get" => given(rest, &["--raw"]).not(),
+        "get" => command_options(rest, GET.as_slice()).map_or(Truth::Unknown, |parsed| {
+            Truth::from_bool(raw_path(&parsed).is_none())
+        }),
         "describe" | "logs" | "top" | "events" | "explain" | "api-resources" | "api-versions"
         | "version" | "cluster-info" | "wait" => Truth::Yes,
         "auth" => among(&["can-i", "whoami"]),
@@ -160,27 +201,24 @@ fn read_only(verb: &str, second: Option<&str>, rest: &[Arg]) -> Truth {
 /// Returns whether a command prints a secret's data: `get` of secrets, or a `--raw` path to
 /// them, in an output that shows the data.
 ///
-/// `describe secret` prints only the size of each key, while `config view --raw` prints the
-/// credentials in the kubeconfig.
+/// `describe secret` prints only the size of each key, while `config view` prints the
+/// credentials in the kubeconfig with `--raw` or `--flatten`, which skip their redaction.
 fn reads_secrets(verb: &str, second: Option<&str>, rest: &[Arg]) -> Truth {
     match (verb, second) {
         ("get", _) => {}
-        ("config", Some("view")) => return given(rest, &["--raw"]),
+        ("config", Some("view")) => {
+            return command_options(rest, CONFIG_VIEW.as_slice())
+                .map_or(Truth::Unknown, |parsed| {
+                    Truth::from_bool(parsed.has("raw") || parsed.has("flatten"))
+                });
+        }
         ("config", None) => return Truth::Unknown,
         _ => return Truth::No,
     }
-    let parsed = parse(
-        rest,
-        &Syntax {
-            style: Style::Pflag,
-            options: GET.as_slice(),
-            stop_at_operand: false,
-        },
-    );
-    if parsed.uncertain {
+    let Some(parsed) = command_options(rest, GET.as_slice()) else {
         return Truth::Unknown;
-    }
-    if let Some(path) = parsed.values("raw").last() {
+    };
+    if let Some(path) = raw_path(&parsed) {
         return path.literal().map_or(Truth::Unknown, |path| {
             Truth::from_bool(path.contains("secrets"))
         });

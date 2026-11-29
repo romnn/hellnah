@@ -373,7 +373,7 @@ impl Walker<'_, '_> {
                         state.export(variable);
                     }
                 }
-                Arg::Unknown { prefix } if prefix.contains('=') => {
+                Arg::Unknown { prefix, .. } if prefix.contains('=') => {
                     let variable = prefix.split('=').next().unwrap_or_default();
                     if name != "export" {
                         state.locals.insert(variable.to_owned());

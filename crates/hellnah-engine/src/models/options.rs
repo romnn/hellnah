@@ -6,7 +6,8 @@
 //! list, an ambiguous abbreviation, a missing value, or a word whose text is unknown where an
 //! option could stand or taken as a value.
 //! An unknown word may be any number of words, so it may hold options, or leave an option's
-//! value to the word after it.
+//! value to the word after it; one known to be exactly one word, such as `"$x"`, is a value
+//! like any other.
 //! Such a word may negate an earlier option, select a mode, or take the next word as its value,
 //! so a model must treat every fact and effect as unknown once the parse is uncertain.
 
@@ -257,7 +258,8 @@ fn gives(word: &str, option: &str) -> Truth {
     }
 }
 
-/// git's second way to end the options, which unlike `--` does not mark what follows as paths.
+/// git's `--end-of-options`, which ends the options like `--` but leaves what follows to the
+/// command, which may still read a later `--` as the end of its revisions.
 pub(crate) const END_OF_OPTIONS: &str = "--end-of-options";
 
 /// Reads `args` with a program's option syntax.
@@ -267,9 +269,7 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
     let mut options_ended = false;
     while let Some(arg) = args.get(index) {
         index += 1;
-        // git's `--end-of-options` ends the options, but a `--` after it still separates
-        // revisions from paths.
-        if options_ended && (arg.literal() != Some("--") || parsed.ended_options()) {
+        if options_ended {
             parsed.items.push(Item::Operand(arg.clone()));
             continue;
         }
@@ -278,6 +278,7 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
                 options_ended = true;
                 parsed.items.push(Item::EndOfOptions);
             }
+            // git's second terminator, after which even `--` is the command's to read.
             Arg::Literal(text) if text == END_OF_OPTIONS && syntax.style == Style::Git => {
                 options_ended = true;
             }
@@ -331,7 +332,7 @@ fn long_option(
         (_, None, true) | (Takes::Nothing | Takes::Optional, None, false) => (None, 0),
         (Takes::Value, None, false) => {
             if let Some(next) = next {
-                parsed.uncertain |= matches!(next, Arg::Unknown { .. });
+                parsed.uncertain |= !next.is_one_word();
                 (Some(next.clone()), 1)
             } else {
                 parsed.uncertain = true;
@@ -423,7 +424,7 @@ fn short_options(syntax: &Syntax, cluster: &str, next: Option<&Arg>, parsed: &mu
                     parsed.uncertain = true;
                     return 0;
                 };
-                parsed.uncertain |= matches!(next, Arg::Unknown { .. });
+                parsed.uncertain |= !next.is_one_word();
                 parsed.items.push(Item::Flag {
                     option,
                     value: Some(next.clone()),
@@ -527,11 +528,22 @@ mod tests {
         let mut prefixed = words("origin");
         prefixed.push(Arg::Unknown {
             prefix: "main".to_owned(),
+            one_word: false,
         });
         assert!(parse(&prefixed, &PUSH).uncertain);
         let mut value = words("-o");
         value.push(Arg::unknown());
         assert!(parse(&value, &PUSH).uncertain);
+        // A value known to be one word takes only that word, so the next is an option.
+        let mut one = words("-o");
+        one.push(Arg::Unknown {
+            prefix: String::new(),
+            one_word: true,
+        });
+        one.extend(words("--force"));
+        let parsed = parse(&one, &PUSH);
+        assert!(!parsed.uncertain);
+        assert!(parsed.has("force"));
         // After `--`, an unknown word is an operand.
         let mut operand = words("--force --");
         operand.push(Arg::unknown());
@@ -540,13 +552,14 @@ mod tests {
         assert!(!parse(&words("-o --force"), &PUSH).has("force"));
     }
 
-    /// `--end-of-options` ends git's options, and a later `--` still separates paths.
+    /// `--end-of-options` ends git's options and leaves every later word, `--` included, an
+    /// operand, unless an option takes it as its value.
     #[test]
     fn git_end_of_options() {
-        let parsed = parse(&words("--end-of-options --force main -- file"), &PUSH);
+        let parsed = parse(&words("--end-of-options --force -- main"), &PUSH);
         assert!(!parsed.has("force"));
-        let (before, after) = parsed.split_operands();
-        assert_eq!(before.len(), 2);
-        assert_eq!(after, vec![&Arg::Literal("file".to_owned())]);
+        assert_eq!(parsed.operands().len(), 3);
+        let value = parse(&words("-o --end-of-options --force"), &PUSH);
+        assert!(value.has("force"));
     }
 }

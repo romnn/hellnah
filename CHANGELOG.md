@@ -5,8 +5,14 @@
 - **`hellnah hook claude --log-only FILE` records decisions without answering,** so a policy can
   run beside your existing controls and show what it would have asked or denied before it
   replaces them.
+- **A quoted `"$x"` is one word,** so an option that takes it as its value no longer hides the
+  options after it: `git commit -m "$msg" --author=x` sets the identity, and
+  `kubectl config view --kubeconfig "$cfg" --raw` reads secrets, where both were unknown.
 - **git's `--end-of-options` ends the options,** so `git add --end-of-options --patch` stages the
-  file `--patch` and is no longer read as interactive.
+  file `--patch` and is not interactive. `git add` and `git commit` read their options from
+  tables, so a value such as `-m --patch` is a message.
+- **`kubectl config view --flatten` reads secrets** as `--raw` does, since it skips the same
+  redaction, and `kubectl get --raw ''` is an ordinary read.
 
 ## v0.1.1
 

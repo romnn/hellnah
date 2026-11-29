@@ -158,8 +158,8 @@ impl Arities {
                 .collect();
             match self.arity(&prefix, text) {
                 Some(0) => index += 1,
-                // A value whose text is unknown may be no word or several.
-                Some(_) if matches!(args.get(index + 1), Some(Arg::Literal(_))) => index += 2,
+                // A value whose text is unknown may be no word or several, unless it is one.
+                Some(_) if args.get(index + 1).is_some_and(Arg::is_one_word) => index += 2,
                 Some(_) => return stop(reading),
                 None => match text.split_once('=') {
                     Some((name, _)) if self.arity(&prefix, name) == Some(1) => {
@@ -209,6 +209,11 @@ mod tests {
             .map(|word| {
                 if word == "$x" {
                     Arg::unknown()
+                } else if word == "\"$y\"" {
+                    Arg::Unknown {
+                        prefix: String::new(),
+                        one_word: true,
+                    }
                 } else {
                     Arg::Literal(word.to_owned())
                 }
@@ -252,6 +257,7 @@ mod tests {
         );
         assert_eq!(words("docker -H h compose up", "compose down"), Truth::No);
         assert_eq!(words("codex -m $x exec", "exec"), Truth::Unknown);
+        assert_eq!(words("codex -m \"$y\" exec", "exec"), Truth::Yes);
         assert_eq!(words("codex -- exec", "exec"), Truth::Unknown);
         assert_eq!(words("docker compose rm -f x", "compose rm"), Truth::Yes);
         assert_eq!(

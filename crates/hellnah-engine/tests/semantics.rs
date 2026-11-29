@@ -1076,9 +1076,16 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("gh pr checks 5 --watch", Ask),
         ("gh run watch 1", Ask),
         ("git add -p", Ask),
-        // `--end-of-options` makes `--patch` a path.
+        // `--end-of-options` makes `--patch` a path, unless an option takes it as a value.
         ("git add --end-of-options --patch", Defer),
+        ("timeout 5 git add -- --patch", Defer),
+        ("git stash push -m --end-of-options --patch", Unknown),
         ("git commit -am x", Defer),
+        // `"$msg"` is one word, which `-m` takes, so the option after it still counts.
+        ("git commit -m \"$msg\" --author=x", Ask),
+        ("git commit -m $msg --author=x", Unknown),
+        ("git commit -m --end-of-options --author=x", Ask),
+        ("git config --file f --end-of-options user.email a", Ask),
         ("git stash -p", Ask),
         ("git stash show -p", Defer),
         ("git rebase --abort", Ask),
@@ -1096,6 +1103,14 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("kubectl -A get pods", Unknown),
         ("kubectl config view", Defer),
         ("kubectl config view --raw", Ask),
+        ("kubectl config view --kubeconfig \"$cfg\" --raw", Ask),
+        ("kubectl config view --kubeconfig $cfg --raw", Unknown),
+        ("kubectl config view --raw --raw=false", Defer),
+        // `--flatten` skips the redaction too.
+        ("kubectl config view --flatten", Ask),
+        ("kubectl get --context \"$ctx\" --raw /api", Ask),
+        // An empty `--raw` leaves the ordinary output, whose format is unknown here.
+        ("kubectl get secret x -o \"$fmt\" --raw=''", Unknown),
         ("kubectl get secret,cm x -o yaml", Ask),
         ("kubectl get secret x --template '{{.data}}'", Ask),
         ("kubectl get secrets", Defer),
@@ -1209,7 +1224,18 @@ fn options_before_the_subcommand() -> Result<()> {
         ("docker compose --file=prod.yaml ps", Ask),
         ("codex -m model exec x", Ask),
         ("codex --version", Allow),
-        ("codex -m \"$m\" exec x", Unknown),
+        // `"$m"` is one word, which `-m` takes; `$m` may be none or several.
+        ("codex -m \"$m\" exec x", Ask),
+        ("codex -m $m exec x", Unknown),
+        ("codex -m \"$(cat f)\" exec x", Ask),
+        ("codex -m \"${m%.x}\" exec x", Ask),
+        ("codex -m \"x$m\" exec x", Ask),
+        // `"$@"`, every element of an array, and an indirect name can each be several words,
+        // and an unquoted pattern character can glob.
+        ("codex -m \"$@\" exec x", Unknown),
+        ("codex -m \"${a[@]}\" exec x", Unknown),
+        ("codex -m \"${!m}\" exec x", Unknown),
+        ("codex -m \"$m\"* exec x", Unknown),
         ("agentmux --json start x", Ask),
         // Only the exact argument list `start --help` is excused.
         ("agentmux start --help", Defer),
