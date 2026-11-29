@@ -264,7 +264,14 @@ pub(crate) fn snapshot_names(directory: &Path) -> Startup {
 /// of the same name.
 fn defined_names(text: &str) -> Startup {
     let mut names = Startup::default();
+    // Whether a single-quoted alias value runs on past the line before, whose lines are text.
+    let mut quoted = false;
     for line in text.lines() {
+        let continued = quoted;
+        quoted = ends_quoted(line, quoted);
+        if continued {
+            continue;
+        }
         let name = |rest: &str, end: &[char]| {
             rest.split(end)
                 .next()
@@ -299,6 +306,22 @@ fn defined_names(text: &str) -> Startup {
         }
     }
     names
+}
+
+/// Returns whether a line of shell text ends inside single quotes, starting inside them when
+/// `quoted`.
+fn ends_quoted(line: &str, mut quoted: bool) -> bool {
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '\'' => quoted = !quoted,
+            '\\' if !quoted => {
+                characters.next();
+            }
+            _ => {}
+        }
+    }
+    quoted
 }
 
 #[cfg(test)]
@@ -440,6 +463,12 @@ mod tests {
             eval $'rg () \n{ \n    command rg -S "$@"\n}' > /dev/null 2>&1
             alias ll='ls -l'
             alias -- g=git
+            alias zz='echo one
+            unalias -a
+            ls () {
+            echo two'
+            alias q='it'\''s'
+            unalias grep 2>/dev/null || true
             ls () {
               command ls -F "$@"
             }
@@ -448,6 +477,9 @@ mod tests {
             }
             function grep {
               command grep ${1+"$@"}
+            }
+            function pkill {
+              command pkill ${1+"$@"}
             }
             function newwrap {
               :
@@ -458,7 +490,8 @@ mod tests {
         let functions: Vec<&str> = names.functions.iter().map(String::as_str).collect();
         assert_eq!(functions, ["gco", "ls", "newwrap", "rg"]);
         let aliases: Vec<&str> = names.aliases.iter().map(String::as_str).collect();
-        assert_eq!(aliases, ["g", "ll"]);
+        // An alias's lines are its value, even one that reads `unalias -a`.
+        assert_eq!(aliases, ["g", "ll", "q", "zz"]);
         // Without Claude Code's wrapper, the user's `grep` stands.
         let alone = defined_names("eval $'grep () \\n{ \\n    :\\n}' > /dev/null 2>&1\n");
         assert!(alone.functions.contains("grep"));

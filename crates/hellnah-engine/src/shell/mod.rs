@@ -33,6 +33,11 @@ pub(crate) fn start_cwd(cwd: &Place, view: &FsView<'_>) -> Cwd {
     }
 }
 
+/// The reserved words of bash and zsh, which an alias can replace while the shell parses.
+const RESERVED_WORDS: &str = "\
+    ! [[ ]] { } case coproc declare do done elif else end esac export fi float for foreach \
+    function if in integer local nocorrect readonly repeat select then time typeset until while";
+
 /// Walks a command line in one dialect, handing every execution to the evaluator.
 ///
 /// The context gives the environment the shell starts with.
@@ -60,6 +65,11 @@ pub(crate) fn analyze(
         state.functions.insert(name.clone(), Function::Startup);
     }
     state.aliases.clone_from(&context.aliases);
+    // An alias named like a reserved word changes how the shell parses the command itself.
+    state.parser_changed = context
+        .aliases
+        .iter()
+        .any(|alias| RESERVED_WORDS.split_whitespace().any(|word| word == alias));
     // What reaches the command's stdin is unknown: the harness or a later write may feed it.
     walker.run_code(command, dialect, state, &Stream::Unknown);
 }

@@ -812,7 +812,9 @@ fn startup_functions_and_aliases_are_opaque() -> Result<()> {
             ("sh -c 'git push --force'", Deny),
             ("builtin cd /w; git status", Unknown),
             ("gp", Unknown),
-            ("ls() { :; }; ls", Unknown),
+            // zsh expands an alias after a modifier too.
+            ("command gp", Unknown),
+            ("function ls { :; }; ls", Unknown),
             ("exec git push --force", Deny),
         ] {
             expect_that!(
@@ -821,6 +823,18 @@ fn startup_functions_and_aliases_are_opaque() -> Result<()> {
                 "for {command:?} in {dialect:?}"
             );
         }
+        // An alias named like a reserved word changes how the whole command parses.
+        let request = Request {
+            action: shell("git push --force", std::slice::from_ref(&dialect)),
+            context: Context {
+                aliases: ["time".to_owned()].into(),
+                ..context()
+            },
+        };
+        expect_that!(
+            outcome(&hellnah_engine::decide(&policy, &request, &OneFile)),
+            eq(Unknown)
+        );
     }
     Ok(())
 }

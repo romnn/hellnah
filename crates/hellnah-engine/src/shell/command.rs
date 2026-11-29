@@ -499,14 +499,15 @@ impl Walker<'_, '_> {
         let mut args = args;
         let mut functions = true;
         let mut builtins = true;
-        // An alias replaces the command's first word before anything else reads it.
-        if state.aliases.contains(&name) {
-            self.opaque_here(&mut state, "an alias the shell defined at its start");
-            return Ran::both(vec![state]);
-        }
         // Strip `command`, `builtin`, `exec` and zsh's modifiers, which run the rest of the
-        // words as a command, unless a function of that name stands in for one.
+        // words as a command, unless an alias or a function of that name stands in for one.
         loop {
+            // An alias replaces a command's first word before anything else reads it, and zsh
+            // expands one after a modifier too.
+            if state.aliases.contains(&name) {
+                self.opaque_here(&mut state, "an alias the shell defined at its start");
+                return Ran::both(vec![state]);
+            }
             if functions && let Some(&function) = state.functions.get(&name) {
                 return match function {
                     Function::Defined(id) => self.call_function(state, id, assignments, stdin),
