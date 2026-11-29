@@ -13,7 +13,7 @@
 //! server, such as `tmux -L agent-x kill-server`, is left to the harness.
 
 use super::options::{Opt, Style, Syntax, Takes, parse, short};
-use super::{Behavior, fallback, leading_words};
+use super::{Behavior, fallback};
 use crate::execution::Arg;
 use crate::truth::Truth;
 
@@ -59,10 +59,8 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             stop_at_operand: true,
         },
     );
-    if parsed.uncertain {
-        return Behavior::unknown(leading_words(args), facts(&[]), args);
-    }
-    let default_server = parsed.values("S").is_empty()
+    let default_server = !parsed.uncertain
+        && parsed.values("S").is_empty()
         && parsed
             .values("L")
             .last()
