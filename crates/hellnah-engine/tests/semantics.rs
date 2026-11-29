@@ -781,11 +781,7 @@ fn modifiers_set_the_next_lookup() -> Result<()> {
         (Dialect::Sh, "builtin cd /w", Unknown),
         // zsh looks up `--` as the builtin's name, and a `noglob` after another modifier comes
         // after the walk expanded the words.
-        (
-            Dialect::Zsh,
-            "f() { git push --force; }; builtin -- noglob f",
-            Unknown,
-        ),
+        (Dialect::Zsh, "builtin -- eval 'git push --force'", Unknown),
         (
             Dialect::Zsh,
             "f() { git push --force; }; builtin noglob f",
