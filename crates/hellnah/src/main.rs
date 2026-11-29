@@ -276,37 +276,31 @@ fn hook_claude(
 ) -> ExitCode {
     // A panic is reported once, below, instead of by the default hook.
     std::panic::set_hook(Box::new(|_| {}));
-    let outcome = std::panic::catch_unwind(|| decide_claude(path, environment));
-    let result = match outcome {
-        Ok(result) => result,
-        Err(payload) => {
+    let decided =
+        std::panic::catch_unwind(|| decide_claude(path, environment)).unwrap_or_else(|payload| {
             let message = payload
                 .downcast_ref::<&str>()
                 .map(|message| (*message).to_owned())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown panic".to_owned());
-            Err(format!("hellnah panicked: {message}"))
-        }
-    };
+            claude::Decided {
+                payload: None,
+                outcome: Err(format!("hellnah panicked: {message}")),
+            }
+        });
     if let Some(log) = log_only {
         let time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        let line = match &result {
-            Ok(Some(decided)) => claude::log_line(decided, time),
-            Ok(None) => return ExitCode::SUCCESS,
-            Err(message) => format!(
-                "{}\n",
-                serde_json::json!({ "time": time, "error": message })
-            ),
-        };
-        if let Err(err) = append(log, &line) {
+        if let Some(line) = claude::log_line(&decided, time)
+            && let Err(err) = append(log, &line)
+        {
             eprintln!("hellnah: cannot log to {}: {err}", log.display());
         }
         return ExitCode::SUCCESS;
     }
-    let answer = match result {
-        Ok(decided) => decided.and_then(|decided| claude::answer(&decided.verdict)),
+    let answer = match decided.outcome {
+        Ok(decided) => decided.and_then(|(_, verdict)| claude::answer(&verdict)),
         Err(message) => {
             eprintln!("{message}; the call is blocked. Report the command that caused this.");
             return ExitCode::from(BLOCKED);
@@ -334,7 +328,9 @@ fn hook_claude(
 /// Appends a line to the log with one `write` call, so lines from hooks that run at once do
 /// not interleave, creating the log and its directory as needed.
 ///
-/// Only its owner may read a new log, since commands can hold secrets.
+/// Only its owner may read the log, since commands can hold secrets, so one that others can
+/// read is made private first. A short write, as on a full disk, still ends its fragment, so
+/// the next line stays whole.
 fn append(log: &Path, line: &str) -> std::io::Result<()> {
     if let Some(directory) = log.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(directory)?;
@@ -343,15 +339,25 @@ fn append(log: &Path, line: &str) -> std::io::Result<()> {
     options.create(true).append(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let written = options.open(log)?.write(line.as_bytes())?;
-    if written == line.len() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!(
-            "wrote {written} of the line's {} bytes",
-            line.len()
-        )))
+    let mut file = options.open(log)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if file.metadata()?.permissions().mode() & 0o077 != 0 {
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
     }
+    let written = file.write(line.as_bytes())?;
+    if written == line.len() {
+        return Ok(());
+    }
+    if written > 0 {
+        file.write_all(b"\n")?;
+    }
+    Err(std::io::Error::other(format!(
+        "wrote {written} of the line's {} bytes",
+        line.len()
+    )))
 }
 
 /// Writes bytes to stdout with one `write` call, returning how many it wrote.
@@ -373,33 +379,47 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
     std::os::windows::io::AsHandle::as_handle(&std::io::stdout()).try_clone_to_owned()
 }
 
-/// Decides one Claude Code payload, or returns `None` for a tool the engine has no opinion on.
+/// Decides one Claude Code payload.
 fn decide_claude(
     path: Option<&Path>,
     environment: &hellnah_engine::Environment,
-) -> Result<Option<claude::Decided>, String> {
+) -> claude::Decided {
     let mut input = String::new();
-    std::io::stdin()
+    let payload = std::io::stdin()
         .read_to_string(&mut input)
-        .map_err(|err| format!("hellnah: cannot read the hook payload: {err}"))?;
-    let payload: claude::Payload = serde_json::from_str(&input)
-        .map_err(|err| format!("hellnah: the hook payload is not a PreToolUse payload: {err}"))?;
-    let Some(request) = claude::request(&payload, environment)? else {
-        return Ok(None);
+        .map_err(|err| format!("hellnah: cannot read the hook payload: {err}"))
+        .and_then(|_| {
+            serde_json::from_str::<claude::Payload>(&input).map_err(|err| {
+                format!("hellnah: the hook payload is not a PreToolUse payload: {err}")
+            })
+        });
+    let payload = match payload {
+        Ok(payload) => payload,
+        Err(message) => {
+            return claude::Decided {
+                payload: None,
+                outcome: Err(message),
+            };
+        }
     };
-    let verdict = match load(path) {
-        Ok(policy) => hellnah_engine::decide(&policy, &request, &RealFilesystem),
-        // A broken policy cannot tell a hard deny from anything else, so it denies everything.
-        Err(message) => Verdict {
-            decision: Decision::AlwaysDeny,
-            reasons: vec![format!(
-                "{message}. Fix it, then run `hellnah test` to check it."
-            )],
-        },
-    };
-    Ok(Some(claude::Decided {
-        payload,
-        request,
-        verdict,
-    }))
+    let outcome = claude::request(&payload, environment).map(|request| {
+        request.map(|request| {
+            let verdict = match load(path) {
+                Ok(policy) => hellnah_engine::decide(&policy, &request, &RealFilesystem),
+                // A broken policy cannot tell a hard deny from anything else, so it denies
+                // everything.
+                Err(message) => Verdict {
+                    decision: Decision::AlwaysDeny,
+                    reasons: vec![format!(
+                        "{message}. Fix it, then run `hellnah test` to check it."
+                    )],
+                },
+            };
+            (request, verdict)
+        })
+    });
+    claude::Decided {
+        payload: Some(payload),
+        outcome,
+    }
 }

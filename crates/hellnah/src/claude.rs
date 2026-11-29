@@ -26,18 +26,21 @@ pub(crate) struct Payload {
     #[serde(default)]
     tool_input: serde_json::Value,
     cwd: String,
-    /// The session and the tool call, which tie a logged decision to the session's transcript.
+    /// The session and the tool call, which tie a logged decision to the session's transcript;
+    /// read as they come, since answering never needs them.
     #[serde(default)]
-    session_id: Option<String>,
+    session_id: serde_json::Value,
     #[serde(default)]
-    tool_use_id: Option<String>,
+    tool_use_id: serde_json::Value,
 }
 
-/// A call the engine decided.
+/// What the hook made of one call, for the log.
 pub(crate) struct Decided {
-    pub(crate) payload: Payload,
-    pub(crate) request: Request,
-    pub(crate) verdict: Verdict,
+    /// The call's payload, unless it does not parse.
+    pub(crate) payload: Option<Payload>,
+    /// The request and its verdict, `None` for a tool the engine has no opinion on, or why
+    /// there is none.
+    pub(crate) outcome: Result<Option<(Request, Verdict)>, String>,
 }
 
 /// Returns the request a payload asks about, `None` for a tool the engine has no opinion on,
@@ -146,35 +149,36 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
     )))
 }
 
-/// Returns the log line for a decided call, with its final newline: what the hook was asked
-/// and what it decided, at `time` in seconds since the Unix epoch.
+/// Returns the log line for a call, with its final newline, or `None` for a tool the engine
+/// has no opinion on: when it ran, `time` in seconds since the Unix epoch, which call it was,
+/// and what the hook decided or why it could not.
 ///
 /// A file tool's line holds its path, never the content it writes.
-pub(crate) fn log_line(decided: &Decided, time: u64) -> String {
-    let Decided {
-        payload,
-        request,
-        verdict,
-    } = decided;
-    let action = match &request.action {
-        Action::Shell { command, .. } => json!({ "command": command }),
-        Action::File { access, path } => {
-            json!({ "access": format!("{access:?}").to_lowercase(), "path": path })
+pub(crate) fn log_line(decided: &Decided, time: u64) -> Option<String> {
+    let mut line = json!({ "time": time });
+    if let Some(payload) = &decided.payload {
+        line["session_id"] = payload.session_id.clone();
+        line["tool_use_id"] = payload.tool_use_id.clone();
+        line["tool"] = json!(payload.tool_name);
+        line["cwd"] = json!(payload.cwd);
+    }
+    match &decided.outcome {
+        Ok(None) => return None,
+        Ok(Some((request, verdict))) => {
+            line["action"] = match &request.action {
+                Action::Shell { command, .. } => json!({ "command": command }),
+                Action::File { access, path } => {
+                    json!({ "access": format!("{access:?}").to_lowercase(), "path": path })
+                }
+            };
+            line["decision"] = json!(verdict.decision.to_string());
+            line["reasons"] = json!(verdict.reasons);
         }
-    };
-    let line = json!({
-        "time": time,
-        "session_id": payload.session_id,
-        "tool_use_id": payload.tool_use_id,
-        "tool": payload.tool_name,
-        "cwd": payload.cwd,
-        "action": action,
-        "decision": verdict.decision.to_string(),
-        "reasons": verdict.reasons,
-    });
+        Err(message) => line["error"] = json!(message),
+    }
     let mut line = line.to_string();
     line.push('\n');
-    line
+    Some(line)
 }
 
 #[cfg(test)]
@@ -187,8 +191,8 @@ mod tests {
             tool_name: tool.to_owned(),
             tool_input: input,
             cwd: "/w/sub".to_owned(),
-            session_id: None,
-            tool_use_id: None,
+            session_id: serde_json::Value::Null,
+            tool_use_id: serde_json::Value::Null,
         }
     }
 
