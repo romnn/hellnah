@@ -3,7 +3,9 @@ name = "hellnah-parser-fuzz"
 description = "Checks brush-parser's reading of shell text against bash, dash and zsh"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
+readme.workspace = true
 repository.workspace = true
 publish = false
 
