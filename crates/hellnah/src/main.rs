@@ -14,6 +14,11 @@
 
 mod claude;
 
+// musl's own allocator serializes every allocation and holds on to freed memory.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

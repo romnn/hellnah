@@ -1,10 +1,12 @@
 [package]
 name = "hellnah-engine"
+description = "Decides coding-agent shell commands and file-tool calls against a policy"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+readme = "../../README.md"
+keywords = ["agent", "permissions", "shell", "policy"]
 
 [dependencies]
 brush-parser.workspace = true
