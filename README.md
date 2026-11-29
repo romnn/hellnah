@@ -66,6 +66,11 @@ of the way and the agent's own permission rules decide.
 
    `onFailure: "block"` makes a crash or timeout block the call instead of letting it through.
 
+   To try a policy beside the controls you already have, run `hellnah hook claude --log-only
+   ~/.local/state/hellnah/decisions.jsonl` instead. It answers nothing, so every call goes on as
+   before, and appends what it would have answered to the file, one JSON object per call with the
+   session and tool-call ids that find the call in the session's transcript.
+
 ### The corpus
 
 Each `*.toml` file in `corpus/` beside the policy holds one or more scenarios. A scenario states

@@ -6,6 +6,8 @@
 //! | `ask_user` | `permissionDecision: "ask"`, which headless Claude Code turns into a deny |
 //! | `allow` | `permissionDecision: "allow"` |
 //! | `let_harness_decide` | no output |
+//!
+//! In log-only mode it answers nothing and records each decision as one JSON line instead.
 
 use hellnah_engine::{
     Action, Context, Decision, Dialect, Environment, FileAccess, Request, Verdict,
@@ -24,6 +26,18 @@ pub(crate) struct Payload {
     #[serde(default)]
     tool_input: serde_json::Value,
     cwd: String,
+    /// The session and the tool call, which tie a logged decision to the session's transcript.
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    tool_use_id: Option<String>,
+}
+
+/// A call the engine decided.
+pub(crate) struct Decided {
+    pub(crate) payload: Payload,
+    pub(crate) request: Request,
+    pub(crate) verdict: Verdict,
 }
 
 /// Returns the request a payload asks about, `None` for a tool the engine has no opinion on,
@@ -132,6 +146,37 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
     )))
 }
 
+/// Returns the log line for a decided call, with its final newline: what the hook was asked
+/// and what it decided, at `time` in seconds since the Unix epoch.
+///
+/// A file tool's line holds its path, never the content it writes.
+pub(crate) fn log_line(decided: &Decided, time: u64) -> String {
+    let Decided {
+        payload,
+        request,
+        verdict,
+    } = decided;
+    let action = match &request.action {
+        Action::Shell { command, .. } => json!({ "command": command }),
+        Action::File { access, path } => {
+            json!({ "access": format!("{access:?}").to_lowercase(), "path": path })
+        }
+    };
+    let line = json!({
+        "time": time,
+        "session_id": payload.session_id,
+        "tool_use_id": payload.tool_use_id,
+        "tool": payload.tool_name,
+        "cwd": payload.cwd,
+        "action": action,
+        "decision": verdict.decision.to_string(),
+        "reasons": verdict.reasons,
+    });
+    let mut line = line.to_string();
+    line.push('\n');
+    line
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Environment, MAX_ANSWER_BYTES, Payload, answer, request};
@@ -142,6 +187,8 @@ mod tests {
             tool_name: tool.to_owned(),
             tool_input: input,
             cwd: "/w/sub".to_owned(),
+            session_id: None,
+            tool_use_id: None,
         }
     }
 
