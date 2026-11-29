@@ -164,7 +164,22 @@ fn api(args: &[Arg]) -> Behavior {
     if parsed.uncertain {
         return Behavior::unknown(Subcommand::Known(Vec::new()), &["read_only"], args);
     }
-    let mut behavior = Behavior::nothing();
+    // `--cache` with a positive duration, or an `X-GH-CACHE-TTL` header, writes the response
+    // into gh's cache directory.
+    let header = parsed.values("header").iter().any(|header| {
+        header
+            .literal()
+            .is_none_or(|header| header_name(header) == "x-gh-cache-ttl")
+    });
+    let caches = header
+        || parsed.values("cache").last().is_some_and(|ttl| {
+            ttl.literal().is_none_or(|ttl| {
+                !ttl.starts_with('-') && ttl.contains(['1', '2', '3', '4', '5', '6', '7', '8', '9'])
+            })
+        });
+    let cache = Arg::unknown();
+    let mut behavior =
+        Behavior::nothing().on_each(EffectKind::Write, caches.then_some(&cache), Recursion::No);
     for input in parsed.values("input") {
         if input.literal() != Some("-") {
             behavior = behavior.on_each(EffectKind::Read, [input], Recursion::No);
@@ -230,13 +245,7 @@ fn only_reads(parsed: &Parsed) -> Truth {
                     .is_some_and(|(_, value)| value.starts_with('@')),
             ),
             ("header", Some(header)) => {
-                let name = header
-                    .split(':')
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_lowercase();
-                Truth::from_bool(SAFE_HEADERS.contains(&name.as_str()))
+                Truth::from_bool(SAFE_HEADERS.contains(&header_name(header).as_str()))
             }
             ("jq", Some(filter)) => Truth::from_bool(!reads_environment(filter)),
             _ => Truth::Yes,
@@ -331,6 +340,16 @@ fn reads_environment(filter: &str) -> bool {
             });
             free_before && boundary_after(start + matched.len())
         })
+}
+
+/// Returns the name of a `-H NAME:VALUE` header, lowercase.
+fn header_name(header: &str) -> String {
+    header
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase()
 }
 
 #[cfg(test)]

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Options whose value can touch files or run programs keep that effect:** `gh api --cache`
+  with a positive duration, or a cache header, writes to gh's cache, and
+  `git push --recurse-submodules` with a mode that may push submodules makes the push opaque.
 - **Function names that start with a dash, or hold bytes outside the locale,** are read from
   Claude Code's shell snapshots too.
 - **Each precommand modifier sets how the name after it is looked up,** as bash and zsh do, so

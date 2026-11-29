@@ -274,8 +274,8 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, mut facts) = run_subcommand(&command, rest);
     facts.extend(word_facts(&command, rest, identity));
-    if command == "push" && names_receive_pack(rest) {
-        opaque = Some("git push runs a receive-pack program from its command line");
+    if command == "push" && push_runs_programs(rest) {
+        opaque = Some("git push may run a program from its command line or push submodules");
     }
     if let Some(directory) = &cwd {
         for effect in &mut behavior.effects {
@@ -317,11 +317,19 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
     }
 }
 
-/// Returns whether a push may name the program it runs for a local remote, with
-/// `--receive-pack` or `--exec`, as a push whose options are uncertain may.
-fn names_receive_pack(args: &[Arg]) -> bool {
+/// Returns whether a push may run a program its command line names or push other repositories:
+/// with `--receive-pack` or `--exec`, which name the program a local remote runs, with
+/// `--recurse-submodules` other than a mode that pushes no submodule, or with options it cannot
+/// read.
+fn push_runs_programs(args: &[Arg]) -> bool {
     git_options(args, PUSH).is_none_or(|parsed| {
-        !parsed.values("receive-pack").is_empty() || !parsed.values("exec").is_empty()
+        let submodules = parsed
+            .values("recurse-submodules")
+            .last()
+            .is_some_and(|mode| {
+                !matches!(mode.literal(), Some("check" | "no" | "false" | "off" | "0"))
+            });
+        !parsed.values("receive-pack").is_empty() || !parsed.values("exec").is_empty() || submodules
     })
 }
 
@@ -447,8 +455,15 @@ fn reset(args: &[Arg]) -> Vec<(&'static str, Truth)> {
 /// Returns whether pathspecs overwrite working-tree files: paths after `--`, any operand
 /// after the first, or a single operand that can only be a path.
 fn pathspecs(parsed: &Parsed) -> Truth {
-    if !parsed.values("pathspec-from-file").is_empty() {
-        return Truth::Yes;
+    // An empty file name reads no pathspecs.
+    match parsed
+        .values("pathspec-from-file")
+        .last()
+        .map(|file| file.literal())
+    {
+        Some(Some("")) | None => {}
+        Some(Some(_)) => return Truth::Yes,
+        Some(None) => return Truth::Unknown,
     }
     let (mut before, mut after) = parsed.split_operands();
     let mut separated = parsed.ended_options();
