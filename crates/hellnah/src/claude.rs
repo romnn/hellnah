@@ -8,6 +8,12 @@
 //! | `let_harness_decide` | no output |
 //!
 //! In log-only mode it answers nothing and records each decision as one JSON line instead.
+//!
+//! Claude Code sources a snapshot of the user's interactive shell before each Bash command, so
+//! the names it defines as functions or aliases are opaque to the walk; see [`snapshot_names`].
+
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use hellnah_engine::{
     Action, Context, Decision, Dialect, Environment, FileAccess, Request, Verdict,
@@ -68,9 +74,12 @@ pub(crate) struct Decided {
 
 /// Returns the request a payload asks about, `None` for a tool the engine has no opinion on,
 /// or why the payload of a tool it knows is malformed.
+///
+/// A Bash call's shell starts with what Claude Code's shell snapshots in `snapshots` define.
 pub(crate) fn request(
     payload: &Payload,
     environment: &Environment,
+    snapshots: Option<&Path>,
 ) -> Result<Option<Request>, String> {
     let input = &payload.tool_input;
     let optional = |key: &str| {
@@ -112,10 +121,15 @@ pub(crate) fn request(
         "LS" => file(FileAccess::List, required("path")?),
         _ => return Ok(None),
     };
-    Ok(Some(Request {
-        action,
-        context: Context::reported(payload.cwd.clone(), environment),
-    }))
+    let mut context = Context::reported(payload.cwd.clone(), environment);
+    if payload.tool_name == "Bash"
+        && let Some(directory) = snapshots
+    {
+        let startup = snapshot_names(directory);
+        context.functions = startup.functions;
+        context.aliases = startup.aliases;
+    }
+    Ok(Some(Request { action, context }))
 }
 
 const fn file(access: FileAccess, path: String) -> Action {
@@ -206,9 +220,113 @@ pub(crate) fn log_line(decided: &Decided, time: u64) -> Option<String> {
     Some(format!("{}\n", serde_json::Value::Object(line)))
 }
 
+/// Claude Code's own wrapper functions, which a snapshot defines after the user's and which
+/// replace a function or alias of the user's with the same name: each passes its arguments on
+/// to the program of its name, or to the copy of it Claude Code embeds, so it is read as that
+/// program, an approximation, since some add options or refuse a call.
+const WRAPPERS: &[&str] = &["find", "grep", "pkill", "rg"];
+
+/// The names a shell defines at its start.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Startup {
+    pub(crate) functions: BTreeSet<String>,
+    pub(crate) aliases: BTreeSet<String>,
+}
+
+/// Returns the functions and aliases the shell snapshots in `directory` define, but Claude
+/// Code's own wrappers.
+///
+/// The payload does not say which snapshot a call sources, so every one counts; one that
+/// cannot be read, and a function that no snapshot holds, are missed.
+pub(crate) fn snapshot_names(directory: &Path) -> Startup {
+    let mut names = Startup::default();
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return names;
+    };
+    for entry in entries.flatten() {
+        // A pipe or a device could block the hook until it times out.
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(entry.path()) {
+            let snapshot = defined_names(&text);
+            names.functions.extend(snapshot.functions);
+            names.aliases.extend(snapshot.aliases);
+        }
+    }
+    names
+}
+
+/// Returns the functions and aliases one snapshot leaves defined, reading its lines in order.
+///
+/// The user's functions are written as `eval $'name () …'` or `name () {`, and aliases as
+/// `alias name=…`; Claude Code writes its wrappers as `function name {`, after an `unalias`
+/// of the same name.
+fn defined_names(text: &str) -> Startup {
+    let mut names = Startup::default();
+    // Whether a single-quoted alias value runs on past the line before, whose lines are text.
+    let mut in_alias = false;
+    for line in text.lines() {
+        if in_alias {
+            in_alias = ends_quoted(line, true);
+            continue;
+        }
+        in_alias = line.starts_with("alias ") && ends_quoted(line, false);
+        let name = |rest: &str, end: &[char]| {
+            rest.split(end)
+                .next()
+                .filter(|name| !name.is_empty() && !name.contains('\''))
+                .map(str::to_owned)
+        };
+        if let Some(rest) = line.strip_prefix("unalias ") {
+            if rest.starts_with("-a") {
+                names.aliases.clear();
+            } else if let Some(alias) = name(rest, &[' ']) {
+                names.aliases.remove(&alias);
+            }
+        } else if let Some(rest) = line.strip_prefix("alias ") {
+            names
+                .aliases
+                .extend(name(rest.trim_start_matches("-- "), &['=']));
+        } else if let Some(rest) = line.strip_prefix("function ") {
+            if let Some(function) = name(rest, &[' ', '(', '{']) {
+                if WRAPPERS.contains(&function.as_str()) {
+                    names.functions.remove(&function);
+                } else {
+                    names.functions.insert(function);
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("eval $'") {
+            names.functions.extend(name(rest, &[' ']));
+        } else if let Some(rest) = line
+            .strip_suffix(" () {")
+            .or_else(|| line.strip_suffix(" ()"))
+        {
+            names.functions.extend(name(rest, &[' ']));
+        }
+    }
+    names
+}
+
+/// Returns whether a line of shell text ends inside single quotes, starting inside them when
+/// `quoted`.
+fn ends_quoted(line: &str, mut quoted: bool) -> bool {
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '\'' => quoted = !quoted,
+            '\\' if !quoted => {
+                characters.next();
+            }
+            _ => {}
+        }
+    }
+    quoted
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Environment, MAX_ANSWER_BYTES, Payload, answer, request};
+    use super::{Environment, MAX_ANSWER_BYTES, Payload, answer, defined_names, request};
     use hellnah_engine::{Action, Decision, Dialect, FileAccess, Verdict};
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {
@@ -230,6 +348,7 @@ mod tests {
         let bash = request(
             &payload("Bash", serde_json::json!({"command": "ls"})),
             &environment,
+            None,
         )
         .unwrap()
         .unwrap();
@@ -249,6 +368,7 @@ mod tests {
         let write = request(
             &payload("Edit", serde_json::json!({"file_path": "/w/a"})),
             &environment,
+            None,
         )
         .unwrap()
         .unwrap();
@@ -263,6 +383,7 @@ mod tests {
         let powershell = request(
             &payload("PowerShell", serde_json::json!({"command": "ls"})),
             &environment,
+            None,
         )
         .unwrap()
         .unwrap();
@@ -272,9 +393,13 @@ mod tests {
         ));
 
         assert!(
-            request(&payload("WebFetch", serde_json::json!({})), &environment)
-                .unwrap()
-                .is_none()
+            request(
+                &payload("WebFetch", serde_json::json!({})),
+                &environment,
+                None
+            )
+            .unwrap()
+            .is_none()
         );
     }
 
@@ -282,11 +407,12 @@ mod tests {
     #[test]
     fn rejects_missing_fields() {
         let environment = Environment::default();
-        assert!(request(&payload("Bash", serde_json::json!({})), &environment).is_err());
+        assert!(request(&payload("Bash", serde_json::json!({})), &environment, None).is_err());
         assert!(
             request(
                 &payload("Read", serde_json::json!({"path": "x"})),
-                &environment
+                &environment,
+                None,
             )
             .is_err()
         );
@@ -323,5 +449,51 @@ mod tests {
             assert!(text.len() <= MAX_ANSWER_BYTES);
             assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok());
         }
+    }
+
+    /// The user's functions and aliases count, while Claude Code's wrappers are read as their
+    /// programs and replace a user's `find`, `grep` or `pkill`, but not `rg`.
+    #[test]
+    fn reads_snapshot_names() {
+        let snapshot = indoc::indoc! {r#"
+            unalias -a 2>/dev/null || true
+            shopt -s expand_aliases
+            eval $'gco () \n{ \n    printf \'%s\\n\' ok;\n    git checkout "$@"\n}' > /dev/null 2>&1
+            eval $'grep () \n{ \n    command grep --color "$@"\n}' > /dev/null 2>&1
+            eval $'rg () \n{ \n    command rg -S "$@"\n}' > /dev/null 2>&1
+            alias ll='ls -l'
+            alias -- g=git
+            alias zz='echo one
+            unalias -a
+            ls () {
+            echo two'
+            alias q='it'\''s'
+            unalias grep 2>/dev/null || true
+            ls () {
+              command ls -F "$@"
+            }
+            function find {
+              command find ${1+"$@"}
+            }
+            function grep {
+              command grep ${1+"$@"}
+            }
+            function pkill {
+              command pkill ${1+"$@"}
+            }
+            function newwrap {
+              :
+            }
+            export PATH=/usr/bin
+        "#};
+        let names = defined_names(snapshot);
+        let functions: Vec<&str> = names.functions.iter().map(String::as_str).collect();
+        assert_eq!(functions, ["gco", "ls", "newwrap", "rg"]);
+        let aliases: Vec<&str> = names.aliases.iter().map(String::as_str).collect();
+        // An alias's lines are its value, even one that reads `unalias -a`.
+        assert_eq!(aliases, ["g", "ll", "q", "zz"]);
+        // Without Claude Code's wrapper, the user's `grep` stands.
+        let alone = defined_names("eval $'grep () \\n{ \\n    :\\n}' > /dev/null 2>&1\n");
+        assert!(alone.functions.contains("grep"));
     }
 }

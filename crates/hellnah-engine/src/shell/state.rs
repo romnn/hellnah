@@ -5,6 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::fs::Changes;
 use crate::path::Place;
 
+/// A function the shell defines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Function {
+    /// One the command defines, by its id in the walker's arena.
+    Defined(usize),
+    /// One the shell defined at its start, such as from the user's startup files, whose body
+    /// is unknown.
+    Startup,
+}
+
 /// The variables with names in lower case that zsh or bash reads for itself: zsh's special
 /// parameters with every module loaded, its hook arrays, and bash's `auto_resume`.
 ///
@@ -96,8 +106,10 @@ pub(crate) struct State {
     clobbered: bool,
     /// Variables the walk exported, which every program it starts receives.
     exported: BTreeSet<String>,
-    /// Function names and their ids in the walker's arena.
-    pub(crate) functions: BTreeMap<String, usize>,
+    /// The functions the shell defines, by name.
+    pub(crate) functions: BTreeMap<String, Function>,
+    /// The aliases the shell defined at its start, which replace a command's name.
+    pub(crate) aliases: BTreeSet<String>,
     /// Paths earlier commands may have changed.
     pub(crate) changes: Changes,
     /// Whether a command changed how the shell parses or expands the commands after it, which
@@ -117,6 +129,7 @@ impl State {
             clobbered: false,
             exported: BTreeSet::new(),
             functions: BTreeMap::new(),
+            aliases: BTreeSet::new(),
             changes,
             parser_changed: false,
             locals: BTreeSet::new(),

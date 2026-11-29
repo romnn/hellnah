@@ -1,6 +1,6 @@
 //! The plan's semantics, case by case: the walk, paths, dialects, file tools and allow.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use googletest::prelude::*;
 use hellnah_engine::{
@@ -729,6 +729,8 @@ fn context() -> Context {
             .map(|(name, value)| (name.to_owned(), Some(value.to_owned())))
             .collect(),
         exported: ["HOME", "PATH"].into_iter().map(str::to_owned).collect(),
+        functions: BTreeSet::new(),
+        aliases: BTreeSet::new(),
     }
 }
 
@@ -781,6 +783,77 @@ fn receive_pack_runs_a_program() -> Result<()> {
             "for {command:?}"
         );
     }
+    Ok(())
+}
+
+/// A function or alias the shell defines at its start runs code the walk cannot see. A
+/// function stays until the command removes or replaces it and is missing from a fresh shell,
+/// while an alias replaces the command's name before any function is looked up.
+#[gtest]
+fn startup_functions_and_aliases_are_opaque() -> Result<()> {
+    let policy = policy()?;
+    let decide = |command: &str, dialect: &Dialect| {
+        let request = Request {
+            action: shell(command, std::slice::from_ref(dialect)),
+            context: Context {
+                functions: ["git".to_owned(), "command".to_owned()].into(),
+                aliases: ["gp".to_owned(), "ls".to_owned()].into(),
+                ..context()
+            },
+        };
+        outcome(&hellnah_engine::decide(&policy, &request, &OneFile))
+    };
+    for dialect in [Dialect::Bash, Dialect::Zsh] {
+        for (command, expected) in [
+            ("git push --force", Unknown),
+            // The startup `command` function stands in for the modifier.
+            ("git() { command git push --force; }; git", Unknown),
+            // A function the command defines replaces the startup one.
+            ("git() { echo; }; git push --force", Defer),
+            ("unset -f git; git push --force", Deny),
+            ("sh -c 'git push --force'", Deny),
+            ("builtin cd /w; git status", Unknown),
+            ("gp", Unknown),
+            ("function ls { :; }; ls", Unknown),
+            ("exec git push --force", Deny),
+        ] {
+            expect_that!(
+                decide(command, &dialect),
+                eq(expected),
+                "for {command:?} in {dialect:?}"
+            );
+        }
+        // An alias named like a reserved word changes how a command that uses it parses.
+        for (command, expected) in [
+            ("time git push --force", Unknown),
+            ("git push --force", Deny),
+        ] {
+            let request = Request {
+                action: shell(command, std::slice::from_ref(&dialect)),
+                context: Context {
+                    aliases: ["time".to_owned()].into(),
+                    ..context()
+                },
+            };
+            expect_that!(
+                outcome(&hellnah_engine::decide(&policy, &request, &OneFile)),
+                eq(expected),
+                "for {command:?} in {dialect:?}"
+            );
+        }
+    }
+    // zsh expands an alias after `nocorrect` too.
+    let request = Request {
+        action: shell("nocorrect git push --force", &[Dialect::Zsh]),
+        context: Context {
+            aliases: ["git".to_owned()].into(),
+            ..context()
+        },
+    };
+    expect_that!(
+        outcome(&hellnah_engine::decide(&policy, &request, &OneFile)),
+        eq(Unknown)
+    );
     Ok(())
 }
 

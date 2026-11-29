@@ -562,10 +562,13 @@ case; chezmoi and CI run it before deploying.
   `X=1; cargo test`), in a real session?
   Phase 4's log-only runs measure it.
 - Claude Code sources a snapshot of the user's interactive shell before each command, with its
-  aliases, functions, options and `PATH`.
-  The engine cannot see it yet, so the Claude adapter must read the snapshot, or treat what it
-  could change as unknown, before phase 4 replaces any native control.
-  The snapshot can also export names the hook's environment lacks, which the walk then takes for
-  plain shell variables.
+  aliases, functions, options and `PATH`, and the hook payload does not say which one.
+  The Claude adapter reads every snapshot and makes the names they define as functions or aliases
+  opaque, reading Claude Code's own `find`, `grep`, `rg` and `pkill` wrappers as their programs
+  (README, "Claude Code's shell snapshot").
+  It misses a function no snapshot holds yet, zsh aliases that stay global, the snapshot's own
+  `PATH` and its shell options, and the names it exports that the hook's environment lacks,
+  which the walk then takes for plain shell variables; a payload field naming the snapshot
+  would close those gaps.
 - Does a Codex PermissionRequest `allow` skip the `auto_review` model? Does agy run a global hook
   before the workspace is trusted? Both are probed when their adapter is built.

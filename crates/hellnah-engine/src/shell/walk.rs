@@ -11,7 +11,7 @@ use std::rc::Rc;
 use brush_parser::ast;
 
 use super::parse;
-use super::state::{Outcomes, State, Value, dedup};
+use super::state::{Function, Outcomes, State, Value, dedup};
 use super::words::Mode;
 use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
 use crate::fs::{Filesystem, FsView};
@@ -418,7 +418,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                         if hook {
                             self.opaque_here(&mut state, "a function the shell runs by itself");
                         }
-                        state.functions.insert(name.clone(), id);
+                        state.functions.insert(name.clone(), Function::Defined(id));
                         state
                     })
                     .collect();
