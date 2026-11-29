@@ -174,6 +174,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 name: name.to_owned(),
                 subcommand: crate::models::leading_words(args),
                 args: args.to_vec(),
+                options: crate::models::options::Reading::Raw,
                 identity: Identity::Builtin,
             }),
             facts: vec![(crate::models::DYNAMIC_CODE, crate::truth::Truth::Yes)],

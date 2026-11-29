@@ -25,6 +25,7 @@ use std::collections::BTreeSet;
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
 use crate::truth::Truth;
+use options::Reading;
 
 /// One program invocation as a model sees it.
 #[derive(Clone, Copy, Debug)]
@@ -53,6 +54,8 @@ pub(crate) struct Behavior {
     pub(crate) stdout: Stream,
     /// The symlinks it makes, which later commands resolve through.
     pub(crate) links: Vec<Link>,
+    /// How the model read the options in the argv.
+    pub(crate) options: Reading,
 }
 
 /// A symlink a program makes.
@@ -77,6 +80,7 @@ impl Behavior {
             transparent: false,
             stdout: Stream::Unknown,
             links: Vec::new(),
+            options: Reading::Raw,
         }
     }
 

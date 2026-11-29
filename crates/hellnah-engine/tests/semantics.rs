@@ -1595,6 +1595,130 @@ fn options_before_the_subcommand() -> Result<()> {
     Ok(())
 }
 
+/// For `git add`, `git stash`, `git branch` and `grep`, `if_option` and the paths come from the
+/// model's own reading of the argv, so a value or path that looks like an option is neither.
+#[gtest]
+fn models_read_their_own_options() -> Result<()> {
+    // An allow for every call and an ask on an option, so an option that is not given allows,
+    // one that is given asks, and one the model cannot rule out is left to the harness.
+    let options = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/grep"]
+
+        [[rule]]
+        decision = "allow"
+        run = ["git", "grep"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = ["git add", "git stash"]
+        if_option = ["--patch"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "git add"
+        if_option = ["--no-all", "--chmod=+x"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "grep"
+        if_option = ["-r"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "git branch"
+        if_any = ["changes_branches"]
+    "#})?;
+    for (command, expected) in [
+        // After `--end-of-options` or `--`, `--patch` is a path, and so it is after `-C`.
+        ("git add --end-of-options --patch", Allow),
+        ("git add -- --patch", Allow),
+        ("git -C sub add --end-of-options --patch", Allow),
+        // `-m` takes `--end-of-options` as its message, so `--patch` is an option.
+        ("git stash push -m --end-of-options --patch -- f", Ask),
+        ("git stash push -m --patch", Allow),
+        // An abbreviation and a letter in a bundle give the long name, while git's own `-p`
+        // before the subcommand paginates.
+        ("git add --patc", Ask),
+        ("git add -vp", Ask),
+        ("git -p add x", Allow),
+        // A negation gives only its own spelling, and an ambiguous abbreviation is unknown.
+        ("git add --no-patch x", Allow),
+        ("git add --no-all x", Ask),
+        ("git add --patch --no-patch", Ask),
+        ("git add --i x", Unknown),
+        // An option with a value gives it however the value is attached.
+        ("git add --chmod +x f", Ask),
+        ("git add --chmod=-x f", Allow),
+        // `-e` takes the next word as its pattern, whatever it looks like.
+        ("grep -e --end-of-options -r", Ask),
+        ("grep -e -r file", Allow),
+        ("grep -e", Unknown),
+        // With `POSIXLY_CORRECT`, grep's options end at its first operand, and the variable
+        // keeps the call from being allowed.
+        ("grep x file -r", Ask),
+        ("POSIXLY_CORRECT=1 grep x file -r", Defer),
+        // `--format` takes `-D` as its value, and `--force` overwrites only a branch it makes.
+        ("git branch --format -D --list", Allow),
+        ("git branch -D topic", Ask),
+        ("git branch -f --list", Allow),
+        ("git branch -f topic", Ask),
+        ("git branch -D topic --list", Unknown),
+    ] {
+        expect_that!(
+            outcome(&options.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    // A deny for an effect on a path named like an option and an ask for one on `f`, so the
+    // deny shows such a path is acted on.
+    let paths = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+        dashed = ["**/--patch", "**/--end-of-options"]
+        stashed = ["/w/f"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+
+        [[rule]]
+        decision = "allow"
+        run = "git"
+
+        [[path]]
+        decision = "always_deny"
+        effect = "unknown"
+        inside = "dashed"
+
+        [[path]]
+        decision = "ask_user"
+        effect = "unknown"
+        inside = "stashed"
+    "#})?;
+    for (command, expected) in [
+        ("git add --end-of-options --patch", Deny),
+        ("git add -- --patch", Deny),
+        ("git -C sub add --end-of-options --patch", Deny),
+        ("git add --patch", Allow),
+        // The message and the option are no paths, and `f` is.
+        ("git stash push -m --end-of-options --patch -- f", Ask),
+        ("git stash push -m --patch", Allow),
+        // An option git's table does not hold may leave `--patch` a path.
+        ("git add --frob --end-of-options --patch", Unknown),
+    ] {
+        expect_that!(
+            outcome(&paths.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A negative example fails on a matching condition even where the program is not trusted,
 /// so the allow would not apply.
 #[gtest]

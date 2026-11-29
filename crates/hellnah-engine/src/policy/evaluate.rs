@@ -15,7 +15,7 @@ use super::{Condition, Locations, Named, Policy, Rule};
 use crate::decision::{Decision, Verdict};
 use crate::execution::{Arg, EffectKind, Execution, Identity, Program, Run, Subcommand};
 use crate::fs::FsView;
-use crate::models::{self, options};
+use crate::models::{self, options, options::Reading};
 use crate::truth::Truth;
 
 /// The decision for a call and how each rule matched it.
@@ -200,11 +200,19 @@ impl<'policy> Evaluator<'policy> {
                 let option = match &run.program {
                     _ if if_option.is_empty() => Truth::Yes,
                     None => options::given(&[], if_option),
-                    Some(program) => self
-                        .policy
-                        .arities()
-                        .option(&program.name, &program.args, if_option)
-                        .unwrap_or_else(|| options::given(&program.args, if_option)),
+                    Some(program) => match &program.options {
+                        Reading::Known(parsed) => {
+                            Truth::any(if_option.iter().map(|spelling| parsed.gives(spelling)))
+                        }
+                        Reading::Unknown => Truth::Unknown,
+                        // Only the program's own reading knows which words are values, so the
+                        // raw readers apply only without one.
+                        Reading::Raw => self
+                            .policy
+                            .arities()
+                            .option(&program.name, &program.args, if_option)
+                            .unwrap_or_else(|| options::given(&program.args, if_option)),
+                    },
                 };
                 let excused_by_args = excused_by_args(commands, unless_args, run);
                 words

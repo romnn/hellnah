@@ -5,10 +5,14 @@
 //! Where configuration can decide it, as for a `git push` of a refspec without a colon, it is
 //! unknown.
 //! Every subcommand's operands get the fallback's unknown effects, relative to `-C`, except
-//! for the `git config` forms whose only effect is on the file `--file` names.
+//! for the `git config` forms whose only effect is on the file `--file` names, and `git add` and
+//! `git stash`, which act on the pathspecs their options leave.
+//! For `git add`, `git stash` and `git branch`, rules read the options as git does, with git's
+//! own options before the subcommand.
 
 use super::options::{
-    END_OF_OPTIONS, Item, Opt, Parsed, Style, Syntax, Takes, both, given, long, parse, short,
+    END_OF_OPTIONS, Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, given, long, parse,
+    short,
 };
 use std::sync::LazyLock;
 
@@ -33,35 +37,14 @@ pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
     }
 }
 
-/// The options of `git branch` that delete, rename, copy, overwrite or retrack a branch.
-const BRANCH_CHANGES: &[&str] = &[
-    "-d",
-    "-D",
-    "-m",
-    "-M",
-    "-c",
-    "-C",
-    "-f",
-    "-u",
-    "--delete",
-    "--move",
-    "--copy",
-    "--force",
-    "--set-upstream-to",
-    "--unset-upstream",
-];
-
 /// Returns the facts read from a subcommand's raw words, for the commands without a table of
-/// their options: whether `stash` prompts, a command aborts, or `branch` changes branches;
-/// and for every command whether it sets the identity its commits carry, which `identity`
-/// says git's own options or variables already do.
+/// their options: whether a command aborts; and for every command whether it sets the identity
+/// its commits carry, which `identity` says git's own options or variables already do.
 fn word_facts(command: &str, rest: &[Arg], identity: Truth) -> Vec<(&'static str, Truth)> {
     let mut facts = match command {
-        "stash" => vec![("interactive", stash_interactive(rest))],
         "rebase" | "merge" | "cherry-pick" | "revert" | "am" => {
             vec![("abort", given_raw(rest, &["--abort"]))]
         }
-        "branch" => vec![("changes_branches", given_raw(rest, BRANCH_CHANGES))],
         _ => Vec::new(),
     };
     facts.push((
@@ -121,9 +104,12 @@ static STASH_PUSH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     [STASH_SAVE, &pathspec].concat()
 });
 
-/// Returns whether `git stash` prompts: `push` or `save` with `-p`, or options alone, which
+/// `git stash`, which prompts with `push` or `save` and `-p`, or with options alone, which
 /// mean `push` and end at its first operand.
-fn stash_interactive(args: &[Arg]) -> Truth {
+///
+/// `push` acts on its pathspecs, while the words after `save`'s options are its message.
+/// The other subcommands get the fallback's effects.
+fn stash(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let (words, options, stop_at_operand): (&[Arg], &'static [Opt], bool) = match args.split_first()
     {
         Some((Arg::Literal(word), rest)) if word == "push" => (rest, STASH_PUSH.as_slice(), false),
@@ -131,8 +117,10 @@ fn stash_interactive(args: &[Arg]) -> Truth {
         Some((Arg::Literal(word), _)) if word.starts_with('-') => {
             (args, STASH_PUSH.as_slice(), true)
         }
-        None | Some((Arg::Literal(_), _)) => return Truth::No,
-        Some(_) => return Truth::Unknown,
+        None | Some((Arg::Literal(_), _)) => {
+            return (fallback(args), vec![("interactive", Truth::No)]);
+        }
+        Some(_) => return (fallback(args), unknown(&["interactive"])),
     };
     let parsed = parse(
         words,
@@ -143,10 +131,47 @@ fn stash_interactive(args: &[Arg]) -> Truth {
         },
     );
     if parsed.uncertain {
-        Truth::Unknown
-    } else {
-        Truth::from_bool(parsed.has("patch"))
+        return (unread_pathspecs(args), unknown(&["interactive"]));
     }
+    let interactive = vec![("interactive", Truth::from_bool(parsed.has("patch")))];
+    if args.first().and_then(Arg::literal) == Some("save") {
+        let behavior = Behavior {
+            options: Reading::Known(parsed),
+            ..Behavior::nothing()
+        };
+        return (behavior, interactive);
+    }
+    // git keeps a `--` after a pathspec as one more pathspec.
+    let mut paths: Vec<Arg> = Vec::new();
+    for item in &parsed.items {
+        match item {
+            Item::Operand(path) => paths.push(path.clone()),
+            Item::EndOfOptions if !paths.is_empty() => paths.push(literal("--")),
+            Item::EndOfOptions | Item::Flag { .. } => {}
+        }
+    }
+    (on_pathspecs(parsed, paths), interactive)
+}
+
+/// What a command that acts on its pathspecs does with options it read: an unknown effect on
+/// each of `paths` and on the file `--pathspec-from-file` names.
+fn on_pathspecs(parsed: Parsed, mut paths: Vec<Arg>) -> Behavior {
+    paths.extend(parsed.values("pathspec-from-file").into_iter().cloned());
+    Behavior {
+        options: Reading::Known(parsed),
+        ..Behavior::nothing().on_each(EffectKind::Unknown, &paths, Recursion::No)
+    }
+}
+
+/// What a command that acts on its pathspecs does with options it cannot read: the fallback's
+/// effects, and one on an unknown path, since a pathspec may start with a dash, which the
+/// fallback reads as an option.
+fn unread_pathspecs(args: &[Arg]) -> Behavior {
+    Behavior {
+        options: Reading::Unknown,
+        ..fallback(args)
+    }
+    .on_each(EffectKind::Unknown, [&Arg::unknown()], Recursion::No)
 }
 
 /// Returns whether a `-c` or `--config-env` setting, `NAME=…`, sets the identity a commit
@@ -193,13 +218,40 @@ const COMMANDS: &str = "\
     sparse-checkout stash status submodule switch symbolic-ref tag update-index update-ref \
     var version worktree write-tree";
 
+/// git's own options before the subcommand that the model reads, which git reads by their exact
+/// spelling.
+const GLOBAL: &[Opt] = &[
+    short('C', Takes::Value),
+    short('c', Takes::Value),
+    long("config-env", Takes::Value),
+    long("exec-path", Takes::Value),
+    long("git-dir", Takes::Value),
+    long("work-tree", Takes::Value),
+    long("namespace", Takes::Value),
+    long("super-prefix", Takes::Value),
+    long("attr-source", Takes::Value),
+    long("list-cmds", Takes::Value),
+    both('p', "paginate", Takes::Nothing),
+    both('P', "no-pager", Takes::Nothing),
+    long("bare", Takes::Nothing),
+    long("no-replace-objects", Takes::Nothing),
+    long("no-lazy-fetch", Takes::Nothing),
+    long("no-optional-locks", Takes::Nothing),
+    long("no-advice", Takes::Nothing),
+    long("literal-pathspecs", Takes::Nothing),
+    long("glob-pathspecs", Takes::Nothing),
+    long("noglob-pathspecs", Takes::Nothing),
+    long("icase-pathspecs", Takes::Nothing),
+];
+
 pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let mut identity = assigned_identity(assigned);
     let mut cwd: Option<Arg> = None;
     let mut repository_paths = Vec::new();
     let mut opaque = None;
+    let mut globals = Vec::new();
     let mut index = 0;
-    // git's own options before the subcommand, which it reads by exact name.
+    // git's own options before the subcommand.
     let command = loop {
         let Some(arg) = args.get(index) else {
             return Behavior::nothing();
@@ -222,58 +274,51 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
             value.filter(|value| !matches!(value, Arg::Unknown { .. }))
         };
         match name {
-            "-C" => {
-                let Some(directory) = value() else {
-                    return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
-                };
+            "-v" | "--version" | "-h" | "--help" => return Behavior::nothing(),
+            name if !name.starts_with('-') => break text.clone(),
+            _ => {}
+        }
+        let Some(option) = GLOBAL.iter().find(|option| option.spelled(name)) else {
+            return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
+        };
+        let value = match option.takes {
+            Takes::Value => match value() {
+                Some(value) => Some(value),
+                None => return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args),
+            },
+            Takes::Nothing | Takes::Optional => None,
+        };
+        match (name, &value) {
+            ("-C", Some(directory)) => {
                 cwd = Some(match &cwd {
-                    Some(outer) => join(outer, &directory),
-                    None => directory,
+                    Some(outer) => join(outer, directory),
+                    None => directory.clone(),
                 });
             }
             // Configuration from the command line can name programs to run, such as a pager.
-            "-c" | "--config-env" | "--exec-path" => {
+            ("-c" | "--config-env" | "--exec-path", Some(setting)) => {
                 opaque = Some("git runs with configuration or programs from its command line");
-                let Some(setting) = value() else {
-                    return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
-                };
                 if name != "--exec-path" {
-                    identity = identity.or(setting_identity(&setting));
+                    identity = identity.or(setting_identity(setting));
                 }
             }
-            "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" | "--attr-source"
-            | "--list-cmds" => {
-                let Some(path) = value() else {
-                    return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
-                };
-                if matches!(name, "--git-dir" | "--work-tree") {
-                    repository_paths.push(path);
-                }
-            }
-            "-p"
-            | "--paginate"
-            | "-P"
-            | "--no-pager"
-            | "--bare"
-            | "--no-replace-objects"
-            | "--no-lazy-fetch"
-            | "--no-optional-locks"
-            | "--no-advice"
-            | "--literal-pathspecs"
-            | "--glob-pathspecs"
-            | "--noglob-pathspecs"
-            | "--icase-pathspecs" => {}
-            "-v" | "--version" | "-h" | "--help" => return Behavior::nothing(),
-            text if text.starts_with('-') => {
-                return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
-            }
-            _ => break text.clone(),
+            ("--git-dir" | "--work-tree", Some(path)) => repository_paths.push(path.clone()),
+            _ => {}
         }
+        globals.push(Item::Flag {
+            option,
+            value,
+            negated: false,
+            word: text.clone(),
+        });
     };
     let rest = args.get(index..).unwrap_or_default();
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, mut facts) = run_subcommand(&command, rest);
     facts.extend(word_facts(&command, rest, identity));
+    if let Reading::Known(parsed) = &mut behavior.options {
+        parsed.items.splice(0..0, globals);
+    }
     if command == "push" && push_runs_programs(rest) {
         opaque = Some("git push may run a program from its command line or push submodules");
     }
@@ -302,7 +347,9 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "restore" => (fallback(rest), restore(rest)),
         "switch" => (fallback(rest), switch(rest)),
         "clean" => (fallback(rest), clean(rest)),
-        "add" => (fallback(rest), add(rest)),
+        "add" => add(rest),
+        "stash" => stash(rest),
+        "branch" => branch(rest),
         "commit" => (fallback(rest), commit(rest)),
         command if COMMANDS.split_whitespace().any(|known| known == command) => {
             (fallback(rest), Vec::new())
@@ -763,9 +810,9 @@ fn clean(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     ]
 }
 
-/// `git add`, which prompts for what to stage with `-i`, `-p` or `-e`; its options are from
-/// git 2.56.
-fn add(args: &[Arg]) -> Vec<(&'static str, Truth)> {
+/// `git add`, which prompts for what to stage with `-i`, `-p` or `-e`, and acts on its
+/// pathspecs; its options are from git 2.56.
+fn add(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     const OPTIONS: &[Opt] = &[
         both('n', "dry-run", Takes::Nothing),
         both('v', "verbose", Takes::Nothing),
@@ -792,12 +839,116 @@ fn add(args: &[Arg]) -> Vec<(&'static str, Truth)> {
         long("warn-embedded-repo", Takes::Nothing),
     ];
     let Some(parsed) = git_options(args, OPTIONS) else {
-        return unknown(&["interactive"]);
+        return (unread_pathspecs(args), unknown(&["interactive"]));
     };
     let interactive = ["interactive", "patch", "edit"]
         .iter()
         .any(|name| parsed.has(name));
-    vec![("interactive", Truth::from_bool(interactive))]
+    let paths = parsed.operands().into_iter().cloned().collect();
+    (
+        on_pathspecs(parsed, paths),
+        vec![("interactive", Truth::from_bool(interactive))],
+    )
+}
+
+/// The options of `git branch`, from git 2.56, its hidden one included.
+const BRANCH: &[Opt] = &[
+    both('v', "verbose", Takes::Nothing),
+    QUIET,
+    both('t', "track", Takes::Optional),
+    long("set-upstream", Takes::Nothing),
+    both('u', "set-upstream-to", Takes::Value),
+    long("unset-upstream", Takes::Nothing),
+    long("color", Takes::Optional),
+    both('r', "remotes", Takes::Nothing),
+    long("contains", Takes::Value),
+    long("no-contains", Takes::Value),
+    long("with", Takes::Value),
+    long("without", Takes::Value),
+    long("abbrev", Takes::Optional),
+    both('a', "all", Takes::Nothing),
+    both('d', "delete", Takes::Nothing),
+    short('D', Takes::Nothing),
+    both('m', "move", Takes::Nothing),
+    short('M', Takes::Nothing),
+    long("omit-empty", Takes::Nothing),
+    both('c', "copy", Takes::Nothing),
+    short('C', Takes::Nothing),
+    both('l', "list", Takes::Nothing),
+    long("show-current", Takes::Nothing),
+    long("create-reflog", Takes::Nothing),
+    long("edit-description", Takes::Nothing),
+    long("delete-merged", Takes::Value),
+    long("dry-run", Takes::Nothing),
+    both('f', "force", Takes::Nothing),
+    long("merged", Takes::Value),
+    long("no-merged", Takes::Value),
+    long("forked", Takes::Value),
+    long("column", Takes::Optional),
+    long("sort", Takes::Value),
+    long("points-at", Takes::Value),
+    both('i', "ignore-case", Takes::Nothing),
+    long("recurse-submodules", Takes::Nothing),
+    long("format", Takes::Value),
+];
+
+/// `git branch`, whose operands get the fallback's effects.
+fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
+    let parsed = git_options(args, BRANCH);
+    let changes = parsed.as_ref().map_or(Truth::Unknown, branch_changes);
+    let behavior = Behavior {
+        options: parsed.map_or(Reading::Unknown, Reading::Known),
+        ..fallback(args)
+    };
+    (behavior, vec![("changes_branches", changes)])
+}
+
+/// Returns whether `git branch` deletes, renames, copies, overwrites or retracks a branch, as
+/// the one action its options select decides.
+///
+/// Without an action it lists branches when given no operand, and otherwise creates one, which
+/// overwrites a branch only with `--force`.
+fn branch_changes(parsed: &Parsed) -> Truth {
+    let valued = |name: &str| !parsed.values(name).is_empty();
+    let filters = [
+        "contains",
+        "no-contains",
+        "with",
+        "without",
+        "merged",
+        "no-merged",
+        "points-at",
+        "forked",
+    ];
+    let actions = [
+        (parsed.has("delete") || parsed.has("D"), Truth::Yes),
+        (parsed.has("move") || parsed.has("M"), Truth::Yes),
+        (parsed.has("copy") || parsed.has("C"), Truth::Yes),
+        (valued("set-upstream-to"), Truth::Yes),
+        (parsed.has("unset-upstream"), Truth::Yes),
+        (
+            valued("delete-merged"),
+            Truth::from_bool(!parsed.has("dry-run")),
+        ),
+        (parsed.has("show-current"), Truth::No),
+        (parsed.has("edit-description"), Truth::No),
+        (
+            parsed.has("list") || filters.iter().any(|name| valued(name)),
+            Truth::No,
+        ),
+    ];
+    let mut selected = actions
+        .iter()
+        .filter(|&&(selected, _)| selected)
+        .map(|&(_, changes)| changes);
+    let operands = parsed.operands().len();
+    match (selected.next(), selected.next()) {
+        (Some(changes), None) => changes,
+        (None, _) if operands == 0 => Truth::No,
+        (None, _) if operands <= 2 => Truth::from_bool(parsed.has("force")),
+        // git refuses more than one action, or more than two operands to create a branch from.
+        _ => Truth::Unknown,
+    }
 }
 
 /// The options of `git commit`, from git 2.56, its hidden ones included.

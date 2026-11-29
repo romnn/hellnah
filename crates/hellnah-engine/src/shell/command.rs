@@ -13,6 +13,7 @@ use crate::execution::{
     Subcommand, Target,
 };
 use crate::fs::{Entry, FsView};
+use crate::models::options::Reading;
 use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
@@ -807,6 +808,7 @@ impl Walker<'_, '_> {
                 name: name.to_owned(),
                 subcommand: behavior.subcommand.clone(),
                 args: args.to_vec(),
+                options: behavior.options.clone(),
                 identity,
             }),
             facts,
@@ -1009,6 +1011,7 @@ impl Walker<'_, '_> {
                 name: name.to_owned(),
                 subcommand: models::leading_words(args),
                 args: args.to_vec(),
+                options: Reading::Raw,
                 identity: Identity::Builtin,
             }),
             facts: Vec::new(),
