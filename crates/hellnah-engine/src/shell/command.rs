@@ -183,6 +183,9 @@ impl Walker<'_, '_> {
         if command.word_or_name.is_none() && redirects.is_empty() && assignments_succeed {
             outcomes.fail.clear();
         }
+        if !redirects.is_empty() {
+            outcomes = self.after_redirects(outcomes, state);
+        }
         let stdout = if redirected.stdout_moved {
             Stream::Unknown
         } else {
@@ -409,6 +412,22 @@ impl Walker<'_, '_> {
         state
     }
 
+    /// Returns the outcomes of a command that ran after its redirections left `redirected`,
+    /// with a stopped path besides where the command ended one: a redirection that fails
+    /// keeps the command from running, and bash goes on even after `exec` or `exit`, while
+    /// dash exits.
+    pub(super) fn after_redirects(
+        &mut self,
+        mut outcomes: Outcomes,
+        redirected: State,
+    ) -> Outcomes {
+        if outcomes.ended.any() {
+            let reason = "a redirection that may fail and leave the shell running";
+            outcomes.add(self.stop(redirected, reason).outcomes);
+        }
+        outcomes
+    }
+
     /// Resolves effect specs from the state's working directory, dropping those on no file.
     fn resolve_all(&self, state: &State, specs: &[EffectSpec]) -> Vec<Effect> {
         let view = self.view(state);
@@ -619,7 +638,7 @@ impl Walker<'_, '_> {
         // The program replaces the shell, or the shell exits when it cannot start it, so
         // nothing after it runs.
         let outcomes = if replaces {
-            Outcomes::ended(state.changes)
+            Outcomes::ended(Truth::Unknown, state.changes)
         } else {
             Outcomes::both(vec![state])
         };
@@ -688,7 +707,8 @@ impl Walker<'_, '_> {
                     self.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
                 let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
                 let entry = self.apply_redirects(state, &redirected);
-                self.compound(body, vec![entry], &input)
+                let outcomes = self.compound(body, vec![entry.clone()], &input);
+                self.after_redirects(outcomes, entry)
             }
             None => self.compound(body, vec![state], stdin),
         };

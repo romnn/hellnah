@@ -185,11 +185,14 @@ const PLAIN_OPTIONS: &str = "\
     onecmd";
 
 /// `shopt` options the walk can ignore, for the same reasons.
+///
+/// `lastpipe` and `execfail` are not among them: they move a pipeline's last stage into the
+/// shell and keep it running after a failed `exec`.
 const PLAIN_SHOPT_OPTIONS: &str = "\
     checkwinsize cmdhist histappend histreedit histverify lithist checkhash checkjobs \
     huponexit hostcomplete progcomp progcomp_alias promptvars mailwarn \
     no_empty_cmd_completion interactive_comments shift_verbose gnu_errfmt inherit_errexit \
-    lastpipe nocasematch execfail sourcepath";
+    nocasematch sourcepath";
 
 /// Returns whether a `set -o` option leaves how later code parses, expands, changes
 /// directory and reaches the environment as the walk reads it.

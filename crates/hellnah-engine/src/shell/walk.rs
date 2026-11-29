@@ -4,8 +4,8 @@
 //! It forks wherever the shell can go two ways, merges paths that reach a point with equal
 //! states, and hands every execution to the evaluator as it meets it.
 //! A path ends where the shell does, after `exec` or `exit`, and where the walk meets a step it
-//! cannot follow, such as `eval` of unknown code, which is opaque; a loop over values it does
-//! not know is walked for its first round.
+//! cannot follow, such as `eval` of unknown code or a loop over values it does not know, which
+//! is opaque.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,6 +19,7 @@ use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
 use crate::fs::{Filesystem, FsView};
 use crate::policy::Evaluator;
 use crate::request::{Context, Dialect};
+use crate::truth::Truth;
 
 /// How many simple commands one decision may analyze, counting each path separately.
 const MAX_STEPS: u32 = 4000;
@@ -152,7 +153,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         let mut changes = state.changes;
         changes.record_everything();
         Ran {
-            outcomes: Outcomes::ended(changes),
+            outcomes: Outcomes::ended(Truth::Unknown, changes),
             stdout: Stream::Unknown,
         }
     }
@@ -207,19 +208,18 @@ impl<'run, 'policy> Walker<'run, 'policy> {
 
     /// Merges equal states and bounds how many a point may hold.
     ///
-    /// Beyond the bound the budget is spent: the paths join into one state that holds every
-    /// file they changed, and every command after it is opaque.
+    /// Beyond the bound the budget is spent: the paths stop there, and every command after
+    /// them is opaque too, so what they changed reaches nothing the walk observes.
     pub(super) fn limit(&mut self, mut states: Vec<State>) -> Vec<State> {
         dedup(&mut states);
         if states.len() <= MAX_STATES {
             return states;
         }
-        let Some((mut joined, _)) = State::join(&states) else {
-            return states;
-        };
         self.exhausted = true;
-        self.opaque_here(&mut joined, "the command has too many paths to analyze");
-        vec![joined]
+        if let Some(state) = states.pop() {
+            self.stop(state, "the command has too many paths to analyze");
+        }
+        Vec::new()
     }
 
     pub(super) fn limit_outcomes(&mut self, outcomes: Outcomes) -> Outcomes {
@@ -338,8 +338,9 @@ impl<'run, 'policy> Walker<'run, 'policy> {
 
     /// Walks a pipeline, whose stages but the last run in subshells.
     ///
-    /// The last stage runs in the current shell under zsh, and under bash with `lastpipe`, so
-    /// the walk keeps both readings.
+    /// The last stage runs in the current shell under zsh, where it may end the shell, and in
+    /// a subshell under dash and bash; `lastpipe`, which would move it in bash, makes every
+    /// later command opaque.
     /// With `pipefail` any stage decides the status, so a pipeline may succeed or fail.
     fn pipeline(&mut self, pipeline: &ast::Pipeline, states: Vec<State>, stdin: &Stream) -> Ran {
         let Some((last, earlier)) = pipeline.seq.split_last() else {
@@ -364,11 +365,15 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             input = ran.stdout.produced();
         }
         let mut ran = self.command(last, current.clone(), &input);
-        let mut ends = with_changes(current, &ran.outcomes);
-        ends.extend(ran.outcomes.take_returning());
-        let mut outcomes = Outcomes::both(self.limit(ends));
-        // Run in the current shell, the last stage may end it.
-        outcomes.add(ran.outcomes);
+        let outcomes = if self.dialect == Dialect::Zsh {
+            let ends = ran.outcomes.take_returning();
+            Outcomes {
+                ended: ran.outcomes.ended,
+                ..Outcomes::both(self.limit(ends))
+            }
+        } else {
+            Outcomes::both(self.limit(with_changes(current, &ran.outcomes)))
+        };
         Ran {
             outcomes,
             stdout: ran.stdout,
@@ -411,7 +416,8 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                         self.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
                     let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
                     let entry = self.apply_redirects(state, &redirected);
-                    outcomes.add(self.compound(compound, vec![entry], &input));
+                    let ran = self.compound(compound, vec![entry.clone()], &input);
+                    outcomes.add(self.after_redirects(ran, entry));
                 }
                 Ran {
                     outcomes: self.limit_outcomes(outcomes),
@@ -483,30 +489,11 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             ast::CompoundCommand::IfClause(clause) => self.if_clause(clause, states, stdin),
             ast::CompoundCommand::CaseClause(clause) => self.case_clause(clause, states, stdin),
             ast::CompoundCommand::ForClause(clause) => self.for_clause(clause, states, stdin),
-            ast::CompoundCommand::WhileClause(ast::WhileOrUntilClauseCommand(test, body, _)) => {
-                self.while_clause(test, &body.list, false, states, stdin)
-            }
-            ast::CompoundCommand::UntilClause(ast::WhileOrUntilClauseCommand(test, body, _)) => {
-                self.while_clause(test, &body.list, true, states, stdin)
-            }
-            ast::CompoundCommand::ArithmeticForClause(clause) => {
-                let mut entered = Vec::new();
-                for mut state in states {
-                    for expression in [&clause.initializer, &clause.condition]
-                        .into_iter()
-                        .flatten()
-                    {
-                        self.arithmetic(&mut state, &expression.value);
-                    }
-                    entered.push(state);
-                }
-                // Without a condition, only a jump ends the loop.
-                let exits = if clause.condition.is_some() {
-                    Outcomes::ok_only(entered.clone())
-                } else {
-                    Outcomes::default()
-                };
-                self.first_round(exits, entered, &clause.body.list, stdin)
+            // The walk does not know how often these run, or with which values.
+            ast::CompoundCommand::WhileClause(_)
+            | ast::CompoundCommand::UntilClause(_)
+            | ast::CompoundCommand::ArithmeticForClause(_) => {
+                self.stop_all(states, "a loop the walk cannot follow")
             }
             ast::CompoundCommand::Arithmetic(command) => {
                 let mut after = Vec::new();
@@ -532,19 +519,19 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         states: Vec<State>,
         stdin: &Stream,
     ) -> Outcomes {
-        let condition = self.list(&clause.condition, states, stdin).outcomes;
-        let mut result = Outcomes {
-            ended: condition.ended,
-            ..Outcomes::default()
-        };
-        result.add(self.list(&clause.then, condition.ok, stdin).outcomes);
-        let mut remaining = condition.fail;
+        let mut condition = self.list(&clause.condition, states, stdin).outcomes;
+        let then = std::mem::take(&mut condition.ok);
+        let mut remaining = std::mem::take(&mut condition.fail);
+        // What is left are the paths the condition ended.
+        let mut result = condition;
+        result.add(self.list(&clause.then, then, stdin).outcomes);
         for branch in clause.elses.iter().flatten() {
             if let Some(condition) = &branch.condition {
-                let tested = self.list(condition, remaining, stdin).outcomes;
-                result.ended.extend(tested.ended);
-                result.add(self.list(&branch.body, tested.ok, stdin).outcomes);
-                remaining = tested.fail;
+                let mut tested = self.list(condition, remaining, stdin).outcomes;
+                let body = std::mem::take(&mut tested.ok);
+                remaining = std::mem::take(&mut tested.fail);
+                result.add(tested);
+                result.add(self.list(&branch.body, body, stdin).outcomes);
             } else {
                 result.add(self.list(&branch.body, remaining, stdin).outcomes);
                 remaining = Vec::new();
@@ -592,11 +579,11 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 ast::CaseItemPostAction::ExitCase => result.add(ran),
                 // `;&` runs the next body, and `;;&` tests the next patterns, as if unmatched.
                 ast::CaseItemPostAction::UnconditionallyExecuteNextCaseItem => {
-                    fallthrough = ran.clone().take_returning();
+                    fallthrough = ran.ok.iter().chain(&ran.fail).cloned().collect();
                     result.add(ran);
                 }
                 ast::CaseItemPostAction::ContinueEvaluatingCases => {
-                    unmatched.extend(ran.clone().take_returning());
+                    unmatched.extend(ran.ok.iter().chain(&ran.fail).cloned());
                     result.add(ran);
                 }
             }
@@ -622,10 +609,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 .as_ref()
                 .and_then(|words| self.loop_values(&mut state, words));
             let Some(values) = values else {
-                let mut entered = state.clone();
-                entered.set_var(name, Value::Unknown);
-                let exits = Outcomes::ok_only(vec![state]);
-                result.add(self.first_round(exits, vec![entered], &clause.body.list, stdin));
+                result.add(self.stop(state, "a loop the walk cannot follow").outcomes);
                 continue;
             };
             // The loop's status is its last body's, or success when it ran no body.
@@ -661,47 +645,6 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             }
         }
         (values.len() <= MAX_ITERATIONS).then_some(values)
-    }
-
-    /// Walks a `while` loop, or an `until` loop with `until`, whose body runs where the test
-    /// succeeded, or failed for `until`.
-    fn while_clause(
-        &mut self,
-        test: &ast::CompoundList,
-        body: &ast::CompoundList,
-        until: bool,
-        states: Vec<State>,
-        stdin: &Stream,
-    ) -> Outcomes {
-        let Outcomes { ok, fail, ended } = self.list(test, states, stdin).outcomes;
-        let (entered, done) = if until { (fail, ok) } else { (ok, fail) };
-        // A loop whose test ends it before any round succeeds.
-        let exits = Outcomes {
-            ok: done,
-            fail: Vec::new(),
-            ended,
-        };
-        self.first_round(exits, entered, body, stdin)
-    }
-
-    /// Walks the first round of a loop the walk cannot follow further, from the states
-    /// `entered` that start one, and adds its outcomes to `exits`, the paths that never
-    /// entered.
-    ///
-    /// The body runs once, so the commands inside get their rules, and the walk stops where a
-    /// second round would start, with values it cannot see.
-    fn first_round(
-        &mut self,
-        mut exits: Outcomes,
-        entered: Vec<State>,
-        body: &ast::CompoundList,
-        stdin: &Stream,
-    ) -> Outcomes {
-        let mut after = self.list(body, entered, stdin).outcomes;
-        let again = after.take_returning();
-        exits.add(after);
-        exits.add(self.stop_all(again, "a loop the walk cannot follow"));
-        self.limit_outcomes(exits)
     }
 }
 

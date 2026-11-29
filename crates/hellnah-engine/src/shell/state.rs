@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::fs::Changes;
 use crate::path::Place;
+use crate::truth::Truth;
 
 /// A function the shell defines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -252,8 +253,40 @@ impl State {
 pub(crate) struct Outcomes {
     pub(crate) ok: Vec<State>,
     pub(crate) fail: Vec<State>,
-    /// The files changed on each path that ended.
-    pub(crate) ended: Vec<Changes>,
+    pub(crate) ended: Ended,
+}
+
+/// What the paths that ended changed, merged by the status they ended the shell with, which a
+/// parent shell sees as the child's.
+///
+/// A path that ended with a status the walk does not know counts under both.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Ended {
+    pub(crate) ok: Option<Changes>,
+    pub(crate) fail: Option<Changes>,
+}
+
+impl Ended {
+    /// Returns whether any path ended.
+    pub(crate) const fn any(&self) -> bool {
+        self.ok.is_some() || self.fail.is_some()
+    }
+
+    fn add(&mut self, other: Self) {
+        for (slot, changes) in [(&mut self.ok, other.ok), (&mut self.fail, other.fail)] {
+            if let Some(changes) = changes {
+                merge_into(slot, &changes);
+            }
+        }
+    }
+}
+
+/// Adds changes to a summary that may not hold any yet.
+fn merge_into(slot: &mut Option<Changes>, changes: &Changes) {
+    match slot {
+        Some(merged) => merged.merge(changes),
+        None => *slot = Some(changes.clone()),
+    }
 }
 
 impl Outcomes {
@@ -262,7 +295,7 @@ impl Outcomes {
         Self {
             ok: states.clone(),
             fail: states,
-            ended: Vec::new(),
+            ended: Ended::default(),
         }
     }
 
@@ -282,10 +315,15 @@ impl Outcomes {
         }
     }
 
-    /// Returns the outcome of a step that ended its path with these file changes.
-    pub(crate) fn ended(changes: Changes) -> Self {
+    /// Returns the outcome of a step that ended its path with these file changes, with the
+    /// status `succeeded` says.
+    pub(crate) fn ended(succeeded: Truth, changes: Changes) -> Self {
+        let ended = Ended {
+            ok: (succeeded != Truth::No).then(|| changes.clone()),
+            fail: (succeeded != Truth::Yes).then_some(changes),
+        };
         Self {
-            ended: vec![changes],
+            ended,
             ..Self::default()
         }
     }
@@ -293,7 +331,7 @@ impl Outcomes {
     pub(crate) fn add(&mut self, other: Self) {
         self.ok.extend(other.ok);
         self.fail.extend(other.fail);
-        self.ended.extend(other.ended);
+        self.ended.add(other.ended);
     }
 
     /// Takes the states that go on to the next command in this shell, deduplicated, and
@@ -309,22 +347,21 @@ impl Outcomes {
     /// however it ended.
     pub(crate) fn changes(&self) -> impl Iterator<Item = &Changes> {
         let returning = self.ok.iter().chain(&self.fail);
-        returning.map(|state| &state.changes).chain(&self.ended)
+        let ended = self.ended.ok.iter().chain(&self.ended.fail);
+        returning.map(|state| &state.changes).chain(ended)
     }
 
     /// Returns how a child process that started from each of `parent` ends in the parent
-    /// shell, with every file the child changed on the way.
-    ///
-    /// A path that returned keeps its status, while one that ended the child's walk returns
-    /// to the parent with a status the walk does not know.
+    /// shell, with every file the child changed on the way: each path, returned or ended,
+    /// with the status the child finished it with.
     pub(crate) fn in_parent(&self, parent: &[State]) -> Self {
-        let returns = |states: &[State]| {
-            if states.is_empty() && self.ended.is_empty() {
+        let returns = |states: &[State], ended: &Option<Changes>| {
+            if states.is_empty() && ended.is_none() {
                 return Vec::new();
             }
             let mut after = parent.to_vec();
             for state in &mut after {
-                let changes = states.iter().map(|state| &state.changes).chain(&self.ended);
+                let changes = states.iter().map(|state| &state.changes).chain(ended);
                 for changes in changes {
                     state.changes.merge(changes);
                 }
@@ -333,13 +370,14 @@ impl Outcomes {
             after
         };
         Self {
-            ok: returns(&self.ok),
-            fail: returns(&self.fail),
-            ended: Vec::new(),
+            ok: returns(&self.ok, &self.ended.ok),
+            fail: returns(&self.fail, &self.ended.fail),
+            ended: Ended::default(),
         }
     }
 
-    /// Swaps success and failure, as `!` does.
+    /// Swaps success and failure, as `!` does, which leaves a status the shell ended with as
+    /// it was.
     pub(crate) fn negate(self) -> Self {
         Self {
             ok: self.fail,

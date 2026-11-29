@@ -161,9 +161,9 @@ impl Walker<'_, '_> {
             }
             // With at most a status, `exit` ends the shell; with other words it fails, or in
             // bash prints an error and goes on.
-            "exit" if ends_shell(args) => {
+            "exit" if let Some(succeeded) = exit_status(args) => {
                 self.emit_builtin(&state, name, args, &[]);
-                Outcomes::ended(state.changes)
+                Outcomes::ended(succeeded, state.changes)
             }
             // The walk runs every command of a loop or function to its end, so a jump out of
             // one leaves a state the walk did not follow.
@@ -306,7 +306,7 @@ impl Walker<'_, '_> {
             Truth::Yes | Truth::Unknown => Outcomes {
                 ok: vec![moved],
                 fail: vec![state],
-                ended: Vec::new(),
+                ..Outcomes::default()
             },
         }
     }
@@ -537,15 +537,22 @@ fn is_option(text: &str) -> bool {
     text.starts_with(['-', '+'])
 }
 
-/// Returns whether `exit` with these words ends the shell: without a status, or with one in
-/// plain digits.
-fn ends_shell(args: &[Arg]) -> bool {
+/// Returns whether the shell ends with success for `exit` with these words, or `None` when it
+/// does not end: `exit` ends it without a status or with one in plain digits.
+fn exit_status(args: &[Arg]) -> Option<Truth> {
     match args {
-        [] => true,
-        [Arg::Literal(status)] => {
-            status.bytes().all(|byte| byte.is_ascii_digit()) && status.parse::<u32>().is_ok()
+        // The status of the last command, which the walk does not keep.
+        [] => Some(Truth::Unknown),
+        [Arg::Literal(status)] if status.bytes().all(|byte| byte.is_ascii_digit()) => {
+            // The shell keeps the status modulo 256.
+            let status: i64 = status.parse().ok()?;
+            Some(if status % 256 == 0 {
+                Truth::Yes
+            } else {
+                Truth::No
+            })
         }
-        _ => false,
+        _ => None,
     }
 }
 
