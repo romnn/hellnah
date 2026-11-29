@@ -1348,15 +1348,6 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("kubectl --output \"$fmt\" get secret x", Unknown),
         // An empty `--raw` is an ordinary read, so one of unknown text may be.
         ("kubectl get pods --raw \"$route\"", Unknown),
-        // A kubeconfig the command names can run a credential program.
-        ("kubectl --kubeconfig \"$config\" get pods", Unknown),
-        ("kubectl describe pods --kubeconfig=\"$config\"", Unknown),
-        ("kubectl get pods", Defer),
-        // An empty kubeconfig is the default one, and words after `--` are a remote command's.
-        ("kubectl get pods --kubeconfig=", Defer),
-        ("kubectl get pods -- --kubeconfig=/tmp/x", Defer),
-        // `--as` takes `--` as its value, so the kubeconfig after it counts.
-        ("kubectl describe pods --as -- --kubeconfig=x", Unknown),
         ("kubectl get secret,cm x -o yaml", Ask),
         ("kubectl get secret x --template '{{.data}}'", Ask),
         ("kubectl get secrets", Defer),

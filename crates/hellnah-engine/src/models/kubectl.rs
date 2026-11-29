@@ -134,43 +134,8 @@ fn raw_path(parsed: &Parsed) -> Option<&Arg> {
         .filter(|path| path.literal() != Some(""))
 }
 
-/// Returns whether the command may name a kubeconfig that is not empty, which can run a
-/// credential program: the one its options give, or, where an option the walk does not list
-/// may take any word as its value, any word that may be that option.
-///
-/// The user's own kubeconfig can run one too, but that one is theirs.
-fn names_kubeconfig(args: &[Arg]) -> bool {
-    let parsed = parse(
-        args,
-        &Syntax {
-            style: Style::Pflag,
-            options: GLOBAL,
-            stop_at_operand: false,
-        },
-    );
-    if !parsed.uncertain {
-        return parsed
-            .values("kubeconfig")
-            .last()
-            .is_some_and(|file| file.literal() != Some(""));
-    }
-    let flag = "--kubeconfig";
-    args.iter().any(|arg| match arg {
-        Arg::Literal(word) => word == flag || word.starts_with("--kubeconfig="),
-        Arg::Unknown { prefix, .. } => {
-            flag.starts_with(prefix.as_str()) || prefix.starts_with(flag)
-        }
-        Arg::Below { .. } | Arg::Pipe(_) => false,
-    })
-}
-
 pub(super) fn behavior(args: &[Arg]) -> Behavior {
     let mut behavior = fallback(args);
-    if names_kubeconfig(args) {
-        behavior.children.push(Child::Opaque(
-            "a kubeconfig the command names can run a program",
-        ));
-    }
     let before = parse(
         args,
         &Syntax {
