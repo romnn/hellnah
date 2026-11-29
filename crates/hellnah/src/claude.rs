@@ -339,14 +339,12 @@ fn unescape(text: &str) -> Option<String> {
             b'r' => b'\r',
             b't' => b'\t',
             b'v' => 0x0b,
+            // Three octal digits, of which this is the first.
             b'0'..=b'7' => {
-                let digits = text
-                    .as_bytes()
-                    .get(text.len() - rest.len() - 1..)?
-                    .get(..3)?;
-                rest = rest.get(2..)?;
-                let digits = std::str::from_utf8(digits).ok()?;
-                u8::from_str_radix(digits, 8).ok()?
+                let (more, tail) = rest.split_at_checked(2)?;
+                rest = tail;
+                let digits = [escaped, *more.first()?, *more.get(1)?];
+                u8::from_str_radix(std::str::from_utf8(&digits).ok()?, 8).ok()?
             }
             other => other,
         };
