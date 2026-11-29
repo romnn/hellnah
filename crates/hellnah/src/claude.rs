@@ -302,7 +302,10 @@ fn defined_names(text: &str) -> Startup {
         {
             // bash quotes a name with `$'…'`, escaping bytes outside the locale's characters, and
             // writes `function` before a name that is a reserved word.
-            let rest = rest.strip_prefix("function ").unwrap_or(rest);
+            let rest = rest
+                .strip_prefix("function ")
+                .filter(|name| !name.starts_with("()"))
+                .unwrap_or(rest);
             names
                 .functions
                 .extend(name(rest, &[' ']).and_then(|function| unescape(&function)));
