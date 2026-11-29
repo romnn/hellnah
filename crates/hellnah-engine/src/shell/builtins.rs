@@ -161,8 +161,9 @@ impl Walker<'_, '_> {
             }
             // With at most a status, `exit` ends the shell; with other words it fails, or in
             // bash prints an error and goes on.
-            "exit" if let Some(succeeded) = exit_status(args) => {
+            "exit" if exit_status(args).is_some() => {
                 self.emit_builtin(&state, name, args, &[]);
+                let succeeded = exit_status(args).unwrap_or(Truth::Unknown);
                 Outcomes::ended(succeeded, state.changes)
             }
             // The walk runs every command of a loop or function to its end, so a jump out of
