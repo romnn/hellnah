@@ -4,7 +4,7 @@
 
 - **A tmux model denies killing your default server in every direct spelling.** A rule
   `run = "tmux"` with `if_any = ["kills_default_server"]` catches `tmux -q kill-server`,
-  `tmux -L default kill-ser` and `tmux new -d \; kill-server`, and leaves every other tmux call,
+  `tmux -L default kill-server` and `tmux new -d \; kill-server`, and leaves every other tmux call,
   such as stopping an agent's own `-L` server, to the harness.
 
 ## v0.1.0
