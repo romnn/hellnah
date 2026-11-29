@@ -147,26 +147,19 @@ impl Parsed {
             .count()
     }
 
-    /// Returns the values given to the option `name`, in order, since the last `--no-name`,
-    /// which clears them.
+    /// Returns the values given to the option `name`, in order.
     pub(crate) fn values(&self, name: &str) -> Vec<&Arg> {
-        let mut values = Vec::new();
-        for item in &self.items {
-            if let Item::Flag {
-                option,
-                value,
-                negated,
-            } = item
-                && option.is(name)
-            {
-                if *negated {
-                    values.clear();
-                } else if let Some(value) = value {
-                    values.push(value);
-                }
-            }
-        }
-        values
+        self.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Flag {
+                    option,
+                    value: Some(value),
+                    negated: false,
+                } if option.is(name) => Some(value),
+                Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => None,
+            })
+            .collect()
     }
 
     /// Returns the last of the named options that is on, as a model chooses between modes.
@@ -328,7 +321,7 @@ fn long_option(
         && syntax.style == Style::Git
         && let Some(positive) = name.strip_prefix("no-")
     {
-        option = find_long(syntax, positive);
+        option = find_long(syntax, positive).filter(|option| option.takes != Takes::Value);
         negated = option.is_some();
     }
     let Some(option) = option else {
