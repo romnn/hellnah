@@ -14,6 +14,7 @@ use super::options::{
     END_OF_OPTIONS, Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, given, long, parse,
     short,
 };
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use super::{Behavior, Child, fallback, join, literal};
@@ -131,7 +132,7 @@ fn stash(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         },
     );
     if parsed.uncertain {
-        return (unread_pathspecs(args), unknown(&["interactive"]));
+        return (unread_pathspecs(), unknown(&["interactive"]));
     }
     let interactive = vec![("interactive", Truth::from_bool(parsed.has("patch")))];
     if args.first().and_then(Arg::literal) == Some("save") {
@@ -141,35 +142,46 @@ fn stash(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         };
         return (behavior, interactive);
     }
-    // git keeps a `--` after a pathspec as one more pathspec.
-    let mut paths: Vec<Arg> = Vec::new();
-    for item in &parsed.items {
-        match item {
-            Item::Operand(path) => paths.push(path.clone()),
-            Item::EndOfOptions if !paths.is_empty() => paths.push(literal("--")),
-            Item::EndOfOptions | Item::Flag { .. } => {}
-        }
+    // git keeps `--` among the words it leaves and drops only one that comes first, so a `--`
+    // after a pathspec is one more.
+    let mut paths: Vec<Arg> = parsed
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Operand(path) => Some(path.clone()),
+            Item::EndOfOptions => Some(literal("--")),
+            Item::Flag { .. } => None,
+        })
+        .collect();
+    if paths.first().and_then(Arg::literal) == Some("--") {
+        paths.remove(0);
     }
     (on_pathspecs(parsed, paths), interactive)
 }
 
 /// What a command that acts on its pathspecs does with options it read: an unknown effect on
-/// each of `paths` and on the file `--pathspec-from-file` names.
+/// each of `paths`, and with `--pathspec-from-file` on the file it names, unless `-` names
+/// stdin, and on the unknown paths that file lists.
 fn on_pathspecs(parsed: Parsed, mut paths: Vec<Arg>) -> Behavior {
-    paths.extend(parsed.values("pathspec-from-file").into_iter().cloned());
+    for file in parsed.values("pathspec-from-file") {
+        if file.literal() != Some("-") {
+            paths.push(file.clone());
+        }
+        paths.push(Arg::unknown());
+    }
     Behavior {
         options: Reading::Known(parsed),
         ..Behavior::nothing().on_each(EffectKind::Unknown, &paths, Recursion::No)
     }
 }
 
-/// What a command that acts on its pathspecs does with options it cannot read: the fallback's
-/// effects, and one on an unknown path, since a pathspec may start with a dash, which the
-/// fallback reads as an option.
-fn unread_pathspecs(args: &[Arg]) -> Behavior {
+/// What a command that acts on its pathspecs does with options it cannot read: an effect on an
+/// unknown path, since a word that looks like an option may be a pathspec, and one that looks
+/// like a path may be an option's value.
+fn unread_pathspecs() -> Behavior {
     Behavior {
         options: Reading::Unknown,
-        ..fallback(args)
+        ..Behavior::nothing()
     }
     .on_each(EffectKind::Unknown, [&Arg::unknown()], Recursion::No)
 }
@@ -230,7 +242,6 @@ const GLOBAL: &[Opt] = &[
     long("namespace", Takes::Value),
     long("super-prefix", Takes::Value),
     long("attr-source", Takes::Value),
-    long("list-cmds", Takes::Value),
     both('p', "paginate", Takes::Nothing),
     both('P', "no-pager", Takes::Nothing),
     long("bare", Takes::Nothing),
@@ -251,6 +262,12 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let mut opaque = None;
     let mut globals = Vec::new();
     let mut index = 0;
+    // An option the table does not hold may end git before the subcommand, as
+    // `--html-path` does, so then no word is known to be an option.
+    let unread = || Behavior {
+        options: Reading::Unknown,
+        ..Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args)
+    };
     // git's own options before the subcommand.
     let command = loop {
         let Some(arg) = args.get(index) else {
@@ -258,7 +275,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         };
         index += 1;
         let Arg::Literal(text) = arg else {
-            return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
+            return unread();
         };
         let (name, attached) = match text.split_once('=') {
             Some((name, value)) if name.starts_with("--") => (name, Some(value)),
@@ -273,18 +290,25 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
             });
             value.filter(|value| !matches!(value, Arg::Unknown { .. }))
         };
-        match name {
-            "-v" | "--version" | "-h" | "--help" => return Behavior::nothing(),
-            name if !name.starts_with('-') => break text.clone(),
-            _ => {}
+        // These print something and end git, leaving the words after them unread.
+        let terminal = matches!(name, "-v" | "--version" | "-h" | "--help")
+            || (name == "--exec-path" && attached.is_none());
+        if terminal {
+            return Behavior {
+                options: Reading::Unknown,
+                ..Behavior::nothing()
+            };
+        }
+        if !name.starts_with('-') {
+            break text.clone();
         }
         let Some(option) = GLOBAL.iter().find(|option| option.spelled(name)) else {
-            return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
+            return unread();
         };
         let value = match option.takes {
             Takes::Value => match value() {
                 Some(value) => Some(value),
-                None => return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args),
+                None => return unread(),
             },
             Takes::Nothing | Takes::Optional => None,
         };
@@ -309,7 +333,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
             option,
             value,
             negated: false,
-            word: text.clone(),
+            word: Rc::from(text.as_str()),
         });
     };
     let rest = args.get(index..).unwrap_or_default();
@@ -839,7 +863,7 @@ fn add(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         long("warn-embedded-repo", Takes::Nothing),
     ];
     let Some(parsed) = git_options(args, OPTIONS) else {
-        return (unread_pathspecs(args), unknown(&["interactive"]));
+        return (unread_pathspecs(), unknown(&["interactive"]));
     };
     let interactive = ["interactive", "patch", "edit"]
         .iter()
@@ -909,6 +933,11 @@ fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
 /// Without an action it lists branches when given no operand, and otherwise creates one, which
 /// overwrites a branch only with `--force`.
 fn branch_changes(parsed: &Parsed) -> Truth {
+    // A word that may be none or several leaves the number of operands unknown.
+    let operands = parsed.operands();
+    if !operands.iter().all(|operand| operand.is_one_word()) {
+        return Truth::Unknown;
+    }
     let valued = |name: &str| !parsed.values(name).is_empty();
     let filters = [
         "contains",
@@ -941,11 +970,10 @@ fn branch_changes(parsed: &Parsed) -> Truth {
         .iter()
         .filter(|&&(selected, _)| selected)
         .map(|&(_, changes)| changes);
-    let operands = parsed.operands().len();
     match (selected.next(), selected.next()) {
         (Some(changes), None) => changes,
-        (None, _) if operands == 0 => Truth::No,
-        (None, _) if operands <= 2 => Truth::from_bool(parsed.has("force")),
+        (None, _) if operands.is_empty() => Truth::No,
+        (None, _) if operands.len() <= 2 => Truth::from_bool(parsed.has("force")),
         // git refuses more than one action, or more than two operands to create a branch from.
         _ => Truth::Unknown,
     }

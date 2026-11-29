@@ -351,6 +351,7 @@ mod tests {
             stdin: &Stream::Unknown,
             exported: &exported,
             assigned: &[],
+            environment_changed: false,
         };
         behavior(&invocation)
             .unwrap()

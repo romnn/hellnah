@@ -1625,7 +1625,7 @@ fn models_read_their_own_options() -> Result<()> {
         [[rule]]
         decision = "ask_user"
         run = "grep"
-        if_option = ["-r"]
+        if_option = ["-r", "-q"]
 
         [[rule]]
         decision = "ask_user"
@@ -1650,6 +1650,14 @@ fn models_read_their_own_options() -> Result<()> {
         ("git add --no-all x", Ask),
         ("git add --patch --no-patch", Ask),
         ("git add --i x", Unknown),
+        // git resolves an abbreviated negation among every option at once, so only an exact
+        // one is read.
+        ("git add --no-pat x", Unknown),
+        ("git branch --no-c HEAD --list", Unknown),
+        // `--exec-path` without a value prints a path and ends git, as do the options the
+        // table does not hold, which may.
+        ("git --exec-path ignored add --patc", Allow),
+        ("git --html-path add -p", Unknown),
         // An option with a value gives it however the value is attached.
         ("git add --chmod +x f", Ask),
         ("git add --chmod=-x f", Allow),
@@ -1657,16 +1665,24 @@ fn models_read_their_own_options() -> Result<()> {
         ("grep -e --end-of-options -r", Ask),
         ("grep -e -r file", Allow),
         ("grep -e", Unknown),
+        // `--silent` is `-q`, and `--de` may be `--devices` or `--dereference-recursive`.
+        ("grep --silent x f", Ask),
+        ("grep --de x /dev/null", Unknown),
         // With `POSIXLY_CORRECT`, grep's options end at its first operand, and the variable
         // keeps the call from being allowed.
         ("grep x file -r", Ask),
         ("POSIXLY_CORRECT=1 grep x file -r", Defer),
+        // A variable the command exports may be `POSIXLY_CORRECT`, which would make `--rec` a
+        // file.
+        ("export POSIXLY_CORRECT=1; grep x /dev/null --rec", Unknown),
         // `--format` takes `-D` as its value, and `--force` overwrites only a branch it makes.
         ("git branch --format -D --list", Allow),
         ("git branch -D topic", Ask),
         ("git branch -f --list", Allow),
         ("git branch -f topic", Ask),
         ("git branch -D topic --list", Unknown),
+        // `"$@"` may be no operand or several, which decides whether git creates a branch.
+        ("git branch -fv -- \"$@\"", Unknown),
     ] {
         expect_that!(
             outcome(&options.decide_example(command)),
@@ -1674,12 +1690,12 @@ fn models_read_their_own_options() -> Result<()> {
             "for {command:?}"
         );
     }
-    // A deny for an effect on a path named like an option and an ask for one on `f`, so the
-    // deny shows such a path is acted on.
+    // A deny for an effect on a path named like an option or value and an ask for one on `f`,
+    // so the deny shows such a path is acted on.
     let paths = Policy::parse(indoc! {r#"
         [locations]
         programs = ["/usr/bin/*"]
-        dashed = ["**/--patch", "**/--end-of-options"]
+        dashed = ["**/--patch", "**/--end-of-options", "/w/--", "/w/-", "/w/message"]
         stashed = ["/w/f"]
 
         [fixture]
@@ -1709,6 +1725,13 @@ fn models_read_their_own_options() -> Result<()> {
         ("git stash push -m --patch", Allow),
         // An option git's table does not hold may leave `--patch` a path.
         ("git add --frob --end-of-options --patch", Unknown),
+        // An unread form acts on an unknown path, and on no path a word only looks like.
+        ("git stash push --no-message -m /w/message -- f", Unknown),
+        // git drops a first `--` that `--end-of-options` leaves, and keeps one after a path.
+        ("git stash push --end-of-options -- f", Ask),
+        ("git stash push a -- b", Deny),
+        // `-` reads the pathspecs from stdin, and they may name any path.
+        ("git add --pathspec-from-file -", Unknown),
     ] {
         expect_that!(
             outcome(&paths.decide_example(command)),

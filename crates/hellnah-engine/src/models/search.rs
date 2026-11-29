@@ -28,7 +28,7 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
 fn grep(invocation: &Invocation<'_>) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('E', "extended-regexp", Takes::Nothing),
-        both('F', "fixed-strings", Takes::Nothing),
+        both('F', "fixed-strings", Takes::Nothing).alias("fixed-regexp"),
         both('G', "basic-regexp", Takes::Nothing),
         both('P', "perl-regexp", Takes::Nothing),
         both('e', "regexp", Takes::Value),
@@ -39,14 +39,12 @@ fn grep(invocation: &Invocation<'_>) -> Behavior {
         both('w', "word-regexp", Takes::Nothing),
         both('x', "line-regexp", Takes::Nothing),
         both('c', "count", Takes::Nothing),
-        long("color", Takes::Optional),
-        long("colour", Takes::Optional),
+        long("color", Takes::Optional).alias("colour"),
         both('L', "files-without-match", Takes::Nothing),
         both('l', "files-with-matches", Takes::Nothing),
         both('m', "max-count", Takes::Value),
         both('o', "only-matching", Takes::Nothing),
-        both('q', "quiet", Takes::Nothing),
-        long("silent", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing).alias("silent"),
         both('s', "no-messages", Takes::Nothing),
         both('b', "byte-offset", Takes::Nothing),
         both('H', "with-filename", Takes::Nothing),
@@ -60,6 +58,7 @@ fn grep(invocation: &Invocation<'_>) -> Behavior {
         short('I', Takes::Nothing),
         both('r', "recursive", Takes::Nothing),
         both('R', "dereference-recursive", Takes::Nothing),
+        both('D', "devices", Takes::Value),
         long("include", Takes::Value),
         long("exclude", Takes::Value),
         long("exclude-from", Takes::Value),
@@ -74,11 +73,11 @@ fn grep(invocation: &Invocation<'_>) -> Behavior {
     let args = invocation.args;
     // getopt only asks whether the variable is set, whatever its value.
     let posix = |name: &String| name == "POSIXLY_CORRECT";
+    let assigned = invocation.assigned.iter().any(posix);
     let syntax = Syntax {
         style: Style::Gnu,
         options: OPTIONS,
-        stop_at_operand: invocation.exported.iter().any(posix)
-            || invocation.assigned.iter().any(posix),
+        stop_at_operand: assigned || invocation.exported.iter().any(posix),
     };
     let parsed = parse(args, &syntax);
     if parsed.uncertain {
@@ -92,8 +91,15 @@ fn grep(invocation: &Invocation<'_>) -> Behavior {
     } else {
         grep_reads(&parsed)
     };
+    // The command may have set or unset `POSIXLY_CORRECT`, which the walk does not follow
+    // into the environment, and such a call is opaque past this run anyway.
+    let options = if invocation.environment_changed && !assigned {
+        Reading::Unknown
+    } else {
+        Reading::Known(parsed)
+    };
     Behavior {
-        options: Reading::Known(parsed),
+        options,
         ..behavior
     }
 }

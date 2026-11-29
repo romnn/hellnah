@@ -40,6 +40,9 @@ pub(crate) struct Invocation<'a> {
     pub(crate) exported: &'a BTreeSet<String>,
     /// The names of the variables the command line sets for this program alone.
     pub(crate) assigned: &'a [String],
+    /// Whether the command may have changed the environment the program gets beyond
+    /// `assigned`, so that `exported` may no longer hold.
+    pub(crate) environment_changed: bool,
 }
 
 /// What one invocation does.
@@ -238,6 +241,7 @@ pub(crate) fn has_model(program: &str) -> bool {
         stdin: &Stream::Unknown,
         exported: &BTreeSet::new(),
         assigned: &[],
+        environment_changed: false,
     })
     .is_some()
 }
