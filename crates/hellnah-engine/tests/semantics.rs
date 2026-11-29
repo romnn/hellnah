@@ -403,6 +403,17 @@ fn names_and_objects_both_match() -> Result<()> {
         // `rm` acts on the link itself.
         ("rm -f out", Defer),
         ("rm -f out/", Ask),
+        // A backup's name depends on the mode and `SIMPLE_BACKUP_SUFFIX`, so it may land
+        // anywhere.
+        ("cp settings copy", Defer),
+        ("cp -b settings copy", Unknown),
+        ("cp --backup=simple --suffix \"$s\" settings copy", Unknown),
+        // `--receive-p` abbreviates `--receive-pack`, which names a program to run.
+        (
+            "git push --receive-p \"$r\" origin HEAD:refs/heads/x",
+            Unknown,
+        ),
+        ("git push origin HEAD:refs/heads/x", Defer),
     ])?;
     Ok(())
 }
@@ -1013,8 +1024,13 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
 
         [[rule]]
         decision = "ask_user"
-        run = ["git add", "git commit", "git stash"]
+        run = ["git add", "git commit", "git stash", "git checkout"]
         if_any = ["interactive"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "git checkout"
+        if_any = ["discards_changes"]
 
         [[rule]]
         decision = "ask_user"
@@ -1086,6 +1102,24 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("git commit -m $msg --author=x", Unknown),
         ("git commit -m --end-of-options --author=x", Ask),
         ("git config --file f --end-of-options user.email a", Ask),
+        // git config's options end at its first operand, so this is the value.
+        ("git config --file f user.email --end-of-options", Ask),
+        (
+            "git config --file f --end-of-options user.email $v",
+            Unknown,
+        ),
+        ("git config set --file f user.email a", Ask),
+        // A hidden option and the patch context options are in the tables.
+        ("git commit --allow-empty -m x --author=y", Ask),
+        ("git checkout -p -U0 -- f", Ask),
+        // After `--end-of-options`, checkout still ends its revisions at `--`.
+        ("git checkout --end-of-options HEAD --", Defer),
+        ("git checkout --end-of-options HEAD -- f", Ask),
+        // A reference may make `"$ref"` several words, and declaring one is opaque.
+        (
+            "declare -n ref='a[@]'; git commit -m \"$ref\" --author=x",
+            Unknown,
+        ),
         ("git stash -p", Ask),
         ("git stash show -p", Defer),
         ("git rebase --abort", Ask),
@@ -1111,6 +1145,10 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("kubectl get --context \"$ctx\" --raw /api", Ask),
         // An empty `--raw` leaves the ordinary output, whose format is unknown here.
         ("kubectl get secret x -o \"$fmt\" --raw=''", Unknown),
+        // cobra hands options before the verb to the command too.
+        ("kubectl --output \"$fmt\" get secret x", Unknown),
+        // An empty `--raw` is an ordinary read, so one of unknown text may be.
+        ("kubectl get pods --raw \"$route\"", Unknown),
         ("kubectl get secret,cm x -o yaml", Ask),
         ("kubectl get secret x --template '{{.data}}'", Ask),
         ("kubectl get secrets", Defer),

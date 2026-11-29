@@ -8,7 +8,7 @@
 //! for the `git config` forms whose only effect is on the file `--file` names.
 
 use super::options::{
-    END_OF_OPTIONS, Opt, Parsed, Style, Syntax, Takes, both, given, long, parse, short,
+    END_OF_OPTIONS, Item, Opt, Parsed, Style, Syntax, Takes, both, given, long, parse, short,
 };
 use super::{Behavior, Child, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
@@ -235,12 +235,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, mut facts) = run_subcommand(&command, rest);
     facts.extend(word_facts(&command, rest, identity));
-    // `--receive-pack` and `--exec` name the program a push runs for a local remote.
-    if command == "push"
-        && rest
-            .iter()
-            .any(|arg| arg.literal().is_some_and(names_receive_pack))
-    {
+    if command == "push" && names_receive_pack(rest) {
         opaque = Some("git push runs a receive-pack program from its command line");
     }
     if let Some(directory) = &cwd {
@@ -283,10 +278,12 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
     }
 }
 
-fn names_receive_pack(text: &str) -> bool {
-    ["--receive-pack", "--exec"]
-        .iter()
-        .any(|name| text == *name || text.starts_with(&format!("{name}=")))
+/// Returns whether a push may name the program it runs for a local remote, with
+/// `--receive-pack` or `--exec`, as a push whose options are uncertain may.
+fn names_receive_pack(args: &[Arg]) -> bool {
+    git_options(args, PUSH).is_none_or(|parsed| {
+        !parsed.values("receive-pack").is_empty() || !parsed.values("exec").is_empty()
+    })
 }
 
 /// Reads a subcommand's argv, or returns `None` when the reading is uncertain.
@@ -308,42 +305,44 @@ fn unknown(facts: &[&'static str]) -> Vec<(&'static str, Truth)> {
 
 const QUIET: Opt = both('q', "quiet", Takes::Nothing);
 
+/// The options of `git push`.
+const PUSH: &[Opt] = &[
+    both('v', "verbose", Takes::Nothing),
+    QUIET,
+    long("repo", Takes::Value),
+    long("all", Takes::Nothing),
+    long("branches", Takes::Nothing),
+    long("mirror", Takes::Nothing),
+    both('d', "delete", Takes::Nothing),
+    long("tags", Takes::Nothing),
+    both('n', "dry-run", Takes::Nothing),
+    long("porcelain", Takes::Nothing),
+    both('f', "force", Takes::Nothing),
+    long("force-with-lease", Takes::Optional),
+    long("force-if-includes", Takes::Nothing),
+    long("recurse-submodules", Takes::Value),
+    long("thin", Takes::Nothing),
+    long("receive-pack", Takes::Value),
+    long("exec", Takes::Value),
+    both('u', "set-upstream", Takes::Nothing),
+    long("progress", Takes::Nothing),
+    long("prune", Takes::Nothing),
+    long("verify", Takes::Nothing),
+    long("follow-tags", Takes::Nothing),
+    long("signed", Takes::Optional),
+    long("atomic", Takes::Nothing),
+    both('o', "push-option", Takes::Value),
+    both('4', "ipv4", Takes::Nothing),
+    both('6', "ipv6", Takes::Nothing),
+];
+
 /// `git push`: forced by `-f`, `--mirror` or a `+` refspec, and not forced only when every
 /// refspec is an explicit `src:dst` without `+`.
 ///
 /// A refspec without a colon goes through the remote's push mapping, which can force it, and
 /// pushing without a refspec pushes what the configuration says.
 fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
-    const OPTIONS: &[Opt] = &[
-        both('v', "verbose", Takes::Nothing),
-        QUIET,
-        long("repo", Takes::Value),
-        long("all", Takes::Nothing),
-        long("branches", Takes::Nothing),
-        long("mirror", Takes::Nothing),
-        both('d', "delete", Takes::Nothing),
-        long("tags", Takes::Nothing),
-        both('n', "dry-run", Takes::Nothing),
-        long("porcelain", Takes::Nothing),
-        both('f', "force", Takes::Nothing),
-        long("force-with-lease", Takes::Optional),
-        long("force-if-includes", Takes::Nothing),
-        long("recurse-submodules", Takes::Value),
-        long("thin", Takes::Nothing),
-        long("receive-pack", Takes::Value),
-        long("exec", Takes::Value),
-        both('u', "set-upstream", Takes::Nothing),
-        long("progress", Takes::Nothing),
-        long("prune", Takes::Nothing),
-        long("verify", Takes::Nothing),
-        long("follow-tags", Takes::Nothing),
-        long("signed", Takes::Optional),
-        long("atomic", Takes::Nothing),
-        both('o', "push-option", Takes::Value),
-        both('4', "ipv4", Takes::Nothing),
-        both('6', "ipv6", Takes::Nothing),
-    ];
-    let Some(parsed) = git_options(args, OPTIONS) else {
+    let Some(parsed) = git_options(args, PUSH) else {
         return unknown(&["force", "force_with_lease"]);
     };
     let operands = parsed.operands();
@@ -388,6 +387,9 @@ fn reset(args: &[Arg]) -> Vec<(&'static str, Truth)> {
         long("keep", Takes::Nothing),
         long("recurse-submodules", Takes::Optional),
         both('p', "patch", Takes::Nothing),
+        both('U', "unified", Takes::Value),
+        long("inter-hunk-context", Takes::Value),
+        long("auto-advance", Takes::Nothing),
         both('N', "intent-to-add", Takes::Nothing),
         long("pathspec-from-file", Takes::Value),
         long("pathspec-file-nul", Takes::Nothing),
@@ -409,12 +411,21 @@ fn pathspecs(parsed: &Parsed) -> Truth {
     if !parsed.values("pathspec-from-file").is_empty() {
         return Truth::Yes;
     }
-    let (before, after) = parsed.split_operands();
+    let (mut before, mut after) = parsed.split_operands();
+    let mut separated = parsed.ended_options();
+    // After `--end-of-options`, checkout still reads the first `--` as the end of revisions.
+    if !separated && let Some(at) = before.iter().position(|arg| arg.literal() == Some("--")) {
+        after = before.split_off(at + 1);
+        before.pop();
+        separated = true;
+    }
     if !after.is_empty() || before.len() > 1 {
         return Truth::Yes;
     }
     match before.first() {
         None => Truth::No,
+        // Before `--` is only a revision.
+        Some(_) if separated => Truth::No,
         // No branch name starts with `.`, so `.` and `./x` are paths.
         Some(Arg::Literal(text)) if text.starts_with('.') => Truth::Yes,
         Some(_) => Truth::Unknown,
@@ -443,6 +454,9 @@ fn checkout(args: &[Arg]) -> Vec<(&'static str, Truth)> {
         both('2', "ours", Takes::Nothing),
         both('3', "theirs", Takes::Nothing),
         both('p', "patch", Takes::Nothing),
+        both('U', "unified", Takes::Value),
+        long("inter-hunk-context", Takes::Value),
+        long("auto-advance", Takes::Nothing),
         long("ignore-skip-worktree-bits", Takes::Nothing),
         long("pathspec-from-file", Takes::Value),
         long("pathspec-file-nul", Takes::Nothing),
@@ -504,13 +518,61 @@ const CONFIG_OPTIONS: &[Opt] = &[
     both('l', "list", Takes::Nothing),
 ];
 
+/// The subcommands of `git config`, which read their own options after their name.
+const CONFIG_SUBCOMMANDS: &[&str] = &[
+    "list",
+    "get",
+    "set",
+    "unset",
+    "rename-section",
+    "remove-section",
+    "edit",
+];
+
+/// Reads `git config`'s options as git does, up to the first operand, and when that names a
+/// subcommand such as `set`, again up to the first operand after it; or returns `None` when
+/// the reading is uncertain.
+fn config_options(args: &[Arg]) -> Option<Parsed> {
+    let syntax = Syntax {
+        style: Style::Git,
+        options: CONFIG_OPTIONS,
+        stop_at_operand: true,
+    };
+    let mut parsed = parse(args, &syntax);
+    let operands: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
+    // Every word from the first operand on is an operand, so the words before it end there.
+    let before = args.get(..args.len() - operands.len()).unwrap_or_default();
+    let ended = before
+        .iter()
+        .any(|arg| matches!(arg.literal(), Some("--" | END_OF_OPTIONS)));
+    if let Some((first, rest)) = operands.split_first()
+        && !ended
+        && first
+            .literal()
+            .is_some_and(|word| CONFIG_SUBCOMMANDS.contains(&word))
+    {
+        let after = parse(rest, &syntax);
+        parsed
+            .items
+            .retain(|item| !matches!(item, Item::Operand(_)));
+        parsed.items.push(Item::Operand(first.clone()));
+        parsed.items.extend(after.items);
+        parsed.uncertain |= after.uncertain;
+    }
+    (!parsed.uncertain).then_some(parsed)
+}
+
 /// Returns whether `git config [SCOPE] NAME VALUE` or `git config set NAME VALUE` writes an
 /// identity key.
 fn config_identity(args: &[Arg]) -> Truth {
-    let Some(parsed) = git_options(args, CONFIG_OPTIONS) else {
+    let Some(parsed) = config_options(args) else {
         return Truth::Unknown;
     };
     let operands = parsed.operands();
+    // A run of unknown words may leave a name without its value, or add more.
+    if !operands.iter().all(|operand| operand.is_one_word()) {
+        return Truth::Unknown;
+    }
     let name = match operands.as_slice() {
         [name, _]
             if !["get", "get-all", "get-regexp", "list"]
@@ -534,7 +596,7 @@ fn config_identity(args: &[Arg]) -> Truth {
 ///
 /// Any other form gets the fallback's effects.
 fn config(args: &[Arg]) -> Behavior {
-    let Some(parsed) = git_options(args, CONFIG_OPTIONS) else {
+    let Some(parsed) = config_options(args) else {
         return fallback(args);
     };
     let file = parsed.values("file").last().map(|&file| file.clone());
@@ -571,6 +633,8 @@ fn restore(args: &[Arg]) -> Vec<(&'static str, Truth)> {
         both('2', "ours", Takes::Nothing),
         both('3', "theirs", Takes::Nothing),
         both('p', "patch", Takes::Nothing),
+        both('U', "unified", Takes::Value),
+        long("inter-hunk-context", Takes::Value),
         long("ignore-skip-worktree-bits", Takes::Nothing),
         long("pathspec-from-file", Takes::Value),
         long("pathspec-file-nul", Takes::Nothing),
@@ -675,6 +739,7 @@ fn add(args: &[Arg]) -> Vec<(&'static str, Truth)> {
         long("chmod", Takes::Value),
         long("pathspec-from-file", Takes::Value),
         long("pathspec-file-nul", Takes::Nothing),
+        long("warn-embedded-repo", Takes::Nothing),
     ];
     let Some(parsed) = git_options(args, OPTIONS) else {
         return unknown(&["interactive"]);
@@ -685,7 +750,7 @@ fn add(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     vec![("interactive", Truth::from_bool(interactive))]
 }
 
-/// The options of `git commit`, from git 2.56.
+/// The options of `git commit`, from git 2.56, its hidden ones included.
 const COMMIT: &[Opt] = &[
     QUIET,
     both('v', "verbose", Takes::Nothing),
@@ -727,6 +792,8 @@ const COMMIT: &[Opt] = &[
     both('u', "untracked-files", Takes::Optional),
     long("pathspec-from-file", Takes::Value),
     long("pathspec-file-nul", Takes::Nothing),
+    long("allow-empty", Takes::Nothing),
+    long("allow-empty-message", Takes::Nothing),
 ];
 
 /// `git commit`, which prompts for the changes to commit with `--interactive` or `-p`.

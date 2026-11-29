@@ -110,7 +110,8 @@ static CONFIG_VIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     [GLOBAL, &local].concat()
 });
 
-/// Reads a command's options after its verb, or returns `None` when the reading is uncertain.
+/// Reads a command's options, before its verb and after it, as cobra takes both, or returns
+/// `None` when the reading is uncertain.
 fn command_options(rest: &[Arg], options: &'static [Opt]) -> Option<Parsed> {
     let parsed = parse(
         rest,
@@ -171,24 +172,30 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         _ => None,
     };
     behavior.facts = vec![
-        ("read_only", read_only(verb, second, rest)),
-        ("reads_secrets", reads_secrets(verb, second, rest)),
+        ("read_only", read_only(verb, second, args)),
+        ("reads_secrets", reads_secrets(verb, second, args)),
     ];
     behavior
 }
 
 /// Returns whether a command only reads from the cluster: one of a fixed list, where `get`
 /// with `--raw` can send any request.
-fn read_only(verb: &str, second: Option<&str>, rest: &[Arg]) -> Truth {
+fn read_only(verb: &str, second: Option<&str>, args: &[Arg]) -> Truth {
     let among = |names: &[&str]| {
         second.map_or(Truth::Unknown, |word| {
             Truth::from_bool(names.contains(&word))
         })
     };
     match verb {
-        "get" => command_options(rest, GET.as_slice()).map_or(Truth::Unknown, |parsed| {
-            Truth::from_bool(raw_path(&parsed).is_none())
-        }),
+        "get" => {
+            command_options(args, GET.as_slice()).map_or(Truth::Unknown, |parsed| {
+                match parsed.values("raw").last().map(|path| path.literal()) {
+                    None | Some(Some("")) => Truth::Yes,
+                    Some(Some(_)) => Truth::No,
+                    Some(None) => Truth::Unknown,
+                }
+            })
+        }
         "describe" | "logs" | "top" | "events" | "explain" | "api-resources" | "api-versions"
         | "version" | "cluster-info" | "wait" => Truth::Yes,
         "auth" => among(&["can-i", "whoami"]),
@@ -203,11 +210,11 @@ fn read_only(verb: &str, second: Option<&str>, rest: &[Arg]) -> Truth {
 ///
 /// `describe secret` prints only the size of each key, while `config view` prints the
 /// credentials in the kubeconfig with `--raw` or `--flatten`, which skip their redaction.
-fn reads_secrets(verb: &str, second: Option<&str>, rest: &[Arg]) -> Truth {
+fn reads_secrets(verb: &str, second: Option<&str>, args: &[Arg]) -> Truth {
     match (verb, second) {
         ("get", _) => {}
         ("config", Some("view")) => {
-            return command_options(rest, CONFIG_VIEW.as_slice())
+            return command_options(args, CONFIG_VIEW.as_slice())
                 .map_or(Truth::Unknown, |parsed| {
                     Truth::from_bool(parsed.has("raw") || parsed.has("flatten"))
                 });
@@ -215,7 +222,7 @@ fn reads_secrets(verb: &str, second: Option<&str>, rest: &[Arg]) -> Truth {
         ("config", None) => return Truth::Unknown,
         _ => return Truth::No,
     }
-    let Some(parsed) = command_options(rest, GET.as_slice()) else {
+    let Some(parsed) = command_options(args, GET.as_slice()) else {
         return Truth::Unknown;
     };
     if let Some(path) = raw_path(&parsed) {

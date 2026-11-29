@@ -302,9 +302,9 @@ impl Walker<'_, '_> {
     ) -> Vec<Vec<Chunk>> {
         let unknown = vec![vec![UNKNOWN]];
         // An operator on one value makes one value, which stays one word in quotes.
-        let one_value = |parameter: &Parameter, indirect: bool| {
+        let one_value = |clobbered: bool, parameter: &Parameter, indirect: bool| {
             vec![vec![Chunk::Unknown {
-                stays: quoted && is_scalar(parameter, indirect),
+                stays: quoted && is_scalar(clobbered, parameter, indirect),
             }]]
         };
         match expression {
@@ -316,7 +316,7 @@ impl Walker<'_, '_> {
                 vec![vec![value_chunk_in(
                     &value,
                     quoted,
-                    is_scalar(parameter, *indirect),
+                    is_scalar(state.clobbered(), parameter, *indirect),
                 )]]
             }
             ParameterExpr::UseDefaultValues {
@@ -337,7 +337,7 @@ impl Walker<'_, '_> {
                     alternatives.push(vec![value_chunk_in(
                         &value,
                         quoted,
-                        is_scalar(parameter, *indirect),
+                        is_scalar(state.clobbered(), parameter, *indirect),
                     )]);
                 }
                 if uses_default {
@@ -379,7 +379,7 @@ impl Walker<'_, '_> {
                 vec![vec![value_chunk_in(
                     &value,
                     quoted,
-                    is_scalar(parameter, *indirect),
+                    is_scalar(state.clobbered(), parameter, *indirect),
                 )]]
             }
             ParameterExpr::AssignDefaultValues {
@@ -445,7 +445,7 @@ impl Walker<'_, '_> {
             } => {
                 self.lookup(state, parameter, *indirect);
                 self.maybe_expand(state, pattern.as_deref().unwrap_or_default());
-                one_value(parameter, *indirect)
+                one_value(state.clobbered(), parameter, *indirect)
             }
             ParameterExpr::ReplaceSubstring {
                 parameter,
@@ -457,7 +457,7 @@ impl Walker<'_, '_> {
                 self.lookup(state, parameter, *indirect);
                 self.maybe_expand(state, pattern);
                 self.maybe_expand(state, replacement.as_deref().unwrap_or_default());
-                one_value(parameter, *indirect)
+                one_value(state.clobbered(), parameter, *indirect)
             }
             ParameterExpr::Substring {
                 parameter,
@@ -471,7 +471,7 @@ impl Walker<'_, '_> {
                         walker.arithmetic(state, &expression.value);
                     });
                 }
-                one_value(parameter, *indirect)
+                one_value(state.clobbered(), parameter, *indirect)
             }
             ParameterExpr::Transform {
                 parameter,
@@ -483,7 +483,7 @@ impl Walker<'_, '_> {
                 if matches!(op, ParameterTransformOp::PromptExpand) {
                     self.opaque_here(state, "a prompt expansion, which runs code in the value");
                 }
-                one_value(parameter, *indirect)
+                one_value(state.clobbered(), parameter, *indirect)
             }
             ParameterExpr::VariableNames { .. } | ParameterExpr::MemberKeys { .. } => unknown,
         }
@@ -796,9 +796,11 @@ fn value_chunk_in(value: &Value, quoted: bool, scalar: bool) -> Chunk {
 }
 
 /// Returns whether a parameter expands to one value: not `$@`, `$*`, every element of an
-/// array, or an indirect `${!x}`, whose value may name such an array.
-const fn is_scalar(parameter: &Parameter, indirect: bool) -> bool {
-    !indirect
+/// array, or an indirect `${!x}`, whose value may name such an array, and nothing after code
+/// the walk did not follow, which may have made a name a reference to an array.
+const fn is_scalar(clobbered: bool, parameter: &Parameter, indirect: bool) -> bool {
+    !clobbered
+        && !indirect
         && !matches!(
             parameter,
             Parameter::NamedWithAllIndices { .. }

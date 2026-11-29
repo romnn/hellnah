@@ -13,6 +13,8 @@
   tables, so a value such as `-m --patch` is a message.
 - **`kubectl config view --flatten` reads secrets** as `--raw` does, since it skips the same
   redaction, and `kubectl get --raw ''` is an ordinary read.
+- **`cp`, `mv` and `ln` with a backup option may write anywhere,** since the backup's name
+  depends on the mode and `SIMPLE_BACKUP_SUFFIX`; before, the backup was missed.
 
 ## v0.1.1
 
