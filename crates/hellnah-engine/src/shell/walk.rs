@@ -668,7 +668,7 @@ pub(super) fn with_changes(states: Vec<State>, inner: &Outcomes) -> Vec<State> {
 
 /// Returns whether the shell calls a function of this name by itself, at a hook such as a
 /// change of directory, a missing command or a signal, where the walk does not follow it.
-fn is_hook(name: &str, dialect: &Dialect) -> bool {
+pub(super) fn is_hook(name: &str, dialect: &Dialect) -> bool {
     match dialect {
         Dialect::Zsh => {
             name.starts_with("TRAP")

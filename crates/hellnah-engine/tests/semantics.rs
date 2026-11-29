@@ -522,11 +522,10 @@ fn bounds_are_opaque() -> Result<()> {
     let long = "true; ".repeat(5000);
     let nested = format!("{}true{}", "(".repeat(70), ")".repeat(70));
     let prefixes = format!("{}ls", "command ".repeat(5000));
-    assert_decisions(&[
-        (long.as_str(), Unknown),
-        (nested.as_str(), Unknown),
-        (prefixes.as_str(), Allow),
-    ])
+    assert_decisions(&[(long.as_str(), Unknown), (nested.as_str(), Unknown)])?;
+    // zsh's options decide `command command`, so only bash walks the whole chain.
+    expect_that!(decide(shell(&prefixes, &[Dialect::Bash]))?, eq(Allow));
+    Ok(())
 }
 
 /// The deepest nesting the bounds admit is walked within a test thread's stack, a quarter of
@@ -753,6 +752,74 @@ fn shell(command: &str, shells: &[Dialect]) -> Action {
     }
 }
 
+/// Each precommand modifier sets how the name after it is looked up, and a name whose lookup
+/// zsh's options decide, or that may be a builtin a module adds, is left to the harness.
+#[gtest]
+fn modifiers_set_the_next_lookup() -> Result<()> {
+    let policy = policy()?;
+    let decide = |command: &str, dialect: Dialect| {
+        let request = Request {
+            action: shell(command, &[dialect]),
+            context: context(),
+        };
+        outcome(&hellnah_engine::decide(&policy, &request, &OneFile))
+    };
+    for (dialect, command, expected) in [
+        (Dialect::Bash, "builtin exec git push --force", Deny),
+        (Dialect::Bash, "builtin command git push --force", Deny),
+        (Dialect::Bash, "builtin /usr/bin/git push --force", Unknown),
+        (Dialect::Bash, "exec git push --force", Deny),
+        (Dialect::Zsh, "command git push --force", Deny),
+        (Dialect::Zsh, "command cd /w", Unknown),
+        (
+            Dialect::Zsh,
+            "f() { git push --force; }; command noglob f",
+            Unknown,
+        ),
+        (Dialect::Zsh, "f() { git push --force; }; exec f", Unknown),
+        (Dialect::Zsh, "builtin exec git push --force", Deny),
+        (Dialect::Sh, "builtin cd /w", Unknown),
+        // zsh looks up `--` as the builtin's name, and a `noglob` after another modifier comes
+        // after the walk expanded the words.
+        (Dialect::Zsh, "builtin -- eval 'git push --force'", Unknown),
+        (
+            Dialect::Zsh,
+            "f() { git push --force; }; builtin noglob f",
+            Unknown,
+        ),
+    ] {
+        expect_that!(
+            decide(command, dialect.clone()),
+            eq(expected),
+            "for {command:?} in {dialect:?}"
+        );
+    }
+    // A hook from the shell's start that can run between commands leaves nothing known, one
+    // that runs as the shell exits leaves a definite deny, and `precmd` never runs.
+    for (hook, command, expected) in [
+        ("chpwd", "git status", Unknown),
+        // A failed `cd` skips the push, so even a deny would claim too much.
+        ("chpwd", "cd /w/.env && git push --force", Unknown),
+        ("zshexit", "git push --force", Deny),
+        ("zshexit", "git status", Unknown),
+        ("precmd", "git status", Defer),
+    ] {
+        let request = Request {
+            action: shell(command, &[Dialect::Zsh]),
+            context: Context {
+                functions: [hook.to_owned()].into(),
+                ..context()
+            },
+        };
+        expect_that!(
+            outcome(&hellnah_engine::decide(&policy, &request, &OneFile)),
+            eq(expected),
+            "for {hook} with {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `--receive-pack`, abbreviated too, names a program a push runs, which leaves an allowed push
 /// to the harness.
 #[gtest]
@@ -815,7 +882,6 @@ fn startup_functions_and_aliases_are_opaque() -> Result<()> {
             ("builtin cd /w; git status", Unknown),
             ("gp", Unknown),
             ("function ls { :; }; ls", Unknown),
-            ("exec git push --force", Deny),
         ] {
             expect_that!(
                 decide(command, &dialect),

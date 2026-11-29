@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Each precommand modifier sets how the name after it is looked up,** as bash and zsh do, so
+  `builtin exec git push --force` runs git. A name zsh's `POSIX_BUILTINS` option decides, such
+  as a builtin after zsh's `command` or a function after its `exec`, and an unlisted name after
+  `builtin` are left to the harness. A hook function from the shell's start counts: one that can
+  run between commands, such as zsh's `chpwd`, leaves nothing known, `zshexit` leaves what came
+  before it, and the prompt hooks never run for `zsh -c`.
 - **`git stash` reads its options from a table,** so `git stash push -m --end-of-options --patch`
   prompts, as git reads it, instead of being unknown.
 - **`hellnah hook claude --log-only FILE` records decisions without answering,** so a policy can
