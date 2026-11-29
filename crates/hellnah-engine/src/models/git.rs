@@ -10,6 +10,8 @@
 use super::options::{
     END_OF_OPTIONS, Item, Opt, Parsed, Style, Syntax, Takes, both, given, long, parse, short,
 };
+use std::sync::LazyLock;
+
 use super::{Behavior, Child, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
 use crate::truth::Truth;
@@ -96,17 +98,54 @@ fn assigned_identity(assigned: &[String]) -> Truth {
     )
 }
 
+/// The options of `git stash save`, from git 2.56.
+const STASH_SAVE: &[Opt] = &[
+    both('k', "keep-index", Takes::Nothing),
+    both('S', "staged", Takes::Nothing),
+    both('p', "patch", Takes::Nothing),
+    long("auto-advance", Takes::Nothing),
+    both('U', "unified", Takes::Value),
+    long("inter-hunk-context", Takes::Value),
+    QUIET,
+    both('u', "include-untracked", Takes::Nothing),
+    both('a', "all", Takes::Nothing),
+    both('m', "message", Takes::Value),
+];
+
+/// The options of `git stash push`, which are `save`'s and its pathspec options.
+static STASH_PUSH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let pathspec = [
+        long("pathspec-from-file", Takes::Value),
+        long("pathspec-file-nul", Takes::Nothing),
+    ];
+    [STASH_SAVE, &pathspec].concat()
+});
+
 /// Returns whether `git stash` prompts: `push` or `save` with `-p`, or options alone, which
-/// mean `push`.
+/// mean `push` and end at its first operand.
 fn stash_interactive(args: &[Arg]) -> Truth {
-    let patch = ["-p", "--patch"];
-    match args.split_first() {
-        Some((Arg::Literal(word), rest)) if word == "push" || word == "save" => {
-            given_raw(rest, &patch)
+    let (words, options, stop_at_operand): (&[Arg], &'static [Opt], bool) = match args.split_first()
+    {
+        Some((Arg::Literal(word), rest)) if word == "push" => (rest, STASH_PUSH.as_slice(), false),
+        Some((Arg::Literal(word), rest)) if word == "save" => (rest, STASH_SAVE, false),
+        Some((Arg::Literal(word), _)) if word.starts_with('-') => {
+            (args, STASH_PUSH.as_slice(), true)
         }
-        Some((Arg::Literal(word), _)) if word.starts_with('-') => given_raw(args, &patch),
-        None | Some((Arg::Literal(_), _)) => Truth::No,
-        Some(_) => Truth::Unknown,
+        None | Some((Arg::Literal(_), _)) => return Truth::No,
+        Some(_) => return Truth::Unknown,
+    };
+    let parsed = parse(
+        words,
+        &Syntax {
+            style: Style::Git,
+            options,
+            stop_at_operand,
+        },
+    );
+    if parsed.uncertain {
+        Truth::Unknown
+    } else {
+        Truth::from_bool(parsed.has("patch"))
     }
 }
 

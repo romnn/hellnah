@@ -1197,7 +1197,13 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         // `--end-of-options` makes `--patch` a path, unless an option takes it as a value.
         ("git add --end-of-options --patch", Defer),
         ("timeout 5 git add -- --patch", Defer),
-        ("git stash push -m --end-of-options --patch", Unknown),
+        // `-m` takes `--end-of-options` as its message, so the stash prompts.
+        ("git stash push -m --end-of-options --patch", Ask),
+        ("git stash -m x -p", Ask),
+        ("git stash -m x show -p", Defer),
+        // `save` has no pathspec options, so git refuses this.
+        ("git stash save --pathspec-file-nul -qp", Unknown),
+        ("git stash save --pat", Ask),
         ("git commit -am x", Defer),
         // `"$msg"` is one word, which `-m` takes, so the option after it still counts.
         ("git commit -m \"$msg\" --author=x", Ask),
