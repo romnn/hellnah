@@ -134,35 +134,34 @@ fn raw_path(parsed: &Parsed) -> Option<&Arg> {
         .filter(|path| path.literal() != Some(""))
 }
 
-/// Returns whether the command may name a kubeconfig, which can run a credential program: a
-/// `--kubeconfig` with a value that is not empty, or a word whose text may be one, before `--`,
-/// after which the words are a remote command's.
+/// Returns whether the command may name a kubeconfig that is not empty, which can run a
+/// credential program: the one its options give, or, where an option the walk does not list
+/// may take any word as its value, any word that may be that option.
 ///
 /// The user's own kubeconfig can run one too, but that one is theirs.
 fn names_kubeconfig(args: &[Arg]) -> bool {
-    let flag = "--kubeconfig";
-    let mut words = args
-        .iter()
-        .take_while(|arg| arg.literal() != Some("--"))
-        .peekable();
-    while let Some(arg) = words.next() {
-        let names = match arg {
-            Arg::Literal(word) if word == flag => {
-                words.peek().is_none_or(|value| value.literal() != Some(""))
-            }
-            Arg::Literal(word) => word
-                .strip_prefix("--kubeconfig=")
-                .is_some_and(|value| !value.is_empty()),
-            Arg::Unknown { prefix, .. } => {
-                flag.starts_with(prefix.as_str()) || prefix.starts_with(flag)
-            }
-            Arg::Below { .. } | Arg::Pipe(_) => false,
-        };
-        if names {
-            return true;
-        }
+    let parsed = parse(
+        args,
+        &Syntax {
+            style: Style::Pflag,
+            options: GLOBAL,
+            stop_at_operand: false,
+        },
+    );
+    if !parsed.uncertain {
+        return parsed
+            .values("kubeconfig")
+            .last()
+            .is_some_and(|file| file.literal() != Some(""));
     }
-    false
+    let flag = "--kubeconfig";
+    args.iter().any(|arg| match arg {
+        Arg::Literal(word) => word == flag || word.starts_with("--kubeconfig="),
+        Arg::Unknown { prefix, .. } => {
+            flag.starts_with(prefix.as_str()) || prefix.starts_with(flag)
+        }
+        Arg::Below { .. } | Arg::Pipe(_) => false,
+    })
 }
 
 pub(super) fn behavior(args: &[Arg]) -> Behavior {

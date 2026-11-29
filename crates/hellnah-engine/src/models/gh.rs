@@ -164,12 +164,21 @@ fn api(args: &[Arg]) -> Behavior {
     if parsed.uncertain {
         return Behavior::unknown(Subcommand::Known(Vec::new()), &["read_only"], args);
     }
-    // `--cache` with a positive duration writes the response into gh's cache directory.
-    let caches = parsed.values("cache").last().is_some_and(|ttl| {
-        ttl.literal().is_none_or(|ttl| {
-            !ttl.starts_with('-') && ttl.contains(['1', '2', '3', '4', '5', '6', '7', '8', '9'])
+    // `--cache` with a positive duration, or an `X-GH-CACHE-TTL` header, writes the response
+    // into gh's cache directory.
+    let header = parsed.values("header").iter().any(|header| {
+        header.literal().is_none_or(|header| {
+            header
+                .get(..14)
+                .is_some_and(|name| name.eq_ignore_ascii_case("x-gh-cache-ttl"))
         })
     });
+    let caches = header
+        || parsed.values("cache").last().is_some_and(|ttl| {
+            ttl.literal().is_none_or(|ttl| {
+                !ttl.starts_with('-') && ttl.contains(['1', '2', '3', '4', '5', '6', '7', '8', '9'])
+            })
+        });
     let cache = Arg::unknown();
     let mut behavior =
         Behavior::nothing().on_each(EffectKind::Write, caches.then_some(&cache), Recursion::No);

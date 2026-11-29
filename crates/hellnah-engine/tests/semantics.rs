@@ -412,6 +412,7 @@ fn names_and_objects_both_match() -> Result<()> {
         // `--cache` writes the response into gh's cache directory.
         ("gh api user --cache 1h", Unknown),
         ("gh api user --cache=0s", Defer),
+        ("gh api user --cache=0s -H 'X-GH-CACHE-TTL: 1h'", Unknown),
         ("gh api user", Defer),
         ("cp -b --backup=none settings copy", Defer),
     ])?;
@@ -1353,7 +1354,9 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("kubectl get pods", Defer),
         // An empty kubeconfig is the default one, and words after `--` are a remote command's.
         ("kubectl get pods --kubeconfig=", Defer),
-        ("kubectl exec app -- tool --kubeconfig=/tmp/x", Ask),
+        ("kubectl get pods -- --kubeconfig=/tmp/x", Defer),
+        // `--as` takes `--` as its value, so the kubeconfig after it counts.
+        ("kubectl describe pods --as -- --kubeconfig=x", Unknown),
         ("kubectl get secret,cm x -o yaml", Ask),
         ("kubectl get secret x --template '{{.data}}'", Ask),
         ("kubectl get secrets", Defer),
