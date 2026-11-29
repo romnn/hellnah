@@ -172,7 +172,7 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
     )))
 }
 
-/// Returns the log line for a call, starting with a newline, or `None` for a tool the engine
+/// Returns the log line for a call, with its final newline, or `None` for a tool the engine
 /// has no opinion on: when it ran, `time` in seconds since the Unix epoch, which call it was,
 /// and what the hook decided or why it could not.
 ///
@@ -203,8 +203,7 @@ pub(crate) fn log_line(decided: &Decided, time: u64) -> Option<String> {
             line.insert("error".to_owned(), json!(message));
         }
     }
-    // The record starts its own line, so one after an earlier record's fragment stays whole.
-    Some(format!("\n{}", serde_json::Value::Object(line)))
+    Some(format!("{}\n", serde_json::Value::Object(line)))
 }
 
 #[cfg(test)]

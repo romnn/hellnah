@@ -173,7 +173,6 @@ fn logs_instead_of_answering() -> Result<()> {
     expect_that!(text, not(contains_substring("secret")));
     let lines: Vec<serde_json::Value> = text
         .lines()
-        .filter(|line| !line.is_empty())
         .map(serde_json::from_str)
         .collect::<std::result::Result<_, _>>()?;
     let [push, write, missing, broken] = lines.as_slice() else {

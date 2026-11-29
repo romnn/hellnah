@@ -326,7 +326,8 @@ fn hook_claude(
 }
 
 /// Appends a record to the log with one `write` call, so records from hooks that run at once
-/// do not interleave, creating the log and its directory as needed.
+/// do not interleave, creating the log and its directory as needed. A short write, as on a
+/// full disk, leaves a broken line.
 ///
 /// Only its owner may read the log, since commands can hold secrets: a new one is private,
 /// and an existing one must be a regular file only its owner can read, or nothing is written.
@@ -345,7 +346,7 @@ fn append(log: &Path, record: &str) -> std::io::Result<()> {
             if std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o077 != 0 =>
         {
             return Err(std::io::Error::other(
-                "others can read it; make it private with chmod 600",
+                "others can read it; log to a new file instead",
             ));
         }
         Ok(_) => {}
