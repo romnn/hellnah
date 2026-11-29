@@ -26,18 +26,41 @@ pub(crate) struct Payload {
     #[serde(default)]
     tool_input: serde_json::Value,
     cwd: String,
-    /// The session and the tool call, which tie a logged decision to the session's transcript;
-    /// read as they come, since answering never needs them.
-    #[serde(default)]
-    session_id: serde_json::Value,
-    #[serde(default)]
-    tool_use_id: serde_json::Value,
+}
+
+/// Which call a payload is, for the log: its tool and working directory, and the session and
+/// tool-call ids that find it in the session's transcript.
+pub(crate) struct Call {
+    tool: String,
+    cwd: String,
+    session_id: Option<String>,
+    tool_use_id: Option<String>,
+}
+
+impl Call {
+    /// Returns the call a payload is, with the ids of its raw `input` when they are strings.
+    ///
+    /// The ids are read apart from the [`Payload`], so answering never depends on them.
+    pub(crate) fn of(payload: &Payload, input: &str) -> Self {
+        let raw: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
+        let id = |key: &str| {
+            raw.get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        Self {
+            tool: payload.tool_name.clone(),
+            cwd: payload.cwd.clone(),
+            session_id: id("session_id"),
+            tool_use_id: id("tool_use_id"),
+        }
+    }
 }
 
 /// What the hook made of one call, for the log.
 pub(crate) struct Decided {
-    /// The call's payload, unless it does not parse.
-    pub(crate) payload: Option<Payload>,
+    /// The call, unless its payload does not parse.
+    pub(crate) call: Option<Call>,
     /// The request and its verdict, `None` for a tool the engine has no opinion on, or why
     /// there is none.
     pub(crate) outcome: Result<Option<(Request, Verdict)>, String>,
@@ -149,7 +172,7 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
     )))
 }
 
-/// Returns the log line for a call, with its final newline, or `None` for a tool the engine
+/// Returns the log line for a call, starting with a newline, or `None` for a tool the engine
 /// has no opinion on: when it ran, `time` in seconds since the Unix epoch, which call it was,
 /// and what the hook decided or why it could not.
 ///
@@ -157,11 +180,11 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
 pub(crate) fn log_line(decided: &Decided, time: u64) -> Option<String> {
     let mut line = serde_json::Map::new();
     line.insert("time".to_owned(), json!(time));
-    if let Some(payload) = &decided.payload {
-        line.insert("session_id".to_owned(), payload.session_id.clone());
-        line.insert("tool_use_id".to_owned(), payload.tool_use_id.clone());
-        line.insert("tool".to_owned(), json!(payload.tool_name));
-        line.insert("cwd".to_owned(), json!(payload.cwd));
+    if let Some(call) = &decided.call {
+        line.insert("session_id".to_owned(), json!(call.session_id));
+        line.insert("tool_use_id".to_owned(), json!(call.tool_use_id));
+        line.insert("tool".to_owned(), json!(call.tool));
+        line.insert("cwd".to_owned(), json!(call.cwd));
     }
     match &decided.outcome {
         Ok(None) => return None,
@@ -180,9 +203,8 @@ pub(crate) fn log_line(decided: &Decided, time: u64) -> Option<String> {
             line.insert("error".to_owned(), json!(message));
         }
     }
-    let mut line = serde_json::Value::Object(line).to_string();
-    line.push('\n');
-    Some(line)
+    // The record starts its own line, so one after an earlier record's fragment stays whole.
+    Some(format!("\n{}", serde_json::Value::Object(line)))
 }
 
 #[cfg(test)]
@@ -195,8 +217,6 @@ mod tests {
             tool_name: tool.to_owned(),
             tool_input: input,
             cwd: "/w/sub".to_owned(),
-            session_id: serde_json::Value::Null,
-            tool_use_id: serde_json::Value::Null,
         }
     }
 

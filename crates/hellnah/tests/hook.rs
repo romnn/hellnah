@@ -140,11 +140,9 @@ fn malformed_payloads_block() -> Result<()> {
 #[gtest]
 fn logs_instead_of_answering() -> Result<()> {
     let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log-only/decisions.jsonl");
-    std::fs::create_dir_all(log.parent().or_fail()?)?;
-    // A log that others can read is made private.
-    std::fs::write(&log, "")?;
-    #[cfg(unix)]
-    std::fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
+    if log.exists() {
+        std::fs::remove_file(&log)?;
+    }
     let hook = ["hook", "claude", "--log-only", log.to_str().or_fail()?];
     let call = |tool: &str, input: serde_json::Value| {
         serde_json::json!({
@@ -175,6 +173,7 @@ fn logs_instead_of_answering() -> Result<()> {
     expect_that!(text, not(contains_substring("secret")));
     let lines: Vec<serde_json::Value> = text
         .lines()
+        .filter(|line| !line.is_empty())
         .map(serde_json::from_str)
         .collect::<std::result::Result<_, _>>()?;
     let [push, write, missing, broken] = lines.as_slice() else {
@@ -201,19 +200,24 @@ fn logs_instead_of_answering() -> Result<()> {
         std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&log)?.permissions()) & 0o777,
         eq(0o600)
     );
-    // Answering never needs the ids, so one of another type changes nothing.
-    let numbered = serde_json::json!({
-        "tool_use_id": 7,
-        "cwd": "/w",
-        "tool_name": "Bash",
-        "tool_input": {"command": "git status"},
-    });
-    let output = run(
-        &["hook", "claude"],
-        &default_policy(),
-        &numbered.to_string(),
-    )?;
-    expect_that!(output.status.code(), some(eq(0)));
+    // A log that others can read gets no more records.
+    #[cfg(unix)]
+    {
+        std::fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
+        let push = call("Bash", serde_json::json!({"command": "git push --force"}));
+        let output = run(&hook, &default_policy(), &push)?;
+        expect_that!(output.status.code(), some(eq(0)));
+        expect_that!(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+            contains_substring("others can read it")
+        );
+        expect_that!(std::fs::read_to_string(&log)?, eq(&text));
+    }
+    // Answering never reads the ids, so a repeated one of another type changes nothing.
+    let numbered = r#"{"tool_use_id": 7, "tool_use_id": {"x": 1}, "cwd": "/w",
+        "tool_name": "Bash", "tool_input": {"command": "git push --force"}}"#;
+    let output = run(&["hook", "claude"], &default_policy(), numbered)?;
+    expect_that!(decision(&output)?, eq("deny"));
     Ok(())
 }
 

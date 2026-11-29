@@ -284,7 +284,7 @@ fn hook_claude(
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown panic".to_owned());
             claude::Decided {
-                payload: None,
+                call: None,
                 outcome: Err(format!("hellnah panicked: {message}")),
             }
         });
@@ -325,39 +325,44 @@ fn hook_claude(
     }
 }
 
-/// Appends a line to the log with one `write` call, so lines from hooks that run at once do
-/// not interleave, creating the log and its directory as needed.
+/// Appends a record to the log with one `write` call, so records from hooks that run at once
+/// do not interleave, creating the log and its directory as needed.
 ///
-/// Only its owner may read the log, since commands can hold secrets, so one that others can
-/// read is made private first. A short write, as on a full disk, still ends its fragment, so
-/// the next line stays whole.
-fn append(log: &Path, line: &str) -> std::io::Result<()> {
+/// Only its owner may read the log, since commands can hold secrets: a new one is private,
+/// and an existing one must be a regular file only its owner can read, or nothing is written.
+fn append(log: &Path, record: &str) -> std::io::Result<()> {
     if let Some(directory) = log.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(directory)?;
+    }
+    match std::fs::metadata(log) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(std::io::Error::other("it is not a regular file"));
+        }
+        #[cfg(unix)]
+        Ok(metadata)
+            if std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o077 != 0 =>
+        {
+            return Err(std::io::Error::other(
+                "others can read it; make it private with chmod 600",
+            ));
+        }
+        Ok(_) => {}
     }
     let mut options = std::fs::OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(log)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        if file.metadata()?.permissions().mode() & 0o077 != 0 {
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        }
+    let written = options.open(log)?.write(record.as_bytes())?;
+    if written == record.len() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "wrote {written} of the record's {} bytes",
+            record.len()
+        )))
     }
-    let written = file.write(line.as_bytes())?;
-    if written == line.len() {
-        return Ok(());
-    }
-    if written > 0 {
-        file.write_all(b"\n")?;
-    }
-    Err(std::io::Error::other(format!(
-        "wrote {written} of the line's {} bytes",
-        line.len()
-    )))
 }
 
 /// Writes bytes to stdout with one `write` call, returning how many it wrote.
@@ -397,7 +402,7 @@ fn decide_claude(
         Ok(payload) => payload,
         Err(message) => {
             return claude::Decided {
-                payload: None,
+                call: None,
                 outcome: Err(message),
             };
         }
@@ -419,7 +424,7 @@ fn decide_claude(
         })
     });
     claude::Decided {
-        payload: Some(payload),
+        call: Some(claude::Call::of(&payload, &input)),
         outcome,
     }
 }
