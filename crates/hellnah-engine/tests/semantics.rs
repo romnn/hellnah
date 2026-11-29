@@ -782,8 +782,10 @@ fn receive_pack_runs_a_program() -> Result<()> {
             eq(expected),
             "for {command:?}"
         );
-/// A name the shell defines as a function or alias at its start runs code the walk cannot
-/// see, unless `command` skips functions or the command defines its own.
+    }
+    Ok(())
+}
+
 /// A function or alias the shell defines at its start runs code the walk cannot see. A
 /// function stays until the command removes or replaces it and is missing from a fresh shell,
 /// while an alias replaces the command's name before any function is looked up.
