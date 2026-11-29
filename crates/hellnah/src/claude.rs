@@ -300,7 +300,9 @@ fn defined_names(text: &str) -> Startup {
             .strip_prefix("eval $'")
             .or_else(|| line.strip_prefix("eval -- $'"))
         {
-            // bash quotes a name with `$'…'`, escaping bytes outside the locale's characters.
+            // bash quotes a name with `$'…'`, escaping bytes outside the locale's characters, and
+            // writes `function` before a name that is a reserved word.
+            let rest = rest.strip_prefix("function ").unwrap_or(rest);
             names
                 .functions
                 .extend(name(rest, &[' ']).and_then(|function| unescape(&function)));
@@ -314,42 +316,41 @@ fn defined_names(text: &str) -> Startup {
     names
 }
 
-/// Returns the text a `$'…'` escape sequence stands for, such as `\303\251` for `é`, or
-/// `None` when it is no UTF-8 text.
+/// Returns the name a `$'…'` quoted text stands for, as bash's `%q` writes it: three octal
+/// digits for a byte outside the locale, such as `\303\251` for `é`, or a named escape such as
+/// `\a`; `None` when it is no UTF-8 text.
 fn unescape(text: &str) -> Option<String> {
     let mut bytes = Vec::new();
-    let mut characters = text.chars().peekable();
-    while let Some(character) = characters.next() {
-        if character != '\\' {
-            let mut buffer = [0; 4];
-            bytes.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        rest = tail;
+        if byte != b'\\' {
+            bytes.push(byte);
             continue;
         }
-        let (radix, digits) = match characters.peek() {
-            Some('x') => {
-                characters.next();
-                (16, 2)
+        let (&escaped, tail) = rest.split_first()?;
+        rest = tail;
+        let named = match escaped {
+            b'a' => 0x07,
+            b'b' => 0x08,
+            b'e' | b'E' => 0x1b,
+            b'f' => 0x0c,
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b't' => b'\t',
+            b'v' => 0x0b,
+            b'0'..=b'7' => {
+                let digits = text
+                    .as_bytes()
+                    .get(text.len() - rest.len() - 1..)?
+                    .get(..3)?;
+                rest = rest.get(2..)?;
+                let digits = std::str::from_utf8(digits).ok()?;
+                u8::from_str_radix(digits, 8).ok()?
             }
-            Some('0'..='7') => (8, 3),
-            Some(_) => {
-                let escaped = characters.next()?;
-                let mut buffer = [0; 4];
-                bytes.extend_from_slice(escaped.encode_utf8(&mut buffer).as_bytes());
-                continue;
-            }
-            None => return None,
+            other => other,
         };
-        let mut value: u32 = 0;
-        for _ in 0..digits {
-            match characters.peek().and_then(|digit| digit.to_digit(radix)) {
-                Some(digit) => {
-                    value = value * radix + digit;
-                    characters.next();
-                }
-                None => break,
-            }
-        }
-        bytes.push(u8::try_from(value).ok()?);
+        bytes.push(named);
     }
     String::from_utf8(bytes).ok()
 }
@@ -542,9 +543,11 @@ mod tests {
         let odd = defined_names(indoc::indoc! {r"
             eval -- $'-date () \n{ \n    :\n}' > /dev/null 2>&1
             eval $'\303\251 () \n{ \n    :\n}' > /dev/null 2>&1
+            eval $'pre\apost () \n{ \n    :\n}' > /dev/null 2>&1
+            eval $'function time () \n{ \n    :\n}' > /dev/null 2>&1
         "});
         let functions: Vec<&str> = odd.functions.iter().map(String::as_str).collect();
-        assert_eq!(functions, ["-date", "é"]);
+        assert_eq!(functions, ["-date", "pre\u{7}post", "time", "é"]);
         // Without Claude Code's wrapper, the user's `grep` stands.
         let alone = defined_names("eval $'grep () \\n{ \\n    :\\n}' > /dev/null 2>&1\n");
         assert!(alone.functions.contains("grep"));
