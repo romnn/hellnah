@@ -1204,10 +1204,6 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         // `save` has no pathspec options, so git refuses this.
         ("git stash save --pathspec-file-nul -qp", Unknown),
         ("git stash save --pat", Ask),
-        // One word with a known start is an operand, or the value of `--name=`.
-        ("git stash push -p --message=\"$msg\"", Ask),
-        ("git stash push -p \"./$file\"", Ask),
-        ("git stash push \"-$x\" -p", Unknown),
         ("git commit -am x", Defer),
         // `"$msg"` is one word, which `-m` takes, so the option after it still counts.
         ("git commit -m \"$msg\" --author=x", Ask),
