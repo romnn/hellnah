@@ -11,6 +11,12 @@
   `builtin exec git push --force` runs git, and zsh's `exec` can run a shell function. A hook
   function from the shell's start counts where the shell runs it: zsh's `chpwd` at `cd`, and
   exit hooks, traps and missing-command handlers at any time.
+- **Each precommand modifier sets how the name after it is looked up,** as bash and zsh do, so
+  `builtin exec git push --force` runs git. A name zsh's `POSIX_BUILTINS` option decides, such
+  as a builtin after zsh's `command` or a function after its `exec`, and an unlisted name after
+  `builtin` are left to the harness. A hook function from the shell's start counts: one that can
+  run between commands, such as zsh's `chpwd`, leaves nothing known, `zshexit` leaves what came
+  before it, and the prompt hooks never run for `zsh -c`.
 
 - **`hellnah hook claude --log-only FILE` records decisions without answering,** so a policy can
   run beside your existing controls and show what it would have asked or denied before it

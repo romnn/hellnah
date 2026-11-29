@@ -38,6 +38,28 @@ const RESERVED_WORDS: &str = "\
     ! [[ ]] { } case coproc declare do done elif else end esac export fi float for foreach \
     function if in integer local nocorrect readonly repeat select then time typeset until while";
 
+/// When a hook function can run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HookTime {
+    /// Before or between commands.
+    During,
+    /// As the shell exits.
+    Exit,
+}
+
+/// Returns when a hook function from the shell's start can run, or `None` when it is no hook
+/// or one `zsh -c` never runs, as the prompt and history hooks are.
+fn hook_time(name: &str, dialect: &Dialect) -> Option<HookTime> {
+    if !walk::is_hook(name, dialect) {
+        return None;
+    }
+    match name {
+        "zshexit" | "TRAPEXIT" => Some(HookTime::Exit),
+        "precmd" | "preexec" | "periodic" | "zshaddhistory" => None,
+        _ => Some(HookTime::During),
+    }
+}
+
 /// Walks a command line in one dialect, handing every execution to the evaluator.
 ///
 /// The context gives the environment the shell starts with.
@@ -64,18 +86,18 @@ pub(crate) fn analyze(
     for name in &context.functions {
         state.functions.insert(name.clone(), Function::Startup);
     }
-    // A hook from the shell's start that can run at any time, such as `zshexit`, a trap or a
-    // handler for a missing command, may run code the walk does not see, but leaves what the
-    // walk saw before it: zsh's `chpwd` runs at `cd`, and the prompt and history hooks never
-    // run for `zsh -c`.
-    let anytime = context.functions.iter().any(|name| {
-        walk::is_hook(name, dialect)
-            && !matches!(
-                name.as_str(),
-                "chpwd" | "precmd" | "preexec" | "periodic" | "zshaddhistory"
-            )
-    });
-    let mut entry = anytime.then(|| state.clone());
+    // A hook from the shell's start runs by itself: one that can run before or between
+    // commands leaves nothing known, and one that runs as the shell exits leaves what came
+    // before it.
+    let hooks: Vec<HookTime> = context
+        .functions
+        .iter()
+        .filter_map(|name| hook_time(name, dialect))
+        .collect();
+    if hooks.contains(&HookTime::During) {
+        walker.opaque_here(&mut state, "a function the shell runs by itself");
+    }
+    let mut exit = hooks.contains(&HookTime::Exit).then(|| state.clone());
     state.aliases.clone_from(&context.aliases);
     // An alias named like a reserved word changes how the shell parses a command that uses it.
     let words: Vec<&str> = command
@@ -87,8 +109,8 @@ pub(crate) fn analyze(
     });
     // What reaches the command's stdin is unknown: the harness or a later write may feed it.
     walker.run_code(command, dialect, state, &Stream::Unknown);
-    if let Some(entry) = &mut entry {
-        walker.opaque_here(entry, "a function the shell runs by itself");
+    if let Some(state) = &mut exit {
+        walker.opaque_here(state, "a function the shell runs as it exits");
     }
 }
 

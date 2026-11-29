@@ -48,16 +48,29 @@ pub(super) fn is_read_only(name: &str) -> bool {
     )
 }
 
-/// What a command's name is looked up as, which each precommand modifier sets for the name
-/// after it.
+/// How a command's name is looked up, which each precommand modifier sets for the name after
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lookup {
     /// A function, a builtin or a program.
     Anything,
-    /// A builtin or a program, after `command` or `builtin`.
+    /// A builtin or a program, after `command` outside zsh.
     NoFunctions,
-    /// Only a program, after bash's `exec`.
+    /// Only a builtin, after `builtin`.
+    Builtins,
+    /// Only a program, after `exec` outside zsh.
     Programs,
+    /// After zsh's `command`: a program, or with `POSIX_BUILTINS` a builtin too.
+    ZshCommand,
+    /// After zsh's `exec`: anything, or with `POSIX_BUILTINS` only a program.
+    ZshExec,
+}
+
+impl Lookup {
+    /// Returns whether the name may be a builtin, which a precommand modifier outside zsh is.
+    const fn finds_builtins(self) -> bool {
+        matches!(self, Self::Anything | Self::NoFunctions | Self::Builtins)
+    }
 }
 
 impl Walker<'_, '_> {
@@ -498,9 +511,6 @@ impl Walker<'_, '_> {
     }
 
     /// Runs a command by name: after any precommand modifiers, a function, builtin or program.
-    ///
-    /// A name that is no builtin the walk lists, after `builtin`, still runs as a program: a
-    /// module the command loads, such as zsh's `zsh/zpty`, can add builtins.
     fn run_named(
         &mut self,
         mut state: State,
@@ -523,6 +533,25 @@ impl Walker<'_, '_> {
                 self.opaque_here(&mut state, "an alias the shell defined at its start");
                 return Ran::both(vec![state]);
             }
+            let modifier = match name.as_str() {
+                "command" | "builtin" | "exec" => zsh || lookup.finds_builtins(),
+                "noglob" | "nocorrect" | "-" => zsh,
+                _ => false,
+            };
+            // zsh's `POSIX_BUILTINS` option, which the walk does not know, decides these.
+            let undecided = match lookup {
+                Lookup::ZshCommand => modifier || self.is_builtin(&name),
+                Lookup::ZshExec => {
+                    modifier || self.is_builtin(&name) || state.functions.contains_key(&name)
+                }
+                Lookup::Anything | Lookup::NoFunctions | Lookup::Builtins | Lookup::Programs => {
+                    false
+                }
+            };
+            if undecided {
+                self.opaque_here(&mut state, "a name zsh's options decide how to look up");
+                return Ran::both(vec![state]);
+            }
             if lookup == Lookup::Anything
                 && let Some(&function) = state.functions.get(&name)
             {
@@ -534,8 +563,11 @@ impl Walker<'_, '_> {
                     }
                 };
             }
-            lookup = match name.as_str() {
-                "command" | "builtin" | "exec" if lookup != Lookup::Programs => {
+            if !modifier {
+                break;
+            }
+            match name.as_str() {
+                "command" | "builtin" | "exec" => {
                     match modifier_options(&name, args) {
                         Some(Modified::Run(rest)) => args = rest,
                         Some(Modified::LookupOnly) => return Ran::both(vec![state]),
@@ -547,16 +579,22 @@ impl Walker<'_, '_> {
                             return Ran::both(vec![state]);
                         }
                     }
-                    match name.as_str() {
-                        // zsh's `exec` runs a function or builtin too, bash's only a program.
-                        "exec" if zsh => Lookup::Anything,
-                        "exec" => Lookup::Programs,
-                        _ => Lookup::NoFunctions,
-                    }
+                    lookup = match (name.as_str(), &self.dialect) {
+                        ("command", Dialect::Zsh) => Lookup::ZshCommand,
+                        ("exec", Dialect::Zsh) => Lookup::ZshExec,
+                        ("command", _) => Lookup::NoFunctions,
+                        ("exec", _) => Lookup::Programs,
+                        // dash has no `builtin`, while bash's POSIX mode does.
+                        ("builtin", Dialect::Sh) => {
+                            self.opaque_here(&mut state, "a builtin some shells lack");
+                            return Ran::both(vec![state]);
+                        }
+                        _ => Lookup::Builtins,
+                    };
                 }
-                "noglob" | "nocorrect" | "-" if zsh => Lookup::Anything,
-                _ => break,
-            };
+                "noglob" | "-" => lookup = Lookup::Anything,
+                _ => {}
+            }
             let Some((first, tail)) = args.split_first() else {
                 // `exec` without a command only applies its redirections to the shell.
                 return Ran::both(vec![state]);
@@ -569,7 +607,13 @@ impl Walker<'_, '_> {
             name.clone_from(next);
             args = tail;
         }
-        if lookup != Lookup::Programs && self.is_builtin(&name) {
+        // A name the walk does not list may still be a builtin a module adds, such as zsh's
+        // `zpty`, so it is neither a program nor known to fail.
+        if lookup == Lookup::Builtins && !self.is_builtin(&name) {
+            self.opaque_here(&mut state, "a builtin the walk does not know");
+            return Ran::both(vec![state]);
+        }
+        if lookup.finds_builtins() && self.is_builtin(&name) {
             // Assignments before a builtin last while it runs, or after it before a special
             // builtin in POSIX `sh`, which the walk does not follow.
             if !assignments.is_empty() {
