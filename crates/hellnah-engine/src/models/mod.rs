@@ -304,16 +304,8 @@ fn reads_own_options(program: &str) -> bool {
 /// and on that path alone, since only a model knows that a program walks a tree.
 pub(crate) fn fallback(args: &[Arg]) -> Behavior {
     let mut behavior = Behavior::nothing();
-    let mut operands = false;
     for arg in args {
         let paths = match arg {
-            // After `--` every word is an operand, even one that starts with a dash, as
-            // `git checkout -- --a/../.env` acts on `.env`.
-            Arg::Literal(text) if operands && text.len() <= MAX_PATH_BYTES => vec![literal(text)],
-            Arg::Literal(text) if text == "--" => {
-                operands = true;
-                continue;
-            }
             Arg::Literal(text) => match possible_paths(text) {
                 Some(paths) => paths.into_iter().map(literal).collect(),
                 None => vec![Arg::unknown()],
@@ -354,7 +346,7 @@ const MAX_PATHS_PER_WORD: usize = 16;
 const MAX_PATH_BYTES: usize = 4096;
 
 /// Returns every part of a word that a program may take as a path: the word, unless it is an
-/// option, the text after each `=`, as in `--output=../x`, and every text that may be a
+/// option without a `/`, the text after each `=`, as in `--output=../x`, and every text that may be a
 /// value attached to a run of short options, as `-T/path` and `-ofile` are, which a number
 /// such as `-40` is not.
 ///
@@ -378,14 +370,23 @@ fn possible_paths(text: &str) -> Option<Vec<&str>> {
     let mut paths = Vec::new();
     match text.strip_prefix('-') {
         None => paths.push(text),
-        // `-ofile` is `-o` with `file`, or `-of` with `ile`, depending on the program.
-        Some(letters) if !letters.starts_with('-') => paths.extend(
-            letters
-                .char_indices()
-                .skip(1)
-                .filter_map(|(index, _)| letters.get(index..)),
-        ),
-        Some(_) => {}
+        Some(letters) => {
+            // A program may still take a dash word as a path, after `--` or as an option's
+            // value, and with a `/` the word reaches past a file named like an option:
+            // `git checkout -- --a/../.env` acts on `.env`.
+            if text.contains('/') {
+                paths.push(text);
+            }
+            // `-ofile` is `-o` with `file`, or `-of` with `ile`, depending on the program.
+            if !letters.starts_with('-') {
+                paths.extend(
+                    letters
+                        .char_indices()
+                        .skip(1)
+                        .filter_map(|(index, _)| letters.get(index..)),
+                );
+            }
+        }
     }
     paths.extend(
         text.match_indices('=')
@@ -422,10 +423,13 @@ mod tests {
     #[test]
     fn keeps_every_possible_path() {
         assert_eq!(possible_paths("build"), Some(vec!["build"]));
-        assert_eq!(possible_paths("--output=../x"), Some(vec!["../x"]));
+        assert_eq!(
+            possible_paths("--output=../x"),
+            Some(vec!["--output=../x", "../x"])
+        );
         assert_eq!(
             possible_paths("-T/etc"),
-            Some(vec!["/etc", "c", "etc", "tc"])
+            Some(vec!["-T/etc", "/etc", "c", "etc", "tc"])
         );
         assert_eq!(
             possible_paths("DESTDIR=/usr"),

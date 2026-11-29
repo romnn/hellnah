@@ -434,14 +434,15 @@ fn changes_invalidate_later_resolution() -> Result<()> {
     Ok(())
 }
 
-/// After `--` every word is an operand, so a pathspec that starts with a dash still names the
-/// path it resolves to.
+/// A word that starts with a dash may still be a path, after `--` or as an option's value, and
+/// one with a `/` names the path it resolves to.
 #[gtest]
 fn words_after_end_of_options_are_paths() -> Result<()> {
     assert_decisions(&[
         ("git checkout -- --a/../.git/HEAD", Unknown),
         ("git checkout -- --a/../build/out.o", Defer),
-        ("git checkout --a/../.git/HEAD", Defer),
+        // git may take `--` as an option's value, so a dash word before it counts too.
+        ("git grep -e -- --a/../.git/HEAD", Unknown),
     ])
 }
 
