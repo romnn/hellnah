@@ -2,6 +2,7 @@
 //!
 //! - `hellnah test` runs every example in the policy and every case in its corpus.
 //! - `hellnah hook claude` answers a Claude Code `PreToolUse` hook.
+//! - `hellnah hook claude --log-only FILE` records what it would answer, and answers nothing.
 //!
 //! A policy that fails to load is answered as `always_deny` with the error and how to repair
 //! it, and an internal error or panic exits with status 2 and a message on stderr, which Claude
@@ -11,6 +12,9 @@
 //! or none of it; a write that reports fewer bytes exits with status 2.
 //! A crash the process cannot catch, such as an abort or a timeout, blocks the call only when
 //! the hook is registered with `onFailure: "block"`.
+//!
+//! In log-only mode every call goes on as if the hook were not there: it prints nothing and
+//! exits with status 0, an error included, which it logs instead.
 
 mod claude;
 
@@ -55,7 +59,12 @@ enum Harness {
     /// Claude Code's `PreToolUse` hook: a JSON payload on stdin, the answer on stdout.
     ///
     /// Register it with `onFailure: "block"`, so that a timeout or crash blocks the call.
-    Claude,
+    Claude {
+        /// Appends what each call would be answered to FILE, one JSON object per line, and
+        /// answers nothing, so the session runs as if the hook were not there
+        #[arg(long, value_name = "FILE")]
+        log_only: Option<PathBuf>,
+    },
 }
 
 /// Claude Code reads exit status 2 as a deny and shows stderr to the agent.
@@ -71,7 +80,7 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Test => test(policy_path.as_deref()),
         Command::Hook {
-            harness: Harness::Claude,
+            harness: Harness::Claude { log_only },
         } => {
             let environment = hellnah_engine::Environment {
                 home,
@@ -83,7 +92,7 @@ fn main() -> ExitCode {
                     .map(|(name, _)| name.to_string_lossy().into_owned())
                     .collect(),
             };
-            hook_claude(policy_path.as_deref(), &environment)
+            hook_claude(policy_path.as_deref(), &environment, log_only.as_deref())
         }
     }
 }
@@ -260,41 +269,100 @@ fn describe(action: &Action) -> String {
     }
 }
 
-fn hook_claude(path: Option<&Path>, environment: &hellnah_engine::Environment) -> ExitCode {
+fn hook_claude(
+    path: Option<&Path>,
+    environment: &hellnah_engine::Environment,
+    log_only: Option<&Path>,
+) -> ExitCode {
     // A panic is reported once, below, instead of by the default hook.
     std::panic::set_hook(Box::new(|_| {}));
-    let outcome = std::panic::catch_unwind(|| answer_claude(path, environment));
-    let result = match outcome {
-        Ok(result) => result,
-        Err(payload) => {
+    let decided =
+        std::panic::catch_unwind(|| decide_claude(path, environment)).unwrap_or_else(|payload| {
             let message = payload
                 .downcast_ref::<&str>()
                 .map(|message| (*message).to_owned())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown panic".to_owned());
-            Err(format!("hellnah panicked: {message}"))
+            claude::Decided {
+                call: None,
+                outcome: Err(format!("hellnah panicked: {message}")),
+            }
+        });
+    if let Some(log) = log_only {
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        if let Some(line) = claude::log_line(&decided, time)
+            && let Err(err) = append(log, &line)
+        {
+            eprintln!("hellnah: cannot log to {}: {err}", log.display());
         }
-    };
-    match result {
-        Ok(None) => ExitCode::SUCCESS,
-        Ok(Some(answer)) => match write_once(answer.as_bytes()) {
-            Ok(written) if written == answer.len() => ExitCode::SUCCESS,
-            Ok(written) => {
-                eprintln!(
-                    "hellnah: wrote {written} of the answer's {} bytes; the call is blocked",
-                    answer.len()
-                );
-                ExitCode::from(BLOCKED)
-            }
-            Err(err) => {
-                eprintln!("hellnah: cannot write the answer: {err}; the call is blocked");
-                ExitCode::from(BLOCKED)
-            }
-        },
+        return ExitCode::SUCCESS;
+    }
+    let answer = match decided.outcome {
+        Ok(decided) => decided.and_then(|(_, verdict)| claude::answer(&verdict)),
         Err(message) => {
             eprintln!("{message}; the call is blocked. Report the command that caused this.");
+            return ExitCode::from(BLOCKED);
+        }
+    };
+    let Some(answer) = answer else {
+        return ExitCode::SUCCESS;
+    };
+    match write_once(answer.as_bytes()) {
+        Ok(written) if written == answer.len() => ExitCode::SUCCESS,
+        Ok(written) => {
+            eprintln!(
+                "hellnah: wrote {written} of the answer's {} bytes; the call is blocked",
+                answer.len()
+            );
             ExitCode::from(BLOCKED)
         }
+        Err(err) => {
+            eprintln!("hellnah: cannot write the answer: {err}; the call is blocked");
+            ExitCode::from(BLOCKED)
+        }
+    }
+}
+
+/// Appends a record to the log with one `write` call, so records from hooks that run at once
+/// do not interleave, creating the log and its directory as needed. A short write, as on a
+/// full disk, leaves a broken line.
+///
+/// Only its owner may read the log, since commands can hold secrets: a new one is private,
+/// and an existing one must be a regular file only its owner can read, or nothing is written.
+fn append(log: &Path, record: &str) -> std::io::Result<()> {
+    if let Some(directory) = log.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(directory)?;
+    }
+    match std::fs::metadata(log) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(std::io::Error::other("it is not a regular file"));
+        }
+        #[cfg(unix)]
+        Ok(metadata)
+            if std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o077 != 0 =>
+        {
+            return Err(std::io::Error::other(
+                "others can read it; log to a new file instead",
+            ));
+        }
+        Ok(_) => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = options.open(log)?.write(record.as_bytes())?;
+    if written == record.len() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "wrote {written} of the record's {} bytes",
+            record.len()
+        )))
     }
 }
 
@@ -317,29 +385,47 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
     std::os::windows::io::AsHandle::as_handle(&std::io::stdout()).try_clone_to_owned()
 }
 
-/// Decides one Claude Code payload, returning the answer to print, if any.
-fn answer_claude(
+/// Decides one Claude Code payload.
+fn decide_claude(
     path: Option<&Path>,
     environment: &hellnah_engine::Environment,
-) -> Result<Option<String>, String> {
+) -> claude::Decided {
     let mut input = String::new();
-    std::io::stdin()
+    let payload = std::io::stdin()
         .read_to_string(&mut input)
-        .map_err(|err| format!("hellnah: cannot read the hook payload: {err}"))?;
-    let payload: claude::Payload = serde_json::from_str(&input)
-        .map_err(|err| format!("hellnah: the hook payload is not a PreToolUse payload: {err}"))?;
-    let Some(request) = claude::request(&payload, environment)? else {
-        return Ok(None);
+        .map_err(|err| format!("hellnah: cannot read the hook payload: {err}"))
+        .and_then(|_| {
+            serde_json::from_str::<claude::Payload>(&input).map_err(|err| {
+                format!("hellnah: the hook payload is not a PreToolUse payload: {err}")
+            })
+        });
+    let payload = match payload {
+        Ok(payload) => payload,
+        Err(message) => {
+            return claude::Decided {
+                call: None,
+                outcome: Err(message),
+            };
+        }
     };
-    let verdict = match load(path) {
-        Ok(policy) => hellnah_engine::decide(&policy, &request, &RealFilesystem),
-        // A broken policy cannot tell a hard deny from anything else, so it denies everything.
-        Err(message) => Verdict {
-            decision: Decision::AlwaysDeny,
-            reasons: vec![format!(
-                "{message}. Fix it, then run `hellnah test` to check it."
-            )],
-        },
-    };
-    Ok(claude::answer(&verdict))
+    let outcome = claude::request(&payload, environment).map(|request| {
+        request.map(|request| {
+            let verdict = match load(path) {
+                Ok(policy) => hellnah_engine::decide(&policy, &request, &RealFilesystem),
+                // A broken policy cannot tell a hard deny from anything else, so it denies
+                // everything.
+                Err(message) => Verdict {
+                    decision: Decision::AlwaysDeny,
+                    reasons: vec![format!(
+                        "{message}. Fix it, then run `hellnah test` to check it."
+                    )],
+                },
+            };
+            (request, verdict)
+        })
+    });
+    claude::Decided {
+        call: Some(claude::Call::of(&payload, &input)),
+        outcome,
+    }
 }

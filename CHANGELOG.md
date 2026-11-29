@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`hellnah hook claude --log-only FILE` records decisions without answering,** so a policy can
+  run beside your existing controls and show what it would have asked or denied before it
+  replaces them.
+
 ## v0.1.1
 
 - **A tmux model denies killing your default server in every direct spelling.** A rule

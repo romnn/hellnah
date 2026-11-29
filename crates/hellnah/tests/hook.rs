@@ -134,6 +134,92 @@ fn malformed_payloads_block() -> Result<()> {
     Ok(())
 }
 
+/// In log-only mode the hook answers nothing and exits with status 0, a malformed payload
+/// included, and appends what it decided to the log, one JSON object per line, with the ids
+/// of the call whenever the payload parses.
+#[gtest]
+fn logs_instead_of_answering() -> Result<()> {
+    let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log-only/decisions.jsonl");
+    if log.exists() {
+        std::fs::remove_file(&log)?;
+    }
+    let hook = ["hook", "claude", "--log-only", log.to_str().or_fail()?];
+    let call = |tool: &str, input: serde_json::Value| {
+        serde_json::json!({
+            "session_id": "s",
+            "tool_use_id": "t",
+            "cwd": "/w",
+            "tool_name": tool,
+            "tool_input": input,
+        })
+        .to_string()
+    };
+    for input in [
+        call("Bash", serde_json::json!({"command": "git push --force"})),
+        call(
+            "Write",
+            serde_json::json!({"file_path": "/w/a", "content": "secret"}),
+        ),
+        call("Write", serde_json::json!({"content": "secret"})),
+        "not json".to_owned(),
+        // A tool the engine has no opinion on gets no line.
+        call("WebFetch", serde_json::json!({})),
+    ] {
+        let output = run(&hook, &default_policy(), &input)?;
+        expect_that!(output.status.code(), some(eq(0)));
+        expect_that!(output.stdout, is_empty());
+    }
+    let text = std::fs::read_to_string(&log)?;
+    expect_that!(text, not(contains_substring("secret")));
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<std::result::Result<_, _>>()?;
+    let [push, write, missing, broken] = lines.as_slice() else {
+        return fail!("expected four lines, got {text}");
+    };
+    expect_that!(push["tool_use_id"].as_str(), some(eq("t")));
+    expect_that!(
+        push["action"]["command"].as_str(),
+        some(eq("git push --force"))
+    );
+    expect_that!(push["decision"].as_str(), some(eq("always_deny")));
+    expect_that!(write["action"]["path"].as_str(), some(eq("/w/a")));
+    expect_that!(missing["tool_use_id"].as_str(), some(eq("t")));
+    expect_that!(
+        missing["error"].as_str(),
+        some(contains_substring("file_path"))
+    );
+    expect_that!(
+        broken["error"].as_str(),
+        some(contains_substring("PreToolUse"))
+    );
+    #[cfg(unix)]
+    expect_that!(
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&log)?.permissions()) & 0o777,
+        eq(0o600)
+    );
+    // A log that others can read gets no more records.
+    #[cfg(unix)]
+    {
+        std::fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
+        let push = call("Bash", serde_json::json!({"command": "git push --force"}));
+        let output = run(&hook, &default_policy(), &push)?;
+        expect_that!(output.status.code(), some(eq(0)));
+        expect_that!(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+            contains_substring("others can read it")
+        );
+        expect_that!(std::fs::read_to_string(&log)?, eq(&text));
+    }
+    // Answering never reads the ids, so a repeated one of another type changes nothing.
+    let numbered = r#"{"tool_use_id": 7, "tool_use_id": {"x": 1}, "cwd": "/w",
+        "tool_name": "Bash", "tool_input": {"command": "git push --force"}}"#;
+    let output = run(&["hook", "claude"], &default_policy(), numbered)?;
+    expect_that!(decision(&output)?, eq("deny"));
+    Ok(())
+}
+
 /// `hellnah test` passes on the example policy and fails on a broken example.
 #[gtest]
 fn tests_policies() -> Result<()> {
