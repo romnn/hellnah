@@ -238,9 +238,28 @@ fn cp(args: &[Arg]) -> Behavior {
         return Behavior::nothing();
     }
     let (sources, targets) = landings(&parsed);
-    Behavior::nothing()
+    backups(&parsed)
         .on_each(EffectKind::Read, &sources, Recursion::No)
         .on_each(EffectKind::Write, &targets, Recursion::No)
+}
+
+/// Returns what `cp`, `mv` or `ln` does before its landings: back up a file it replaces, unless
+/// the last `--backup` is `none` or `off`, even with `-b` or `--suffix`, under a name the backup mode and
+/// `SIMPLE_BACKUP_SUFFIX` decide, which the model does not follow, so the backup's path is
+/// unknown.
+fn backups(parsed: &Parsed) -> Behavior {
+    let disabled = parsed
+        .values("backup")
+        .last()
+        .is_some_and(|control| matches!(control.literal(), Some("none" | "off")));
+    let backs_up = !disabled
+        && (parsed.has("backup") || parsed.has("b") || !parsed.values("suffix").is_empty());
+    let backup = Arg::unknown();
+    Behavior::nothing().on_each(
+        EffectKind::Write,
+        backs_up.then_some(&backup),
+        Recursion::No,
+    )
 }
 
 /// Returns the sources of `cp`, `mv` or `ln` and the paths they may land on: inside the `-t`
@@ -289,7 +308,7 @@ fn mv(args: &[Arg]) -> Behavior {
         return Behavior::nothing();
     }
     let (sources, targets) = landings(&parsed);
-    Behavior::nothing()
+    backups(&parsed)
         .on_each_link(EffectKind::Delete, &sources, Recursion::Physical)
         .on_each_link(EffectKind::Write, &targets, Recursion::Physical)
 }
@@ -336,7 +355,7 @@ fn ln(args: &[Arg]) -> Behavior {
     } else {
         landings(&parsed)
     };
-    let mut behavior = Behavior::nothing().on_each_link(EffectKind::Write, &targets, Recursion::No);
+    let mut behavior = backups(&parsed).on_each_link(EffectKind::Write, &targets, Recursion::No);
     if !parsed.has("symbolic") {
         return behavior;
     }

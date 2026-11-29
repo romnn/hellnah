@@ -8,11 +8,12 @@ use crate::truth::Truth;
 pub(crate) enum Arg {
     /// A word whose text is known.
     Literal(String),
-    /// Zero or more words whose text is unknown.
+    /// Zero or more words whose text is unknown, or exactly one when `one_word` is set, as a
+    /// double-quoted `"$x"` always is.
     ///
     /// When `prefix` is not empty, the first of them exists and starts with it, which is
     /// enough to recognize `--force-with-lease=$ref` as that flag.
-    Unknown { prefix: String },
+    Unknown { prefix: String, one_word: bool },
     /// One path at or below `root`, written starting with `root`, such as a match `find` passes
     /// to `-exec`.
     Below { root: String },
@@ -33,7 +34,19 @@ impl Arg {
     pub(crate) const fn unknown() -> Self {
         Self::Unknown {
             prefix: String::new(),
+            one_word: false,
         }
+    }
+
+    /// Returns whether the argument is exactly one word: anything but an unknown run of words.
+    pub(crate) const fn is_one_word(&self) -> bool {
+        !matches!(
+            self,
+            Self::Unknown {
+                one_word: false,
+                ..
+            }
+        )
     }
 }
 

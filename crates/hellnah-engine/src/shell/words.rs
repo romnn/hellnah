@@ -42,9 +42,13 @@ enum Chunk {
     Expanded(String),
     /// A value that is some integer, which is safe in arithmetic.
     Number,
-    /// A value that is unknown.
-    Unknown,
+    /// A value that is unknown; `stays` when it can neither split nor vanish, as a quoted
+    /// scalar expansion such as `"$x"` or `"$(cmd)"`.
+    Unknown { stays: bool },
 }
+
+/// An unknown value that may split into several words or vanish.
+const UNKNOWN: Chunk = Chunk::Unknown { stays: false };
 
 /// Returns whether text holds bash 5.3's `${ cmd; }` or `${| cmd; }`, which brush reads as
 /// literal text although it runs code.
@@ -126,13 +130,13 @@ impl Walker<'_, '_> {
         let mut previous: Option<&WordPieceWithSource> = None;
         for piece in pieces {
             let mut alternatives = if self.misread_after(previous, piece) {
-                vec![vec![Chunk::Unknown]]
+                vec![vec![UNKNOWN]]
             } else {
                 self.piece(state, &piece.piece, quoted)
             };
             previous = Some(piece);
             if result.len().saturating_mul(alternatives.len()) > MAX_ALTERNATIVES {
-                alternatives = vec![vec![Chunk::Unknown]];
+                alternatives = vec![vec![UNKNOWN]];
             }
             let mut next = Vec::new();
             for prefix in &result {
@@ -184,7 +188,7 @@ impl Walker<'_, '_> {
         match piece {
             WordPiece::Text(value) => text(value),
             // `$'…'` escapes are not decoded here.
-            WordPiece::AnsiCQuotedText(value) if value.contains('\\') => vec![vec![Chunk::Unknown]],
+            WordPiece::AnsiCQuotedText(value) if value.contains('\\') => vec![vec![UNKNOWN]],
             WordPiece::SingleQuotedText(value) | WordPiece::AnsiCQuotedText(value) => {
                 vec![vec![Chunk::Text {
                     text: value.clone(),
@@ -207,7 +211,7 @@ impl Walker<'_, '_> {
             }
             WordPiece::GettextDoubleQuotedSequence(pieces) => {
                 self.pieces(state, pieces, true);
-                vec![vec![Chunk::Unknown]]
+                vec![vec![UNKNOWN]]
             }
             WordPiece::TildeExpansion(tilde) => {
                 let value = match tilde {
@@ -218,13 +222,13 @@ impl Walker<'_, '_> {
                     | TildeExpr::NthDirFromTopOfDirStack { .. }
                     | TildeExpr::NthDirFromBottomOfDirStack { .. } => Value::Unknown,
                 };
-                vec![vec![value_chunk_in(&value, true)]]
+                vec![vec![value_chunk_in(&value, true, true)]]
             }
             WordPiece::ParameterExpansion(expression) => self.parameter(state, expression, quoted),
             // brush unescapes a backquoted body only partly, leaving `\"` in double quotes.
             WordPiece::BackquotedCommandSubstitution(body) if body.contains('\\') => {
                 self.opaque_here(state, "a backquoted substitution with escapes");
-                vec![vec![Chunk::Unknown]]
+                vec![vec![UNKNOWN]]
             }
             WordPiece::CommandSubstitution(body)
             | WordPiece::BackquotedCommandSubstitution(body) => {
@@ -241,7 +245,8 @@ impl Walker<'_, '_> {
                             Chunk::Expanded(output)
                         }
                     }
-                    Stream::Unknown | Stream::Produced => Chunk::Unknown,
+                    // Quoted, the output is one word, whatever it is.
+                    Stream::Unknown | Stream::Produced => Chunk::Unknown { stays: quoted },
                 }]]
             }
             WordPiece::EscapeSequence(sequence) => {
@@ -295,14 +300,24 @@ impl Walker<'_, '_> {
         expression: &ParameterExpr,
         quoted: bool,
     ) -> Vec<Vec<Chunk>> {
-        let unknown = vec![vec![Chunk::Unknown]];
+        let unknown = vec![vec![UNKNOWN]];
+        // An operator on one value makes one value, which stays one word in quotes.
+        let one_value = |clobbered: bool, parameter: &Parameter, indirect: bool| {
+            vec![vec![Chunk::Unknown {
+                stays: quoted && is_scalar(clobbered, parameter, indirect),
+            }]]
+        };
         match expression {
             ParameterExpr::Parameter {
                 parameter,
                 indirect,
             } => {
                 let value = self.lookup(state, parameter, *indirect);
-                vec![vec![value_chunk_in(&value, quoted)]]
+                vec![vec![value_chunk_in(
+                    &value,
+                    quoted,
+                    is_scalar(state.clobbered(), parameter, *indirect),
+                )]]
             }
             ParameterExpr::UseDefaultValues {
                 parameter,
@@ -319,7 +334,11 @@ impl Walker<'_, '_> {
                 let (uses_value, uses_default) = branches(&value, test_type);
                 let mut alternatives = Vec::new();
                 if uses_value {
-                    alternatives.push(vec![value_chunk_in(&value, quoted)]);
+                    alternatives.push(vec![value_chunk_in(
+                        &value,
+                        quoted,
+                        is_scalar(state.clobbered(), parameter, *indirect),
+                    )]);
                 }
                 if uses_default {
                     alternatives.extend(self.embedded(state, word, quoted));
@@ -344,7 +363,7 @@ impl Walker<'_, '_> {
                     alternatives.extend(self.embedded(state, word, quoted));
                 }
                 if uses_empty {
-                    alternatives.push(vec![value_chunk_in(&Value::Unset, quoted)]);
+                    alternatives.push(vec![value_chunk_in(&Value::Unset, quoted, true)]);
                 }
                 alternatives
             }
@@ -357,7 +376,11 @@ impl Walker<'_, '_> {
             } => {
                 let value = self.lookup(state, parameter, *indirect);
                 self.maybe_expand(state, error_message.as_deref().unwrap_or_default());
-                vec![vec![value_chunk_in(&value, quoted)]]
+                vec![vec![value_chunk_in(
+                    &value,
+                    quoted,
+                    is_scalar(state.clobbered(), parameter, *indirect),
+                )]]
             }
             ParameterExpr::AssignDefaultValues {
                 parameter,
@@ -422,7 +445,7 @@ impl Walker<'_, '_> {
             } => {
                 self.lookup(state, parameter, *indirect);
                 self.maybe_expand(state, pattern.as_deref().unwrap_or_default());
-                unknown
+                one_value(state.clobbered(), parameter, *indirect)
             }
             ParameterExpr::ReplaceSubstring {
                 parameter,
@@ -434,7 +457,7 @@ impl Walker<'_, '_> {
                 self.lookup(state, parameter, *indirect);
                 self.maybe_expand(state, pattern);
                 self.maybe_expand(state, replacement.as_deref().unwrap_or_default());
-                unknown
+                one_value(state.clobbered(), parameter, *indirect)
             }
             ParameterExpr::Substring {
                 parameter,
@@ -448,7 +471,7 @@ impl Walker<'_, '_> {
                         walker.arithmetic(state, &expression.value);
                     });
                 }
-                unknown
+                one_value(state.clobbered(), parameter, *indirect)
             }
             ParameterExpr::Transform {
                 parameter,
@@ -460,7 +483,7 @@ impl Walker<'_, '_> {
                 if matches!(op, ParameterTransformOp::PromptExpand) {
                     self.opaque_here(state, "a prompt expansion, which runs code in the value");
                 }
-                unknown
+                one_value(state.clobbered(), parameter, *indirect)
             }
             ParameterExpr::VariableNames { .. } | ParameterExpr::MemberKeys { .. } => unknown,
         }
@@ -506,7 +529,7 @@ impl Walker<'_, '_> {
             self.pieces(state, &pieces, quoted)
         } else {
             self.opaque_here(state, "a parameter operand brush cannot read");
-            vec![vec![Chunk::Unknown]]
+            vec![vec![UNKNOWN]]
         }
     }
 
@@ -560,7 +583,7 @@ impl Walker<'_, '_> {
             match chunk {
                 Chunk::Text { text: part, .. } | Chunk::Expanded(part) => text.push_str(part),
                 Chunk::Number => text.push('0'),
-                Chunk::Unknown => return None,
+                Chunk::Unknown { .. } => return None,
             }
         }
         Some(text)
@@ -572,15 +595,16 @@ impl Walker<'_, '_> {
     /// No alternative at all means the shell stops, as zsh does when a glob matches nothing.
     fn fields(&self, state: &State, chunks: &[Chunk], mode: Mode) -> Vec<Vec<Arg>> {
         let splits = mode != Mode::Single && self.dialect != Dialect::Zsh;
+        let default_ifs = matches!(self.var(state, "IFS"), Value::Literal(ifs) if ifs == " \t\n");
         if chunks
             .iter()
-            .any(|chunk| matches!(chunk, Chunk::Unknown | Chunk::Number))
+            .any(|chunk| matches!(chunk, Chunk::Unknown { .. } | Chunk::Number))
         {
             return vec![vec![Arg::Unknown {
                 prefix: known_prefix(chunks, splits),
+                one_word: mode == Mode::Single || stays_one_word(chunks, mode, splits, default_ifs),
             }]];
         }
-        let default_ifs = matches!(self.var(state, "IFS"), Value::Literal(ifs) if ifs == " \t\n");
         if splits
             && !default_ifs
             && chunks
@@ -618,7 +642,7 @@ impl Walker<'_, '_> {
                     started |= !value.is_empty();
                     current.extend(value.chars().map(|character| (character, expansion_globs)));
                 }
-                Chunk::Number | Chunk::Unknown => {}
+                Chunk::Number | Chunk::Unknown { .. } => {}
             }
         }
         if started {
@@ -750,8 +774,9 @@ fn branches(value: &Value, test_type: &ParameterTestType) -> (bool, bool) {
     }
 }
 
-/// Returns the chunk a value makes in or out of double quotes.
-fn value_chunk_in(value: &Value, quoted: bool) -> Chunk {
+/// Returns the chunk a value makes in or out of double quotes, where an unknown value stays
+/// one word only if it is `scalar`.
+fn value_chunk_in(value: &Value, quoted: bool, scalar: bool) -> Chunk {
     match value {
         Value::Literal(text) if quoted => Chunk::Text {
             text: text.clone(),
@@ -764,8 +789,23 @@ fn value_chunk_in(value: &Value, quoted: bool) -> Chunk {
         },
         Value::Unset => Chunk::Expanded(String::new()),
         Value::Integer => Chunk::Number,
-        Value::Unknown => Chunk::Unknown,
+        Value::Unknown => Chunk::Unknown {
+            stays: quoted && scalar,
+        },
     }
+}
+
+/// Returns whether a parameter expands to one value: not `$@`, `$*`, every element of an
+/// array, or an indirect `${!x}`, whose value may name such an array, and nothing after code
+/// the walk did not follow, which may have made a name a reference to an array.
+const fn is_scalar(clobbered: bool, parameter: &Parameter, indirect: bool) -> bool {
+    !clobbered
+        && !indirect
+        && !matches!(
+            parameter,
+            Parameter::NamedWithAllIndices { .. }
+                | Parameter::Special(SpecialParameter::AllPositionalParameters { .. })
+        )
 }
 
 /// Returns the text chunks make when all are known.
@@ -774,10 +814,32 @@ fn literal_of(chunks: &[Chunk]) -> Option<String> {
     for chunk in chunks {
         match chunk {
             Chunk::Text { text: part, .. } | Chunk::Expanded(part) => text.push_str(part),
-            Chunk::Number | Chunk::Unknown => return None,
+            Chunk::Number | Chunk::Unknown { .. } => return None,
         }
     }
     Some(text)
+}
+
+/// Returns whether chunks with an unknown value make exactly one argument: every unknown value
+/// stays in its word, and no other chunk can split or glob.
+fn stays_one_word(chunks: &[Chunk], mode: Mode, splits: bool, default_ifs: bool) -> bool {
+    let globs = mode == Mode::Fields;
+    // A superset of the pattern characters of bash's extglob and zsh's extendedglob.
+    let pattern = ['*', '?', '[', '(', '#', '^', '~', '<'];
+    chunks.iter().all(|chunk| match chunk {
+        Chunk::Unknown { stays } => *stays,
+        Chunk::Number => false,
+        Chunk::Text { quoted: true, .. } => true,
+        Chunk::Text {
+            text,
+            quoted: false,
+        } => !(globs && text.contains(pattern)),
+        Chunk::Expanded(value) => {
+            // Unless `IFS` is the default, it may hold any character the value has.
+            let splits = splits && (!default_ifs || value.contains([' ', '\t', '\n']));
+            !(splits || (globs && value.contains(pattern)))
+        }
+    })
 }
 
 /// Returns the known text before the first unknown chunk, if it cannot split or glob.
@@ -798,7 +860,7 @@ fn known_prefix(chunks: &[Chunk], splits: bool) -> String {
                 }
                 prefix.push_str(value);
             }
-            Chunk::Number | Chunk::Unknown => break,
+            Chunk::Number | Chunk::Unknown { .. } => break,
         }
     }
     prefix

@@ -141,7 +141,7 @@ fn find(args: &[Arg], stdin: &Stream) -> Behavior {
                 for found in &matches {
                     behavior = match found {
                         // A start point that may or may not match may or may not be deleted.
-                        Arg::Unknown { prefix } if !prefix.is_empty() => behavior.on_each_link(
+                        Arg::Unknown { prefix, .. } if !prefix.is_empty() => behavior.on_each_link(
                             EffectKind::Unknown,
                             [&literal(prefix)],
                             Recursion::Physical,
@@ -187,6 +187,7 @@ fn matches(
             Truth::Yes => matches.push(start.clone()),
             Truth::Unknown => matches.push(Arg::Unknown {
                 prefix: text.clone(),
+                one_word: false,
             }),
             Truth::No => {}
         }

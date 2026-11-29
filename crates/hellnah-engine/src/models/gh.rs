@@ -170,13 +170,14 @@ fn api(args: &[Arg]) -> Behavior {
             behavior = behavior.on_each(EffectKind::Read, [input], Recursion::No);
         }
     }
+    // A typed field `key=@path` reads the file, so one whose text is unknown may read any.
     for field in parsed.values("field") {
-        match field.literal().and_then(|text| text.split_once("=@")) {
-            Some((_, "-")) | None => {}
-            Some((_, path)) => {
-                behavior = behavior.on_each(EffectKind::Read, [&literal(path)], Recursion::No);
-            }
-        }
+        let path = match field.literal().map(|text| text.split_once("=@")) {
+            Some(Some((_, "-")) | None) => continue,
+            Some(Some((_, path))) => literal(path),
+            None => Arg::unknown(),
+        };
+        behavior = behavior.on_each(EffectKind::Read, [&path], Recursion::No);
     }
     behavior.facts = vec![("read_only", only_reads(&parsed))];
     behavior

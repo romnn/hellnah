@@ -158,7 +158,7 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
 /// Returns whether an unknown word may be an option rather than the code or script.
 fn may_be_option(arg: &Arg) -> bool {
     match arg {
-        Arg::Unknown { prefix } => prefix.is_empty() || prefix.starts_with(['-', '+']),
+        Arg::Unknown { prefix, .. } => prefix.is_empty() || prefix.starts_with(['-', '+']),
         Arg::Literal(_) | Arg::Below { .. } | Arg::Pipe(_) => false,
     }
 }
