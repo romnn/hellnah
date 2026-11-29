@@ -136,6 +136,8 @@ practical reading, not a proof, and it misses:
 - a function or alias that no snapshot in the directory holds, such as one Claude Code has not
   yet written down on a session's first command, or a snapshot hellnah cannot read;
 - a zsh alias that stays global, which can stand anywhere in a command, not only as its name;
+- a command name quoted to skip an alias, as `\ls` is, which hellnah still leaves to the harness,
+  since the quoting is gone by the time it reads the name;
 - the snapshot's `PATH`, which the command runs with: hellnah finds programs on the hook's own
   `PATH`, which Claude Code usually shares;
 - the snapshot's shell options, and the variables it exports that the hook's environment lacks,

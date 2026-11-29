@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Function names that start with a dash, or hold bytes outside the locale,** are read from
+  Claude Code's shell snapshots too.
 - **Each precommand modifier sets how the name after it is looked up,** as bash and zsh do, so
   `builtin exec git push --force` runs git. A name zsh's `POSIX_BUILTINS` option decides, such
   as a builtin after zsh's `command` or a function after its `exec`, and an unlisted name after
