@@ -372,15 +372,17 @@ fn check_location(name: &str, patterns: &[String]) -> Result<(), Problem> {
 
 /// Checks an `[options]` entry and returns its prefix with single spaces.
 ///
-/// The prefix names a program without a model of its own subcommands, and each option is a
-/// dash spelling other than `--` that takes `0` or `1` words.
-fn check_options(prefix: &str, options: &BTreeMap<String, u8>) -> Result<String, String> {
+/// The prefix names a program without a model, and each option is a dash spelling other than
+/// `-` and `--` that takes `0` or `1` words.
+fn check_options(prefix: &str, options: &BTreeMap<String, u8>) -> Result<Vec<String>, String> {
     let words: Vec<&str> = prefix.split_whitespace().collect();
     let Some(program) = words.first() else {
         return Err("needs a program name".to_owned());
     };
-    if models::reads_own_options(program) {
-        return Err(format!("{program} has a model that reads its own options"));
+    if models::has_model(program) {
+        return Err(format!(
+            "{program} has a model, which reads its options itself"
+        ));
     }
     for (option, &arity) in options {
         if !option.starts_with('-') || option == "-" || option == "--" || option.contains('=') {
@@ -394,7 +396,7 @@ fn check_options(prefix: &str, options: &BTreeMap<String, u8>) -> Result<String,
             ));
         }
     }
-    Ok(words.join(" "))
+    Ok(words.into_iter().map(str::to_owned).collect())
 }
 
 /// Adds a file's fixture to the examples' filesystem.
@@ -641,7 +643,8 @@ mod tests {
     fn options_are_checked() {
         let error = |text: &str| Policy::parse(text).map(|_| ()).unwrap_err().to_string();
         assert!(Policy::parse(r#"options."docker  compose" = { "-f" = 1 }"#).is_ok());
-        assert!(error(r#"options.git = { "-C" = 1 }"#).contains("reads its own options"));
+        assert!(error(r#"options.git = { "-C" = 1 }"#).contains("has a model"));
+        assert!(error(r#"options.python3 = { "-m" = 1 }"#).contains("has a model"));
         assert!(error(r#"options.docker = { "f" = 1 }"#).contains("not an option spelling"));
         assert!(error(r#"options.docker = { "--file=x" = 1 }"#).contains("not an option"));
         assert!(error(r#"options.docker = { "-f" = 2 }"#).contains("0 or 1"));

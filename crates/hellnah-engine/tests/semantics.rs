@@ -1189,6 +1189,11 @@ fn options_before_the_subcommand() -> Result<()> {
         decision = "allow"
         run = "docker compose"
         if_option = ["--dry-run"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = "docker compose"
+        if_option = ["--file=prod.yaml"]
     "#})?;
     for (command, expected) in [
         ("docker compose -f x.yaml down", Ask),
@@ -1197,6 +1202,9 @@ fn options_before_the_subcommand() -> Result<()> {
         ("docker compose -f ps down", Ask),
         ("docker compose --dry-run up", Allow),
         ("docker compose -f --dry-run up", Defer),
+        // `--env-file`, which the table does not list, may take `--dry-run` as its file.
+        ("docker compose -f x.yaml up --env-file --dry-run", Defer),
+        ("docker compose --file=prod.yaml ps", Ask),
         ("codex -m model exec x", Ask),
         ("codex --version", Allow),
         ("codex -m \"$m\" exec x", Unknown),

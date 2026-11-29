@@ -6,10 +6,13 @@
 //! even one that starts with a dash. A long option of arity `1` may also carry its value in the
 //! same word, as `--file=x.yaml`.
 //!
+//! A listing says the option takes that many words and does not change which command runs, so
+//! only a program without a model can be listed; a model reads its own argv.
+//!
 //! An argv is read once, front to back: an option is looked up at the prefix of command words
 //! read so far, and any other literal word is the next command word. The reading stops at an
-//! option the table does not list at that prefix, at `--`, and at a word whose text is
-//! unknown; what follows is unread.
+//! option the table does not list at that prefix, at `-` and `--`, which many programs read as
+//! the end of options, and at a word whose text is unknown; what follows is unread.
 
 use std::collections::BTreeMap;
 
@@ -20,15 +23,15 @@ use crate::truth::Truth;
 /// Option arities by command prefix, as the policy's `[options]` table gives them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Arities {
-    /// Each prefix's words joined by one space, then each option spelling's arity.
-    by_prefix: BTreeMap<String, BTreeMap<String, u8>>,
+    /// Each prefix's words, then each option spelling's arity.
+    by_prefix: BTreeMap<Vec<String>, BTreeMap<String, u8>>,
 }
 
 /// An argv as the table reads it.
 struct Reading<'a> {
     /// The command words, in order.
     words: Vec<&'a str>,
-    /// The listed options it gives.
+    /// The listed options it gives, an attached value's option both with and without it.
     flags: Vec<&'a str>,
     /// The arguments from the first one the table could not read, empty when it read them all.
     rest: &'a [Arg],
@@ -36,7 +39,7 @@ struct Reading<'a> {
 
 impl Arities {
     /// Adds a prefix's options, returning false when the prefix is already there.
-    pub(crate) fn insert(&mut self, prefix: String, options: BTreeMap<String, u8>) -> bool {
+    pub(crate) fn insert(&mut self, prefix: Vec<String>, options: BTreeMap<String, u8>) -> bool {
         self.by_prefix.insert(prefix, options).is_none()
     }
 
@@ -69,8 +72,8 @@ impl Arities {
                         missing.next();
                     }
                 }
-                Arg::Pipe(_) => {}
-                Arg::Unknown { .. } | Arg::Below { .. } => return Truth::Unknown,
+                // A process substitution is a path such as `/dev/fd/63`, which may be a word.
+                Arg::Pipe(_) | Arg::Unknown { .. } | Arg::Below { .. } => return Truth::Unknown,
             }
         }
         if missing.peek().is_none() {
@@ -83,8 +86,9 @@ impl Arities {
     /// Returns whether `args` of `program` give one of `spellings`, or `None` when the table
     /// lists no option of the program, so the raw scan of [`options::given`] applies.
     ///
-    /// A listed option the reading met gives it, a value an option took never does, and the
-    /// unread rest is scanned raw.
+    /// A listed option the reading met gives it and a value an option took never does. In the
+    /// unread rest, a word that may give one makes it unknown, since an unlisted option before it
+    /// may take it as a value, and so does a `--`, which may be such a value too.
     pub(crate) fn option<S: AsRef<str>>(
         &self,
         program: &str,
@@ -99,10 +103,16 @@ impl Arities {
             .flags
             .iter()
             .any(|flag| spellings.iter().any(|spelling| spelling.as_ref() == *flag));
+        let unread = reading.rest.iter().any(|arg| {
+            arg.literal() == Some("--")
+                || options::given(std::slice::from_ref(arg), spellings) != Truth::No
+        });
         Some(if met {
             Truth::Yes
+        } else if unread {
+            Truth::Unknown
         } else {
-            options::given(reading.rest, spellings)
+            Truth::No
         })
     }
 
@@ -110,11 +120,11 @@ impl Arities {
     fn lists(&self, program: &str) -> bool {
         self.by_prefix
             .keys()
-            .any(|prefix| prefix.split(' ').next() == Some(program))
+            .any(|prefix| prefix.first().is_some_and(|first| first == program))
     }
 
     /// Returns the arity of `option` at a prefix.
-    fn arity(&self, prefix: &str, option: &str) -> Option<u8> {
+    fn arity(&self, prefix: &[String], option: &str) -> Option<u8> {
         self.by_prefix.get(prefix)?.get(option).copied()
     }
 
@@ -134,18 +144,18 @@ impl Arities {
             let Arg::Literal(text) = arg else {
                 return stop(reading);
             };
-            if text == "--" {
+            if text == "--" || text == "-" {
                 return stop(reading);
             }
-            if !text.starts_with('-') || text == "-" {
+            if !text.starts_with('-') {
                 reading.words.push(text);
                 index += 1;
                 continue;
             }
-            let prefix = std::iter::once(program)
+            let prefix: Vec<String> = std::iter::once(program)
                 .chain(reading.words.iter().copied())
-                .collect::<Vec<_>>()
-                .join(" ");
+                .map(str::to_owned)
+                .collect();
             match self.arity(&prefix, text) {
                 Some(0) => index += 1,
                 // A value whose text is unknown may be no word or several.
@@ -153,7 +163,7 @@ impl Arities {
                 Some(_) => return stop(reading),
                 None => match text.split_once('=') {
                     Some((name, _)) if self.arity(&prefix, name) == Some(1) => {
-                        reading.flags.push(name);
+                        reading.flags.extend([name, text.as_str()]);
                         index += 1;
                         continue;
                     }
@@ -188,7 +198,7 @@ mod tests {
                 .iter()
                 .map(|&(option, arity)| (option.to_owned(), arity))
                 .collect();
-            arities.insert(prefix.to_owned(), options);
+            arities.insert(prefix.split(' ').map(str::to_owned).collect(), options);
         }
         arities
     }
@@ -244,6 +254,10 @@ mod tests {
         assert_eq!(words("codex -m $x exec", "exec"), Truth::Unknown);
         assert_eq!(words("codex -- exec", "exec"), Truth::Unknown);
         assert_eq!(words("docker compose rm -f x", "compose rm"), Truth::Yes);
+        assert_eq!(
+            words("docker - compose down", "compose down"),
+            Truth::Unknown
+        );
     }
 
     /// An option the reading met is given, a value it took is not, and the rest is scanned raw.
@@ -263,6 +277,15 @@ mod tests {
         );
         assert_eq!(
             given("docker compose down --dry-run", "--dry-run"),
+            Some(Truth::Unknown)
+        );
+        assert_eq!(
+            given("docker compose down -- x", "--dry-run"),
+            Some(Truth::Unknown)
+        );
+        assert_eq!(given("docker compose down x", "--dry-run"), Some(Truth::No));
+        assert_eq!(
+            given("docker compose --file=p.yaml ps", "--file=p.yaml"),
             Some(Truth::Yes)
         );
         assert_eq!(given("kubectl get x --raw", "--raw"), None);

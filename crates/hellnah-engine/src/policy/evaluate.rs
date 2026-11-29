@@ -164,7 +164,7 @@ impl<'policy> Evaluator<'policy> {
                         .as_ref()
                         .filter(|actual| actual.name == named.program)
                         .map_or(Truth::No, |actual| {
-                            if models::reads_own_options(&actual.name) {
+                            if models::has_model(&actual.name) {
                                 subcommand_match(&actual.subcommand, &named.subcommand)
                             } else {
                                 let arities = self.policy.arities();
