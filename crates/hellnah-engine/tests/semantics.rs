@@ -1555,6 +1555,11 @@ fn kubectl_named_kubeconfig() -> Result<()> {
             false,
         ),
         (
+            "kubectl cluster-info dump --output-directory /etc/dump",
+            Ask,
+            false,
+        ),
+        (
             "kubectl cluster-info dump --output-directory -",
             Allow,
             false,

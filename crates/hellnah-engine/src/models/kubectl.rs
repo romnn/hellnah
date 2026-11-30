@@ -384,9 +384,14 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     {
         behavior.children.push(Child::Opaque(CREDENTIALS));
     }
-    // The files' names come from the cluster's answer, so they may reach past the directory.
+    // The dump writes below its directory, and since the cluster's answer names most of the
+    // files, they may reach past it.
     if (verb, second) == ("cluster-info", Some("dump")) && dumps_files(certain) {
-        behavior = behavior.on_each(EffectKind::Write, [&Arg::unknown()], Recursion::No);
+        let directory =
+            certain.and_then(|parsed| parsed.values("output-directory").last().copied());
+        behavior = behavior
+            .on_each(EffectKind::Write, directory, Recursion::Following)
+            .on_each(EffectKind::Write, [&Arg::unknown()], Recursion::No);
     }
     behavior
 }
