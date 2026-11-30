@@ -398,11 +398,14 @@ fn push_runs_programs(args: &[Arg]) -> bool {
         let submodules = parsed
             .values("recurse-submodules")
             .last()
-            .is_some_and(|mode| {
-                !matches!(mode.literal(), Some("check" | "no" | "false" | "off" | "0"))
-            });
+            .is_some_and(|mode| !pushes_no_submodule(mode));
         !parsed.values("receive-pack").is_empty() || !parsed.values("exec").is_empty() || submodules
     })
+}
+
+/// Returns whether a `--recurse-submodules` mode pushes no submodule.
+fn pushes_no_submodule(mode: &Arg) -> bool {
+    matches!(mode.literal(), Some("check" | "no" | "false" | "off" | "0"))
 }
 
 /// Reads a subcommand's argv, or returns `None` when the reading is uncertain.
@@ -456,10 +459,13 @@ const PUSH: &[Opt] = &[
 ];
 
 /// `git push`: forced by `-f`, `--mirror` or a `+` refspec, and not forced only when every
-/// refspec is an explicit `src:dst` without `+`.
+/// refspec is an explicit `src:dst` without `+` and `--recurse-submodules` names a mode that
+/// pushes no submodule.
 ///
 /// A refspec without a colon goes through the remote's push mapping, which can force it, and
 /// pushing without a refspec pushes what the configuration says.
+/// `push.recurseSubmodules` or `submodule.recurse` can make any push also push submodules,
+/// which can go through their own push mappings, unless the command line turns that off.
 ///
 /// `unpinned_lease` is a `--force-with-lease` that lets the push overwrite what a name
 /// resolves to when it runs: the remote-tracking branch, which a background fetch can move
@@ -492,7 +498,14 @@ fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
         Truth::No
     } else if plus {
         Truth::Yes
-    } else if explicit && !parsed.has("all") && !parsed.has("branches") {
+    } else if explicit
+        && !parsed.has("all")
+        && !parsed.has("branches")
+        && parsed
+            .values("recurse-submodules")
+            .last()
+            .is_some_and(|mode| pushes_no_submodule(mode))
+    {
         Truth::No
     } else {
         Truth::Unknown

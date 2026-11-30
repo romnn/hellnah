@@ -67,10 +67,14 @@ run = "git push"
 if_any = ["force", "unpinned_lease"]
 reason = "Force pushes rewrite shared history."
 match = ["git push -fu origin main", "git push -- origin +main", "timeout 5 git push --force"]
-# A refspec without a colon goes through the remote's push mapping, which can force it, so only
-# an explicit `src:dst` without `+` is not a force push; plain `git push origin main` matches
-# as unknown.
-not_match = ["git push origin main:main", "git push --follow-tags origin main:main"]
+# A refspec without a colon goes through the remote's push mapping, which can force it, and
+# configuration can make any push also push submodules, which can go through their own
+# mappings, so only an explicit `src:dst` without `+` that pushes no submodule is not a force
+# push; plain `git push origin main` and `git push origin main:main` match as unknown.
+not_match = [
+  "git push --recurse-submodules=no origin main:main",
+  "git push --recurse-submodules=check --follow-tags origin main:main",
+]
 
 [[rule]]
 decision = "ask_user"
