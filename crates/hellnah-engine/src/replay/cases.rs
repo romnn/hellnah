@@ -63,6 +63,12 @@ const SKIPPED: &[(&str, usize, &str)] = &[
         "git stash names its commits by the current time, so the objects it writes, which the \
          engine does not predict (#53), differ on every run",
     ),
+    (
+        "force-push.toml",
+        92,
+        "the push goes to a remote `ls` names, which the stand-in cannot tell from a repository \
+         here",
+    ),
     ("opaque-code.toml", 19, "the image has no node"),
     ("opaque-code.toml", 43, "the image has no node"),
 ];

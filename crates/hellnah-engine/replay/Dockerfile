@@ -23,7 +23,7 @@ exit 97
 SCRIPT
 
 # A plain push, after only the global options the corpus gives git, would reach a remote, so it
-# stops here, unless a word names a path; everything else runs the real git, which the replay recognizes as this stand-in
+# stops here; everything else runs the real git, which the replay recognizes as this stand-in
 # handing over.
 COPY --chmod=755 <<'SCRIPT' /usr/bin/git
 #!/bin/sh
@@ -33,15 +33,24 @@ for arg in "$@"; do
     case "$arg" in
         -C | -c) value=yes ;;
         --no-pager) ;;
-        # A push to a path reaches a repository here, which real git can do offline.
-        push)
-            for word in "$@"; do
-                case "$word" in */*) exec /usr/lib/git-core/git "$@" ;; esac
-            done
-            exit 0 ;;
+        push) break ;;
         *) break ;;
     esac
 done
+if [ "$arg" = push ]; then
+    # The corpus pushes to `origin` or to the default remote; any other remote may be a
+    # repository here, which the stand-in cannot tell, so it is a setup failure.
+    after=
+    for word in "$@"; do
+        if [ -z "$after" ]; then [ "$word" = push ] && after=yes; continue; fi
+        case "$word" in
+            -*) ;;
+            origin) exit 0 ;;
+            *) exec /usr/lib/hellnah/unexpected git "$@" ;;
+        esac
+    done
+    exit 0
+fi
 exec /usr/lib/git-core/git "$@"
 SCRIPT
 
