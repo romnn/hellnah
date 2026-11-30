@@ -985,9 +985,17 @@ fn receive_pack_runs_a_program() -> Result<()> {
         if_any = ["force"]
     "#})?;
     for (command, expected) in [
-        ("git push origin HEAD:refs/heads/x", Allow),
-        ("git push --receive-p x origin HEAD:refs/heads/x", Unknown),
-        // Pushing submodules runs pushes under their own configuration.
+        (
+            "git push --recurse-submodules=no origin HEAD:refs/heads/x",
+            Allow,
+        ),
+        (
+            "git push --recurse-submodules=no --receive-p x origin HEAD:refs/heads/x",
+            Unknown,
+        ),
+        // Pushing submodules runs pushes under their own configuration, which can push them
+        // without the option too.
+        ("git push origin HEAD:refs/heads/x", Unknown),
         (
             "git push --recurse-submodules \"$mode\" origin HEAD:refs/heads/x",
             Unknown,
@@ -1032,40 +1040,39 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
         if_any = ["force", "unpinned_lease"]
     "#})?;
     let oid = "0123456789abcdef0123456789abcdef01234567";
+    // Without submodules, the lease alone decides.
+    let push = "git push --recurse-submodules=no";
     for (command, expected) in [
         (
-            format!("git push --force-with-lease=x:{oid} origin HEAD:x"),
+            format!("{push} --force-with-lease=x:{oid} origin HEAD:x"),
             Unknown,
         ),
         (
-            format!("git push --force-with-lease=x:{oid}abcdef0123456789abcdef01 origin HEAD:x"),
+            format!("{push} --force-with-lease=x:{oid}abcdef0123456789abcdef01 origin HEAD:x"),
             Unknown,
         ),
         (
-            "git push --force-with-lease=x:origin/x origin HEAD:x".to_owned(),
+            format!("{push} --force-with-lease=x:origin/x origin HEAD:x"),
             Deny,
         ),
         (
-            "git push --force-with-lease=x:0123abc origin HEAD:x".to_owned(),
+            format!("{push} --force-with-lease=x:0123abc origin HEAD:x"),
             Deny,
         ),
-        (
-            "git push --force-with-lease=x: origin HEAD:x".to_owned(),
-            Deny,
-        ),
+        (format!("{push} --force-with-lease=x: origin HEAD:x"), Deny),
         (
             format!(
-                "git push --force-with-lease=x:{} origin HEAD:x",
+                "{push} --force-with-lease=x:{} origin HEAD:x",
                 "0".repeat(40)
             ),
             Deny,
         ),
         (
-            "git push --force-with-lease --no-force-with-lease origin HEAD:x".to_owned(),
+            format!("{push} --force-with-lease --no-force-with-lease origin HEAD:x"),
             Allow,
         ),
         // git reads `HEAD:x` as the repository, so the push follows the configuration.
-        ("git push --repo=origin HEAD:x".to_owned(), Unknown),
+        (format!("{push} --repo=origin HEAD:x"), Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(&command)),
@@ -1224,10 +1231,12 @@ fn definite_facts_win_over_unknown_ones() -> Result<()> {
         ("git push \"$target\"", Unknown),
         ("git \"$sub\" --force", Unknown),
         // Configuration decides what a push without a refspec does, or with one without a
-        // colon, which goes through the remote's push mapping, and whether clean needs -f.
+        // colon, which goes through the remote's push mapping, whether a push also pushes
+        // submodules, each through its own mapping, and whether clean needs -f.
         ("git push", Unknown),
         ("git push origin main", Unknown),
-        ("git push origin main:main", Defer),
+        ("git push origin main:main", Unknown),
+        ("git push --recurse-submodules=no origin main:main", Defer),
         ("git clean", Unknown),
         ("git clean -n", Defer),
         // Configuration from the command line can run programs.
