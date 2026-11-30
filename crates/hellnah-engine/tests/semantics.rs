@@ -1323,7 +1323,8 @@ fn dynamic_code_is_a_fact() -> Result<()> {
         ("bash -c \"$x\"", true),
         ("python3 -c \"$x\"", true),
         ("eval \"$x\"", true),
-        ("$x push", true),
+        // An unknown command name runs an unknown program, which is opaque but no code text.
+        ("$x push", false),
         ("bash <<EOF\n$x\nEOF", true),
         ("echo ls | sh", false),
         ("sh < script.sh", false),
@@ -1336,11 +1337,10 @@ fn dynamic_code_is_a_fact() -> Result<()> {
         // name, since a `[` without a closing `]` does not glob.
         ("X=1; ls; [ a ]", false),
         ("X=1; ls; [ \"$(cat a)\" = b ]", false),
-        // A plain assignment cannot fail, so `$d` holds the value it was given, and the code
-        // after `||` never runs; a command substitution can fail.
-        ("s=/w && d='ls -la'; $d", false),
-        ("s=/w || $y", false),
-        ("s=$(ls) || $y", true),
+        // A plain assignment cannot fail, so the code after `||` never runs; a command
+        // substitution can fail.
+        ("s=/w || eval \"$y\"", false),
+        ("s=$(ls) || eval \"$y\"", true),
     ] {
         let decision = policy.decide_example(command).decision;
         expect_that!(

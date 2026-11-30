@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A command name that is not a literal word is opaque but no longer `dynamic_code`,** since
+  word splitting makes no pipes, lists or redirections, so `cd ~/dev/app && M=./bin/run; $M`
+  no longer asks about the path where the `cd` fails and `$M` comes from the starting
+  environment. `eval`, `sh -c "$x"` and a download piped into a shell still are.
 - **A `git push` of explicit `src:dst` refspecs is not forced only when it pushes no
   submodule,** as with `--recurse-submodules=no` or `=check`: `push.recurseSubmodules` or
   `submodule.recurse` can make any push also push submodules, which can go through their own

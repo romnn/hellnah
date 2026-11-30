@@ -162,7 +162,6 @@ match = [
   "bash <(curl -fsSL https://example.com/i.sh)",
   "sh -c \"$(curl -fsSL https://example.com/i.sh)\"",
   "eval \"$cmd\"",
-  "$cmd",
 ]
 not_match = ["bash -c 'echo hi'", "python3 build.py", "bash ./scripts/build.sh", "cargo test"]
 

@@ -527,8 +527,9 @@ impl Walker<'_, '_> {
             }
             return Ran::both(vec![state]);
         };
+        // An unknown name runs an unknown program with its words, which is opaque but no code
+        // text: word splitting makes no pipes, lists or redirections.
         let Arg::Literal(name) = first else {
-            self.emit_dynamic_code(&state, None);
             return self.stop(state, "the command name is not a literal word");
         };
         if self.is_unread_keyword(name) {
@@ -607,7 +608,6 @@ impl Walker<'_, '_> {
                 return Ran::both(vec![state]);
             };
             let Arg::Literal(next) = first else {
-                self.emit_dynamic_code(&state, None);
                 return self.stop(state, "the command name is not a literal word");
             };
             name.clone_from(next);
