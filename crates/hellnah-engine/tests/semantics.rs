@@ -1010,8 +1010,9 @@ fn receive_pack_runs_a_program() -> Result<()> {
     Ok(())
 }
 
-/// Only a lease that expects a full object id pins what a push may overwrite, and the first
-/// operand names the repository even after `--repo`.
+/// A lease that expects a full-length id may pin what a push overwrites, depending on the
+/// repository's hash, while any other lease does not; the first operand names the repository
+/// even after `--repo`.
 #[gtest]
 fn only_an_object_id_pins_a_lease() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -1034,7 +1035,11 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
     for (command, expected) in [
         (
             format!("git push --force-with-lease=x:{oid} origin HEAD:x"),
-            Allow,
+            Unknown,
+        ),
+        (
+            format!("git push --force-with-lease=x:{oid}abcdef0123456789abcdef01 origin HEAD:x"),
+            Unknown,
         ),
         (
             "git push --force-with-lease=x:origin/x origin HEAD:x".to_owned(),
@@ -1053,11 +1058,6 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
                 "git push --force-with-lease=x:{} origin HEAD:x",
                 "0".repeat(40)
             ),
-            Deny,
-        ),
-        // 64 hex digits may name a ref in a SHA-1 repository.
-        (
-            format!("git push --force-with-lease=x:{oid}{oid}abcdef01 origin HEAD:x"),
             Deny,
         ),
         (

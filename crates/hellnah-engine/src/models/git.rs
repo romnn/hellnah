@@ -461,12 +461,13 @@ const PUSH: &[Opt] = &[
 /// A refspec without a colon goes through the remote's push mapping, which can force it, and
 /// pushing without a refspec pushes what the configuration says.
 ///
-/// `unpinned_lease` is a `--force-with-lease` that does not expect a full object id, as
-/// `--force-with-lease=main:<40 hex digits>` does.
-/// Any other lease lets the push overwrite what a name resolves to when it runs: the
-/// remote-tracking branch, which a background fetch can move onto commits nobody has seen, or
-/// a ref or abbreviated id given as the value; git sends an expected absence to each remote of
-/// a group as a bare lease.
+/// `unpinned_lease` is a `--force-with-lease` that lets the push overwrite what a name
+/// resolves to when it runs: the remote-tracking branch, which a background fetch can move
+/// onto commits nobody has seen, or a ref or abbreviated id given as the value; git sends an
+/// expected absence to each remote of a group as a bare lease.
+/// A lease that expects a full-length id, as `--force-with-lease=main:<40 hex digits>` does,
+/// is unknown: git reads it as an object id only at the repository's own hash width, which
+/// the walk cannot see, and otherwise as a ref name.
 /// git keeps every lease until `--no-force-with-lease` drops them all.
 fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     let Some(parsed) = git_options(args, PUSH) else {
@@ -499,33 +500,27 @@ fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     let unpinned = parsed
         .items
         .iter()
-        .fold(false, |unpinned, item| match item {
+        .fold(Truth::No, |unpinned, item| match item {
             Item::Flag {
-                option,
-                value,
-                negated,
-                ..
-            } if option.is("force-with-lease") => {
-                let pinned = value.as_ref().and_then(Arg::literal).is_some_and(pins);
-                !negated && (unpinned || !pinned)
+                option, negated, ..
+            } if option.is("force-with-lease") && *negated => Truth::No,
+            Item::Flag { option, value, .. } if option.is("force-with-lease") => {
+                let full_id = value
+                    .as_ref()
+                    .and_then(Arg::literal)
+                    .is_some_and(expects_full_id);
+                unpinned.max(if full_id { Truth::Unknown } else { Truth::Yes })
             }
             Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => unpinned,
         });
-    vec![
-        ("force", force),
-        ("unpinned_lease", Truth::from_bool(unpinned)),
-    ]
+    vec![("force", force), ("unpinned_lease", unpinned)]
 }
 
-/// Returns whether a `--force-with-lease` value expects its ref at a full SHA-1 object id
-/// other than the all-zero one, as in `main:<40 hex digits>`.
-///
-/// git reads 40 hex digits as an object id before any ref in a SHA-1 repository, but not in a
-/// SHA-256 one, where a ref may have that name; the walk cannot see a repository's object
-/// format, and SHA-256 repositories are rare enough that the gap is accepted.
-fn pins(value: &str) -> bool {
+/// Returns whether a `--force-with-lease` value expects its ref at a full-length SHA-1 or
+/// SHA-256 id other than the all-zero one, as in `main:<40 hex digits>`.
+fn expects_full_id(value: &str) -> bool {
     value.split_once(':').is_some_and(|(_, expected)| {
-        expected.len() == 40
+        matches!(expected.len(), 40 | 64)
             && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
             && expected.bytes().any(|byte| byte != b'0')
     })
