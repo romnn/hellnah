@@ -26,7 +26,7 @@ use crate::truth::Truth;
 /// Every command defines `sets_identity`, since `-c user.name=…` reaches any of them.
 pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
     match subcommand.first().map(String::as_str) {
-        Some("push") => &["force", "tracking_lease", "sets_identity"],
+        Some("push") => &["force", "unpinned_lease", "sets_identity"],
         Some("reset") => &["hard", "interactive", "sets_identity"],
         Some("checkout" | "restore") => &["discards_changes", "interactive", "sets_identity"],
         Some("checkout-index" | "switch") => &["discards_changes", "sets_identity"],
@@ -461,18 +461,19 @@ const PUSH: &[Opt] = &[
 /// A refspec without a colon goes through the remote's push mapping, which can force it, and
 /// pushing without a refspec pushes what the configuration says.
 ///
-/// `tracking_lease` is a `--force-with-lease` that does not name the value it expects, as
-/// `--force-with-lease=main:abc123` does, and so takes it from the remote-tracking branch,
-/// which a background fetch can move onto commits nobody has seen.
+/// `unpinned_lease` is a `--force-with-lease` that does not expect a full object id, as
+/// `--force-with-lease=main:<40 hex digits>` does.
+/// Any other lease lets the push overwrite what a name resolves to when it runs: the
+/// remote-tracking branch, which a background fetch can move onto commits nobody has seen, or
+/// a ref or abbreviated id given as the value; git sends an expected absence to each remote of
+/// a group as a bare lease.
 /// git keeps every lease until `--no-force-with-lease` drops them all.
 fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     let Some(parsed) = git_options(args, PUSH) else {
-        return unknown(&["force", "tracking_lease"]);
+        return unknown(&["force", "unpinned_lease"]);
     };
-    let operands = parsed.operands();
-    // The first operand is the repository, unless `--repo` names it.
-    let skip = usize::from(parsed.values("repo").is_empty());
-    let refspecs: Vec<&Arg> = operands.into_iter().skip(skip).collect();
+    // The first operand is the repository, even after `--repo`.
+    let refspecs: Vec<&Arg> = parsed.operands().into_iter().skip(1).collect();
     let plus = refspecs.iter().any(|refspec| match refspec {
         Arg::Literal(text) => text.starts_with('+'),
         Arg::Unknown { prefix, .. } => prefix.starts_with('+'),
@@ -495,25 +496,35 @@ fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     } else {
         Truth::Unknown
     };
-    let tracking = parsed.items.iter().fold(false, |tracking, item| match item {
-        Item::Flag {
-            option,
-            value,
-            negated,
-            ..
-        } if option.is("force-with-lease") => {
-            let names_value = value
-                .as_ref()
-                .and_then(Arg::literal)
-                .is_some_and(|value| value.contains(':'));
-            !negated && (tracking || !names_value)
-        }
-        Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => tracking,
-    });
+    let unpinned = parsed
+        .items
+        .iter()
+        .fold(false, |unpinned, item| match item {
+            Item::Flag {
+                option,
+                value,
+                negated,
+                ..
+            } if option.is("force-with-lease") => {
+                let pinned = value.as_ref().and_then(Arg::literal).is_some_and(pins);
+                !negated && (unpinned || !pinned)
+            }
+            Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => unpinned,
+        });
     vec![
         ("force", force),
-        ("tracking_lease", Truth::from_bool(tracking)),
+        ("unpinned_lease", Truth::from_bool(unpinned)),
     ]
+}
+
+/// Returns whether a `--force-with-lease` value expects its ref at a full SHA-1 or SHA-256
+/// object id other than the all-zero one, as in `main:<40 hex digits>`.
+fn pins(value: &str) -> bool {
+    value.split_once(':').is_some_and(|(_, expected)| {
+        matches!(expected.len(), 40 | 64)
+            && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && expected.bytes().any(|byte| byte != b'0')
+    })
 }
 
 /// `git reset`, whose last mode decides.

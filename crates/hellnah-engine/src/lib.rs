@@ -11,7 +11,7 @@
 //!     [[rule]]
 //!     decision = "always_deny"
 //!     run = "git push"
-//!     if_any = ["force", "tracking_lease"]
+//!     if_any = ["force", "unpinned_lease"]
 //!     reason = "Force pushes rewrite shared history."
 //! "#)?;
 //! let verdict = policy.decide_example("timeout 5 git push -fu origin main");
