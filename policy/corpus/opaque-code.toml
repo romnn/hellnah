@@ -46,4 +46,6 @@ cases = [
   { command = "for ((i = 0; i < 3; i++)); do echo $i; done", expect = "let_harness_decide" },
   { command = "[[ $# -eq 0 ]] && echo none", expect = "let_harness_decide" },
   { command = "echo hi", expect = "let_harness_decide" },
+  # A precommand modifier with an unknown command name runs an unknown program.
+  { command = "exec -- \"$x\"", expect = "let_harness_decide" },
 ]

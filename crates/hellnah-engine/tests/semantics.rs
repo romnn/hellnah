@@ -1303,8 +1303,8 @@ fn rg_reads_its_configuration() -> Result<()> {
 }
 
 /// Code the command makes while it runs is dynamic: a program's output piped into a shell, a
-/// process substitution, an expansion, or a command name that is not literal; code written out
-/// in the command, or kept in a file, is not.
+/// process substitution or an expansion run as code; code written out in the command, or kept
+/// in a file, is not, and neither is a command name that is not literal.
 #[gtest]
 fn dynamic_code_is_a_fact() -> Result<()> {
     let policy = Policy::parse(

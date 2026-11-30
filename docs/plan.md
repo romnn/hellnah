@@ -239,9 +239,10 @@ Models are compiled into the binary, not configured. Each model turns an argv an
   `git -C d` and `-c` change the working directory and config.
 
 Every execution also has the fact `dynamic_code`: whether it runs code the command makes while it
-runs, such as a download piped into a shell, a process substitution, an expansion as the code of
-`bash -c` or `eval`, or a command name that is not literal. Code written out in the command or kept
-in a file is not dynamic. The fact is `yes` even though the code itself is opaque, so a policy can
+runs, such as a download piped into a shell, a process substitution, or an expansion as the code of
+`bash -c` or `eval`. Code written out in the command or kept in a file is not dynamic, and neither
+is a command name that is not literal: expansion makes words, not shell syntax, so it runs an
+unknown program, which is opaque. The fact is `yes` even though the code itself is opaque, so a policy can
 ask about it with `run = "*"`.
 
 Most models are a table: flags with aliases, which take values, the argument convention (GNU, git,
