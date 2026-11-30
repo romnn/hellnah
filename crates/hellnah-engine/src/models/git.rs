@@ -351,7 +351,8 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
             effect.path = join(directory, &effect.path);
         }
     }
-    behavior.effects.extend(fallback(&repository_paths).effects);
+    // The parse knows these values are paths, even one that starts with a dash.
+    let mut behavior = behavior.on_each(EffectKind::Unknown, &repository_paths, Recursion::No);
     if let Some(reason) = opaque {
         behavior.children.push(Child::Opaque(reason));
     }

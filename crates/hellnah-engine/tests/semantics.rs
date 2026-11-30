@@ -1885,6 +1885,8 @@ fn models_read_their_own_options() -> Result<()> {
         ("git config --no-glo --file --patch --list", Unknown),
         // A dash name after `--` is a path to the fallback too.
         ("git rm -- --patch", Deny),
+        // git's parse knows a repository option's value is a path.
+        ("git --git-dir --patch log", Deny),
     ] {
         expect_that!(
             outcome(&paths.decide_example(command)),

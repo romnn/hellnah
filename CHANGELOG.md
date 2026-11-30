@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **git's `--git-dir` and `--work-tree` give their value a path effect even when it starts with
+  a dash,** as in `git --git-dir --private.git log`.
 - **A kubeconfig or kuberc the call chooses makes kubectl opaque,** since a kubeconfig's user
   entry can name a credential program that kubectl runs, and a kuberc can give any option a
   default: `kubectl --kubeconfig ./c.yaml get pods`, `KUBECONFIG=./c.yaml kubectl get pods`,
