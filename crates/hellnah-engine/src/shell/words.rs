@@ -129,11 +129,14 @@ impl Walker<'_, '_> {
         let mut result: Vec<Vec<Chunk>> = vec![Vec::new()];
         let mut previous: Option<&WordPieceWithSource> = None;
         for piece in pieces {
-            let mut alternatives = if self.misread_after(previous, piece) {
-                vec![vec![UNKNOWN]]
-            } else {
-                self.piece(state, &piece.piece, quoted)
-            };
+            // The piece before a misread one was misread too, as zsh's `$PWD:h` changes the
+            // value of `$PWD`, so nothing of the word so far holds.
+            if self.misread_after(previous, piece) {
+                result = vec![vec![UNKNOWN]];
+                previous = Some(piece);
+                continue;
+            }
+            let mut alternatives = self.piece(state, &piece.piece, quoted);
             previous = Some(piece);
             if result.len().saturating_mul(alternatives.len()) > MAX_ALTERNATIVES {
                 alternatives = vec![vec![UNKNOWN]];

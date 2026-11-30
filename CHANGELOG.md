@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A login or interactive shell's startup files count as code the walk cannot read,** so
+  `bash -lc ls` is left to the harness, while a denied command in its code still decides.
 - **git's `--git-dir` and `--work-tree` give their value a path effect even when it starts with
   a dash,** as in `git --git-dir --private.git log`.
 - **A kubeconfig or kuberc the call chooses makes kubectl opaque,** since a kubeconfig's user
