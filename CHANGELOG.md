@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.2.0
+
 - **A command name that is not a literal word is opaque but no longer `dynamic_code`,** since
   word splitting makes no pipes, lists or redirections, so `cd ~/dev/app && M=./bin/run; $M`
   no longer asks about the path where the `cd` fails and `$M` comes from the starting
