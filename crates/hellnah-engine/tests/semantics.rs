@@ -769,6 +769,25 @@ fn shell(command: &str, shells: &[Dialect]) -> Action {
     }
 }
 
+/// A login or interactive shell's startup files are opaque, while its code still decides.
+#[gtest]
+fn login_shells_run_opaque_startup_files() -> Result<()> {
+    for (command, expected) in [
+        ("bash -lc ls", Unknown),
+        ("bash -ic ls", Unknown),
+        ("bash --login -c ls", Unknown),
+        ("bash -c ls", Defer),
+        ("bash -lc 'git push --force'", Deny),
+    ] {
+        expect_that!(
+            decide(shell(command, &[Dialect::Bash]))?,
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Each precommand modifier sets how the name after it is looked up, and a name whose lookup
 /// zsh's options decide, or that may be a builtin a module adds, is left to the harness.
 #[gtest]

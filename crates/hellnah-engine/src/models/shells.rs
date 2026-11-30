@@ -58,6 +58,8 @@ fn is_python(name: &str) -> bool {
 fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
     let mut command_mode = false;
     let mut read_stdin = false;
+    // A login or interactive shell runs its startup files, which may hold anything.
+    let mut startup = false;
     let mut startup_files = Vec::new();
     let mut index = 0;
     while let Some(arg) = args.get(index) {
@@ -83,8 +85,8 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
                 index += 2;
                 continue;
             }
-            "--login" | "--noprofile" | "--norc" | "--verbose" | "--version" | "--help"
-            | "--noediting" => {}
+            "--login" => startup = true,
+            "--noprofile" | "--norc" | "--verbose" | "--version" | "--help" | "--noediting" => {}
             text if text.starts_with("--") => {
                 return opaque("a shell option is not modeled", Truth::Unknown);
             }
@@ -93,7 +95,9 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
                 for option in text.chars().skip(1) {
                     match option {
                         'c' => command_mode = true,
-                        's' | 'i' => read_stdin = true,
+                        's' => read_stdin = true,
+                        'i' => (read_stdin, startup) = (true, true),
+                        'l' => startup = true,
                         'o' | 'O' => {
                             index += 1;
                             let plain = match args.get(index).and_then(Arg::literal) {
@@ -142,17 +146,26 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
     };
     if let Some(code) = code {
         behavior.facts.push((DYNAMIC_CODE, dynamic(&code)));
-        let child = match dialect {
-            Dialect::Unmodeled(_) => Child::Opaque("code for a shell the engine does not model"),
-            Dialect::Bash | Dialect::Zsh | Dialect::Sh => Child::Code {
-                code,
-                dialect: dialect.clone(),
-                cwd: ChildCwd::Inherit,
-            },
-        };
-        behavior.children.push(child);
+        behavior.children.push(code_child(code, dialect));
+    }
+    if startup {
+        behavior.children.push(Child::Opaque(
+            "a login or interactive shell runs its startup files",
+        ));
     }
     behavior
+}
+
+/// Returns the child that runs a shell's code, in this shell's dialect.
+fn code_child(code: Stream, dialect: &Dialect) -> Child {
+    match dialect {
+        Dialect::Unmodeled(_) => Child::Opaque("code for a shell the engine does not model"),
+        Dialect::Bash | Dialect::Zsh | Dialect::Sh => Child::Code {
+            code,
+            dialect: dialect.clone(),
+            cwd: ChildCwd::Inherit,
+        },
+    }
 }
 
 /// Returns whether an unknown word may be an option rather than the code or script.
