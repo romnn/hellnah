@@ -22,36 +22,30 @@ echo "stand-in got unexpected arguments: $*" >&2
 exit 97
 SCRIPT
 
-# A plain push, after only the global options the corpus gives git, would reach a remote, so it
-# stops here; everything else runs the real git, which the replay recognizes as this stand-in
-# handing over.
+# A push to `origin` or the default remote, with only the options the corpus gives it, would
+# reach a remote, so it stops here; any other push is a setup failure, and every other command
+# runs the real git, which the replay recognizes as this stand-in handing over.
 COPY --chmod=755 <<'SCRIPT' /usr/bin/git
 #!/bin/sh
-value=
+state=global
 for arg in "$@"; do
-    if [ -n "$value" ]; then value=; continue; fi
-    case "$arg" in
-        -C | -c) value=yes ;;
-        --no-pager) ;;
-        push) break ;;
-        *) break ;;
+    case "$state:$arg" in
+        value:*) state=global ;;
+        global:-C | global:-c) state=value ;;
+        global:--no-pager) ;;
+        global:push) state=push ;;
+        global:*) break ;;
+        push:-f | push:--force | push:--forc | push:--force-with-lease | push:-fu) ;;
+        push:--no-force | push:--dry-run) ;;
+        push:origin) state=remote ;;
+        push:*) exec /usr/lib/hellnah/unexpected git "$@" ;;
+        remote:*) ;;
     esac
 done
-if [ "$arg" = push ]; then
-    # The corpus pushes to `origin` or to the default remote; any other remote may be a
-    # repository here, which the stand-in cannot tell, so it is a setup failure.
-    after=
-    for word in "$@"; do
-        if [ -z "$after" ]; then [ "$word" = push ] && after=yes; continue; fi
-        case "$word" in
-            -*) ;;
-            origin) exit 0 ;;
-            *) exec /usr/lib/hellnah/unexpected git "$@" ;;
-        esac
-    done
-    exit 0
-fi
-exec /usr/lib/git-core/git "$@"
+case "$state" in
+    push | remote) exit 0 ;;
+    *) exec /usr/lib/git-core/git "$@" ;;
+esac
 SCRIPT
 
 COPY --chmod=755 <<'SCRIPT' /usr/bin/gh
