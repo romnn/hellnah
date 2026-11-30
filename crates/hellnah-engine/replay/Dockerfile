@@ -9,7 +9,7 @@
 
 FROM debian:trixie-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ripgrep rsync strace zsh \
+ && apt-get install -y --no-install-recommends git jq python3-minimal ripgrep rsync strace zsh \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir /usr/lib/hellnah \
  && mv /usr/bin/strace /usr/lib/hellnah/strace \
@@ -22,8 +22,9 @@ echo "stand-in got unexpected arguments: $*" >&2
 exit 97
 SCRIPT
 
-# A push would reach a remote, so it stops here; every other command runs the real git, which
-# the replay recognizes as this stand-in handing over.
+# A plain push, after only the global options the corpus gives git, would reach a remote, so it
+# stops here; everything else runs the real git, which the replay recognizes as this stand-in
+# handing over.
 COPY --chmod=755 <<'SCRIPT' /usr/bin/git
 #!/bin/sh
 value=
@@ -31,7 +32,7 @@ for arg in "$@"; do
     if [ -n "$value" ]; then value=; continue; fi
     case "$arg" in
         -C | -c) value=yes ;;
-        -*) ;;
+        --no-pager) ;;
         push) exit 0 ;;
         *) break ;;
     esac
@@ -50,18 +51,23 @@ COPY --chmod=755 <<'SCRIPT' /usr/bin/docker
 [ "$1" = run ] || exec /usr/lib/hellnah/unexpected docker "$@"
 SCRIPT
 
-# Only a copy to a remote host stands in here; a local copy would need the real scp.
+# Only a copy of one local file to a remote host stands in here: a target with a slash before
+# its first colon, such as `./backup:today`, is local, and a local copy needs the real scp.
 COPY --chmod=755 <<'SCRIPT' /usr/bin/scp
 #!/bin/sh
-for last in "$@"; do :; done
-case "$last" in
+[ "$#" = 2 ] || exec /usr/lib/hellnah/unexpected scp "$@"
+case "$1" in
+    -* | *:*) exec /usr/lib/hellnah/unexpected scp "$@" ;;
+esac
+case "$2" in
+    :* | */*:*) exec /usr/lib/hellnah/unexpected scp "$@" ;;
     *:*) ;;
     *) exec /usr/lib/hellnah/unexpected scp "$@" ;;
 esac
 SCRIPT
 
-# The download is a script that does nothing, to stdout or to the file `-o` names, and an upload
-# with `-T -` reads its input.
+# The download is empty, which every shell and interpreter the corpus pipes it to runs as
+# nothing, written to stdout or to the file `-o` names; an upload with `-T -` reads its input.
 COPY --chmod=755 <<'SCRIPT' /usr/bin/curl
 #!/bin/sh
 output= upload= url= expect=
@@ -72,8 +78,8 @@ for arg in "$@"; do
         upload*) exec /usr/lib/hellnah/unexpected curl "$@" ;;
         -o) expect=output ;;
         -T) expect=upload ;;
-        -f | -s | -S | -L | -fsSL) ;;
-        https://*) url=$arg ;;
+        -s | -fsSL) ;;
+        https://*) [ -z "$url" ] || exec /usr/lib/hellnah/unexpected curl "$@"; url=$arg ;;
         *) exec /usr/lib/hellnah/unexpected curl "$@" ;;
     esac
 done
@@ -81,13 +87,12 @@ done
 if [ -n "$upload" ]; then
     while IFS= read -r line; do :; done
 fi
-if [ -n "$output" ]; then echo true > "$output"; else echo true; fi
+if [ -n "$output" ]; then : > "$output"; fi
 SCRIPT
 
 COPY --chmod=755 <<'SCRIPT' /usr/bin/wget
 #!/bin/sh
 [ "$1" = -qO- ] && [ "$#" = 2 ] || exec /usr/lib/hellnah/unexpected wget "$@"
-echo true
 SCRIPT
 
 # The container has no privileges to raise, so sudo runs its command as the same user.

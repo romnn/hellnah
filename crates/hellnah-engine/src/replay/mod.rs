@@ -17,6 +17,7 @@ mod observe;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::hash::{BuildHasher, RandomState};
 use std::process::{Command, Output};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,6 +27,8 @@ use cases::Replay;
 const IMAGE: &str = "hellnah-effects";
 /// Selects the replay a container runs, by its label.
 const CASE_VARIABLE: &str = "HELLNAH_REPLAY_CASE";
+/// Carries the token a container ends its report with.
+const TOKEN_VARIABLE: &str = "HELLNAH_REPLAY_TOKEN";
 /// Where a container finds the corpus.
 const CORPUS: &str = "/corpus";
 const UID: &str = "65534";
@@ -46,10 +49,10 @@ struct Counts {
 }
 
 impl Counts {
-    /// Reads the counts a container prints as its last report line.
+    /// Reads the counts from the report line a container ends with.
     fn parse(line: &str) -> Option<Self> {
         let mut counts = Self::default();
-        for pair in line.strip_prefix("counts:")?.split_whitespace() {
+        for pair in line.split_whitespace() {
             let (name, value) = pair.split_once('=')?;
             let value = value.parse().ok()?;
             match name {
@@ -93,7 +96,8 @@ impl fmt::Display for Counts {
 /// What came of one replay.
 enum Outcome {
     Skipped(String),
-    Ran { counts: Counts, passed: bool },
+    /// How the predictions accounted for its events, or `None` when it failed.
+    Ran(Option<Counts>),
 }
 
 /// Replays every case in each of its dialects, each in a fresh container, and fails on any
@@ -128,10 +132,12 @@ fn launch(replay: &Replay, mounts: &[String]) -> Outcome {
     if let Some(reason) = replay.skip {
         return Outcome::Skipped(reason.to_owned());
     }
+    let token = format!("{:016x}", RandomState::new().hash_one(&replay.label));
     let output = Command::new("timeout")
         .args(["120", "docker", "run", "--rm"])
         .args(isolation())
         .arg(format!("--env={CASE_VARIABLE}={}", replay.label))
+        .arg(format!("--env={TOKEN_VARIABLE}={token}"))
         .args(mounts)
         .args([
             IMAGE,
@@ -144,16 +150,13 @@ fn launch(replay: &Replay, mounts: &[String]) -> Outcome {
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     print!("{stdout}{}", String::from_utf8_lossy(&output.stderr));
-    if let Some(reason) = stdout
+    // Only the harness knows the token, so the report is its own, whatever the replay printed.
+    let report = format!("completed {token} ");
+    let counts = stdout
         .lines()
-        .find_map(|line| line.strip_prefix("skipped: "))
-    {
-        return Outcome::Skipped(reason.to_owned());
-    }
-    Outcome::Ran {
-        counts: stdout.lines().find_map(Counts::parse).unwrap_or_default(),
-        passed: output.status.success(),
-    }
+        .find_map(|line| line.strip_prefix(&report))
+        .and_then(Counts::parse);
+    Outcome::Ran(counts.filter(|_| output.status.success()))
 }
 
 /// Runs `work` on every replay, a few at a time, and returns the outcomes in order.
@@ -194,15 +197,13 @@ fn summarize(replays: &[Replay], outcomes: &[Outcome]) {
                 *skipped += 1;
                 println!("  {}: {reason}", replay.label);
             }
-            Outcome::Ran {
-                counts: replayed,
-                passed,
-            } => {
+            Outcome::Ran(Some(replayed)) => {
                 *ran += 1;
                 counts.add(*replayed);
-                if !passed {
-                    failed.push(replay.label.as_str());
-                }
+            }
+            Outcome::Ran(None) => {
+                *ran += 1;
+                failed.push(replay.label.as_str());
             }
         }
     }

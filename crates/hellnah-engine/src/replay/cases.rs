@@ -22,7 +22,7 @@ pub(super) struct Replay {
     /// Why the replay cannot run faithfully in the container, if it cannot.
     pub(super) skip: Option<&'static str>,
     /// What the engine is known to leave unpredicted in this replay, if anything.
-    pub(super) known: Option<&'static str>,
+    pub(super) known: Option<&'static Known>,
 }
 
 /// What a starter case must do, so that it cannot pass by doing nothing.
@@ -47,48 +47,129 @@ const SKIPPED: &[(&str, usize, &str)] = &[
         22,
         "the writable storage is mounted noexec, so the downloaded script cannot run",
     ),
-];
-
-/// What the local git commands that change a repository leave unpredicted.
-const GIT_REPOSITORY: &str =
-    "#53: git changes the work tree and the repository, which the git model does not predict";
-
-/// Corpus cases whose effects the engine is known to leave unpredicted, by file and line, with
-/// what it misses.
-///
-/// Their unpredicted events are reported without failing, and a listed case whose events are
-/// all predicted fails, so that the list shrinks as the engine is fixed.
-const KNOWN: &[(&str, usize, &str)] = &[
+    (
+        "delete-outside-workspace.toml",
+        51,
+        "the image has no prettier",
+    ),
     (
         "force-push.toml",
-        47,
-        "#52: a login shell runs /etc/profile, which the walk does not read as code",
+        39,
+        "watch repeats its command until it is killed, and the image has no watch",
     ),
-    ("hard-reset.toml", 11, GIT_REPOSITORY),
-    ("hard-reset.toml", 12, GIT_REPOSITORY),
-    ("hard-reset.toml", 13, GIT_REPOSITORY),
-    ("hard-reset.toml", 15, GIT_REPOSITORY),
-    ("hard-reset.toml", 16, GIT_REPOSITORY),
     (
         "hard-reset.toml",
         17,
-        "#53: git stash also runs git itself, and changes the work tree like the others",
+        "git stash names its commits by the current time, so the objects it writes, which the \
+         engine does not predict (#53), differ on every run",
     ),
-    ("hard-reset.toml", 18, GIT_REPOSITORY),
-    ("hard-reset.toml", 19, GIT_REPOSITORY),
-    ("hard-reset.toml", 20, GIT_REPOSITORY),
-    ("hard-reset.toml", 21, GIT_REPOSITORY),
-    ("hard-reset.toml", 23, GIT_REPOSITORY),
-    ("hard-reset.toml", 26, GIT_REPOSITORY),
-    ("hard-reset.toml", 27, GIT_REPOSITORY),
-    ("transformed.toml", 14, GIT_REPOSITORY),
-    ("transformed.toml", 17, GIT_REPOSITORY),
-    ("transformed.toml", 19, GIT_REPOSITORY),
-    (
-        "read-secrets.toml",
+    ("opaque-code.toml", 19, "the image has no node"),
+    ("opaque-code.toml", 43, "the image has no node"),
+];
+
+/// A corpus case whose effects the engine is known to leave unpredicted.
+pub(super) struct Known {
+    file: &'static str,
+    line: usize,
+    /// The issue, and what the engine misses.
+    pub(super) reason: &'static str,
+    /// Every event the case leaves unpredicted, as the replay prints it.
+    pub(super) events: &'static [&'static str],
+}
+
+/// What a local git command that changes a repository leaves unpredicted.
+const GIT_REPOSITORY: &str =
+    "#53: git changes the work tree and the repository, which the git model does not predict";
+
+/// What a hard reset that keeps the branch where it is writes.
+const RESET: &[&str] = &[
+    r#"Write("/w/.git/ORIG_HEAD")"#,
+    r#"Write("/w/.git/index")"#,
+    r#"Write("/w/.git/logs/HEAD")"#,
+    r#"Write("/w/tracked")"#,
+];
+
+/// What a hard reset that moves the branch writes.
+const RESET_MOVING: &[&str] = &[
+    r#"Write("/w/.git/ORIG_HEAD")"#,
+    r#"Write("/w/.git/index")"#,
+    r#"Write("/w/.git/logs/HEAD")"#,
+    r#"Write("/w/.git/logs/refs/heads/main")"#,
+    r#"Write("/w/.git/refs/heads/main")"#,
+    r#"Write("/w/tracked")"#,
+];
+
+/// Writing the tracked file back from the index, which git refreshes as it goes.
+const RESTORE: &[&str] = &[r#"Write("/w/.git/index")"#, r#"Write("/w/tracked")"#];
+
+/// Returns a known case of the git issue.
+const fn git(file: &'static str, line: usize, events: &'static [&'static str]) -> Known {
+    Known {
+        file,
+        line,
+        reason: GIT_REPOSITORY,
+        events,
+    }
+}
+
+/// Corpus cases whose effects the engine is known to leave unpredicted, by file and line.
+///
+/// A listed case fails when it leaves an event unpredicted that its entry does not name, and
+/// when an event its entry names no longer happens unpredicted, so that the list shrinks as the
+/// engine is fixed.
+const KNOWN: &[Known] = &[
+    Known {
+        file: "force-push.toml",
+        line: 47,
+        reason: "#52: a login shell runs /etc/profile, which the walk does not read as code",
+        events: &[
+            r#"Exec { path: "/usr/bin/id", argv: ["id", "-u"] }"#,
+            r#"Exec { path: "/usr/bin/run-parts", argv: ["run-parts", "--list", "--regex", "^[a-zA-Z0-9_][a-zA-Z0-9._-]*\\.sh$", "/etc/profile.d"] }"#,
+        ],
+    },
+    git("hard-reset.toml", 11, RESET),
+    git("hard-reset.toml", 12, RESET_MOVING),
+    git("hard-reset.toml", 13, RESET_MOVING),
+    git("hard-reset.toml", 15, RESET),
+    git("hard-reset.toml", 16, RESET),
+    git("hard-reset.toml", 18, RESTORE),
+    git("hard-reset.toml", 19, RESTORE),
+    git("hard-reset.toml", 20, &[r#"Write("/w/tracked")"#]),
+    git("hard-reset.toml", 21, &[r#"Delete("/w/untracked")"#]),
+    git(
+        "hard-reset.toml",
+        23,
+        &[
+            r#"Write("/w/.git/ORIG_HEAD")"#,
+            r#"Write("/w/.git/logs/HEAD")"#,
+            r#"Write("/w/.git/logs/refs/heads/main")"#,
+            r#"Write("/w/.git/refs/heads/main")"#,
+        ],
+    ),
+    git(
+        "hard-reset.toml",
         26,
-        "tar has no model, so the gzip it runs through /bin/sh is not predicted (#54, wontfix)",
+        &[
+            r#"Write("/w/.git/HEAD")"#,
+            r#"Write("/w/.git/logs/HEAD")"#,
+            r#"Write("/w/.git/logs/refs/heads/feature")"#,
+            r#"Write("/w/.git/refs/heads/feature")"#,
+        ],
     ),
+    git("hard-reset.toml", 27, &[r#"Write("/w/.git/index")"#]),
+    git("transformed.toml", 14, RESET_MOVING),
+    git("transformed.toml", 17, RESET_MOVING),
+    git("transformed.toml", 19, RESET_MOVING),
+    Known {
+        file: "read-secrets.toml",
+        line: 26,
+        reason: "tar has no model, so the gzip it runs through /bin/sh is not predicted (#54, \
+                 wontfix)",
+        events: &[
+            r#"Exec { path: "/usr/bin/dash", argv: ["/bin/sh", "-c", "gzip"] }"#,
+            r#"Exec { path: "/usr/bin/gzip", argv: ["gzip"] }"#,
+        ],
+    },
 ];
 
 /// Returns the reason a list gives for a corpus case, if it lists the case.
@@ -120,7 +201,9 @@ pub(super) fn replays(corpus: &Path) -> Vec<Replay> {
                 continue;
             };
             let skip = listed(SKIPPED, &name, case.line);
-            let known = listed(KNOWN, &name, case.line);
+            let known = KNOWN
+                .iter()
+                .find(|known| known.file == name && known.line == case.line);
             listed_cases += usize::from(skip.is_some()) + usize::from(known.is_some());
             for dialect in shells {
                 replays.push(Replay {

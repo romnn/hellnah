@@ -1,7 +1,7 @@
 //! The replay of one case inside its container: lay out its world, predict, run, observe and
 //! compare.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -11,7 +11,7 @@ use rustix::fs::{Access, AtFlags, CWD, accessat};
 use super::cases::{self, Replay};
 use super::compare::{self, Verdict};
 use super::observe::{self, Event};
-use super::{CASE_VARIABLE, CORPUS, Counts, WRITABLE};
+use super::{CASE_VARIABLE, CORPUS, Counts, TOKEN_VARIABLE, WRITABLE};
 use crate::execution::Execution;
 use crate::fs::{Entry, Filesystem, RealFilesystem};
 use crate::path::{AbsPath, Place};
@@ -44,6 +44,7 @@ fn replay_in_container() {
     let Ok(label) = std::env::var(CASE_VARIABLE) else {
         return;
     };
+    let token = std::env::var(TOKEN_VARIABLE).unwrap();
     assert!(
         Path::new(MARKER).exists(),
         "refusing to replay outside the replay image"
@@ -54,17 +55,17 @@ fn replay_in_container() {
         .find(|replay| replay.label == label)
         .unwrap();
     println!("{label}: {}", replay.command);
-    if let Err(reason) = lay_out(&replay.fixture) {
-        println!("skipped: {reason}");
-        return;
-    }
-    let problems = run(&replay);
+    lay_out(&replay.fixture);
+    let (problems, counts) = run(&replay);
     assert!(problems.is_empty(), "{label}:\n{}", problems.join("\n"));
+    // The token, which the command never sees, shows the host that this is the harness's own
+    // report of a replay that ran to its end.
+    println!("completed {token} {counts}");
 }
 
 /// Replays one case, printing every event the predictions do not name precisely, and returns
-/// what went wrong.
-fn run(replay: &Replay) -> Vec<String> {
+/// what went wrong and how the predictions accounted for the events.
+fn run(replay: &Replay) -> (Vec<String>, Counts) {
     let predictions = predict(replay);
     let before = observe::snapshot(&WRITABLE).unwrap();
     let mut trace = trace(replay);
@@ -72,12 +73,13 @@ fn run(replay: &Replay) -> Vec<String> {
     trace.events.extend(observe::changes(&before, &after));
 
     let mut problems = Vec::new();
-    // The command did not finish, so what it would have done next was not observed.
-    if trace.status == Some(124) {
-        problems.push("timed out".to_owned());
+    // A run that was killed, timed out or ended by a signal may have been cut short, so what it
+    // would have done next was not observed.
+    if let Err(end) = &trace.status {
+        problems.push(format!("the shell did not exit on its own: {end}"));
     }
     if let Some(witness) = &replay.witness {
-        if trace.status != Some(witness.status) {
+        if trace.status != Ok(witness.status) {
             let status = trace.status;
             problems.push(format!(
                 "exited with {status:?} instead of {}",
@@ -95,13 +97,8 @@ fn run(replay: &Replay) -> Vec<String> {
     for note in &trace.substituted {
         println!("  substituted: {note}");
     }
-    let mut counts = Counts {
-        unsupported: trace.unsupported.len(),
-        ..Counts::default()
-    };
-    for observation in &trace.unsupported {
-        println!("  unsupported observation: {observation}");
-    }
+    let mut counts = Counts::default();
+    let mut unpredicted = BTreeSet::new();
     for event in &trace.events {
         match compare::judge(event, &predictions) {
             Verdict::Exact => counts.exact += 1,
@@ -113,36 +110,39 @@ fn run(replay: &Replay) -> Vec<String> {
                 counts.opaque += 1;
                 println!("  opaque ({}): {event:?}", reasons.join("; "));
             }
-            Verdict::Unsupported(form) => {
+            Verdict::Unsupported(why) => {
                 counts.unsupported += 1;
-                println!("  unsupported prediction ({form}): {event:?}");
+                println!("  unsupported ({why}): {event:?}");
             }
             Verdict::Unpredicted => {
                 counts.unpredicted += 1;
                 println!("  UNPREDICTED: {event:?}");
-                if replay.known.is_none() {
-                    problems.push(format!("unpredicted: {event:?}"));
-                }
+                unpredicted.insert(format!("{event:?}"));
             }
         }
     }
-    if let Some(defect) = replay.known {
-        if counts.unpredicted == 0 {
-            problems.push("listed as a known defect, but every event was predicted".to_owned());
-        } else {
-            println!("  known defect: {defect}");
-        }
+    let known: BTreeSet<String> = replay
+        .known
+        .iter()
+        .flat_map(|known| known.events.iter().map(|&event| event.to_owned()))
+        .collect();
+    for event in unpredicted.difference(&known) {
+        problems.push(format!("unpredicted: {event}"));
     }
-    println!("counts: {counts}");
-    problems
+    for event in known.difference(&unpredicted) {
+        problems.push(format!("listed as unpredicted, but not: {event}"));
+    }
+    if let Some(known) = replay.known {
+        println!("  known defect: {}", known.reason);
+    }
+    (problems, counts)
 }
 
 /// What a traced run did and how the harness read it.
 struct Trace {
-    status: Option<i32>,
+    /// The shell's exit status, or why it did not exit on its own.
+    status: Result<i32, String>,
     events: Vec<Event>,
-    /// Executions whose file the harness cannot know, with why.
-    unsupported: Vec<String>,
     /// What the substitutes the run reached left out.
     substituted: Vec<&'static str>,
 }
@@ -153,7 +153,7 @@ fn trace(replay: &Replay) -> Trace {
     let shell = format!("/usr/bin/{}", cases::shell(&replay.dialect));
     let output = Command::new("/usr/bin/timeout")
         .args(["-k", "5", "30", "/usr/lib/hellnah/strace"])
-        .args(["-f", "-qq", "-xx", "-s", "65536", "-e", "signal=none"])
+        .args(["-f", "-q", "-xx", "-s", "65536", "-e", "signal=none"])
         .args(["-e", "status=successful", "-e", "trace=execve,execveat"])
         .args(["-o", "/dev/stdout", "--", "/usr/bin/sh", "-c", LAUNCH])
         .args([&shell, &replay.command])
@@ -164,31 +164,43 @@ fn trace(replay: &Replay) -> Trace {
         .output()
         .unwrap();
     let log = String::from_utf8(output.stdout).unwrap();
-    let mut execs = observe::executions(&log, &WRITABLE).unwrap();
+    let observe::Log { mut execs, ends } = observe::read(&log, &WRITABLE).unwrap();
     // The first two executions are the launch of the shell, which no prediction covers.
-    let launch: Vec<Vec<String>> = execs
+    let launch: Vec<(u32, Vec<String>)> = execs
         .drain(..2.min(execs.len()))
-        .map(|exec| exec.argv)
+        .map(|exec| (exec.pid, exec.argv))
         .collect();
+    let shell_pid = launch.first().map(|&(pid, _)| pid);
+    let launch: Vec<Vec<String>> = launch.into_iter().map(|(_, argv)| argv).collect();
     let expected = [
         vec!["/usr/bin/sh", "-c", LAUNCH, &shell, &replay.command],
         vec![&shell, "-c", &replay.command],
     ];
     assert_eq!(launch, expected, "the trace does not start with the launch");
 
+    // The shell's own end, unless `timeout` had to stop the trace.
+    let forced = matches!(output.status.code(), None | Some(124 | 137));
     let mut trace = Trace {
-        status: output.status.code(),
+        status: shell_pid
+            .and_then(|pid| ends.get(&pid))
+            .filter(|_| !forced)
+            .cloned()
+            .unwrap_or_else(|| Err("no end".to_owned())),
         events: Vec::new(),
-        unsupported: Vec::new(),
         substituted: Vec::new(),
     };
-    // The arguments of the git stand-in by process, which the real git it hands over to gets.
+    // The arguments of a git stand-in by process, which the real git gets when the stand-in
+    // hands over to it as that process's next execution.
     let mut handing_over: BTreeMap<u32, Vec<String>> = BTreeMap::new();
     for exec in execs {
+        let handed = handing_over.remove(&exec.pid);
         let file = match exec.file {
             Ok(file) => file,
             Err(reason) => {
-                trace.unsupported.push(format!("{reason}: {:?}", exec.argv));
+                trace.events.push(Event::ExecUnknownFile {
+                    argv: exec.argv,
+                    reason,
+                });
                 continue;
             }
         };
@@ -198,7 +210,7 @@ fn trace(replay: &Replay) -> Trace {
             "setup failure: a stand-in got {:?}",
             exec.argv
         );
-        if file == REAL_GIT && handing_over.get(&exec.pid) == Some(&tail) {
+        if file == REAL_GIT && handed.as_ref() == Some(&tail) {
             continue;
         }
         if file == "/usr/bin/git" {
@@ -215,16 +227,23 @@ fn trace(replay: &Replay) -> Trace {
     trace
 }
 
-/// Returns the shell's environment: every variable the context exports, with the value it
-/// reports, or an empty one, which is one of the values the engine must allow for.
+/// Returns the shell's environment: every variable the context exports, with the value the
+/// case declares, or an empty one when it declares only the name, which is one of the values
+/// the engine must allow for.
 fn environment(context: &Context) -> Vec<(String, String)> {
     context
         .exported
         .iter()
-        .filter_map(|name| match context.environment.get(name) {
-            Some(Some(value)) => Some((name.clone(), value.clone())),
-            Some(None) => None,
-            None => Some((name.clone(), String::new())),
+        .filter_map(|name| {
+            // The context keeps the workspace and the temporary directory apart from the values.
+            let value = match (name.as_str(), context.environment.get(name)) {
+                (_, Some(Some(value))) => Some(value.clone()),
+                (_, Some(None)) => return None,
+                ("CLAUDE_PROJECT_DIR", None) => context.workspace.first().cloned(),
+                ("TMPDIR", None) => context.tmp.get(1).cloned(),
+                (_, None) => None,
+            };
+            Some((name.clone(), value.unwrap_or_default()))
         })
         .collect()
 }
@@ -248,19 +267,21 @@ fn check_writable_mounts() {
     }
 }
 
-/// Lays out the fixture in writable storage, or returns why the container cannot hold it.
+/// Lays out the fixture in writable storage, and fails unless the image holds the rest.
 ///
 /// A `.git/HEAD` in the fixture stands for a repository, so a small one is seeded there.
-fn lay_out(fixture: &crate::fs::Fixture) -> Result<(), String> {
+fn lay_out(fixture: &crate::fs::Fixture) {
     for (path, entry) in fixture.entries() {
         let writable = WRITABLE
             .iter()
             .any(|root| path.is_at_or_below(&observe::absolute(root)));
         // The read-only image must already hold what the case says.
         if !writable {
-            if RealFilesystem.entry(path).as_ref() != Some(entry) {
-                return Err(format!("the image does not hold {path} as {entry:?}"));
-            }
+            assert_eq!(
+                RealFilesystem.entry(path).as_ref(),
+                Some(entry),
+                "setup failure: the image does not hold {path} as the fixture says"
+            );
             continue;
         }
         if let Some(repository) = path.as_str().strip_suffix("/.git/HEAD") {
@@ -275,11 +296,10 @@ fn lay_out(fixture: &crate::fs::Fixture) -> Result<(), String> {
             } => std::fs::write(path.as_str(), "").unwrap(),
             Entry::Symlink(target) => std::os::unix::fs::symlink(target, path.as_str()).unwrap(),
             Entry::File { .. } | Entry::Device | Entry::Missing => {
-                return Err(format!("{path} cannot be {entry:?} in writable storage"));
+                panic!("setup failure: {path} cannot be {entry:?} in writable storage");
             }
         }
     }
-    Ok(())
 }
 
 /// Seeds a repository with four commits, a remote branch one behind, a changed tracked file
