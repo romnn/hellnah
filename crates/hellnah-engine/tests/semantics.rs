@@ -1488,6 +1488,143 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
     Ok(())
 }
 
+/// A kubeconfig or kuberc the call names can make kubectl run a credential program, so a read
+/// that may authenticate with one is left to the harness, while the default kubeconfig, a value
+/// an option takes and a remote command's options select none.
+#[gtest]
+fn kubectl_named_kubeconfig() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/kubectl"]
+
+        [[rule]]
+        decision = "allow"
+        run = "kubectl"
+        if_any = ["read_only"]
+
+        [[rule]]
+        decision = "allow"
+        run = "kubectl exec"
+
+        [[rule]]
+        decision = "ask_user"
+        run = "kubectl config view"
+
+        [[path]]
+        decision = "ask_user"
+        effect = "write"
+        outside = ["workspace"]
+    "#})?;
+    let credentials = "a kubeconfig or kuberc the command names can run a credential program";
+    for (command, expected, names) in [
+        ("kubectl get pods", Allow, false),
+        ("kubectl --kubeconfig ./c.yaml get pods", Unknown, true),
+        ("kubectl --kubeconfig=./c.yaml get pods", Unknown, true),
+        ("kubectl get pods --kubeconfig ./c.yaml", Unknown, true),
+        ("kubectl get pods --kubeconfig=./c.yaml", Unknown, true),
+        // The last value counts, and an empty one leaves the default.
+        (
+            "kubectl get pods --kubeconfig ./c.yaml --kubeconfig=",
+            Allow,
+            false,
+        ),
+        (
+            "kubectl get pods --kubeconfig= --kubeconfig ./c.yaml",
+            Unknown,
+            true,
+        ),
+        ("kubectl get pods --kubeconfig \"$cfg\"", Unknown, true),
+        // `-n` takes `--kubeconfig`, and `--watch` is an option of `get`.
+        ("kubectl get pods -n --kubeconfig", Allow, false),
+        ("kubectl get pods -n ns --watch", Allow, false),
+        ("kubectl logs -f app -c web --tail 20", Allow, false),
+        (
+            "kubectl rollout history deployment/app --revision=3",
+            Allow,
+            false,
+        ),
+        ("kubectl cluster-info dump --all-namespaces", Allow, false),
+        // The dump's file names come from the cluster, so they may reach past the directory,
+        // unless that is `-`.
+        (
+            "kubectl cluster-info dump --output-directory ./dump",
+            Unknown,
+            false,
+        ),
+        (
+            "kubectl cluster-info dump --output-directory /etc/dump",
+            Ask,
+            false,
+        ),
+        (
+            "kubectl cluster-info dump --output-directory -",
+            Allow,
+            false,
+        ),
+        // kubectl looks for `--kuberc=` in every word before `--`, values included, so a word
+        // of unknown text may name a kuberc, which can choose the kubeconfig.
+        ("kubectl get pods -n \"$ns\"", Unknown, true),
+        ("kubectl logs \"deployment/$app\" --tail=50", Unknown, true),
+        ("kubectl --kuberc ./x get pods", Unknown, true),
+        ("kubectl get pods --kuberc=./x", Unknown, true),
+        ("kubectl get pods -l app=--kuberc=./x", Unknown, true),
+        ("kubectl get pods --kuberc ''", Allow, false),
+        ("kubectl get pods -- --kuberc=./x", Allow, false),
+        ("KUBERC=./x kubectl get pods", Unknown, true),
+        // A kuberc can give any command options that act locally, such as a profile's file,
+        // and the ask for `config view` stands.
+        ("kubectl config --kuberc ./x view", Ask, false),
+        ("kubectl --kuberc ./x completion bash", Unknown, true),
+        // `--as` takes `--`, so the option after it is kubectl's.
+        (
+            "kubectl describe pods --as -- --kubeconfig=x",
+            Unknown,
+            true,
+        ),
+        ("kubectl describe pods -- --kubeconfig=x", Allow, false),
+        // An option the model does not know may take `--` as its value.
+        (
+            "kubectl describe pods --frobnicate -- --kubeconfig=x",
+            Unknown,
+            true,
+        ),
+        // The options after `--` are the remote command's.
+        ("kubectl exec -it app -- tool --kubeconfig=x", Allow, false),
+        ("kubectl exec -it app --kubeconfig=x -- tool", Unknown, true),
+        // The program's identity is unknown with an assignment, which leaves it to the
+        // harness anyway.
+        ("KUBECONFIG=./x kubectl get pods", Unknown, true),
+        // `config view` prints the kubeconfig without authenticating, and so does a client's
+        // `version`, while a plugin is opaque already.
+        ("kubectl --kubeconfig x config view", Ask, false),
+        ("kubectl config --kubeconfig x view", Ask, false),
+        ("kubectl --kubeconfig x frobnicate", Unknown, false),
+        ("kubectl --kubeconfig x version --client", Allow, false),
+        ("kubectl --kubeconfig x version", Unknown, true),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+        expect_that!(
+            verdict
+                .reasons
+                .iter()
+                .any(|reason| reason.contains(credentials)),
+            eq(names),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// A policy denies killing the default tmux server in every direct spelling, while every
 /// other call, an agent's own server included, stays with the harness and blocks an allow,
 /// since tmux may stop a server in many ways the model does not read.
