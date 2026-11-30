@@ -1,7 +1,7 @@
 //! The replay of one case inside its container: lay out its world, predict, run, observe and
 //! compare.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -98,7 +98,8 @@ fn run(replay: &Replay) -> (Vec<String>, Counts) {
         println!("  substituted: {note}");
     }
     let mut counts = Counts::default();
-    let mut unpredicted = BTreeSet::new();
+    // Each unpredicted event counts once per time it happens, less once per time it is listed.
+    let mut unpredicted: BTreeMap<String, i64> = BTreeMap::new();
     for event in &trace.events {
         match compare::judge(event, &predictions) {
             Verdict::Exact => counts.exact += 1,
@@ -117,20 +118,24 @@ fn run(replay: &Replay) -> (Vec<String>, Counts) {
             Verdict::Unpredicted => {
                 counts.unpredicted += 1;
                 println!("  UNPREDICTED: {event:?}");
-                unpredicted.insert(format!("{event:?}"));
+                *unpredicted.entry(format!("{event:?}")).or_default() += 1;
             }
         }
     }
-    let known: BTreeSet<String> = replay
-        .known
-        .iter()
-        .flat_map(|known| known.events.iter().map(|&event| event.to_owned()))
-        .collect();
-    for event in unpredicted.difference(&known) {
-        problems.push(format!("unpredicted: {event}"));
+    for known in replay.known.iter().flat_map(|known| known.events) {
+        *unpredicted.entry((*known).to_owned()).or_default() -= 1;
     }
-    for event in known.difference(&unpredicted) {
-        problems.push(format!("listed as unpredicted, but not: {event}"));
+    for (event, count) in unpredicted {
+        if count > 0 {
+            problems.push(format!(
+                "unpredicted: {event}, {count} times more than listed"
+            ));
+        } else if count < 0 {
+            problems.push(format!(
+                "listed as unpredicted, but not: {event}, {} times",
+                -count
+            ));
+        }
     }
     if let Some(known) = replay.known {
         println!("  known defect: {}", known.reason);

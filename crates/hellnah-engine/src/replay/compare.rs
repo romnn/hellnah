@@ -87,8 +87,16 @@ fn runs_program(run: &Run, path: Option<&str>, argv: &[String]) -> Verdict {
         }
     };
     let mut words = Vec::new();
-    for arg in &program.args {
+    for (index, arg) in program.args.iter().enumerate() {
         let Some(word) = arg.literal() else {
+            // The literal words before this one must still agree.
+            let actual = argv.get(1..).unwrap_or_default();
+            if actual
+                .get(..index)
+                .is_none_or(|prefix| prefix != words.as_slice())
+            {
+                return Verdict::Unpredicted;
+            }
             return Verdict::Unsupported(format!("{} has the argument {arg:?}", program.name));
         };
         words.push(word);
@@ -142,6 +150,7 @@ mod tests {
         Arg, Effect, EffectKind, Execution, Identity, Operation, Program, Recursion, Run,
         Subcommand, Target,
     };
+    use crate::models::literal;
     use crate::models::options::Reading;
     use crate::path::Place;
     use crate::replay::observe::{Event, absolute};
@@ -268,5 +277,20 @@ mod tests {
             judge(&Event::exec("/usr/bin/rm", &["rm", "x"]), &[prediction]),
             Verdict::Unsupported(_)
         ));
+        // The literal words before an unread one must still agree.
+        let dir = Place::Exact(absolute("/w/dir"));
+        let prediction = remove(
+            vec![literal("-r"), Arg::unknown()],
+            EffectKind::Delete,
+            dir,
+            Recursion::No,
+        );
+        assert_eq!(
+            judge(
+                &Event::exec("/usr/bin/rm", &["rm", "-rf", "/outside"]),
+                &[prediction]
+            ),
+            Verdict::Unpredicted
+        );
     }
 }

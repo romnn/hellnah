@@ -23,7 +23,7 @@ exit 97
 SCRIPT
 
 # A plain push, after only the global options the corpus gives git, would reach a remote, so it
-# stops here; everything else runs the real git, which the replay recognizes as this stand-in
+# stops here, unless a word names a path; everything else runs the real git, which the replay recognizes as this stand-in
 # handing over.
 COPY --chmod=755 <<'SCRIPT' /usr/bin/git
 #!/bin/sh
@@ -33,7 +33,12 @@ for arg in "$@"; do
     case "$arg" in
         -C | -c) value=yes ;;
         --no-pager) ;;
-        push) exit 0 ;;
+        # A push to a path reaches a repository here, which real git can do offline.
+        push)
+            for word in "$@"; do
+                case "$word" in */*) exec /usr/lib/git-core/git "$@" ;; esac
+            done
+            exit 0 ;;
         *) break ;;
     esac
 done
