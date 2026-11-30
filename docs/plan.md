@@ -298,6 +298,11 @@ Roots the harness reports are literal, never glob syntax.
 Built in are `workspace` (every root the harness reports, including worktrees and additional
 directories), `tmp`, `home` and `root`; the policy adds the rest, such as `secrets` and
 `writable_roots`.
+A location such as `writable_roots` repeats what a harness's sandbox grants, so keep one list
+and render both the policy and the harness settings from it, as a dotfiles template does.
+hellnah does not read the harness settings itself: each harness merges them from several files
+of its own format, such as Claude Code's managed, user, project and local settings, and a second
+reader of them would drift from the harness's own.
 A call's working directory resolves relative paths, and is a root only where the harness reports
 nothing else, as Codex and pi do.
 The harnesses report different roots: agy its `workspacePaths`, Codex and pi the call's `cwd`, and
@@ -557,8 +562,8 @@ case; chezmoi and CI run it before deploying.
    them. Non-shell permissions in the OpenCode translation stay where they are.
 5. **Other harnesses,** in the order they can enforce decisions: pi, agy, OpenCode, then Codex
    with denies only.
-6. **Later, each designed when it is needed:** exporting settings such as
-   writable roots into native configs, and a risk scorer or local classifier for pi and OpenCode.
+6. **Later, each designed when it is needed:** a risk scorer or local classifier for pi and
+   OpenCode.
 
 ## Open questions
 
