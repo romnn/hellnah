@@ -49,6 +49,10 @@ pub(crate) struct Evaluator<'policy> {
     /// Why the call is left to the harness: the rules that matched as unknown, and the code
     /// the walk could not analyze.
     undecided: Vec<String>,
+    /// Every execution the evaluator took into account, which the effect replay compares with
+    /// what really ran.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) observed: Vec<Execution>,
 }
 
 impl<'policy> Evaluator<'policy> {
@@ -63,6 +67,8 @@ impl<'policy> Evaluator<'policy> {
             matched: BTreeMap::new(),
             reasons: Vec::new(),
             undecided: Vec::new(),
+            #[cfg(all(test, target_os = "linux"))]
+            observed: Vec::new(),
         }
     }
 
@@ -76,6 +82,8 @@ impl<'policy> Evaluator<'policy> {
 
     /// Takes one execution into account.
     pub(crate) fn observe(&mut self, execution: &Execution, view: FsView<'_>) {
+        #[cfg(all(test, target_os = "linux"))]
+        self.observed.push(execution.clone());
         match execution {
             Execution::Opaque { reason } => {
                 self.all_allowed = false;
