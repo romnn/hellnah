@@ -1064,10 +1064,8 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
             "git push --force-with-lease --no-force-with-lease origin HEAD:x".to_owned(),
             Allow,
         ),
-        (
-            format!("git push --repo=origin --force-with-lease=x:{oid} HEAD:x"),
-            Unknown,
-        ),
+        // git reads `HEAD:x` as the repository, so the push follows the configuration.
+        ("git push --repo=origin HEAD:x".to_owned(), Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(&command)),
