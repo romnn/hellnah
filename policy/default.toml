@@ -64,7 +64,7 @@ devices = ["/dev/null"]
 [[rule]]
 decision = "always_deny"
 run = "git push"
-if_any = ["force", "force_with_lease"]
+if_any = ["force", "tracking_lease"]
 reason = "Force pushes rewrite shared history."
 match = ["git push -fu origin main", "git push -- origin +main", "timeout 5 git push --force"]
 # A refspec without a colon goes through the remote's push mapping, which can force it, so only

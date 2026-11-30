@@ -26,7 +26,7 @@ use crate::truth::Truth;
 /// Every command defines `sets_identity`, since `-c user.name=…` reaches any of them.
 pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
     match subcommand.first().map(String::as_str) {
-        Some("push") => &["force", "force_with_lease", "sets_identity"],
+        Some("push") => &["force", "tracking_lease", "sets_identity"],
         Some("reset") => &["hard", "interactive", "sets_identity"],
         Some("checkout" | "restore") => &["discards_changes", "interactive", "sets_identity"],
         Some("checkout-index" | "switch") => &["discards_changes", "sets_identity"],
@@ -460,9 +460,14 @@ const PUSH: &[Opt] = &[
 ///
 /// A refspec without a colon goes through the remote's push mapping, which can force it, and
 /// pushing without a refspec pushes what the configuration says.
+///
+/// `tracking_lease` is a `--force-with-lease` that does not name the value it expects, as
+/// `--force-with-lease=main:abc123` does, and so takes it from the remote-tracking branch,
+/// which a background fetch can move onto commits nobody has seen.
+/// git keeps every lease until `--no-force-with-lease` drops them all.
 fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     let Some(parsed) = git_options(args, PUSH) else {
-        return unknown(&["force", "force_with_lease"]);
+        return unknown(&["force", "tracking_lease"]);
     };
     let operands = parsed.operands();
     // The first operand is the repository, unless `--repo` names it.
@@ -490,8 +495,25 @@ fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     } else {
         Truth::Unknown
     };
-    let lease = Truth::from_bool(parsed.has("force-with-lease"));
-    vec![("force", force), ("force_with_lease", lease)]
+    let tracking = parsed.items.iter().fold(false, |tracking, item| match item {
+        Item::Flag {
+            option,
+            value,
+            negated,
+            ..
+        } if option.is("force-with-lease") => {
+            let names_value = value
+                .as_ref()
+                .and_then(Arg::literal)
+                .is_some_and(|value| value.contains(':'));
+            !negated && (tracking || !names_value)
+        }
+        Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => tracking,
+    });
+    vec![
+        ("force", force),
+        ("tracking_lease", Truth::from_bool(tracking)),
+    ]
 }
 
 /// `git reset`, whose last mode decides.

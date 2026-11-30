@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`git push` reads `tracking_lease` in place of `force_with_lease`:** a `--force-with-lease`
+  that takes the value it expects from the remote-tracking branch, which a background fetch can
+  move. `--force-with-lease=main:abc123` names the commit it expects and is not one, so a policy
+  can deny force pushes and still let the push after a rebase through. A policy that names
+  `force_with_lease` fails to load until it names `tracking_lease`.
 - **A login or interactive shell's startup files count as code the walk cannot read,** so
   `bash -lc ls` is left to the harness, while a denied command in its code still decides.
 - **git's `--git-dir` and `--work-tree` give their value a path effect even when it starts with
