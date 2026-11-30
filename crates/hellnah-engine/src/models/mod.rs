@@ -304,10 +304,20 @@ fn reads_own_options(program: &str) -> bool {
 /// and on that path alone, since only a model knows that a program walks a tree.
 pub(crate) fn fallback(args: &[Arg]) -> Behavior {
     let mut behavior = Behavior::nothing();
+    let mut after_end = false;
     for arg in args {
         let paths = match arg {
             Arg::Literal(text) => match possible_paths(text) {
-                Some(paths) => paths.into_iter().map(literal).collect(),
+                Some(mut paths) => {
+                    // After `--` a word that starts with a dash is an operand too, as
+                    // `git rm -- --a/../.env` deletes `.env`. The `--` may also be an option's
+                    // value, so the word keeps its other candidates.
+                    if after_end && text.starts_with('-') {
+                        paths.push(text);
+                    }
+                    after_end |= text == "--";
+                    paths.into_iter().map(literal).collect()
+                }
                 None => vec![Arg::unknown()],
             },
             // An unknown word may hold a path, even after a dash.
@@ -345,8 +355,8 @@ const MAX_PATHS_PER_WORD: usize = 16;
 /// The longest path a kernel opens, `PATH_MAX` on Linux.
 const MAX_PATH_BYTES: usize = 4096;
 
-/// Returns every part of a word that a program may take as a path: the word, the text after
-/// each `=`, as in `--output=../x`, and every text that may be a
+/// Returns every part of a word that a program may take as a path: the word, unless it is an
+/// option, the text after each `=`, as in `--output=../x`, and every text that may be a
 /// value attached to a run of short options, as `-T/path` and `-ofile` are, which a number
 /// such as `-40` is not.
 ///
@@ -370,20 +380,14 @@ fn possible_paths(text: &str) -> Option<Vec<&str>> {
     let mut paths = Vec::new();
     match text.strip_prefix('-') {
         None => paths.push(text),
-        Some(letters) => {
-            // A program may still take a dash word as a path, after `--` or as an option's
-            // value, as `git checkout -- --a/../.env` acts on `.env`.
-            paths.push(text);
-            // `-ofile` is `-o` with `file`, or `-of` with `ile`, depending on the program.
-            if !letters.starts_with('-') {
-                paths.extend(
-                    letters
-                        .char_indices()
-                        .skip(1)
-                        .filter_map(|(index, _)| letters.get(index..)),
-                );
-            }
-        }
+        // `-ofile` is `-o` with `file`, or `-of` with `ile`, depending on the program.
+        Some(letters) if !letters.starts_with('-') => paths.extend(
+            letters
+                .char_indices()
+                .skip(1)
+                .filter_map(|(index, _)| letters.get(index..)),
+        ),
+        Some(_) => {}
     }
     paths.extend(
         text.match_indices('=')
@@ -420,21 +424,18 @@ mod tests {
     #[test]
     fn keeps_every_possible_path() {
         assert_eq!(possible_paths("build"), Some(vec!["build"]));
-        assert_eq!(
-            possible_paths("--output=../x"),
-            Some(vec!["--output=../x", "../x"])
-        );
+        assert_eq!(possible_paths("--output=../x"), Some(vec!["../x"]));
         assert_eq!(
             possible_paths("-T/etc"),
-            Some(vec!["-T/etc", "/etc", "c", "etc", "tc"])
+            Some(vec!["/etc", "c", "etc", "tc"])
         );
         assert_eq!(
             possible_paths("DESTDIR=/usr"),
             Some(vec!["/usr", "DESTDIR=/usr"])
         );
-        assert_eq!(possible_paths("--release"), Some(vec!["--release"]));
+        assert_eq!(possible_paths("--release"), Some(Vec::new()));
         assert_eq!(possible_paths("-40"), Some(Vec::new()));
-        assert_eq!(possible_paths("-v"), Some(vec!["-v"]));
+        assert_eq!(possible_paths("-v"), Some(Vec::new()));
     }
 
     /// A word with many candidates, or too long for a path, is one unknown path.

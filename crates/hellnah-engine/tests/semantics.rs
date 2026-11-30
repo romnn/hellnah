@@ -434,14 +434,15 @@ fn changes_invalidate_later_resolution() -> Result<()> {
     Ok(())
 }
 
-/// A word that starts with a dash may still be a path, after `--` or as an option's value.
+/// After `--` a word that starts with a dash may still be a path.
 #[gtest]
 fn words_after_end_of_options_are_paths() -> Result<()> {
     assert_decisions(&[
         ("git checkout -- --a/../.git/HEAD", Unknown),
         ("git checkout -- --a/../build/out.o", Defer),
-        // git may take `--` as an option's value, so a dash word before it counts too.
-        ("git grep -e -- --a/../.git/HEAD", Unknown),
+        // Without `--` a dash word is an option.
+        ("git -C .git log --oneline", Defer),
+        ("git -C .git log -- --oneline", Unknown),
     ])
 }
 
@@ -1743,8 +1744,8 @@ fn models_read_their_own_options() -> Result<()> {
         ("git stash push a -- b", Deny),
         // `-` reads the pathspecs from stdin, and they may name any path.
         ("git add --pathspec-from-file -", Unknown),
-        // An abbreviated negation leaves `git config` unread, and `--patch` may be its file.
-        ("git config --no-glo --file --patch --list", Deny),
+        // An abbreviated negation leaves `git config` unread, so `--patch` may be its file.
+        ("git config --no-glo --file --patch --list", Unknown),
         // A dash name after `--` is a path to the fallback too.
         ("git rm -- --patch", Deny),
     ] {
