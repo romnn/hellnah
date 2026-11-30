@@ -1,0 +1,145 @@
+---
+title: Writing a policy
+description: Where hellnah reads its policy, locations, rules on commands and on paths, and how the decisions of several rules combine.
+weight: 3
+---
+
+# Writing a policy
+
+A policy is a set of rules, each with a decision, the calls it covers, a `reason` the agent reads,
+and examples that prove it. This page shows each kind of rule and how they combine. The
+[example policy](https://github.com/romnn/hellnah/blob/main/policy/default.toml) uses all of them.
+
+## Where hellnah looks
+
+Every `*.toml` file directly in `~/.config/hellnah/` is part of one policy; subdirectories are not
+read, except `corpus/` for [testing]({{< ref "testing.md" >}}). `--policy` names another directory,
+or a single file:
+
+{{< command "hellnah --policy ./policy test" >}}
+
+Files have no order and no includes. Each file may define locations, rules and fixture entries, and
+every rule sees the locations of all of them, so you can keep git rules in `git.toml` and file rules
+in `files.toml`. A location defined in two files fails the load, naming both.
+
+## Decisions
+
+Every rule has one of four decisions:
+
+- `always_deny`: the call does not run, and the agent reads the rule's `reason`.
+- `ask_user`: Claude Code asks you before the call runs.
+- `allow`: the call runs without asking.
+- `let_harness_decide`: `hellnah` says nothing, and Claude Code's own rules decide.
+
+For each call, the strongest rule wins: a deny if any deny rule matches, else an ask if any ask rule
+matches. A call is allowed only when an allow rule matches every program it runs, every one of those
+programs is a shell builtin or a file in the `programs` location, and no rule matched as unknown.
+Everything else is left to Claude Code.
+
+## Locations
+
+A location is a named set of paths, used by path rules and by `programs`:
+
+```toml {title="~/.config/hellnah/common.toml"}
+[locations]
+secrets = ["~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.netrc", "**/.env", "**/.env.*"]
+
+# Directories outside the workspace that builds and tools write to as a matter of course.
+writable_roots = ["~/.cache/**"]
+
+# The only files an allow may run.
+programs = ["/bin/*", "/usr/bin/*", "/usr/local/bin/*", "/opt/homebrew/Cellar/*/*/bin/*"]
+```
+
+`**` matches any number of path components, so `~/.cache/**` holds that directory and everything in
+it, while `/` holds only the root. A program matches by the file a symlink to it leads to, which is
+why Homebrew's programs are listed by their cellar.
+
+Four locations are built in and cannot be redefined:
+
+- `workspace`: the directories of the session's project.
+- `tmp`: the temporary directories, `/tmp` and `TMPDIR`.
+- `home`: everything under `HOME`.
+- `root`: everything under `/`.
+
+## Rules on commands
+
+A `[[rule]]` names the program and subcommand it covers with `run`, and the facts that make it apply
+with `if_any` or `unless_any`:
+
+```toml
+[[rule]]
+decision = "ask_user"
+run = "git reset"
+if_any = ["hard"]
+reason = "A hard reset discards uncommitted work."
+match = ["git reset --hard", "git reset origin/main --hard"]
+not_match = ["git reset --soft HEAD~1"]
+```
+
+- **`run`** is a program and its subcommand, or a list of them. `hellnah` skips global options before
+  the subcommand, so `git -C repo reset --hard` matches too. `*` names every program.
+- **`if_any`** and **`unless_any`** name facts of that program, such as `hard` for `git reset`.
+  [Commands `hellnah` reads]({{< ref "commands.md" >}}) lists every fact; a name the program does not
+  define fails the load.
+- **`if_option`** names options, as in `if_option = ["--patch"]`. For `git add`, `git stash`,
+  `git branch` and `grep`, `hellnah` reads them as the program does, so `-vp` gives `--patch`.
+- **`unless_args`** excuses calls whose whole rest is one of the listed argument lists, as
+  `unless_args = ["--help"]` lets `agentmux start --help` past a rule on `agentmux start`.
+
+A rule without `if_any`, `unless_any` or `if_option` covers every call of its `run`, as the example
+policy's rule that asks before every `git push` does.
+
+### Programs hellnah has no model for
+
+For a program it has no model for, `hellnah` reads the words after the name front to back, so
+`run = "docker volume rm"` works without one. An option stops that reading, since `hellnah` cannot
+know whether it takes a value, and the rule then matches as unknown. An `[options]` table says
+which options take a value, so the reading goes past them:
+
+```toml
+[options]
+"docker compose" = { "-f" = 1, "--file" = 1 }
+```
+
+`0` marks a switch and `1` an option with a value. Only the spellings listed count, at exactly that
+command.
+
+## Rules on paths
+
+A `[[path]]` rule covers what a call does to files, whatever program does it:
+
+```toml
+[[path]]
+decision = "ask_user"
+effect = ["write", "delete"]
+outside = ["workspace", "tmp", "writable_roots"]
+reason = "This changes files outside the workspace."
+match = ["rm -rf ../x", "echo hi > ~/notes.txt", "find .. -delete"]
+not_match = ["rm -rf build", "find . -name '*.o' -delete"]
+```
+
+- **`effect`** names what is done: `read`, `write`, `delete`, `execute`, `list`, or `unknown`, the
+  effect of a program `hellnah` has no model for.
+- **`inside`** or **`outside`** names one or more locations. A rule needs one of them.
+
+Path rules cover file-tool calls too: Claude Code's `Read` reads its file, `Write`, `Edit`,
+`MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory.
+
+## Examples
+
+`match` and `not_match` hold calls as an agent would write them. Each `match` example must get
+exactly the rule's decision and be decided by this rule; each `not_match` example must not be
+decided by it. They run when you run `hellnah test`, in a fixed context: working directory and
+workspace `/w`, home `/h`, `PATH` set to `/usr/bin:/bin`, and an empty filesystem unless the policy
+declares a `[fixture]`:
+
+```toml
+[fixture]
+paths = ["/w/README.md", "/w/.env"]
+executables = ["/usr/bin/git", "/usr/bin/gh"]
+```
+
+An example that `hellnah` can only match as unknown fails a `not_match`, which is how you find out
+that a rule cannot rule a call out. [Troubleshooting]({{< ref "troubleshooting.md" >}}) shows what
+to do about it.

@@ -1,0 +1,28 @@
+{{- /* The path of a call through hellnah's questions to its decision, and what that decision does
+       in one harness. Takes the page, to render Markdown, the harness from data/harnesses.yaml, and
+       whether to add the line on rules hellnah cannot be sure about. */ -}}
+{{- $page := .page -}}
+{{- $harness := .harness -}}
+<div class="tree">
+  {{- $block := dict "display" "block" }}
+  <div class="tree__start">{{ hugo.Data.harnesses.start }}</div>
+  <div class="tree__read">{{ $page.RenderString $block hugo.Data.harnesses.read }}</div>
+  <ol class="tree__steps">
+    {{- range hugo.Data.harnesses.questions }}
+    <li class="tree__step tree__step--{{ .decision }}">
+      <span class="tree__question">{{ $page.RenderString .question }}</span>
+      <span class="tree__yes">yes</span>
+      <div class="tree__outcome"><code>{{ .decision }}</code>{{ $page.RenderString $block (index $harness.outcomes .decision) }}</div>
+      <span class="tree__no">no</span>
+    </li>
+    {{- end }}
+    <li class="tree__step tree__step--let_harness_decide">
+      <span class="tree__question tree__question--otherwise">Otherwise</span>
+      <span class="tree__yes"></span>
+      <div class="tree__outcome"><code>let_harness_decide</code>{{ $page.RenderString $block $harness.outcomes.let_harness_decide }}</div>
+    </li>
+  </ol>
+  {{- if .note }}
+  <p class="tree__note">When <code>hellnah</code> cannot be sure a rule applies, that rule decides nothing, and the call is never allowed.</p>
+  {{- end }}
+</div>

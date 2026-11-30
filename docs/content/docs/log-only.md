@@ -1,0 +1,64 @@
+---
+title: Log-only mode
+description: Try a policy beside your current rules, and read what hellnah would have answered for each call.
+weight: 6
+---
+
+# Log-only mode
+
+In log-only mode `hellnah` answers nothing, so every call goes on as if the hook were not there, and
+appends what it would have answered to a file. Use it to try a new policy, or a change to one,
+against your real sessions before it decides anything.
+
+## Turn it on
+
+Register the hook with `--log-only` and the file to write:
+
+```json {title="~/.claude/settings.json"}
+{
+  "type": "command",
+  "command": "hellnah hook claude --log-only ~/.local/state/hellnah/decisions.jsonl",
+  "onFailure": "continue"
+}
+```
+
+`hellnah` creates the file and its directory, readable only by you, and always exits with status 0:
+an error, a policy that does not load included, goes into the log instead. `"onFailure":
+"continue"` keeps a crash or a timeout from blocking the call.
+
+## What each line holds
+
+One JSON object per call of a tool `hellnah` reads:
+
+```json
+{"action":{"command":"git push --force origin main"},"cwd":"/home/me/dev/app","decision":"always_deny","reasons":["Force pushes rewrite shared history."],"session_id":"0b1c…","time":1796070190,"tool":"Bash","tool_use_id":"toolu_01…"}
+```
+
+- `decision` and `reasons`: what `hellnah` would have answered, and why. For `let_harness_decide`,
+  `reasons` says what it could not rule out, such as `could not rule out: rule "git push" matched`
+  or `part of the command cannot be analyzed: …`, and is empty when no rule applied.
+- `action`: the shell `command`, or the file-tool call's `access` and `path`.
+- `session_id` and `tool_use_id`: where to find the call in the session's transcript, under
+  `~/.claude/projects/`, to see what actually happened.
+
+## Read it
+
+Count the decisions:
+
+```bash
+jq -r .decision ~/.local/state/hellnah/decisions.jsonl | sort | uniq -c
+```
+
+List the calls `hellnah` would have stopped:
+
+```bash
+jq -r 'select(.decision == "always_deny" or .decision == "ask_user")
+  | "\(.decision)\t\(.action.command // "\(.action.access) \(.action.path)")"' \
+  ~/.local/state/hellnah/decisions.jsonl
+```
+
+For each one, decide whether `hellnah` is right. A call it would deny that you want to run means a
+rule is too broad; a call it would let through that you want stopped means one is missing. Add
+both kinds to the [corpus]({{< ref "testing.md" >}}), change the rules until `hellnah test` passes,
+and keep the log running until it holds no surprises. Then [turn the hook on]({{< ref
+"getting-started.md#5-turn-it-on" >}}).

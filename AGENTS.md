@@ -21,3 +21,8 @@ harness is always safe, so the errors are not equal:
 Apply this bar when writing code, and give it to every reviewer, adversarial reviews included: only
 findings above the bar block, and the rest go into the pull request as known limitations or into an
 issue.
+
+## Documentation site
+
+- `task docs` previews the documentation site in `docs/` (Hugo with the recto theme), and
+  `task docs:build` builds it as the pages workflow does.

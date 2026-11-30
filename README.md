@@ -1,89 +1,194 @@
-## hellnah
+<h1 align="center">hellnah</h1>
 
-[<img alt="build status" src="https://img.shields.io/github/actions/workflow/status/romnn/hellnah/build.yaml?branch=main&label=build">](https://github.com/romnn/hellnah/actions/workflows/build.yaml)
-[<img alt="test status" src="https://img.shields.io/github/actions/workflow/status/romnn/hellnah/test.yaml?branch=main&label=test">](https://github.com/romnn/hellnah/actions/workflows/test.yaml)
-[![dependency status](https://deps.rs/repo/github/romnn/hellnah/status.svg)](https://deps.rs/repo/github/romnn/hellnah)
-[<img alt="docs.rs" src="https://img.shields.io/docsrs/hellnah-engine/latest?label=docs.rs">](https://docs.rs/hellnah-engine)
-[<img alt="crates.io" src="https://img.shields.io/crates/v/hellnah">](https://crates.io/crates/hellnah)
+<p align="center">A permission hook that reads what an agent's commands do.</p>
 
-```console
-$ git push --force origin main
-hell nah.
+<p align="center">
+    <a href="#install">Install</a> · <a href="#example">Example</a> ·
+    <a href="#decisions">Decisions</a> · <a href="#the-policy">Policy</a> ·
+    <a href="https://romnn.github.io/hellnah/">Documentation</a>
+</p>
+
+<p align="center">
+    <a href="https://github.com/romnn/hellnah/actions/workflows/build.yaml"
+        ><img
+            alt="build status"
+            src="https://img.shields.io/github/actions/workflow/status/romnn/hellnah/build.yaml?branch=main&label=build"
+    /></a>
+    <a href="https://github.com/romnn/hellnah/actions/workflows/test.yaml"
+        ><img
+            alt="test status"
+            src="https://img.shields.io/github/actions/workflow/status/romnn/hellnah/test.yaml?branch=main&label=test"
+    /></a>
+    <a href="https://deps.rs/repo/github/romnn/hellnah"
+        ><img alt="dependency status" src="https://deps.rs/repo/github/romnn/hellnah/status.svg"
+    /></a>
+    <a href="https://docs.rs/hellnah-engine"
+        ><img alt="docs.rs" src="https://img.shields.io/docsrs/hellnah-engine/latest?label=docs.rs"
+    /></a>
+    <a href="https://crates.io/crates/hellnah"
+        ><img alt="crates.io" src="https://img.shields.io/crates/v/hellnah"
+    /></a>
+</p>
+
+`hellnah` reads every shell command and file-tool call a coding agent wants to make, works out what
+it would do (the files it touches, the programs it starts, whether a `git push` forces), and
+denies, asks you, or allows it by your policy. When it cannot tell what a command does, it stays
+out of the way and the agent's own permission rules decide.
+
+```bash
+git push --force origin main
+# hell-nah! 🙅
 ```
 
-Allows when it's sure, asks when it isn't.
+**Good for**
 
-hellnah reads every shell command a coding agent wants to run and works out what it would do: the
-files it reads and writes, the programs it starts, the code it downloads. It checks that against
-your policy and denies, asks you, or allows. When it cannot tell what a command does, it stays out
-of the way and the agent's own permission rules decide.
+- Rules about what a command does, not how it is spelled: `git -C repo push -f`,
+  `bash -c 'git push --force'` and `timeout 60 git push origin +main` are all force pushes.
+- Holding back the few things an agent should not do alone, such as rewriting shared history,
+  deleting outside the project or reading secrets, while everything else runs as before.
+- Policies you can test: every rule carries examples, and a corpus of real calls proves the whole
+  policy before it is deployed.
 
-### Get started
+**Not for**
 
-1. **Install it.** Pick one:
+- Sandboxing. `hellnah` decides before a call runs; it does not watch what the call does. Use the
+  harness's sandbox, a container or a VM for that.
+- Harnesses other than Claude Code, for now. Hooks for Codex, OpenCode, agy and pi are
+  [planned](https://romnn.github.io/hellnah/docs/decisions/).
 
-   ```bash
-   # With Homebrew
-   brew install --cask romnn/tap/hellnah
+## Install
 
-   # From source, which compiles it and takes a few minutes
-   cargo install --locked hellnah
-   ```
+Pick one:
 
-2. **Start from the example.** Copy [`policy/default.toml`](policy/default.toml) and
-   [`policy/corpus/`](policy/corpus) into `~/.config/hellnah/`. They are a working policy and the
-   cases that prove it, to adapt or to look things up in.
+```bash
+# With Homebrew
+brew install --cask romnn/tap/hellnah
 
-3. **Build a corpus from your own sessions.** Writing down what should happen is easier than
-   writing rules, and your agent can do most of it. Ask it something like:
+# From source, which compiles it and takes a few minutes
+cargo install --locked hellnah
+```
 
-   > Go through my Claude Code session transcripts in `~/.claude/projects/` and collect the shell
-   > commands and file reads and writes the agent made, each with its working directory, the
-   > session's project directory, and the session's `HOME` and `PATH`. Pick the ones whose outcome I care about, such as deleting,
-   > pushing, rewriting history, reading secrets or writing outside the project, and a few
-   > harmless look-alikes. Write them as hellnah corpus files in `~/.config/hellnah/corpus/`, one
-   > file per project or theme, with what I want for each: `always_deny`, `ask_user`, `allow` or
-   > `let_harness_decide`. Replace tokens, passwords and other secrets in a command with made-up
-   > values. Ask me where you are unsure.
+It needs [Claude Code](https://code.claude.com), and keeps Claude Code's own permission rules in
+place: a call `hellnah` is not sure about goes on to them.
 
-4. **Tune your rules until the corpus passes.** `hellnah test` runs every rule example and every
-   corpus case and names each one that comes out differently. Run it in CI too.
+## Example
 
-5. **Turn on the hook.** Add it to `~/.claude/settings.json`:
+1. **Write your rules** in `~/.config/hellnah/`:
 
-   ```json
-   {
-     "hooks": {
-       "PreToolUse": [
-         {
-           "matcher": "Bash|Read|Write|Edit|MultiEdit",
-           "hooks": [{ "type": "command", "command": "hellnah hook claude", "onFailure": "block" }]
-         }
-       ]
-     }
-   }
-   ```
+    - `*.toml`: the rules, as in [`policy/default.toml`](policy/default.toml).
+    - `corpus/*.toml`: the calls each rule must decide, as in [`policy/corpus/`](policy/corpus).
 
-   `onFailure: "block"` makes a crash or timeout block the call instead of letting it through.
+    An empty `rules.toml` is enough to start, and leaves every call to Claude Code.
 
-   To try a policy beside the controls you already have, register it in log-only mode instead:
+    > [!TIP]
+    > <details>
+    > <summary><strong>Let your agent help you define rules and build a corpus</strong>, with a
+    > prompt to paste</summary>
+    > <br />
+    >
+    > Paste this into the coding agent you use:
+    >
+    > ```markdown
+    > Find the session history of the coding agents I use on this machine, such as
+    > Claude Code, Codex, OpenCode, agy or pi, and collect the shell commands the
+    > agent ran and the files it read or wrote, each with its working directory, the
+    > session's project directory, and the session's `HOME` and `PATH`. Pick the
+    > ones whose outcome I care about, such as deleting, pushing, rewriting history,
+    > reading secrets or writing outside the project, and a few harmless
+    > look-alikes. Write them as `hellnah` corpus files in
+    > `~/.config/hellnah/corpus/`, one file per project or theme, with what I want
+    > for each: `always_deny`, `ask_user`, `allow` or `let_harness_decide`. Then
+    > write the rules in `~/.config/hellnah/` that give those decisions, using
+    > https://github.com/romnn/hellnah/tree/main/policy as a reference, and run
+    > `hellnah test` until every case holds. Replace tokens, passwords and other
+    > secrets in a command with made-up values. Ask me where you are unsure.
+    > ```
+    >
+    > </details>
 
-   ```json
-   { "type": "command", "command": "hellnah hook claude --log-only ~/.local/state/hellnah/decisions.jsonl", "onFailure": "continue" }
-   ```
+2. **Check it.** `hellnah test` runs every rule example and every corpus case, and names each one
+   that fails:
 
-   It answers nothing and always exits with status 0, so every call goes on as before, and
-   appends what it would have answered to the file: one JSON object for each call of a tool it
-   reads, with the session and tool-call ids that find the call in the session's transcript.
-   `onFailure: "continue"` keeps a crash or timeout from blocking the call.
+    ```bash
+    hellnah test
+    ```
 
-### The corpus
+3. **Try it in log-only mode.** Add the hook to `~/.claude/settings.json`. It answers nothing and
+   writes what it would have answered, one JSON line per call, so your sessions run as before:
 
-Each `*.toml` file in `corpus/` beside the policy holds one or more scenarios. A scenario states
-what the hook is told about each call, and the files that exist, then lists its cases, one per
-line. A case can replace any scenario field, such as its working directory. Nothing is assumed:
-a field left out is one the harness did not report, and nothing runs, so the paths need not
-exist.
+    ```json
+    {
+      "hooks": {
+        "PreToolUse": [
+          {
+            "matcher": "Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|LS",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "hellnah hook claude --log-only ~/.local/state/hellnah/decisions.jsonl",
+                "onFailure": "continue"
+              }
+            ]
+          }
+        ]
+      }
+    }
+    ```
+
+4. **Turn it on.** Once the log looks right, change the command to `hellnah hook claude` and
+   `onFailure` to `"block"`, so a crash or a timeout blocks the call instead of letting it through.
+
+[Getting started](https://romnn.github.io/hellnah/docs/getting-started/) goes through each step,
+and [log-only mode](https://romnn.github.io/hellnah/docs/log-only/) shows how to read the log.
+
+## Decisions
+
+`hellnah` asks its questions in this order, and the first "yes" decides:
+
+<p align="center">
+    <picture>
+        <source
+            media="(max-width: 600px) and (prefers-color-scheme: light)"
+            srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-narrow-light.svg"
+        />
+        <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-narrow.svg" />
+        <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-light.svg" />
+        <img
+            alt="The path of a call: `hellnah` reads it, then asks whether a deny rule, an ask rule or an allow rule decides it, and otherwise leaves it to Claude Code, with what each decision does."
+            src="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions.svg"
+        />
+    </picture>
+</p>
+
+When `hellnah` cannot be sure a rule applies, that rule decides nothing, and the call is never
+allowed. The [decisions page](https://romnn.github.io/hellnah/docs/decisions/) has the same diagram
+for Codex, OpenCode, agy and pi, whose hooks are planned.
+
+## The policy
+
+Every `*.toml` file in `~/.config/hellnah/` is part of the policy. A rule names a decision, what it
+covers, the reason the agent reads, and examples that prove it:
+
+```toml
+# Ask before a hard reset, however it is spelled.
+[[rule]]
+decision = "ask_user"
+run = "git reset"
+if_any = ["hard"]
+reason = "A hard reset discards uncommitted work."
+match = ["git reset --hard", "git reset origin/main --hard"]
+not_match = ["git reset --soft HEAD~1"]
+
+# Ask before any program changes files outside the project.
+[[path]]
+decision = "ask_user"
+effect = ["write", "delete"]
+outside = ["workspace", "tmp"]
+reason = "This changes files outside the workspace."
+match = ["rm -rf ../x", "echo hi > ~/notes.txt"]
+```
+
+The corpus in `~/.config/hellnah/corpus/` holds real calls and the decision each must get:
 
 ```toml
 [[scenario]]
@@ -94,55 +199,15 @@ path = "/usr/bin:/bin"
 cases = [
   { command = "git push --force origin main", expect = "always_deny" },
   { command = "rm -rf ../other-app", expect = "ask_user" },
-  { command = "rm -rf target", expect = "let_harness_decide", cwd = "/home/me/dev/app/crates/core" },
   { read = "/home/me/.ssh/id_ed25519", expect = "ask_user" },
 ]
 ```
 
-[docs/plan.md](docs/plan.md#corpus) describes every field.
+[Writing a policy](https://romnn.github.io/hellnah/docs/policy/) covers locations, facts and every
+rule field, [commands `hellnah` reads](https://romnn.github.io/hellnah/docs/commands/) lists the facts
+each program has, and [testing a policy](https://romnn.github.io/hellnah/docs/testing/) shows how to
+build a corpus from your own sessions.
 
-### The policy
-
-Every `*.toml` file in `~/.config/hellnah/` is part of the policy. Each rule names a decision, the
-command it covers, a reason the agent sees, and examples that prove it:
-
-```toml
-[[rule]]
-decision = "ask_user"
-run = "git reset"
-if_any = ["hard"]
-reason = "A hard reset discards uncommitted work."
-match = ["git reset --hard", "git reset origin/main --hard"]
-not_match = ["git reset --soft HEAD~1"]
-```
-
-### Claude Code's shell snapshot
-
-Before each Bash command, Claude Code sources a snapshot of your interactive shell, from
-`~/.claude/shell-snapshots/` (or `$CLAUDE_CONFIG_DIR/shell-snapshots/`). A function or alias
-there can stand in for any program, so for a Bash call `hellnah hook claude` reads every snapshot
-in that directory and leaves a call to a name they define to the harness. A function stays
-defined until the command removes it with `unset -f` or defines its own, and a fresh shell such as
-`sh -c` starts without it; an alias replaces the command's name before any function is looked up.
-
-Claude Code's own `find`, `grep`, `rg` and `pkill` wrappers are read as the programs of the same
-name. That is an approximation: they pass their arguments on to that program, or to the copy
-Claude Code embeds, but `grep`'s adds ignore and exclusion options and `pkill`'s can refuse a
-call. A snapshot without Claude Code's wrapper keeps your own function of that name.
-
-The hook payload does not say which snapshot a call sources, so every snapshot counts. That is a
-practical reading, not a proof, and it misses:
-
-- a function or alias that no snapshot in the directory holds, such as one Claude Code has not
-  yet written down on a session's first command, or a snapshot hellnah cannot read;
-- a zsh alias that stays global, which can stand anywhere in a command, not only as its name;
-- a command name quoted to skip an alias, as `\ls` is, which hellnah still leaves to the harness,
-  since the quoting is gone by the time it reads the name;
-- the snapshot's `PATH`, which the command runs with: hellnah finds programs on the hook's own
-  `PATH`, which Claude Code usually shares;
-- the snapshot's shell options, and the variables it exports that the hook's environment lacks,
-  which the walk takes for plain shell variables.
-
-### License
+## License
 
 MIT

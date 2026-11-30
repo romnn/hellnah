@@ -1,0 +1,50 @@
+{{- /* hellnah's landing page: what it is, how to install it, and how a call is decided in each
+       harness, in place of the theme's hero with its buttons. hellnah has no screen of its own, so
+       the page's one picture is the decision diagram. */ -}}
+{{- define "main" }}
+<div class="landing intro">
+  {{- with .Params.intro }}
+  <header class="intro__header">
+    <div class="intro__text">
+      <h1 class="intro__title">{{ $.Title }}</h1>
+      <p class="intro__lead">{{ $.RenderString .lead }}</p>
+    </div>
+    <div class="commands commands--labeled intro__install">
+      {{- range .install }}
+      <div class="command">
+        <span class="command__via">{{ .via }}</span>
+        <code>{{ .command }}</code>
+        <button type="button" class="icon-button" data-copy="{{ .command }}" aria-label="Copy the {{ .via }} command">{{ partial "recto/icon.html" "copy" }}{{ partial "recto/icon.html" "check" }}</button>
+      </div>
+      {{- end }}
+    </div>
+  </header>
+  {{- end }}
+  {{- /* One tab per harness, without script: each radio button shows the panel that follows its
+         label, and the labels line up as a tab bar above the panels. */}}
+  <section class="decide" aria-labelledby="how-it-decides">
+    <h2 id="how-it-decides">How a call is decided</h2>
+    <div class="decide__tabs">
+      {{- range $index, $harness := hugo.Data.harnesses.harnesses }}
+      <input type="radio" name="harness" id="harness-{{ .id }}" class="decide__radio"{{ if eq $index 0 }} checked{{ end }}>
+      <label for="harness-{{ .id }}" class="decide__tab{{ if not .hook }} decide__tab--planned{{ end }}">{{ .name }}{{ if not .hook }}<span class="decide__planned">planned</span>{{ end }}</label>
+      <div class="decide__panel">
+        {{- if not .hook }}
+        <p class="decide__status"><code>hellnah</code> has no {{ .name }} hook yet. This is what each decision will do there, from probes of {{ .name }}'s hooks.</p>
+        {{- end }}
+        {{ partial "decision-tree.html" (dict "page" $ "harness" . "note" false) }}
+        {{- with .note }}
+        <p class="decide__status decide__status--after">{{ $.RenderString . }}</p>
+        {{- end }}
+        {{- with site.GetPage (printf "/docs/decisions/%s" .id) }}
+        <p class="decide__more"><a href="{{ .RelPermalink }}">More on {{ .Title }}</a></p>
+        {{- end }}
+      </div>
+      {{- end }}
+    </div>
+  </section>
+  <div class="prose">
+    {{ .Content }}
+  </div>
+</div>
+{{- end }}
