@@ -1488,9 +1488,9 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
     Ok(())
 }
 
-/// A kubeconfig the call names can make kubectl run a credential program, so a read that may
-/// authenticate with one is left to the harness, while the default kubeconfig, a value an
-/// option takes and a remote command's options select none.
+/// A kubeconfig or kuberc the call names can make kubectl run a credential program, so a read
+/// that may authenticate with one is left to the harness, while the default kubeconfig, a value
+/// an option takes and a remote command's options select none.
 #[gtest]
 fn kubectl_named_kubeconfig() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -1508,8 +1508,17 @@ fn kubectl_named_kubeconfig() -> Result<()> {
         [[rule]]
         decision = "allow"
         run = "kubectl exec"
+
+        [[rule]]
+        decision = "ask_user"
+        run = "kubectl config view"
+
+        [[path]]
+        decision = "ask_user"
+        effect = "write"
+        outside = ["workspace"]
     "#})?;
-    let credentials = "a kubeconfig the command names can run a credential program";
+    let credentials = "a kubeconfig or kuberc the command names can run a credential program";
     for (command, expected, names) in [
         ("kubectl get pods", Allow, false),
         ("kubectl --kubeconfig ./c.yaml get pods", Unknown, true),
@@ -1528,10 +1537,39 @@ fn kubectl_named_kubeconfig() -> Result<()> {
             true,
         ),
         ("kubectl get pods --kubeconfig \"$cfg\"", Unknown, true),
-        // `-n` takes `"$ns"`, and `--watch` is an option of `get`.
-        ("kubectl get pods -n \"$ns\"", Allow, false),
-        ("kubectl get pods -n \"$ns\" --watch", Allow, false),
+        // `-n` takes `--kubeconfig`, and `--watch` is an option of `get`.
+        ("kubectl get pods -n --kubeconfig", Allow, false),
+        ("kubectl get pods -n ns --watch", Allow, false),
         ("kubectl logs -f app -c web --tail 20", Allow, false),
+        (
+            "kubectl rollout history deployment/app --revision=3",
+            Allow,
+            false,
+        ),
+        ("kubectl cluster-info dump --all-namespaces", Allow, false),
+        // The dump writes its files below the directory, unless that is `-`.
+        (
+            "kubectl cluster-info dump --output-directory /etc/dump",
+            Ask,
+            false,
+        ),
+        (
+            "kubectl cluster-info dump --output-directory -",
+            Allow,
+            false,
+        ),
+        // kubectl looks for `--kuberc=` in every word before `--`, values included, so a word
+        // of unknown text may name a kuberc, which can choose the kubeconfig.
+        ("kubectl get pods -n \"$ns\"", Unknown, true),
+        ("kubectl logs \"deployment/$app\" --tail=50", Unknown, true),
+        ("kubectl --kuberc ./x get pods", Unknown, true),
+        ("kubectl get pods --kuberc=./x", Unknown, true),
+        ("kubectl get pods -l app=--kuberc=./x", Unknown, true),
+        ("kubectl get pods --kuberc ''", Allow, false),
+        ("kubectl get pods -- --kuberc=./x", Allow, false),
+        ("KUBERC=./x kubectl get pods", Unknown, true),
+        // A kuberc can give `config view` a `--raw` default, but it does not authenticate.
+        ("kubectl config --kuberc ./x view", Ask, false),
         // `--as` takes `--`, so the option after it is kubectl's.
         (
             "kubectl describe pods --as -- --kubeconfig=x",
@@ -1546,23 +1584,16 @@ fn kubectl_named_kubeconfig() -> Result<()> {
             true,
         ),
         // The options after `--` are the remote command's.
-        (
-            "kubectl exec -it app -- tool --kubeconfig=/tmp/x",
-            Allow,
-            false,
-        ),
-        (
-            "kubectl exec -it app --kubeconfig=/tmp/x -- tool",
-            Unknown,
-            true,
-        ),
+        ("kubectl exec -it app -- tool --kubeconfig=x", Allow, false),
+        ("kubectl exec -it app --kubeconfig=x -- tool", Unknown, true),
         // The program's identity is unknown with an assignment, which leaves it to the
         // harness anyway.
         ("KUBECONFIG=./x kubectl get pods", Unknown, true),
         // `config view` prints the kubeconfig without authenticating, and so does a client's
-        // `version`.
-        ("kubectl --kubeconfig x config view", Allow, false),
-        ("kubectl config --kubeconfig x view", Allow, false),
+        // `version`, while a plugin is opaque already.
+        ("kubectl --kubeconfig x config view", Ask, false),
+        ("kubectl config --kubeconfig x view", Ask, false),
+        ("kubectl --kubeconfig x frobnicate", Unknown, false),
         ("kubectl --kubeconfig x version --client", Allow, false),
         ("kubectl --kubeconfig x version", Unknown, true),
     ] {

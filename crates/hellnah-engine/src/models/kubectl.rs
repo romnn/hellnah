@@ -1,18 +1,19 @@
 //! kubectl: its command path, whether a command only reads from the cluster, and whether it
 //! prints a secret's data.
 //!
-//! The path is the verb after kubectl's global options, and for `auth`, `config` and
-//! `rollout` the word after the verb.
+//! The path is the verb after kubectl's global options, and for `auth`, `cluster-info`,
+//! `config` and `rollout` the word after the verb.
 //! Its operands and option values get the fallback's unknown effects, since `-f`, `cp` and
 //! `--kubeconfig` name local files.
 //! A call that may authenticate with a kubeconfig it chooses itself is opaque, since that
 //! kubeconfig can make kubectl run a credential program.
+//! So is one that names a kuberc, which can give any option a default.
 
 use std::sync::LazyLock;
 
 use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, fallback, leading_words};
-use crate::execution::{Arg, Subcommand};
+use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
 use crate::truth::Truth;
 
 /// Returns the facts a kubectl command defines.
@@ -200,6 +201,30 @@ static ROLLOUT_STATUS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     ])
 });
 
+static ROLLOUT_HISTORY: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    command(&[
+        long("allow-missing-template-keys", Takes::Nothing),
+        both('f', "filename", Takes::Value),
+        both('k', "kustomize", Takes::Value),
+        both('R', "recursive", Takes::Nothing),
+        long("revision", Takes::Value),
+        long("show-managed-fields", Takes::Nothing),
+        long("template", Takes::Value),
+    ])
+});
+
+static CLUSTER_INFO_DUMP: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    command(&[
+        both('A', "all-namespaces", Takes::Nothing),
+        long("allow-missing-template-keys", Takes::Nothing),
+        long("namespaces", Takes::Value),
+        long("output-directory", Takes::Value),
+        long("pod-running-timeout", Takes::Value),
+        long("show-managed-fields", Takes::Nothing),
+        long("template", Takes::Value),
+    ])
+});
+
 static WAIT: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     command(&[
         long("all", Takes::Nothing),
@@ -260,6 +285,8 @@ fn table(verb: &str, second: Option<&str>) -> &'static [Opt] {
         ("events", _) => &EVENTS,
         ("version", _) => &VERSION,
         ("rollout", Some("status")) => &ROLLOUT_STATUS,
+        ("rollout", Some("history")) => &ROLLOUT_HISTORY,
+        ("cluster-info", Some("dump")) => &CLUSTER_INFO_DUMP,
         ("wait", _) => &WAIT,
         ("auth", Some("can-i")) => &AUTH_CAN_I,
         ("api-resources", _) => &API_RESOURCES,
@@ -280,7 +307,9 @@ fn raw_path(parsed: &Parsed) -> Option<&Arg> {
 
 /// Why a call that may load a kubeconfig of its own choosing is opaque: the kubeconfig's user
 /// entry can name an exec credential plugin, which kubectl runs to authenticate.
-const CREDENTIALS: &str = "a kubeconfig the command names can run a credential program";
+///
+/// A kuberc the call names can choose the kubeconfig, as a default for `--kubeconfig`.
+const CREDENTIALS: &str = "a kubeconfig or kuberc the command names can run a credential program";
 
 pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let mut behavior = fallback(args);
@@ -312,12 +341,23 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         behavior.children.push(Child::Opaque(CREDENTIALS));
         return behavior;
     };
-    behavior.subcommand = leading_words(&operands);
-    if !COMMANDS.split_whitespace().any(|known| known == verb) {
+    let plugin = !COMMANDS.split_whitespace().any(|known| known == verb);
+    if plugin {
         behavior.children.push(Child::Opaque("a kubectl plugin"));
     }
-    let second = second_word(rest);
+    let second = if matches!(verb, "auth" | "cluster-info" | "config" | "rollout") {
+        second_word(rest)
+    } else {
+        None
+    };
     let second = second.as_deref();
+    behavior.subcommand = match (leading_words(&operands), second) {
+        // Options between the verb and its subcommand end the leading words early.
+        (Subcommand::Partial(words), Some(second)) if words.len() < 2 => {
+            Subcommand::Partial(vec![verb.to_owned(), second.to_owned()])
+        }
+        (subcommand, _) => subcommand,
+    };
     // cobra hands every option, before the verb and after it, to the command it chose.
     let parsed = parse(
         args,
@@ -328,14 +368,77 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         },
     );
     let certain = (!parsed.uncertain).then_some(&parsed);
-    behavior.facts = vec![
-        ("read_only", read_only(verb, second, certain)),
-        ("reads_secrets", reads_secrets(verb, second, certain)),
-    ];
-    if authenticates(verb, certain) && may_name_kubeconfig(certain, assigned) {
+    let mut only_reads = read_only(verb, second, certain);
+    let mut secrets = reads_secrets(verb, second, certain);
+    let kuberc = may_name_kuberc(args, assigned);
+    if kuberc {
+        // A kuberc can give an option the call leaves out a default, such as `--raw`, but
+        // cannot undo one the call gives.
+        only_reads = only_reads.and(Truth::Unknown);
+        secrets = secrets.or(Truth::Unknown);
+    }
+    behavior.facts = vec![("read_only", only_reads), ("reads_secrets", secrets)];
+    // A plugin is opaque already.
+    if !plugin && authenticates(verb, certain) && (kuberc || may_name_kubeconfig(certain, assigned))
+    {
         behavior.children.push(Child::Opaque(CREDENTIALS));
     }
+    if (verb, second) == ("cluster-info", Some("dump")) {
+        behavior = behavior.on_each(
+            EffectKind::Write,
+            &dump_directory(certain),
+            Recursion::Following,
+        );
+    }
     behavior
+}
+
+/// Returns the directory `cluster-info dump` writes its files below, none when the last
+/// `--output-directory` is empty or `-`, which print them instead.
+///
+/// An uncertain parse may hide one, anywhere.
+fn dump_directory(certain: Option<&Parsed>) -> Option<Arg> {
+    let Some(parsed) = certain else {
+        return Some(Arg::unknown());
+    };
+    parsed
+        .values("output-directory")
+        .last()
+        .copied()
+        .filter(|directory| !matches!(directory.literal(), Some("" | "-")))
+        .cloned()
+}
+
+/// Returns whether the call may name a kuberc: with `KUBERC` set for it, or in the first word
+/// before `--` that is `--kuberc`, with a next word that is not empty, or that holds
+/// `--kuberc=`, with text between its first and second `=`.
+///
+/// kubectl finds the kuberc by this scan of the raw words before it parses its options, so a
+/// value such as `-l a=--kuberc=x` names one too.
+/// A word whose text is unknown may be either, or `--`.
+/// A word that names an empty kuberc makes kubectl fail or load the user's own.
+fn may_name_kuberc(args: &[Arg], assigned: &[String]) -> bool {
+    if assigned.iter().any(|name| name == "KUBERC") {
+        return true;
+    }
+    let mut words = args.iter();
+    while let Some(arg) = words.next() {
+        let word = match arg {
+            Arg::Literal(word) => word,
+            Arg::Pipe(_) => continue,
+            Arg::Unknown { .. } | Arg::Below { .. } => return true,
+        };
+        if word == "--" {
+            return false;
+        }
+        if word == "--kuberc" {
+            return words.next().is_some_and(|path| path.literal() != Some(""));
+        }
+        if word.contains("--kuberc=") {
+            return word.split('=').nth(1).is_some_and(|path| !path.is_empty());
+        }
+    }
+    false
 }
 
 /// Returns the word after the verb that names its subcommand, past the global options before
