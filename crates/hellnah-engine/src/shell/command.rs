@@ -863,7 +863,7 @@ impl Walker<'_, '_> {
         match view.entry_of(&path)? {
             Entry::Missing => {}
             Entry::Symlink(_) if link.replaces_symlink => {}
-            Entry::Symlink(_) | Entry::Directory | Entry::Device | Entry::File { .. } => {
+            Entry::Symlink(_) | Entry::Directory { .. } | Entry::Device | Entry::File { .. } => {
                 return None;
             }
         }
@@ -913,7 +913,7 @@ impl Walker<'_, '_> {
                 }) => return Place::Exact(physical),
                 Some(
                     Entry::Missing
-                    | Entry::Directory
+                    | Entry::Directory { .. }
                     | Entry::File {
                         executable: Truth::No,
                     },

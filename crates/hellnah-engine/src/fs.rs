@@ -16,7 +16,10 @@ pub enum Entry {
     /// Nothing exists there.
     Missing,
     /// A directory.
-    Directory,
+    Directory {
+        /// Whether the user the engine runs as, which is the shell's, may enter it.
+        searchable: Truth,
+    },
     /// A character device, such as `/dev/null`.
     Device,
     /// Anything else that is not a symlink, such as a regular file.
@@ -49,7 +52,9 @@ impl Filesystem for RealFilesystem {
             Ok(metadata) if metadata.is_symlink() => std::fs::read_link(path.as_str())
                 .ok()
                 .and_then(|target| target.to_str().map(|text| Entry::Symlink(text.to_owned()))),
-            Ok(metadata) if metadata.is_dir() => Some(Entry::Directory),
+            Ok(metadata) if metadata.is_dir() => Some(Entry::Directory {
+                searchable: executable(path),
+            }),
             Ok(metadata) if is_character_device(&metadata) => Some(Entry::Device),
             Ok(_) => Some(Entry::File {
                 executable: executable(path),
@@ -100,8 +105,9 @@ const fn is_character_device(_: &std::fs::Metadata) -> bool {
     false
 }
 
-/// Returns whether this process may execute a file, as the kernel decides for its effective
-/// user with ACLs and mount options, the way the shell's `PATH` search asks.
+/// Returns whether this process may execute a file, or search a directory, as the kernel
+/// decides for its effective user with ACLs and mount options, the way the shell's `PATH`
+/// search and `cd` ask.
 #[cfg(unix)]
 fn executable(path: &AbsPath) -> Truth {
     use rustix::fs::{Access, AtFlags, CWD, accessat};
@@ -130,7 +136,9 @@ impl Fixture {
     pub(crate) fn add_path(&mut self, text: &str) -> Option<()> {
         let path = AbsPath::parse(text)?;
         let entry = if text.ends_with('/') {
-            Entry::Directory
+            Entry::Directory {
+                searchable: Truth::Yes,
+            }
         } else {
             Entry::File {
                 executable: Truth::No,
@@ -157,7 +165,9 @@ impl Fixture {
 
     /// Adds a directory.
     pub(crate) fn add_directory(&mut self, path: AbsPath) {
-        self.entries.entry(path).or_insert(Entry::Directory);
+        self.entries.entry(path).or_insert(Entry::Directory {
+            searchable: Truth::Yes,
+        });
     }
 
     /// Returns every entry the fixture lists, by path, without the directories it implies.
@@ -213,7 +223,11 @@ impl Filesystem for Fixture {
         let parent = self.follow(&path.parent())?;
         let path = match path.file_name() {
             Some(name) => parent.child(name),
-            None => return Some(Entry::Directory),
+            None => {
+                return Some(Entry::Directory {
+                    searchable: Truth::Yes,
+                });
+            }
         };
         if let Some(entry) = self.entries.get(&path) {
             return Some(entry.clone());
@@ -223,7 +237,9 @@ impl Filesystem for Fixture {
             .keys()
             .any(|key| key != &path && key.is_at_or_below(&path));
         Some(if has_descendant || path == AbsPath::root() {
-            Entry::Directory
+            Entry::Directory {
+                searchable: Truth::Yes,
+            }
         } else {
             Entry::Missing
         })
@@ -385,8 +401,9 @@ impl FsView<'_> {
 
     /// Returns what a resolved path names, or `None` when that is unknown or changed.
     ///
-    /// A written path names what it did, except that an absent one may now be a file, and that
-    /// a file may now hold anything, so whether it runs as a program is unknown.
+    /// A written path names what it did, except that an absent one may now be a file, that a
+    /// file may now hold anything, so whether it runs as a program is unknown, and that a
+    /// directory's mode may have changed, so whether it can be entered is too.
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
         if let Some(target) = self.changes.links.get(path) {
             return Some(Entry::Symlink(target.clone()));
@@ -403,7 +420,10 @@ impl FsView<'_> {
             Entry::File { .. } => Some(Entry::File {
                 executable: Truth::Unknown,
             }),
-            Entry::Directory | Entry::Device | Entry::Symlink(_) => Some(entry),
+            Entry::Directory { .. } => Some(Entry::Directory {
+                searchable: Truth::Unknown,
+            }),
+            Entry::Device | Entry::Symlink(_) => Some(entry),
         }
     }
 
@@ -463,7 +483,7 @@ impl FsView<'_> {
                         pending.push(part.to_owned());
                     }
                 }
-                Entry::Missing | Entry::Directory | Entry::Device | Entry::File { .. } => {
+                Entry::Missing | Entry::Directory { .. } | Entry::Device | Entry::File { .. } => {
                     current = next;
                 }
             }
@@ -476,7 +496,22 @@ impl FsView<'_> {
         match self.resolve(path.as_str(), true) {
             None => Truth::Unknown,
             Some(physical) => match self.entry(&physical) {
-                Some(Entry::Directory) => Truth::Yes,
+                Some(Entry::Directory { .. }) => Truth::Yes,
+                Some(Entry::Missing | Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => {
+                    Truth::No
+                }
+                None => Truth::Unknown,
+            },
+        }
+    }
+
+    /// Returns whether `cd` can enter `path`: an existing directory the user may search,
+    /// following symlinks.
+    pub(crate) fn enterable(&self, path: &AbsPath) -> Truth {
+        match self.resolve(path.as_str(), true) {
+            None => Truth::Unknown,
+            Some(physical) => match self.entry(&physical) {
+                Some(Entry::Directory { searchable }) => searchable,
                 Some(Entry::Missing | Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => {
                     Truth::No
                 }
@@ -563,7 +598,7 @@ impl FsView<'_> {
                     return Truth::Yes;
                 }
                 match entry {
-                    Entry::Directory => stack.push((child, next)),
+                    Entry::Directory { .. } => stack.push((child, next)),
                     Entry::Symlink(_) if follow_links => result = Truth::Unknown,
                     Entry::Symlink(_) | Entry::Missing | Entry::Device | Entry::File { .. } => {}
                 }

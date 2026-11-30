@@ -138,8 +138,11 @@ fn sequencing_follows_success() -> Result<()> {
         // `nowhere` does not exist, so the delete never runs.
         ("cd nowhere && rm -rf ../x", Defer),
         ("cd nowhere; rm -rf ../x", Ask),
-        // Even an existing directory may refuse entry, so `cd` can always fail.
-        ("cd build || rm -rf /", Deny),
+        // `cd` enters an existing directory the user may search, so the delete never runs,
+        // unless the command may have removed or changed that directory first.
+        ("cd build || rm -rf /", Defer),
+        ("rm -rf build; cd build || rm -rf /", Deny),
+        ("chmod 0 build; cd build || rm -rf /", Deny),
     ])?;
     Ok(())
 }
@@ -712,7 +715,9 @@ struct OneFile;
 impl Filesystem for OneFile {
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
         Some(match path.as_str() {
-            "/" | "/w" | "/usr" | "/usr/bin" => Entry::Directory,
+            "/" | "/w" | "/usr" | "/usr/bin" => Entry::Directory {
+                searchable: Truth::Yes,
+            },
             "/w/.env" => Entry::File {
                 executable: Truth::No,
             },

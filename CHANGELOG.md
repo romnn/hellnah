@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`cd` into an existing directory the user may search only succeeds,** unless the command
+  may have removed or changed it first, so `cd ~/dev/app && M=./bin/run; $M` and
+  `cd ~/dev/app/src && grep -rn x .; grep -rn y .` no longer ask about the path where that `cd`
+  fails, which ran `$M` from the starting environment or grepped the session's root.
 - **A login or interactive shell's startup files count as code the walk cannot read,** so
   `bash -lc ls` is left to the harness, while a denied command in its code still decides.
 - **git's `--git-dir` and `--work-tree` give their value a path effect even when it starts with

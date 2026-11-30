@@ -295,7 +295,7 @@ fn lay_out(fixture: &crate::fs::Fixture) {
         }
         std::fs::create_dir_all(path.parent().as_str()).unwrap();
         match entry {
-            Entry::Directory => std::fs::create_dir_all(path.as_str()).unwrap(),
+            Entry::Directory { .. } => std::fs::create_dir_all(path.as_str()).unwrap(),
             Entry::File {
                 executable: Truth::No,
             } => std::fs::write(path.as_str(), "").unwrap(),
