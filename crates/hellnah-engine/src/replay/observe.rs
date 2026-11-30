@@ -59,8 +59,9 @@ pub(super) fn executions(log: &str, writable: &[&str]) -> Result<Vec<Event>, Str
 
 /// Resolves an executable path through its symlinks, one step at a time, as the kernel did.
 ///
-/// Every step must stay outside the writable storage, since only the rest of the filesystem
-/// is certain to read after the run the way it did at the execution.
+/// Every step must stay outside the writable storage and `/proc`, since only the rest of the
+/// filesystem is certain to read after the run the way it did at the execution: `/proc`
+/// resolves for the observer, so `/proc/self/exe` would name the harness.
 fn fixed_file(path: &str, writable: &[&str]) -> Result<String, String> {
     let mut resolved = AbsPath::root();
     // The components still to resolve, the next one last.
@@ -74,6 +75,7 @@ fn fixed_file(path: &str, writable: &[&str]) -> Result<String, String> {
         };
         if writable
             .iter()
+            .chain(&["/proc"])
             .any(|root| next.is_at_or_below(&absolute(root)))
         {
             return Err(format!(
@@ -255,6 +257,11 @@ mod tests {
             format!("7 execve({program}, [{program}], 0x7ffd /* 2 vars */) = 0"),
             format!("7 execve({path}, [{program}], 0x7ffd /* 2 vars */) = 0"),
             "7 +++ killed by SIGKILL +++".to_owned(),
+            // `/proc` resolves for the observer, not for the process that ran.
+            format!(
+                "7 execve({}, [{program}], 0x7ffd /* 2 vars */) = 0",
+                quoted("/proc/self/exe")
+            ),
         ] {
             assert!(executions(&line, &["/no"]).is_err(), "{line}");
         }
