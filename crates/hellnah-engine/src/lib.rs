@@ -27,6 +27,8 @@ mod models;
 mod path;
 mod pattern;
 mod policy;
+#[cfg(test)]
+mod replay;
 mod request;
 mod shell;
 mod truth;

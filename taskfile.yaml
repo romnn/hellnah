@@ -30,6 +30,13 @@ tasks:
         cmds:
             - cargo fc nextest run -P default --all-targets --no-tests warn
 
+    test:effects:
+        desc: "replay effect cases in offline containers and check the engine predicted each effect"
+        env:
+            HELLNAH_EFFECTS: "1"
+        cmds:
+            - cargo nextest run -P default -p hellnah-engine --lib --no-capture -E 'test(/^replay::/)'
+
     test:doc:
         desc: "run doctests, which nextest cannot run"
         cmds:
