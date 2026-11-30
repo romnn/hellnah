@@ -118,18 +118,41 @@ and [log-only mode](https://romnn.github.io/hellnah/docs/log-only/) shows how to
 
 ## Decisions
 
-Every call gets one of four decisions, checked in this order:
+hellnah asks its questions in this order, and the first "yes" decides:
 
-1. `always_deny`: the call does not run, and the agent reads the rule's `reason`.
-2. `ask_user`: Claude Code asks you first. Headless, as in `claude -p`, it is denied.
-3. `allow`: it runs without a prompt, when an allow rule covers every program in it and hellnah
-   could read all of it. Claude Code's own ask and deny rules still win.
-4. `let_harness_decide`: hellnah says nothing, and Claude Code decides as if it were not there:
-   its permission rules, then a prompt or, in auto mode, its classifier.
+```mermaid
+flowchart TD
+    start(["The agent wants to run a command or use a file tool"])
+    parse["hellnah reads it as the shell would"]
+    deny{"Does a deny rule match?"}
+    ask{"Does an ask rule match?"}
+    allow{"Does an allow rule cover all of it?"}
+    denied["<b>always_deny</b><br>Blocked. The agent reads the rule's reason."]
+    asked["<b>ask_user</b><br>Claude Code asks you. Headless, it is denied."]
+    allowed["<b>allow</b><br>Runs without a prompt. Claude Code's own<br>ask and deny rules still win."]
+    harness["<b>let_harness_decide</b><br>Claude Code decides as if hellnah were not there:<br>its own rules, a prompt, or its auto-mode classifier."]
 
-A rule hellnah cannot be sure about decides nothing, but keeps the call from being allowed. The
-[decisions page](https://romnn.github.io/hellnah/docs/decisions/) draws the path of a call, and what
-each decision will mean in the other harnesses.
+    start --> parse --> deny
+    deny -- yes --> denied
+    deny -- no --> ask
+    ask -- yes --> asked
+    ask -- no --> allow
+    allow -- yes --> allowed
+    allow -- no --> harness
+
+    classDef denyStyle stroke:#d84747,stroke-width:3px
+    classDef askStyle stroke:#e08a1e,stroke-width:3px
+    classDef allowStyle stroke:#3bad3b,stroke-width:3px
+    classDef harnessStyle stroke:#8a919c,stroke-width:3px
+    class denied denyStyle
+    class asked askStyle
+    class allowed allowStyle
+    class harness harnessStyle
+```
+
+When hellnah cannot be sure a rule applies, that rule decides nothing, and the call is never
+allowed. The [decisions page](https://romnn.github.io/hellnah/docs/decisions/) has the same diagram
+for Codex, OpenCode, agy and pi, whose hooks are planned.
 
 ## The policy
 

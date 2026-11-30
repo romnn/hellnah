@@ -1,6 +1,6 @@
-{{- /* hellnah's landing page: what it is, how to install it, and what it answers for real calls,
-       in place of the theme's hero with its buttons. hellnah has no screen of its own, so the page's
-       one picture is a ledger of calls and the decisions the example policy gives them. */ -}}
+{{- /* hellnah's landing page: what it is, how to install it, and how a call is decided in each
+       harness, in place of the theme's hero with its buttons. hellnah has no screen of its own, so
+       the page's one picture is the decision diagram. */ -}}
 {{- define "main" }}
 <div class="landing intro">
   {{- with .Params.intro }}
@@ -8,9 +8,6 @@
     <div class="intro__text">
       <h1 class="intro__title">{{ $.Title }}</h1>
       <p class="intro__lead">{{ $.RenderString .lead }}</p>
-      {{- with .why }}
-      <p class="intro__why">{{ $.RenderString . }}</p>
-      {{- end }}
       <p class="intro__links">
         {{- with site.GetPage "/docs/getting-started" }}<a href="{{ .RelPermalink }}">Getting started</a>{{ end }}
         <a href="https://github.com/romnn/hellnah">Source on GitHub</a>
@@ -26,32 +23,6 @@
       {{- end }}
     </div>
   </header>
-  {{- with .ledger }}
-  <figure class="ledger" aria-labelledby="what-it-answers">
-    <h2 id="what-it-answers">What it answers</h2>
-    <figcaption>{{ $.RenderString .caption }}</figcaption>
-    <ol class="ledger__calls">
-      {{- range .calls }}
-      <li class="ledger__call ledger__call--{{ .decision }}">
-        <code class="ledger__decision">{{ .decision }}</code>
-        <div class="ledger__body">
-          <code class="ledger__command">{{ .command }}</code>
-          {{- with .reason }}
-          <span class="ledger__reason">{{ . }}</span>
-          {{- end }}
-          {{- with .note }}
-          <span class="ledger__reason">{{ . }}</span>
-          {{- end }}
-        </div>
-      </li>
-      {{- end }}
-    </ol>
-    {{- with .rule }}
-    <p class="ledger__rule-caption">{{ $.RenderString $.Params.intro.ledger.rulecaption }}</p>
-    {{ $.RenderString (dict "display" "block") (printf "```toml {title=\"~/.config/hellnah/git.toml\"}\n%s```" .) }}
-    {{- end }}
-  </figure>
-  {{- end }}
   {{- end }}
   {{- /* One tab per harness, without script: each radio button shows the panel that follows its
          label, and the labels line up as a tab bar above the panels. */}}
