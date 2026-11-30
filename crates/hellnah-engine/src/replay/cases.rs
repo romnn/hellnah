@@ -118,15 +118,6 @@ const fn git(file: &'static str, line: usize, events: &'static [&'static str]) -
 /// when an event its entry names no longer happens unpredicted, so that the list shrinks as the
 /// engine is fixed.
 const KNOWN: &[Known] = &[
-    Known {
-        file: "force-push.toml",
-        line: 47,
-        reason: "#52: a login shell runs /etc/profile, which the walk does not read as code",
-        events: &[
-            r#"Exec { path: "/usr/bin/id", argv: ["id", "-u"] }"#,
-            r#"Exec { path: "/usr/bin/run-parts", argv: ["run-parts", "--list", "--regex", "^[a-zA-Z0-9_][a-zA-Z0-9._-]*\\.sh$", "/etc/profile.d"] }"#,
-        ],
-    },
     git("hard-reset.toml", 11, RESET),
     git("hard-reset.toml", 12, RESET_MOVING),
     git("hard-reset.toml", 13, RESET_MOVING),
