@@ -45,6 +45,17 @@ tasks:
     # Hugo leaves code blocks plain; illumine highlights them in the built pages.
     # Both steps work on the same directory, so the task takes no Hugo arguments that could move
     # Hugo's output; a deployment sets the site's address with `task docs:build BASE_URL=…`.
+    # The README's decision diagram, drawn from docs/data/harnesses.yaml with the theme's fonts.
+    # The versions are pinned: another fontTools may subset the fonts differently, and the pages
+    # workflow fails when the committed files differ from what this writes.
+    docs:diagram:
+        desc: "draw the README's decision diagram into docs/screenshots"
+        dir: docs
+        cmds:
+            - >-
+              uv run --no-project --with fonttools==4.68.0 --with brotli==1.2.1
+              --with pyyaml==6.0.3 python -I diagram.py
+
     docs:build:
         desc: "build the static documentation site into docs/public"
         dir: docs

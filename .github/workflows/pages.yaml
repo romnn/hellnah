@@ -9,6 +9,15 @@ on:
             - "mise.toml"
             - "mise.lock"
             - "taskfile.yaml"
+    # A pull request builds the site and checks the README's diagram, and deploys nothing.
+    pull_request:
+        types: [opened, synchronize, reopened]
+        paths:
+            - "docs/**"
+            - ".github/workflows/pages.yaml"
+            - "mise.toml"
+            - "mise.lock"
+            - "taskfile.yaml"
     workflow_dispatch: {}
 
 env:
@@ -23,11 +32,6 @@ permissions:
     contents: read
     pages: write
     id-token: write
-
-# Allow only one concurrent deployment; don't cancel an in-progress production deploy.
-concurrency:
-    group: pages
-    cancel-in-progress: false
 
 jobs:
     build:
@@ -44,22 +48,36 @@ jobs:
                   install: false
                   cache: true
                   env: false
-            - run: mise install task go hugo "github:romnn/illumine"
+            - run: mise install task go hugo uv "github:romnn/illumine"
+            # The README's diagram is drawn from the site's data; a change to one without the
+            # other fails here.
+            - name: Check the README's decision diagram
+              run: |
+                  task docs:diagram
+                  git diff --exit-code -- docs/screenshots
+            # A pull request only checks that the site builds, so it needs no Pages settings.
             - name: Configure Pages
+              if: github.event_name != 'pull_request'
               id: pages
               uses: actions/configure-pages@v6
             # The same `task docs:build` used locally.
             - name: Build docs
               run: task docs:build BASE_URL="${{ steps.pages.outputs.base_url }}/"
             - name: Upload artifact
+              if: github.event_name != 'pull_request'
               uses: actions/upload-pages-artifact@v5
               with:
                   path: docs/public
 
     deploy:
         needs: build
+        if: github.event_name != 'pull_request'
         runs-on: ubuntu-24.04
         timeout-minutes: 15
+        # Allow only one concurrent deployment; don't cancel an in-progress production deploy.
+        concurrency:
+            group: pages
+            cancel-in-progress: false
         environment:
             name: github-pages
             url: ${{ steps.deployment.outputs.page_url }}

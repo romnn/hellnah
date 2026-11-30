@@ -27,4 +27,6 @@ zig = "latest"
 # - illumine: highlights the built pages' code blocks, and proxies `hugo server` to preview them.
 go = "latest"
 hugo = "latest"
+# uv runs docs/diagram.py, which draws the README's decision diagram from the site's data.
+uv = "latest"
 "github:romnn/illumine" = { version = "latest", minimum_release_age = "0" }
