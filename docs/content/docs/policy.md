@@ -29,7 +29,7 @@ Every rule has one of four decisions:
 - `always_deny`: the call does not run, and the agent reads the rule's `reason`.
 - `ask_user`: Claude Code asks you before the call runs.
 - `allow`: the call runs without asking.
-- `let_harness_decide`: hellnah says nothing, and Claude Code's own rules decide.
+- `let_harness_decide`: `hellnah` says nothing, and Claude Code's own rules decide.
 
 For each call, the strongest rule wins: a deny if any deny rule matches, else an ask if any ask rule
 matches. A call is allowed only when an allow rule matches every program it runs, every one of those
@@ -77,13 +77,13 @@ match = ["git reset --hard", "git reset origin/main --hard"]
 not_match = ["git reset --soft HEAD~1"]
 ```
 
-- **`run`** is a program and its subcommand, or a list of them. hellnah skips global options before
+- **`run`** is a program and its subcommand, or a list of them. `hellnah` skips global options before
   the subcommand, so `git -C repo reset --hard` matches too. `*` names every program.
 - **`if_any`** and **`unless_any`** name facts of that program, such as `hard` for `git reset`.
-  [Commands hellnah reads]({{< ref "commands.md" >}}) lists every fact; a name the program does not
+  [Commands `hellnah` reads]({{< ref "commands.md" >}}) lists every fact; a name the program does not
   define fails the load.
 - **`if_option`** names options, as in `if_option = ["--patch"]`. For `git add`, `git stash`,
-  `git branch` and `grep`, hellnah reads them as the program does, so `-vp` gives `--patch`.
+  `git branch` and `grep`, `hellnah` reads them as the program does, so `-vp` gives `--patch`.
 - **`unless_args`** excuses calls whose whole rest is one of the listed argument lists, as
   `unless_args = ["--help"]` lets `agentmux start --help` past a rule on `agentmux start`.
 
@@ -92,8 +92,8 @@ policy's rule that asks before every `git push` does.
 
 ### Programs hellnah has no model for
 
-For a program it has no model for, hellnah reads the words after the name front to back, so
-`run = "docker volume rm"` works without one. An option stops that reading, since hellnah cannot
+For a program it has no model for, `hellnah` reads the words after the name front to back, so
+`run = "docker volume rm"` works without one. An option stops that reading, since `hellnah` cannot
 know whether it takes a value, and the rule then matches as unknown. An `[options]` table says
 which options take a value, so the reading goes past them:
 
@@ -120,7 +120,7 @@ not_match = ["rm -rf build", "find . -name '*.o' -delete"]
 ```
 
 - **`effect`** names what is done: `read`, `write`, `delete`, `execute`, `list`, or `unknown`, the
-  effect of a program hellnah has no model for.
+  effect of a program `hellnah` has no model for.
 - **`inside`** or **`outside`** names one or more locations. A rule needs one of them.
 
 Path rules cover file-tool calls too: Claude Code's `Read` reads its file, `Write`, `Edit`,
@@ -140,6 +140,6 @@ paths = ["/w/README.md", "/w/.env"]
 executables = ["/usr/bin/git", "/usr/bin/gh"]
 ```
 
-An example that hellnah can only match as unknown fails a `not_match`, which is how you find out
+An example that `hellnah` can only match as unknown fails a `not_match`, which is how you find out
 that a rule cannot rule a call out. [Troubleshooting]({{< ref "troubleshooting.md" >}}) shows what
 to do about it.

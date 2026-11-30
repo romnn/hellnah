@@ -30,14 +30,14 @@
     /></a>
 </p>
 
-hellnah reads every shell command and file-tool call a coding agent wants to make, works out what
+`hellnah` reads every shell command and file-tool call a coding agent wants to make, works out what
 it would do (the files it touches, the programs it starts, whether a `git push` forces), and
 denies, asks you, or allows it by your policy. When it cannot tell what a command does, it stays
 out of the way and the agent's own permission rules decide.
 
-```text
-$ git push --force origin main
-hellnah: Force pushes rewrite shared history.
+```bash
+git push --force origin main
+# hell-nah! 🙅
 ```
 
 **Good for**
@@ -51,7 +51,7 @@ hellnah: Force pushes rewrite shared history.
 
 **Not for**
 
-- Sandboxing. hellnah decides before a call runs; it does not watch what the call does. Use the
+- Sandboxing. `hellnah` decides before a call runs; it does not watch what the call does. Use the
   harness's sandbox, a container or a VM for that.
 - Harnesses other than Claude Code, for now. Hooks for Codex, OpenCode, agy and pi are
   [planned](https://romnn.github.io/hellnah/docs/decisions/).
@@ -69,23 +69,48 @@ cargo install --locked hellnah
 ```
 
 It needs [Claude Code](https://code.claude.com), and keeps Claude Code's own permission rules in
-place: a call hellnah is not sure about goes on to them.
+place: a call `hellnah` is not sure about goes on to them.
 
 ## Example
 
-1. **Start from the example policy.** Fetch [`policy/default.toml`](policy/default.toml) and
-   [`policy/corpus/`](policy/corpus), the calls that prove it, into `~/.config/hellnah/`:
+1. **Write your rules** in `~/.config/hellnah/`:
+
+    - `*.toml`: the rules, as in [`policy/default.toml`](policy/default.toml).
+    - `corpus/*.toml`: the calls each rule must decide, as in [`policy/corpus/`](policy/corpus).
+
+    An empty `rules.toml` is enough to start, and leaves every call to Claude Code.
+
+    > [!TIP]
+    > <details>
+    > <summary><strong>Let your agent help you define rules and build a corpus</strong>, with a
+    > prompt to paste</summary>
+    > <br />
+    >
+    > Paste this into the coding agent you use:
+    >
+    > ```markdown
+    > Find the session history of the coding agents I use on this machine, such as
+    > Claude Code, Codex, OpenCode, agy or pi, and collect the shell commands the
+    > agent ran and the files it read or wrote, each with its working directory, the
+    > session's project directory, and the session's `HOME` and `PATH`. Pick the
+    > ones whose outcome I care about, such as deleting, pushing, rewriting history,
+    > reading secrets or writing outside the project, and a few harmless
+    > look-alikes. Write them as `hellnah` corpus files in
+    > `~/.config/hellnah/corpus/`, one file per project or theme, with what I want
+    > for each: `always_deny`, `ask_user`, `allow` or `let_harness_decide`. Then
+    > write the rules in `~/.config/hellnah/` that give those decisions, using
+    > https://github.com/romnn/hellnah/tree/main/policy as a reference, and run
+    > `hellnah test` until every case holds. Replace tokens, passwords and other
+    > secrets in a command with made-up values. Ask me where you are unsure.
+    > ```
+    >
+    > </details>
+
+2. **Check it.** `hellnah test` runs every rule example and every corpus case, and names each one
+   that fails:
 
     ```bash
-    git clone --depth 1 https://github.com/romnn/hellnah ~/hellnah-src
-    mkdir -p ~/.config/hellnah && cp -r ~/hellnah-src/policy/. ~/.config/hellnah/
-    ```
-
-2. **Check it.** `hellnah test` runs every rule example and every corpus case:
-
-    ```text
-    $ hellnah test
-    the policy's examples and 261 corpus cases in 10 files hold
+    hellnah test
     ```
 
 3. **Try it in log-only mode.** Add the hook to `~/.claude/settings.json`. It answers nothing and
@@ -118,23 +143,24 @@ and [log-only mode](https://romnn.github.io/hellnah/docs/log-only/) shows how to
 
 ## Decisions
 
-hellnah asks its questions in this order, and the first "yes" decides:
+`hellnah` asks its questions in this order, and the first "yes" decides:
 
 <p align="center">
     <picture>
         <source
-            media="(prefers-color-scheme: light)"
-            srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-light.png"
+            media="(max-width: 600px) and (prefers-color-scheme: light)"
+            srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-narrow-light.svg"
         />
+        <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-narrow.svg" />
+        <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-light.svg" />
         <img
-            width="90%"
-            alt="The path of a call: hellnah reads it, then asks whether a deny rule, an ask rule or an allow rule decides it, and otherwise leaves it to Claude Code, with what each decision does."
-            src="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions.png"
+            alt="The path of a call: `hellnah` reads it, then asks whether a deny rule, an ask rule or an allow rule decides it, and otherwise leaves it to Claude Code, with what each decision does."
+            src="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions.svg"
         />
     </picture>
 </p>
 
-When hellnah cannot be sure a rule applies, that rule decides nothing, and the call is never
+When `hellnah` cannot be sure a rule applies, that rule decides nothing, and the call is never
 allowed. The [decisions page](https://romnn.github.io/hellnah/docs/decisions/) has the same diagram
 for Codex, OpenCode, agy and pi, whose hooks are planned.
 
@@ -178,7 +204,7 @@ cases = [
 ```
 
 [Writing a policy](https://romnn.github.io/hellnah/docs/policy/) covers locations, facts and every
-rule field, [commands hellnah reads](https://romnn.github.io/hellnah/docs/commands/) lists the facts
+rule field, [commands `hellnah` reads](https://romnn.github.io/hellnah/docs/commands/) lists the facts
 each program has, and [testing a policy](https://romnn.github.io/hellnah/docs/testing/) shows how to
 build a corpus from your own sessions.
 

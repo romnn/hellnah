@@ -11,20 +11,18 @@ intro:
 
 ## Get started
 
-Fetch the example policy and the calls that prove it, and check that every case holds:
+Write your rules in `~/.config/hellnah/`:
 
-```bash
-git clone --depth 1 https://github.com/romnn/hellnah ~/hellnah-src
-mkdir -p ~/.config/hellnah && cp -r ~/hellnah-src/policy/. ~/.config/hellnah/
-hellnah test
-```
+- `*.toml`: the rules, as in the [example policy](https://github.com/romnn/hellnah/blob/main/policy/default.toml).
+- `corpus/*.toml`: the calls each rule must decide, as in the
+  [example corpus](https://github.com/romnn/hellnah/tree/main/policy/corpus).
 
-```text {title="Output"}
-the policy's examples and 261 corpus cases in 10 files hold
-```
+An empty `rules.toml` is enough to start. Then check that every case holds:
+
+{{< command "hellnah test" >}}
 
 Then register the hook in log-only mode, in `~/.claude/settings.json`. It answers nothing and
-writes what hellnah would have answered, so your sessions run as before:
+writes what `hellnah` would have answered, so your sessions run as before:
 
 ```json {title="~/.claude/settings.json, under hooks"}
 "PreToolUse": [{
@@ -37,5 +35,5 @@ writes what hellnah would have answered, so your sessions run as before:
 }]
 ```
 
-[The guide]({{< ref "/docs/getting-started.md" >}}) goes on to reading the log and letting hellnah
-answer.
+[The guide]({{< ref "/docs/getting-started.md" >}}) has a prompt that lets your agent write the
+rules, and goes on to reading the log and letting `hellnah` answer.

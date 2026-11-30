@@ -8,15 +8,15 @@ weight: 1
 
 `hellnah hook claude` answers Claude Code's `PreToolUse` hook for the tools it reads: `Bash`,
 `PowerShell`, `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Grep`, `Glob` and `LS`. A
-`PowerShell` command is left to Claude Code, since hellnah does not read PowerShell.
+`PowerShell` command is left to Claude Code, since `hellnah` does not read PowerShell.
 [Getting started]({{< ref "/docs/getting-started.md" >}}) shows how to register it.
 
 ## What each decision does
 
 {{< decision-tree "claude-code" >}}
 
-An allow never overrides Claude Code's own ask and deny rules, so a call you want hellnah to allow
-needs any native ask rule that covers it removed. The answer hellnah prints for a denied force
+An allow never overrides Claude Code's own ask and deny rules, so a call you want `hellnah` to allow
+needs any native ask rule that covers it removed. The answer `hellnah` prints for a denied force
 push:
 
 ```json
@@ -37,7 +37,7 @@ push:
 
 Before each Bash command, Claude Code sources a snapshot of your interactive shell, from
 `~/.claude/shell-snapshots/` (or `$CLAUDE_CONFIG_DIR/shell-snapshots/`). A function or alias there
-can stand in for any program, so for a Bash call hellnah reads every snapshot in that directory and
+can stand in for any program, so for a Bash call `hellnah` reads every snapshot in that directory and
 leaves a call to a name they define to Claude Code.
 
 - A function stays defined until the command removes it with `unset -f` or defines its own, and a
@@ -50,10 +50,10 @@ leaves a call to a name they define to Claude Code.
 The hook is not told which snapshot a call sources, so every snapshot counts. That reading misses:
 
 - a function or alias that no snapshot in the directory holds yet, such as on a session's first
-  command, or one in a snapshot hellnah cannot read;
+  command, or one in a snapshot `hellnah` cannot read;
 - a zsh global alias, which can stand anywhere in a command;
-- a command name quoted to skip an alias, as `\ls` is, which hellnah still leaves to Claude Code;
-- the snapshot's `PATH`: hellnah finds programs on the hook's own `PATH`, which Claude Code usually
+- a command name quoted to skip an alias, as `\ls` is, which `hellnah` still leaves to Claude Code;
+- the snapshot's `PATH`: `hellnah` finds programs on the hook's own `PATH`, which Claude Code usually
   shares;
-- the snapshot's shell options and exported variables, which hellnah reads as plain shell
+- the snapshot's shell options and exported variables, which `hellnah` reads as plain shell
   variables.

@@ -13,6 +13,8 @@ weight: 5
 
 {{< command "hellnah test" >}}
 
+On the [example policy](https://github.com/romnn/hellnah/tree/main/policy) it prints:
+
 ```text
 the policy's examples and 261 corpus cases in 10 files hold
 ```
@@ -56,20 +58,12 @@ not pass unnoticed.
 
 ## Build a corpus from your sessions
 
-Writing down what should happen is easier than writing rules, and an agent can do most of it. Ask
-it something like:
-
-> Go through my Claude Code session transcripts in `~/.claude/projects/` and collect the shell
-> commands and file reads and writes the agent made, each with its working directory, the session's
-> project directory, and the session's `HOME` and `PATH`. Pick the ones whose outcome I care about,
-> such as deleting, pushing, rewriting history, reading secrets or writing outside the project, and
-> a few harmless look-alikes. Write them as hellnah corpus files in `~/.config/hellnah/corpus/`, one
-> file per project or theme, with what I want for each: `always_deny`, `ask_user`, `allow` or
-> `let_harness_decide`. Replace tokens, passwords and other secrets with made-up values. Ask me
-> where you are unsure.
+Writing down what should happen is easier than writing rules, and an agent can do most of it.
+[Getting started]({{< ref "getting-started.md#2-write-your-rules" >}}) has a prompt that
+collects the calls from your sessions and writes them as a corpus.
 
 Then change the rules until `hellnah test` passes. [Log-only mode]({{< ref "log-only.md" >}})
-finds more cases: every call where hellnah would have answered differently from your current rules
+finds more cases: every call where `hellnah` would have answered differently from your current rules
 is one to add.
 
 ## Reading a failure

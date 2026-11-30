@@ -6,7 +6,7 @@ weight: 4
 
 # Commands hellnah reads
 
-hellnah reads a command as bash or zsh would: pipes, lists, subshells, redirections, variables,
+`hellnah` reads a command as bash or zsh would: pipes, lists, subshells, redirections, variables,
 `cd`, functions, and the code inside `bash -c` and `eval` when it is written out in the command.
 For each program the command starts, a model says which files it touches and which facts hold.
 
@@ -54,7 +54,7 @@ Where configuration can decide it, the fact is unknown. Two examples from git:
 
 ## Files
 
-Besides the programs above, hellnah knows which files these programs read, write, delete, list or
+Besides the programs above, `hellnah` knows which files these programs read, write, delete, list or
 run:
 
 - `rm`, `cat`, `ls`, `cp`, `mv`, `ln`, `tee`, `touch`, `mkdir`, `head`, `tail`, `cut`, `wc`, `sort`,
@@ -65,14 +65,14 @@ run:
 - wrappers that run another command, such as `timeout`, `nice`, `nohup`, `stdbuf`, `time` and
   `watch`, whose command gets its own rules. `sudo`, and `env` when it changes the environment, also
   keep the call from being allowed, since the command then runs as another user or with variables
-  hellnah does not see.
+  `hellnah` does not see.
 
 Every other program gets an `unknown` effect on each word that may be a path, which a path rule
 with `effect = ["unknown"]` can match.
 
 ## What hellnah cannot read
 
-A command, or part of one, that hellnah cannot read is opaque: every rule matches it as unknown, so
+A command, or part of one, that `hellnah` cannot read is opaque: every rule matches it as unknown, so
 nothing allows it and the call goes to Claude Code, while a definite deny or ask elsewhere in the
 command still decides. Examples:
 
@@ -84,5 +84,5 @@ command still decides. Examples:
 - a login or interactive shell, such as `bash -lc ls`, whose startup files run first;
 - a git alias or an external git command, a `gh` extension or a kubectl plugin.
 
-hellnah never allows what it cannot read. The worst a gap in its models causes is a call left to
+`hellnah` never allows what it cannot read. The worst a gap in its models causes is a call left to
 Claude Code.
