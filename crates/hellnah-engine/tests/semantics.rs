@@ -1010,6 +1010,72 @@ fn receive_pack_runs_a_program() -> Result<()> {
     Ok(())
 }
 
+/// A lease that expects a full-length id may pin what a push overwrites, depending on the
+/// repository's hash, while any other lease does not; the first operand names the repository
+/// even after `--repo`.
+#[gtest]
+fn only_an_object_id_pins_a_lease() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+
+        [[rule]]
+        decision = "allow"
+        run = "git push"
+
+        [[rule]]
+        decision = "always_deny"
+        run = "git push"
+        if_any = ["force", "unpinned_lease"]
+    "#})?;
+    let oid = "0123456789abcdef0123456789abcdef01234567";
+    for (command, expected) in [
+        (
+            format!("git push --force-with-lease=x:{oid} origin HEAD:x"),
+            Unknown,
+        ),
+        (
+            format!("git push --force-with-lease=x:{oid}abcdef0123456789abcdef01 origin HEAD:x"),
+            Unknown,
+        ),
+        (
+            "git push --force-with-lease=x:origin/x origin HEAD:x".to_owned(),
+            Deny,
+        ),
+        (
+            "git push --force-with-lease=x:0123abc origin HEAD:x".to_owned(),
+            Deny,
+        ),
+        (
+            "git push --force-with-lease=x: origin HEAD:x".to_owned(),
+            Deny,
+        ),
+        (
+            format!(
+                "git push --force-with-lease=x:{} origin HEAD:x",
+                "0".repeat(40)
+            ),
+            Deny,
+        ),
+        (
+            "git push --force-with-lease --no-force-with-lease origin HEAD:x".to_owned(),
+            Allow,
+        ),
+        // git reads `HEAD:x` as the repository, so the push follows the configuration.
+        ("git push --repo=origin HEAD:x".to_owned(), Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(&command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A function or alias the shell defines at its start runs code the walk cannot see. A
 /// function stays until the command removes or replaces it and is missing from a fresh shell,
 /// while an alias replaces the command's name before any function is looked up.

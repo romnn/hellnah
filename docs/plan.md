@@ -213,7 +213,8 @@ Models are compiled into the binary, not configured. Each model turns an argv an
 
 - **facts:** named, typed meanings, such as `force` for `git push` (from `-f`, `--force`, bundled
   `-fu`, an abbreviation such as `--forc`, or a `+refspec` operand, including after `--`), and
-  `force_with_lease` separately; or `read_only` for `gh api`, proven by the same checks as the
+  `unpinned_lease` separately, for a `--force-with-lease` whose expected value a fetch or a ref
+  can move, unknown for one that expects a full-length object id; or `read_only` for `gh api`, proven by the same checks as the
   current Python hook. git also reads `interactive` (`add -p`, `commit -p`, `stash -p` and kin),
   `abort` (`rebase --abort` and kin), `changes_branches` (`branch -d`, `-m`, `-u` and kin) and
   `sets_identity` (`commit --author`, `-c user.*`, a `GIT_AUTHOR_*` assignment, `git config
@@ -385,7 +386,7 @@ writable_roots = ["~/.cache/**", "/srv/cargo-targets/**"]
 [[rule]]
 decision = "always_deny"
 run = "git push"
-if_any = ["force", "force_with_lease"]
+if_any = ["force", "unpinned_lease"]
 reason = "Force pushes rewrite shared history."
 match = ["git push -fu origin main", "git push -- origin +main", "timeout 5 git push --forc"]
 not_match = ["git push origin main", "git push --follow-tags"]

@@ -36,6 +36,7 @@ for arg in "$@"; do
         global:push) state=push ;;
         global:*) break ;;
         push:-f | push:--force | push:--forc | push:--force-with-lease | push:-fu) ;;
+        push:--force-with-lease=* | push:--no-force-with-lease) ;;
         push:--no-force | push:--dry-run) ;;
         push:origin) state=remote ;;
         push:*) exec /usr/lib/hellnah/unexpected git "$@" ;;

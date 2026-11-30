@@ -54,7 +54,7 @@ const SKIPPED: &[(&str, usize, &str)] = &[
     ),
     (
         "force-push.toml",
-        39,
+        45,
         "watch repeats its command until it is killed, and the image has no watch",
     ),
     (
@@ -65,7 +65,7 @@ const SKIPPED: &[(&str, usize, &str)] = &[
     ),
     (
         "force-push.toml",
-        92,
+        98,
         "the push goes to a remote `ls` names, which the stand-in cannot tell from a repository \
          here",
     ),

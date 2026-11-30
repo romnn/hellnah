@@ -26,7 +26,7 @@ use crate::truth::Truth;
 /// Every command defines `sets_identity`, since `-c user.name=…` reaches any of them.
 pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
     match subcommand.first().map(String::as_str) {
-        Some("push") => &["force", "force_with_lease", "sets_identity"],
+        Some("push") => &["force", "unpinned_lease", "sets_identity"],
         Some("reset") => &["hard", "interactive", "sets_identity"],
         Some("checkout" | "restore") => &["discards_changes", "interactive", "sets_identity"],
         Some("checkout-index" | "switch") => &["discards_changes", "sets_identity"],
@@ -460,14 +460,21 @@ const PUSH: &[Opt] = &[
 ///
 /// A refspec without a colon goes through the remote's push mapping, which can force it, and
 /// pushing without a refspec pushes what the configuration says.
+///
+/// `unpinned_lease` is a `--force-with-lease` that lets the push overwrite what a name
+/// resolves to when it runs: the remote-tracking branch, which a background fetch can move
+/// onto commits nobody has seen, or a ref or abbreviated id given as the value; git sends an
+/// expected absence to each remote of a group as a bare lease.
+/// A lease that expects a full-length id, as `--force-with-lease=main:<40 hex digits>` does,
+/// is unknown: git reads it as an object id only at the repository's own hash width, which
+/// the walk cannot see, and otherwise as a ref name.
+/// git keeps every lease until `--no-force-with-lease` drops them all.
 fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     let Some(parsed) = git_options(args, PUSH) else {
-        return unknown(&["force", "force_with_lease"]);
+        return unknown(&["force", "unpinned_lease"]);
     };
-    let operands = parsed.operands();
-    // The first operand is the repository, unless `--repo` names it.
-    let skip = usize::from(parsed.values("repo").is_empty());
-    let refspecs: Vec<&Arg> = operands.into_iter().skip(skip).collect();
+    // The first operand is the repository, even after `--repo`.
+    let refspecs: Vec<&Arg> = parsed.operands().into_iter().skip(1).collect();
     let plus = refspecs.iter().any(|refspec| match refspec {
         Arg::Literal(text) => text.starts_with('+'),
         Arg::Unknown { prefix, .. } => prefix.starts_with('+'),
@@ -490,8 +497,33 @@ fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     } else {
         Truth::Unknown
     };
-    let lease = Truth::from_bool(parsed.has("force-with-lease"));
-    vec![("force", force), ("force_with_lease", lease)]
+    let unpinned = parsed
+        .items
+        .iter()
+        .fold(Truth::No, |unpinned, item| match item {
+            Item::Flag {
+                option, negated, ..
+            } if option.is("force-with-lease") && *negated => Truth::No,
+            Item::Flag { option, value, .. } if option.is("force-with-lease") => {
+                let full_id = value
+                    .as_ref()
+                    .and_then(Arg::literal)
+                    .is_some_and(expects_full_id);
+                unpinned.max(if full_id { Truth::Unknown } else { Truth::Yes })
+            }
+            Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => unpinned,
+        });
+    vec![("force", force), ("unpinned_lease", unpinned)]
+}
+
+/// Returns whether a `--force-with-lease` value expects its ref at a full-length SHA-1 or
+/// SHA-256 id other than the all-zero one, as in `main:<40 hex digits>`.
+fn expects_full_id(value: &str) -> bool {
+    value.split_once(':').is_some_and(|(_, expected)| {
+        matches!(expected.len(), 40 | 64)
+            && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && expected.bytes().any(|byte| byte != b'0')
+    })
 }
 
 /// `git reset`, whose last mode decides.

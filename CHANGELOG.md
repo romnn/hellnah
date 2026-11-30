@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`git push` reads `unpinned_lease` in place of `force_with_lease`:** a `--force-with-lease`
+  whose expected value can move, as the remote-tracking branch does on a background fetch.
+  `--force-with-lease=main:<40 hex digits>` is unknown instead, since git reads a full-length
+  id as one only at the repository's own hash width, so a policy that denies force pushes
+  leaves the push after a rebase to its other rules, such as one that asks for every push. A policy that names
+  `force_with_lease` fails to load until it names `unpinned_lease`.
 - **A login or interactive shell's startup files count as code the walk cannot read,** so
   `bash -lc ls` is left to the harness, while a denied command in its code still decides.
 - **git's `--git-dir` and `--work-tree` give their value a path effect even when it starts with
