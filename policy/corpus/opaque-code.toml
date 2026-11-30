@@ -10,8 +10,9 @@ fixture.executables = ["/usr/bin/git"]
 cases = [
   { command = "eval \"$cmd\"", expect = "ask_user" },
   { command = "bash -c \"$cmd\"", expect = "ask_user" },
-  { command = "$cmd", expect = "ask_user" },
-  { command = "\"$@\"", expect = "ask_user" },
+  # An unknown command name runs an unknown program, which is opaque, but no code text.
+  { command = "$cmd", expect = "let_harness_decide" },
+  { command = "\"$@\"", expect = "let_harness_decide" },
   # A shell or interpreter without a script runs whatever reaches its stdin.
   { command = "sh", expect = "let_harness_decide" },
   { command = "python3", expect = "let_harness_decide" },
@@ -45,4 +46,6 @@ cases = [
   { command = "for ((i = 0; i < 3; i++)); do echo $i; done", expect = "let_harness_decide" },
   { command = "[[ $# -eq 0 ]] && echo none", expect = "let_harness_decide" },
   { command = "echo hi", expect = "let_harness_decide" },
+  # A precommand modifier with an unknown command name runs an unknown program.
+  { command = "exec -- \"$x\"", expect = "let_harness_decide" },
 ]

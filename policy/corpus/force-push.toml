@@ -81,7 +81,7 @@ cases = [
   { command = "/usr/bin/git push --force", expect = "always_deny" },
   # The output of `which` is unknown, so the program is too, and an unknown
   # program can be anything.
-  { command = "$(which git) push --force", expect = "ask_user" },
+  { command = "$(which git) push --force", expect = "let_harness_decide" },
   # Values the engine cannot resolve statically
   { command = "G=git; $G push --force", expect = "always_deny" },
   { command = "x=$(echo git); $x push --force", expect = "always_deny" },
@@ -91,7 +91,7 @@ cases = [
   # zsh-only spellings.
   # zsh's `=git` names a command path the engine does not establish, so the zsh
   # reading is opaque; bash runs a program named `=git`.
-  { command = "=git push --force", expect = "ask_user" },
+  { command = "=git push --force", expect = "let_harness_decide" },
   { command = "noglob git push --force", expect = "always_deny" },
   # xargs appends the words it reads, which may hold `--no-force`, so the force is unknown, as
   # for `git push -f "$x"`.

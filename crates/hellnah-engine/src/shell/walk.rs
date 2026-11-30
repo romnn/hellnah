@@ -166,11 +166,11 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         outcomes
     }
 
-    /// Records that code made while the command runs runs here, by the builtin `name` with its
-    /// arguments when one runs it, before the walk treats that code as opaque.
-    pub(super) fn emit_dynamic_code(&mut self, state: &State, builtin: Option<(&str, &[Arg])>) {
+    /// Records that the builtin `name` runs code made while the command runs, before the walk
+    /// treats that code as opaque.
+    pub(super) fn emit_dynamic_code(&mut self, state: &State, name: &str, args: &[Arg]) {
         let run = Run {
-            program: builtin.map(|(name, args)| Program {
+            program: Some(Program {
                 name: name.to_owned(),
                 subcommand: crate::models::leading_words(args),
                 args: args.to_vec(),
