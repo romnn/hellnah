@@ -38,7 +38,7 @@ pub struct Case {
     /// The decision the policy must give it.
     pub expect: Decision,
     /// Shared by the cases of a scenario that give no context field of their own.
-    world: Arc<World>,
+    pub(crate) world: Arc<World>,
 }
 
 impl Case {
@@ -53,8 +53,8 @@ impl Case {
 /// Where requests run: the harness's context and the filesystem it sees.
 #[derive(Clone, Debug)]
 pub(crate) struct World {
-    context: Context,
-    filesystem: Fixture,
+    pub(crate) context: Context,
+    pub(crate) filesystem: Fixture,
 }
 
 impl World {
