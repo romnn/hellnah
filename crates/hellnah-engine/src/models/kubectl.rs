@@ -378,35 +378,30 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         secrets = secrets.or(Truth::Unknown);
     }
     behavior.facts = vec![("read_only", only_reads), ("reads_secrets", secrets)];
-    // A plugin is opaque already.
-    if !plugin && authenticates(verb, certain) && (kuberc || may_name_kubeconfig(certain, assigned))
+    // A kuberc can also give options that act locally, such as a profile's output file, on
+    // every command; a plugin is opaque already.
+    if !plugin && (kuberc || authenticates(verb, certain) && may_name_kubeconfig(certain, assigned))
     {
         behavior.children.push(Child::Opaque(CREDENTIALS));
     }
-    if (verb, second) == ("cluster-info", Some("dump")) {
-        behavior = behavior.on_each(
-            EffectKind::Write,
-            &dump_directory(certain),
-            Recursion::Following,
-        );
+    // The files' names come from the cluster's answer, so they may reach past the directory.
+    if (verb, second) == ("cluster-info", Some("dump")) && dumps_files(certain) {
+        behavior = behavior.on_each(EffectKind::Write, [&Arg::unknown()], Recursion::No);
     }
     behavior
 }
 
-/// Returns the directory `cluster-info dump` writes its files below, none when the last
-/// `--output-directory` is empty or `-`, which print them instead.
+/// Returns whether `cluster-info dump` writes files: unless the last `--output-directory` is
+/// empty or `-`, which print them instead, or none is given.
 ///
-/// An uncertain parse may hide one, anywhere.
-fn dump_directory(certain: Option<&Parsed>) -> Option<Arg> {
-    let Some(parsed) = certain else {
-        return Some(Arg::unknown());
-    };
-    parsed
-        .values("output-directory")
-        .last()
-        .copied()
-        .filter(|directory| !matches!(directory.literal(), Some("" | "-")))
-        .cloned()
+/// An uncertain parse may hide one.
+fn dumps_files(certain: Option<&Parsed>) -> bool {
+    certain.is_none_or(|parsed| {
+        parsed
+            .values("output-directory")
+            .last()
+            .is_some_and(|directory| !matches!(directory.literal(), Some("" | "-")))
+    })
 }
 
 /// Returns whether the call may name a kuberc: with `KUBERC` set for it, or in the first word

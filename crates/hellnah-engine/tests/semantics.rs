@@ -1547,10 +1547,11 @@ fn kubectl_named_kubeconfig() -> Result<()> {
             false,
         ),
         ("kubectl cluster-info dump --all-namespaces", Allow, false),
-        // The dump writes its files below the directory, unless that is `-`.
+        // The dump's file names come from the cluster, so they may reach past the directory,
+        // unless that is `-`.
         (
-            "kubectl cluster-info dump --output-directory /etc/dump",
-            Ask,
+            "kubectl cluster-info dump --output-directory ./dump",
+            Unknown,
             false,
         ),
         (
@@ -1568,8 +1569,10 @@ fn kubectl_named_kubeconfig() -> Result<()> {
         ("kubectl get pods --kuberc ''", Allow, false),
         ("kubectl get pods -- --kuberc=./x", Allow, false),
         ("KUBERC=./x kubectl get pods", Unknown, true),
-        // A kuberc can give `config view` a `--raw` default, but it does not authenticate.
+        // A kuberc can give any command options that act locally, such as a profile's file,
+        // and the ask for `config view` stands.
         ("kubectl config --kuberc ./x view", Ask, false),
+        ("kubectl --kuberc ./x completion bash", Unknown, true),
         // `--as` takes `--`, so the option after it is kubectl's.
         (
             "kubectl describe pods --as -- --kubeconfig=x",
