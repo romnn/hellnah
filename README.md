@@ -120,35 +120,19 @@ and [log-only mode](https://romnn.github.io/hellnah/docs/log-only/) shows how to
 
 hellnah asks its questions in this order, and the first "yes" decides:
 
-```mermaid
-flowchart TD
-    start(["The agent wants to run a command or use a file tool"])
-    parse["hellnah reads it as the shell would"]
-    deny{"Does a deny rule match?"}
-    ask{"Does an ask rule match?"}
-    allow{"Does an allow rule cover all of it?"}
-    denied["<b>always_deny</b><br>Blocked. The agent reads the rule's reason."]
-    asked["<b>ask_user</b><br>Claude Code asks you. Headless, it is denied."]
-    allowed["<b>allow</b><br>Runs without a prompt. Claude Code's own<br>ask and deny rules still win."]
-    harness["<b>let_harness_decide</b><br>Claude Code decides as if hellnah were not there:<br>its own rules, a prompt, or its auto-mode classifier."]
-
-    start --> parse --> deny
-    deny -- yes --> denied
-    deny -- no --> ask
-    ask -- yes --> asked
-    ask -- no --> allow
-    allow -- yes --> allowed
-    allow -- no --> harness
-
-    classDef denyStyle stroke:#d84747,stroke-width:3px
-    classDef askStyle stroke:#e08a1e,stroke-width:3px
-    classDef allowStyle stroke:#3bad3b,stroke-width:3px
-    classDef harnessStyle stroke:#8a919c,stroke-width:3px
-    class denied denyStyle
-    class asked askStyle
-    class allowed allowStyle
-    class harness harnessStyle
-```
+<p align="center">
+    <picture>
+        <source
+            media="(prefers-color-scheme: light)"
+            srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-light.png"
+        />
+        <img
+            width="90%"
+            alt="The path of a call: hellnah reads it, then asks whether a deny rule, an ask rule or an allow rule decides it, and otherwise leaves it to Claude Code, with what each decision does."
+            src="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions.png"
+        />
+    </picture>
+</p>
 
 When hellnah cannot be sure a rule applies, that rule decides nothing, and the call is never
 allowed. The [decisions page](https://romnn.github.io/hellnah/docs/decisions/) has the same diagram
