@@ -345,8 +345,8 @@ const MAX_PATHS_PER_WORD: usize = 16;
 /// The longest path a kernel opens, `PATH_MAX` on Linux.
 const MAX_PATH_BYTES: usize = 4096;
 
-/// Returns every part of a word that a program may take as a path: the word, unless it is an
-/// option without a `/`, the text after each `=`, as in `--output=../x`, and every text that may be a
+/// Returns every part of a word that a program may take as a path: the word, the text after
+/// each `=`, as in `--output=../x`, and every text that may be a
 /// value attached to a run of short options, as `-T/path` and `-ofile` are, which a number
 /// such as `-40` is not.
 ///
@@ -372,11 +372,8 @@ fn possible_paths(text: &str) -> Option<Vec<&str>> {
         None => paths.push(text),
         Some(letters) => {
             // A program may still take a dash word as a path, after `--` or as an option's
-            // value, and with a `/` the word reaches past a file named like an option:
-            // `git checkout -- --a/../.env` acts on `.env`.
-            if text.contains('/') {
-                paths.push(text);
-            }
+            // value, as `git checkout -- --a/../.env` acts on `.env`.
+            paths.push(text);
             // `-ofile` is `-o` with `file`, or `-of` with `ile`, depending on the program.
             if !letters.starts_with('-') {
                 paths.extend(
@@ -435,9 +432,9 @@ mod tests {
             possible_paths("DESTDIR=/usr"),
             Some(vec!["/usr", "DESTDIR=/usr"])
         );
-        assert_eq!(possible_paths("--release"), Some(Vec::new()));
+        assert_eq!(possible_paths("--release"), Some(vec!["--release"]));
         assert_eq!(possible_paths("-40"), Some(Vec::new()));
-        assert_eq!(possible_paths("-v"), Some(Vec::new()));
+        assert_eq!(possible_paths("-v"), Some(vec!["-v"]));
     }
 
     /// A word with many candidates, or too long for a path, is one unknown path.
