@@ -1,0 +1,59 @@
+---
+title: Claude Code
+description: What each decision does in Claude Code, what happens when hellnah fails, and how hellnah reads Claude Code's shell snapshot.
+weight: 1
+---
+
+# Claude Code
+
+`hellnah hook claude` answers Claude Code's `PreToolUse` hook for the tools it reads: `Bash`,
+`PowerShell`, `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Grep`, `Glob` and `LS`. A
+`PowerShell` command is left to Claude Code, since hellnah does not read PowerShell.
+[Getting started]({{< ref "/docs/getting-started.md" >}}) shows how to register it.
+
+## What each decision does
+
+{{< decision-tree "claude-code" >}}
+
+An allow never overrides Claude Code's own ask and deny rules, so a call you want hellnah to allow
+needs any native ask rule that covers it removed. The answer hellnah prints for a denied force
+push:
+
+```json
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hellnah: Force pushes rewrite shared history."}}
+```
+
+## When hellnah fails
+
+- **A policy that does not load** answers every call with `always_deny`, the error and how to fix
+  it, so a mistake in the policy never lets calls through. Run `hellnah test` after every change;
+  it reports the same error before any session sees it.
+- **An internal error** exits with status 2 and a message on stderr, which Claude Code treats as a
+  deny.
+- **A crash or a timeout** blocks the call only when the hook is registered with
+  `"onFailure": "block"`, as [Getting started]({{< ref "getting-started.md" >}}) does.
+
+## Claude Code's shell snapshot
+
+Before each Bash command, Claude Code sources a snapshot of your interactive shell, from
+`~/.claude/shell-snapshots/` (or `$CLAUDE_CONFIG_DIR/shell-snapshots/`). A function or alias there
+can stand in for any program, so for a Bash call hellnah reads every snapshot in that directory and
+leaves a call to a name they define to Claude Code.
+
+- A function stays defined until the command removes it with `unset -f` or defines its own, and a
+  fresh shell such as `sh -c` starts without it. An alias replaces the command's name before any
+  function is looked up.
+- Claude Code's own `find`, `grep`, `rg` and `pkill` wrappers are read as the programs of the same
+  name. That is an approximation: they pass their arguments on, but `grep`'s adds ignore and
+  exclusion options and `pkill`'s can refuse a call.
+
+The hook is not told which snapshot a call sources, so every snapshot counts. That reading misses:
+
+- a function or alias that no snapshot in the directory holds yet, such as on a session's first
+  command, or one in a snapshot hellnah cannot read;
+- a zsh global alias, which can stand anywhere in a command;
+- a command name quoted to skip an alias, as `\ls` is, which hellnah still leaves to Claude Code;
+- the snapshot's `PATH`: hellnah finds programs on the hook's own `PATH`, which Claude Code usually
+  shares;
+- the snapshot's shell options and exported variables, which hellnah reads as plain shell
+  variables.

@@ -1,0 +1,5 @@
+{{- /* The decision diagram for one harness, named by its id in data/harnesses.yaml. */ -}}
+{{- $id := .Get 0 -}}
+{{- $harness := index (where hugo.Data.harnesses.harnesses "id" $id) 0 -}}
+{{- if not $harness }}{{ errorf "decision-tree: no harness %q in data/harnesses.yaml" $id }}{{ end -}}
+{{ partial "decision-tree.html" (dict "page" .Page "harness" $harness "note" true) }}

@@ -1,0 +1,597 @@
+/* hellnah's landing page (layouts/home.html): a title, the install commands as plain rows, two
+   text links, and a ledger of real calls with the decision each one gets. */
+
+/* The title and links on the left, the install commands beside them where there is room. */
+.landing.intro {
+  max-width: 64rem;
+}
+
+.intro__header {
+  display: grid;
+  gap: 1.75rem 3rem;
+  align-items: center;
+  margin: 1.5rem 0 2.5rem;
+}
+
+@media (min-width: 80rem) {
+  .intro__header {
+    grid-template-columns: minmax(0, 1fr) 31rem;
+    align-items: start;
+  }
+
+  .intro__header .intro__install {
+    margin-top: 3.9rem;
+  }
+}
+
+.intro__title {
+  margin: 0 0 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 2.6rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+
+.intro__lead {
+  max-width: 31rem;
+  margin: 0 0 1.25rem;
+  color: var(--muted);
+  font-size: 1.2rem;
+  line-height: 1.5;
+}
+
+.intro__why code {
+  white-space: nowrap;
+}
+
+.intro__why {
+  max-width: 31rem;
+  margin: -0.25rem 0 1.25rem;
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+.intro__lead strong {
+  color: var(--body-color);
+  font-weight: 600;
+}
+
+.intro__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 0;
+  white-space: nowrap;
+}
+
+/* Shell commands as plain rows with a copy button: the install commands, with a column naming
+   each way to install, and the one-line commands of the pages (the `command` shortcode). */
+.commands {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin: 1rem 0;
+  border-top: 1px solid var(--gray-200);
+}
+
+.commands--labeled {
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+}
+
+.intro__install {
+  margin: 0;
+}
+
+.command {
+  display: contents;
+}
+
+.command > * {
+  display: flex;
+  align-items: center;
+  min-height: 2.6rem;
+  border-bottom: 1px solid var(--gray-200);
+}
+
+.command__via {
+  padding: 0 1.25rem 0 0.25rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.command code {
+  overflow-x: auto;
+  padding: 0 0.75rem 0 0;
+  background: none;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+/* The ledger: one row per call, its decision in the policy's own words, colored by strength. */
+.ledger {
+  margin: 0 0 3rem;
+}
+
+.ledger__calls {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius);
+  background: var(--code-background);
+}
+
+.ledger__call {
+  --verdict: var(--muted);
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  gap: 0.2rem 1rem;
+  align-items: baseline;
+  margin: 0;
+  padding: 0.65rem 1.1rem;
+  border-left: 3px solid var(--verdict);
+}
+
+.ledger__call + .ledger__call {
+  border-top: 1px solid var(--gray-200);
+}
+
+/* One color per decision, by strength, for the ledger and the diagram. */
+.ledger__call--always_deny,
+.tree__step--always_deny {
+  --verdict: light-dark(#c93c3c, #f08585);
+}
+
+.ledger__call--ask_user,
+.tree__step--ask_user {
+  --verdict: light-dark(#b86e0f, #f5b462);
+}
+
+.ledger__call--allow,
+.tree__step--allow {
+  --verdict: light-dark(#2e8f2e, #7fd07f);
+}
+
+.ledger__call--let_harness_decide,
+.tree__step--let_harness_decide {
+  --verdict: light-dark(#5c6370, #b8bec8);
+}
+
+.ledger__decision {
+  padding: 0;
+  background: none;
+  color: var(--verdict);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.ledger__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.ledger__command {
+  overflow-x: auto;
+  padding: 0;
+  background: none;
+  color: var(--code-text);
+  font-size: 0.92rem;
+  white-space: nowrap;
+}
+
+.ledger__reason {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+
+
+.ledger h2 {
+  margin: 0 0 0.5rem;
+}
+
+.ledger figcaption {
+  margin-bottom: 0.75rem;
+}
+
+.ledger__rule-caption {
+  margin: 1.25rem 0 0.5rem;
+}
+
+@media (max-width: 40rem) {
+  /* A phone puts each decision above its call, and wraps long commands. */
+  .ledger__call {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ledger__command {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Each install command gets a line of its own under its label, which carries the copy button. */
+  .commands--labeled {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .commands--labeled .command code {
+    min-width: 0;
+    padding: 0.1rem 0.5rem 0.6rem 0;
+    font-size: 0.8rem;
+  }
+
+  .commands--labeled .icon-button {
+    align-self: start;
+  }
+
+  .command__via {
+    grid-column: 1 / -1;
+    min-height: 0;
+    padding: 0.6rem 0.25rem 0;
+    border-bottom: none;
+    font-size: 0.78rem;
+  }
+
+  .command .icon-button {
+    margin-right: 0.25rem;
+  }
+
+
+
+  /* The tabs fit one row; a panel says when its harness is planned. */
+  .intro__title {
+    font-size: 2.2rem;
+  }
+}
+
+/* How a call is decided: a ladder of questions in the order hellnah asks them. Each "yes" leads
+   right to its decision, each "no" down to the next question, and the last "no" to Claude Code. */
+.tree {
+  --line: color-mix(in oklab, var(--muted) 40%, transparent);
+  --arrow: var(--muted);
+}
+
+.tree__start,
+.tree__read,
+.tree__question,
+.tree__outcome {
+  padding: 0.7rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
+.tree__start,
+.tree__read,
+.tree__step,
+.tree__fallback {
+  position: relative;
+}
+
+.tree__start {
+  width: 21rem;
+  max-width: 100%;
+  border-radius: 999px;
+  background: var(--code-background);
+  text-align: center;
+}
+
+.tree__read {
+  width: 21rem;
+  max-width: 100%;
+  margin-top: 1.75rem;
+}
+
+/* The arrow down from a box to the one below it, on the left column's center line. */
+.tree__start::after,
+.tree__read::after,
+.tree__no::after {
+  content: "";
+  position: absolute;
+  left: 10.5rem;
+  bottom: -1.75rem;
+  width: 0.7rem;
+  height: 1.75rem;
+  background: var(--arrow);
+  clip-path: polygon(45% 0, 55% 0, 55% 70%, 100% 70%, 50% 100%, 0 70%, 45% 70%);
+  transform: translateX(-50%);
+}
+
+.tree__steps {
+  margin: 1.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree__step {
+  display: grid;
+  grid-template-columns: 21rem 4rem minmax(0, 1fr);
+  align-items: center;
+  margin: 0 0 2.1rem;
+}
+
+.tree__question {
+  font-weight: 600;
+}
+
+/* "yes" sits on the arrow from the question to its decision. */
+.tree__yes {
+  position: relative;
+  align-self: center;
+  padding-bottom: 0.9rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.tree__yes::after {
+  content: "";
+  position: absolute;
+  left: 0.2rem;
+  right: 0.2rem;
+  bottom: 0.25rem;
+  height: 0.7rem;
+  background: var(--arrow);
+  clip-path: polygon(0 45%, 85% 45%, 85% 0, 100% 50%, 85% 100%, 85% 55%, 0 55%);
+}
+
+.tree__outcome {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  border-left: 3px solid var(--verdict, var(--muted));
+}
+
+.tree__outcome > code {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--verdict, var(--muted));
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+/* "no" sits beside the arrow down to the next question. */
+.tree__no {
+  position: absolute;
+  left: 11.1rem;
+  bottom: -1.7rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.tree__no::after {
+  left: -0.6rem;
+  bottom: -0.1rem;
+}
+
+/* The last row has no question to answer, and no arrow on to another. */
+.tree__question--otherwise {
+  font-weight: 400;
+}
+
+.tree__step:last-child {
+  margin-bottom: 0;
+}
+
+.tree__note {
+  margin: 1rem 0 0;
+  font-weight: 600;
+}
+
+@media (max-width: 44rem) {
+  /* A phone stacks the diagram: a spine down the left joins the questions, each decision hangs
+     off its question as an indented "yes" branch, and each "no" runs down the spine. */
+  .tree__start,
+  .tree__read {
+    width: 100%;
+  }
+
+  .tree__start::after,
+  .tree__read::after {
+    left: 1rem;
+  }
+
+  .tree__step {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.35rem;
+  }
+
+  .tree__step::before {
+    content: "";
+    position: absolute;
+    top: 1rem;
+    bottom: -2.1rem;
+    left: 1rem;
+    width: 2px;
+    background: var(--arrow);
+    transform: translateX(-50%);
+  }
+
+  .tree__step:last-child::before {
+    display: none;
+  }
+
+  .tree__question {
+    position: relative;
+    background: var(--body-background);
+  }
+
+  .tree__yes,
+  .tree__outcome {
+    position: relative;
+    margin-left: 2rem;
+  }
+
+  .tree__yes {
+    padding: 0;
+    text-align: left;
+  }
+
+  .tree__yes::after {
+    display: none;
+  }
+
+  .tree__yes::before {
+    content: "↳ ";
+  }
+
+  .tree__outcome {
+    background: var(--body-background);
+  }
+
+  .tree__no {
+    left: 1.6rem;
+  }
+
+  .tree__no::after {
+    display: none;
+  }
+}
+
+/* The harness tabs above the decision diagram. */
+.decide {
+  margin: 0 0 3rem;
+}
+
+.decide h2 {
+  margin: 0 0 1rem;
+}
+
+.decide__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.25rem;
+}
+
+.decide__radio {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.decide__tab {
+  order: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.85rem;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+
+.decide__tab:hover {
+  color: var(--body-color);
+}
+
+.decide__radio:checked + .decide__tab {
+  border-bottom-color: var(--accent);
+  color: var(--body-color);
+  font-weight: 600;
+}
+
+.decide__radio:focus-visible + .decide__tab {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.decide__planned {
+  padding: 0 0.35rem;
+  border: 1px solid var(--gray-200);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 400;
+}
+
+.decide__panel {
+  order: 2;
+  display: none;
+  width: 100%;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--gray-200);
+}
+
+.decide__radio:checked + .decide__tab + .decide__panel {
+  display: block;
+}
+
+.decide__status {
+  margin: 0 0 1.25rem;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.decide__status--after {
+  margin: 1rem 0 0;
+}
+
+.decide__more {
+  margin: 1rem 0 0;
+  font-size: 0.92rem;
+}
+
+@media (max-width: 40rem) {
+  /* The tab labels share one row as grid columns; the open panel spans the row below and says
+     when its harness is planned. */
+  .decide__tabs {
+    display: grid;
+    grid-template-columns: repeat(5, auto);
+    justify-content: start;
+    gap: 0;
+  }
+
+  .decide__panel {
+    grid-column: 1 / -1;
+  }
+
+  .decide__tab {
+    padding: 0.45rem 0.32rem;
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+
+
+
+  .decide__planned {
+    display: none;
+  }
+}
+
+/* A planned harness's tab is dimmed; its panel says that it is planned. */
+.decide__tab--planned {
+  opacity: 0.6;
+}
+
+@media (max-width: 44rem) {
+  /* The last row's arrow has no label to show on a phone. */
+  .tree__yes:empty {
+    display: none;
+  }
+}
+
+/* On a wide screen the tabs carry their "planned" badges; a phone names the planned harnesses
+   in one line instead. */
+
+
+/* Paragraphs keep one readable width across the page, whatever their section. */
+.landing .prose p,
+.ledger figcaption,
+.ledger__rule-caption,
+.intro__lead,
+.intro__why {
+  max-width: 42rem;
+}
+
+@media (max-width: 40rem) {
+  /* A code block too wide for a phone scrolls, and its fading edge says so. */
+  .landing pre {
+    font-size: 0.78rem;
+    mask-image: linear-gradient(to right, #000 88%, transparent);
+  }
+}

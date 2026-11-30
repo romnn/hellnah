@@ -4,6 +4,10 @@ __pycache__/
 /.task/
 .cooldown.lock
 goreleaser-dist/
+# The documentation site Hugo builds.
+/docs/public/
+/docs/resources/
+/docs/.hugo_build.lock
 # zig writes these compiler probes to the repository root.
 .intentionally-empty-file.o
 *_compiler_family.o

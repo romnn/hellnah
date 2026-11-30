@@ -3,5 +3,6 @@
 min-age = "14d"
 
 [global]
-# research/ holds throwaway spikes whose dependencies are not part of the product.
-exclude-folders = ["/research"]
+# research/ holds throwaway spikes whose dependencies are not part of the product, and
+# docs/go.mod only pins the documentation site's Hugo theme.
+exclude-folders = ["/research", "/docs"]

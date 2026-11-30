@@ -1,0 +1,54 @@
+# What each decision does in each harness, shown by the decision diagram on the landing page and on
+# each harness's page. The meanings of the harnesses without a hook yet come from live probes of
+# their hooks, recorded in research/harness-contracts.md.
+
+# The questions hellnah asks, in order, each with the decision a "yes" gives.
+questions:
+  - decision: always_deny
+    question: Does a deny rule match?
+  - decision: ask_user
+    question: Does an ask rule match?
+  - decision: allow
+    question: Does an allow rule cover every program, with nothing hellnah could not read?
+
+harnesses:
+  - id: claude-code
+    name: Claude Code
+    hook: hellnah hook claude
+    outcomes:
+      always_deny: Blocked. The agent reads the rule's reason and tries another way.
+      ask_user: Claude Code asks you, with the reason. Headless, as in `claude -p`, it is denied.
+      allow: Runs without a prompt or the auto-mode classifier. Claude Code's own ask and deny rules still win.
+      let_harness_decide: Claude Code decides as if hellnah were not there, by its own rules, a prompt or, in auto mode, its classifier.
+  - id: codex
+    name: Codex
+    outcomes:
+      always_deny: Blocked, and the agent reads the reason. This holds for `apply_patch` too.
+      ask_user: Codex's hook cannot ask, so the call is denied with a reason saying that a human must run it.
+      allow: Codex's hook cannot allow a call outright. It can only approve a prompt Codex raises itself, so headless nothing allows a call Codex would prompt for.
+      let_harness_decide: Codex's own execpolicy rules, its sandbox and its approval reviewer decide.
+    note: Every hook failure lets the call run, and `write_stdin` bypasses hooks, so Codex's execpolicy and sandbox stay the layer that enforces; hellnah adds denies and their reasons.
+  - id: opencode
+    name: OpenCode
+    outcomes:
+      always_deny: Blocked.
+      ask_user: The TUI asks you. `opencode run` rejects the call, and `opencode run --auto` approves it, which the hook cannot see.
+      allow: Runs, even over an `ask` in OpenCode's permission configuration. A configured `deny` still wins.
+      let_harness_decide: OpenCode's permission configuration decides.
+    note: A plugin that fails to load is skipped, so calls then run unchecked.
+  - id: agy
+    name: agy
+    outcomes:
+      always_deny: Blocked, even under `--dangerously-skip-permissions`.
+      ask_user: agy prompts with the reason, even over an allow rule or an approval it remembers. Headless the call is denied, and under `--dangerously-skip-permissions` it runs, which the hook cannot see.
+      allow: Runs where agy would prompt. agy's own ask and deny rules still apply.
+      let_harness_decide: agy's own rules and prompts decide. Headless, a call that would prompt is denied.
+    note: The hook is registered globally, since agy skips a workspace's hooks until the workspace is trusted. A hook failure blocks the call.
+  - id: pi
+    name: pi
+    outcomes:
+      always_deny: Blocked, and the agent reads the reason.
+      ask_user: pi shows a confirmation dialog, and the call runs only if you confirm before it times out. Without a UI, as in print mode, it is blocked at once.
+      allow: Runs.
+      let_harness_decide: Runs. pi has no permission system of its own, so leaving a call to pi allows it.
+    note: A hook that throws blocks the call, and one that fails to load stops pi from starting.
