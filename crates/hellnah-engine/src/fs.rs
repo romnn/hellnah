@@ -160,6 +160,12 @@ impl Fixture {
         self.entries.entry(path).or_insert(Entry::Directory);
     }
 
+    /// Returns every entry the fixture lists, by path, without the directories it implies.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&AbsPath, &Entry)> {
+        self.entries.iter()
+    }
+
     /// Adds a symlink at `link` pointing to `target` as written.
     pub(crate) fn add_link(&mut self, link: &str, target: &str) -> Option<()> {
         self.entries

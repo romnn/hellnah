@@ -29,7 +29,8 @@ pub(super) enum Verdict {
 pub(super) fn judge(event: &Event, predictions: &[Execution]) -> Verdict {
     let fits = predictions.iter().map(|prediction| match prediction {
         Execution::Run(run) => match event {
-            Event::Exec { path, argv } => runs_program(run, path, argv),
+            Event::Exec { path, argv } => runs_program(run, Some(path), argv),
+            Event::ExecUnknownFile { argv, .. } => runs_program(run, None, argv),
             Event::Write(path) => changes(run, EffectKind::Write, path),
             Event::Delete(path) => changes(run, EffectKind::Delete, path),
         },
@@ -61,30 +62,41 @@ fn strongest(verdicts: impl Iterator<Item = Verdict>) -> Verdict {
     verdicts.max_by_key(rank).unwrap_or(Verdict::Unpredicted)
 }
 
-/// Returns how a run admits executing the file at `path` with `argv`.
-fn runs_program(run: &Run, path: &str, argv: &[String]) -> Verdict {
+/// Returns how a run admits executing the file at `path`, or an unknown file, with `argv`.
+fn runs_program(run: &Run, path: Option<&str>, argv: &[String]) -> Verdict {
     let Some(program) = &run.program else {
         return Verdict::Unpredicted;
     };
     if argv.first().and_then(|first| first.rsplit('/').next()) != Some(program.name.as_str()) {
         return Verdict::Unpredicted;
     }
-    let exact = match &program.identity {
-        Identity::File(Place::Exact(file)) if file.as_str() == path => true,
-        Identity::File(Place::Below(root))
+    // `None` when the file that ran is unknown, so only the rest can be compared.
+    let exact = match (&program.identity, path) {
+        // A builtin runs in the shell, so it never executes a file.
+        (Identity::Builtin, _) => return Verdict::Unpredicted,
+        (Identity::File(Place::Unknown), _) => Some(false),
+        (_, None) => None,
+        (Identity::File(Place::Exact(file)), Some(path)) if file.as_str() == path => Some(true),
+        (Identity::File(Place::Below(root)), Some(path))
             if AbsPath::parse(path).is_some_and(|file| file.is_at_or_below(root)) =>
         {
-            false
+            Some(false)
         }
-        Identity::File(Place::Unknown) => false,
-        // A builtin runs in the shell, so it never executes a file.
-        Identity::Builtin | Identity::File(Place::Exact(_) | Place::Below(_)) => {
+        (Identity::File(Place::Exact(_) | Place::Below(_)), Some(_)) => {
             return Verdict::Unpredicted;
         }
     };
     let mut words = Vec::new();
-    for arg in &program.args {
+    for (index, arg) in program.args.iter().enumerate() {
         let Some(word) = arg.literal() else {
+            // The literal words before this one must still agree.
+            let actual = argv.get(1..).unwrap_or_default();
+            if actual
+                .get(..index)
+                .is_none_or(|prefix| prefix != words.as_slice())
+            {
+                return Verdict::Unpredicted;
+            }
             return Verdict::Unsupported(format!("{} has the argument {arg:?}", program.name));
         };
         words.push(word);
@@ -93,11 +105,12 @@ fn runs_program(run: &Run, path: &str, argv: &[String]) -> Verdict {
         .get(1..)
         .is_none_or(|actual| actual != words.as_slice())
     {
-        Verdict::Unpredicted
-    } else if exact {
-        Verdict::Exact
-    } else {
-        Verdict::Loose
+        return Verdict::Unpredicted;
+    }
+    match exact {
+        Some(true) => Verdict::Exact,
+        Some(false) => Verdict::Loose,
+        None => Verdict::Unsupported("the file that ran is unknown".to_owned()),
     }
 }
 
@@ -137,6 +150,7 @@ mod tests {
         Arg, Effect, EffectKind, Execution, Identity, Operation, Program, Recursion, Run,
         Subcommand, Target,
     };
+    use crate::models::literal;
     use crate::models::options::Reading;
     use crate::path::Place;
     use crate::replay::observe::{Event, absolute};
@@ -235,6 +249,25 @@ mod tests {
         );
     }
 
+    /// An execution whose file is unknown is unsupported when a prediction fits it apart from
+    /// the file, and unpredicted otherwise.
+    #[test]
+    fn an_unknown_file_still_needs_a_fitting_prediction() {
+        let unknown = |argv: &[&str]| Event::ExecUnknownFile {
+            argv: argv.iter().map(|&word| word.to_owned()).collect(),
+            reason: "a relative executable path".to_owned(),
+        };
+        let predictions = [remove_tree()];
+        assert!(matches!(
+            judge(&unknown(&["rm", "-r", "/w/dir"]), &predictions),
+            Verdict::Unsupported(_)
+        ));
+        assert_eq!(
+            judge(&unknown(&["rm", "-rf", "/"]), &predictions),
+            Verdict::Unpredicted
+        );
+    }
+
     /// An argument the comparator cannot read is reported, not guessed.
     #[test]
     fn unread_arguments_are_unsupported() {
@@ -244,5 +277,20 @@ mod tests {
             judge(&Event::exec("/usr/bin/rm", &["rm", "x"]), &[prediction]),
             Verdict::Unsupported(_)
         ));
+        // The literal words before an unread one must still agree.
+        let dir = Place::Exact(absolute("/w/dir"));
+        let prediction = remove(
+            vec![literal("-r"), Arg::unknown()],
+            EffectKind::Delete,
+            dir,
+            Recursion::No,
+        );
+        assert_eq!(
+            judge(
+                &Event::exec("/usr/bin/rm", &["rm", "-rf", "/outside"]),
+                &[prediction]
+            ),
+            Verdict::Unpredicted
+        );
     }
 }

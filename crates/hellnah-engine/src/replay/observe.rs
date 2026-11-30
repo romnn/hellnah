@@ -12,6 +12,8 @@ use crate::path::AbsPath;
 pub(super) enum Event {
     /// A successful execution of the file at `path`, resolved through symlinks, with `argv`.
     Exec { path: String, argv: Vec<String> },
+    /// A successful execution whose file the harness cannot know after the run, with why.
+    ExecUnknownFile { argv: Vec<String>, reason: String },
     /// An entry that is new or differs afterwards.
     Write(AbsPath),
     /// An entry that is gone afterwards.
@@ -39,22 +41,68 @@ pub(super) fn absolute(path: &str) -> AbsPath {
     AbsPath::parse(path).unwrap_or_else(|| panic!("{path} is not absolute"))
 }
 
-/// Reads the executions from a log of `strace -f -qq -xx -e signal=none -e status=successful
-/// -e trace=execve,execveat`, in order.
+/// One successful execution in a trace.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Exec {
+    pub(super) pid: u32,
+    pub(super) argv: Vec<String>,
+    /// The file that ran, resolved through symlinks, or why it cannot be known after the run.
+    pub(super) file: Result<String, String>,
+}
+
+/// What a trace holds: every successful execution, in order, and how each process ended.
+pub(super) struct Log {
+    pub(super) execs: Vec<Exec>,
+    /// The exit status of each process that exited, or the signal that killed it.
+    pub(super) ends: BTreeMap<u32, Result<i32, String>>,
+}
+
+/// Reads a log of `strace -f -q -xx -e signal=none -e status=successful
+/// -e trace=execve,execveat`.
 ///
-/// Any line that is not such an execution makes the log unusable, since a missed execution
-/// would pass for one that never happened.
-/// So does an executable path that leads through `writable` storage, which the command may
-/// have changed after the execution.
-pub(super) fn executions(log: &str, writable: &[&str]) -> Result<Vec<Event>, String> {
-    log.lines()
-        .map(|line| {
-            let (path, argv) = execution(line)
-                .and_then(|(path, argv)| Ok((fixed_file(&path, writable)?, argv)))
-                .map_err(|problem| format!("{problem} in trace line {line:?}"))?;
-            Ok(Event::Exec { path, argv })
-        })
-        .collect()
+/// Any line that is neither such an execution nor the end of a process makes the log unusable,
+/// since a missed execution would pass for one that never happened.
+/// An executable path that is relative, or leads through `writable` storage, which the
+/// command may have changed after the execution, leaves only the file unknown.
+pub(super) fn read(log: &str, writable: &[&str]) -> Result<Log, String> {
+    let mut read = Log {
+        execs: Vec::new(),
+        ends: BTreeMap::new(),
+    };
+    for line in log.lines() {
+        let broken = |problem: &str| format!("{problem} in trace line {line:?}");
+        let (pid, rest) = line
+            .trim_start()
+            .split_once(' ')
+            .ok_or(broken("no process id"))?;
+        let pid = pid.parse().map_err(|_| broken("no process id"))?;
+        let rest = rest.trim_start();
+        if let Some(end) = rest
+            .strip_prefix("+++ ")
+            .and_then(|end| end.strip_suffix(" +++"))
+        {
+            let end = match (
+                end.strip_prefix("exited with "),
+                end.strip_prefix("killed by "),
+            ) {
+                (Some(status), _) => Ok(status.parse().map_err(|_| broken("no exit status"))?),
+                (None, Some(signal)) => Err(signal.to_owned()),
+                (None, None) => return Err(broken("an unknown end")),
+            };
+            read.ends.insert(pid, end);
+            continue;
+        }
+        let (path, argv) = execution(rest).map_err(|problem| broken(&problem))?;
+        // A relative path, or an empty one with a descriptor, needs the process's working
+        // directory or descriptors, which the log does not hold.
+        let file = if path.starts_with('/') {
+            fixed_file(&path, writable)
+        } else {
+            Err(format!("the relative executable path {path:?}"))
+        };
+        read.execs.push(Exec { pid, argv, file });
+    }
+    Ok(read)
 }
 
 /// Resolves an executable path through its symlinks, one step at a time, as the kernel did.
@@ -79,7 +127,7 @@ fn fixed_file(path: &str, writable: &[&str]) -> Result<String, String> {
             .any(|root| next.is_at_or_below(&absolute(root)))
         {
             return Err(format!(
-                "unsupported: the executable path reaches {next}, which can change"
+                "the executable path reaches {next}, which can change"
             ));
         }
         let Ok(target) = std::fs::read_link(next.as_str()) else {
@@ -89,7 +137,7 @@ fn fixed_file(path: &str, writable: &[&str]) -> Result<String, String> {
         links += 1;
         let target = target.to_str().ok_or("a non-UTF-8 link target")?;
         if links > 40 || target.is_empty() {
-            return Err(format!("unsupported: {path} does not resolve"));
+            return Err(format!("{path} does not resolve"));
         }
         if target.starts_with('/') {
             resolved = AbsPath::root();
@@ -99,11 +147,9 @@ fn fixed_file(path: &str, writable: &[&str]) -> Result<String, String> {
     Ok(resolved.to_string())
 }
 
-/// Reads the path and argv from one log line, such as
-/// `12 execve("\x2f…", ["\x67…", …], 0x7ff… /* 3 vars */) = 0`.
-fn execution(line: &str) -> Result<(String, Vec<String>), String> {
-    let (_pid, call) = line.trim_start().split_once(' ').ok_or("no process id")?;
-    let call = call.trim_start();
+/// Reads the path and argv from one call after its process id, such as
+/// `execve("\x2f…", ["\x67…", …], 0x7ff… /* 3 vars */) = 0`.
+fn execution(call: &str) -> Result<(String, Vec<String>), String> {
     let call = call
         .strip_prefix("execve(")
         .or_else(|| call.strip_prefix("execveat("))
@@ -117,11 +163,6 @@ fn execution(line: &str) -> Result<(String, Vec<String>), String> {
     let (head, rest) = call.split_once('[').ok_or("no argv")?;
     let (argv, _environment) = rest.split_once(']').ok_or("no end of argv")?;
     let [path] = <[String; 1]>::try_from(strings(head)?).map_err(|_| "no single path")?;
-    // A relative path, or an empty one with a descriptor, needs the process's working
-    // directory or descriptors, which the log does not hold.
-    if !path.starts_with('/') {
-        return Err("a relative executable path".to_owned());
-    }
     Ok((path, strings(argv)?))
 }
 
@@ -221,11 +262,12 @@ pub(super) fn changes(before: &Snapshot, after: &Snapshot) -> Vec<Event> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fmt::Write as _;
     use std::fs::{File, FileTimes};
     use std::time::{Duration, SystemTime};
 
-    use super::{Event, changes, executions, snapshot};
+    use super::{Event, Exec, changes, read, snapshot};
 
     /// Quotes a string the way `strace -xx` does.
     fn quoted(text: &str) -> String {
@@ -236,34 +278,52 @@ mod tests {
         escaped + "\""
     }
 
-    /// A log line decodes to the path and the exact argv.
+    /// Log lines decode to the process, the exact argv and the file of an execution, and to
+    /// how processes ended.
     #[test]
-    fn decodes_an_execution() {
+    fn decodes_executions_and_ends() {
         let (path, program, word) = (quoted("/no/x"), quoted("x"), quoted("a \"b"));
-        let line = format!("7 execve({path}, [{program}, {word}], 0x7ffd /* 2 vars */) = 0");
-        assert_eq!(
-            executions(&line, &[]),
-            Ok(vec![Event::exec("/no/x", &["x", "a \"b"])])
+        let log = format!(
+            "7 execve({path}, [{program}, {word}], 0x7ffd /* 2 vars */) = 0\n\
+             7 +++ exited with 3 +++\n\
+             8 +++ killed by SIGKILL +++"
         );
+        let read = read(&log, &[]).unwrap();
+        let exec = Exec {
+            pid: 7,
+            argv: vec!["x".to_owned(), "a \"b".to_owned()],
+            file: Ok("/no/x".to_owned()),
+        };
+        assert_eq!(read.execs, [exec]);
+        let ends = BTreeMap::from([(7, Ok(3)), (8, Err("SIGKILL".to_owned()))]);
+        assert_eq!(read.ends, ends);
     }
 
-    /// A truncated argv, a relative path, a path in writable storage and any other line make
-    /// the log unusable.
+    /// A truncated argv or any other line makes the log unusable.
     #[test]
     fn rejects_what_it_cannot_read_fully() {
         let (path, program) = (quoted("/no/x"), quoted("x"));
         for line in [
             format!("7 execve({path}, [{program}, ...], 0x7ffd /* 2 vars */) = 0"),
-            format!("7 execve({program}, [{program}], 0x7ffd /* 2 vars */) = 0"),
-            format!("7 execve({path}, [{program}], 0x7ffd /* 2 vars */) = 0"),
-            "7 +++ killed by SIGKILL +++".to_owned(),
-            // `/proc` resolves for the observer, not for the process that ran.
-            format!(
-                "7 execve({}, [{program}], 0x7ffd /* 2 vars */) = 0",
-                quoted("/proc/self/exe")
-            ),
+            "7 --- SIGCHLD {si_signo=SIGCHLD} ---".to_owned(),
         ] {
-            assert!(executions(&line, &["/no"]).is_err(), "{line}");
+            assert!(read(&line, &[]).is_err(), "{line}");
+        }
+    }
+
+    /// A relative path, a path in writable storage and one through `/proc`, which resolves
+    /// for the observer rather than for the process that ran, leave the file unknown.
+    #[test]
+    fn leaves_a_changeable_file_unknown() {
+        let program = quoted("x");
+        for path in ["x", "/no/x", "/proc/self/exe"] {
+            let path = quoted(path);
+            let line = format!("7 execve({path}, [{program}], 0x7ffd /* 2 vars */) = 0");
+            let execs = read(&line, &["/no"]).unwrap().execs;
+            assert!(
+                matches!(execs.as_slice(), [Exec { file: Err(_), .. }]),
+                "{line}"
+            );
         }
     }
 

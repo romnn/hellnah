@@ -5,7 +5,8 @@ retries = 0
 # A test that runs past the 60-second period is terminated.
 slow-timeout = { period = "60s", terminate-after = 1, grace-period = "10s" }
 
-# The effect replay builds its image first, which a cold cache takes minutes over.
+# The effect replay builds its image, which a cold cache takes minutes over, then runs a container
+# for every corpus case in each dialect.
 [[profile.default.overrides]]
 filter = "test(=replay::replayed_effects_were_predicted)"
-slow-timeout = { period = "600s", terminate-after = 1, grace-period = "10s" }
+slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "10s" }
