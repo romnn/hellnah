@@ -978,24 +978,11 @@ fn receive_pack_runs_a_program() -> Result<()> {
         [[rule]]
         decision = "allow"
         run = "git push"
-
-        [[rule]]
-        decision = "always_deny"
-        run = "git push"
-        if_any = ["force"]
     "#})?;
     for (command, expected) in [
-        (
-            "git push --recurse-submodules=no origin HEAD:refs/heads/x",
-            Allow,
-        ),
-        (
-            "git push --recurse-submodules=no --receive-p x origin HEAD:refs/heads/x",
-            Unknown,
-        ),
-        // Pushing submodules runs pushes under their own configuration, which can push them
-        // without the option too.
-        ("git push origin HEAD:refs/heads/x", Unknown),
+        ("git push origin HEAD:refs/heads/x", Allow),
+        ("git push --receive-p x origin HEAD:refs/heads/x", Unknown),
+        // Pushing submodules runs pushes under their own configuration.
         (
             "git push --recurse-submodules \"$mode\" origin HEAD:refs/heads/x",
             Unknown,

@@ -4,10 +4,10 @@
 
 - **A `git push` of explicit `src:dst` refspecs is not forced only when it pushes no
   submodule,** as with `--recurse-submodules=no` or `=check`: `push.recurseSubmodules` or
-  `submodule.recurse` can make any push also push submodules through their own push mappings,
-  which can force them. `git push origin main:main` now matches a rule on `force` as unknown,
-  so a policy whose `not_match` example names it fails to load until the example turns
-  recursion off.
+  `submodule.recurse` can make any push also push submodules, which can go through their own
+  push mappings and force them. `git push origin main:main` now matches a rule on `force` as
+  unknown, so `hellnah test` fails a policy whose `not_match` example on such a rule names it,
+  until the example reads `git push --recurse-submodules=no origin main:main`.
 - **`git push` reads `unpinned_lease` in place of `force_with_lease`:** a `--force-with-lease`
   whose expected value can move, as the remote-tracking branch does on a background fetch.
   `--force-with-lease=main:<40 hex digits>` is unknown instead, since git reads a full-length

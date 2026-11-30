@@ -465,7 +465,7 @@ const PUSH: &[Opt] = &[
 /// A refspec without a colon goes through the remote's push mapping, which can force it, and
 /// pushing without a refspec pushes what the configuration says.
 /// `push.recurseSubmodules` or `submodule.recurse` can make any push also push submodules,
-/// each through its own push mapping, unless the command line turns that off.
+/// which can go through their own push mappings, unless the command line turns that off.
 ///
 /// `unpinned_lease` is a `--force-with-lease` that lets the push overwrite what a name
 /// resolves to when it runs: the remote-tracking branch, which a background fetch can move
