@@ -517,11 +517,15 @@ fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     ]
 }
 
-/// Returns whether a `--force-with-lease` value expects its ref at a full SHA-1 or SHA-256
-/// object id other than the all-zero one, as in `main:<40 hex digits>`.
+/// Returns whether a `--force-with-lease` value expects its ref at a full SHA-1 object id
+/// other than the all-zero one, as in `main:<40 hex digits>`.
+///
+/// git reads 40 hex digits as an object id before any ref in a SHA-1 repository, but not in a
+/// SHA-256 one, where a ref may have that name; the walk cannot see a repository's object
+/// format, and SHA-256 repositories are rare enough that the gap is accepted.
 fn pins(value: &str) -> bool {
     value.split_once(':').is_some_and(|(_, expected)| {
-        matches!(expected.len(), 40 | 64)
+        expected.len() == 40
             && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
             && expected.bytes().any(|byte| byte != b'0')
     })

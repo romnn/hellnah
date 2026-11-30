@@ -1055,6 +1055,11 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
             ),
             Deny,
         ),
+        // 64 hex digits may name a ref in a SHA-1 repository.
+        (
+            format!("git push --force-with-lease=x:{oid}{oid}abcdef01 origin HEAD:x"),
+            Deny,
+        ),
         (
             "git push --force-with-lease --no-force-with-lease origin HEAD:x".to_owned(),
             Allow,
