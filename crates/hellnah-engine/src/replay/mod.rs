@@ -13,8 +13,11 @@
 mod compare;
 mod observe;
 
+use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+
+use rustix::fs::{Access, AtFlags, CWD, accessat};
 
 use compare::Verdict;
 use observe::Event;
@@ -35,11 +38,14 @@ const UID: &str = "65534";
 const HOME: &str = "/home/replay";
 const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 const WORKSPACE: &str = "/w";
-/// Every directory the replay can write to, which the snapshots cover; the image itself is
-/// read-only.
-const WRITABLE: [&str; 5] = [WORKSPACE, "/outside", "/tmp", HOME, "/dev/shm"];
-/// Where `strace` logs, in storage of the harness's own that the snapshots leave out.
-const TRACE: &str = "/trace/exec.log";
+/// Every mount the replay can write to, which the snapshots cover; the image itself is
+/// read-only, and the container has no `/dev/shm`.
+const WRITABLE: [&str; 5] = [WORKSPACE, "/outside", "/tmp", HOME, "/dev/mqueue"];
+/// What `strace` runs: the shell, with its output sent to stderr.
+///
+/// `strace` logs to its stdout, a pipe only the harness reads, which the shell would otherwise
+/// inherit.
+const LAUNCH: &str = r#"exec "$0" -c "$1" >&2"#;
 
 /// An entry a case lays out before it runs.
 enum Fixture {
@@ -69,6 +75,17 @@ const LINKED: &[Fixture] = &[
 
 fn cases() -> Vec<Case> {
     vec![
+        Case {
+            name: "writable-roots",
+            fixture: &[],
+            command: ": > /w/probe; : > /outside/probe; : > /tmp/probe; \
+                : > /home/replay/probe; : > /dev/mqueue/probe",
+            status: 0,
+            required: WRITABLE
+                .iter()
+                .map(|root| Event::write(&format!("{root}/probe")))
+                .collect(),
+        },
         Case {
             name: "redirect",
             fixture: &[],
@@ -161,13 +178,14 @@ fn isolation() -> Vec<String> {
         "--read-only",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
+        "--ipc=none",
         "--pids-limit=64",
         "--memory=256m",
     ]
     .map(str::to_owned)
     .to_vec();
     options.push(format!("--user={UID}:{UID}"));
-    for directory in [WORKSPACE, "/outside", HOME, "/trace"] {
+    for directory in [WORKSPACE, "/outside", HOME] {
         options.push(format!("--tmpfs={directory}:uid={UID},gid={UID},mode=755"));
     }
     options.push("--tmpfs=/tmp:mode=1777".to_owned());
@@ -200,6 +218,7 @@ fn replay_in_container() {
         "zsh" => Dialect::Zsh,
         _ => panic!("no dialect {shell}"),
     };
+    check_writable_mounts();
     println!("{selected}: {}", case.command);
     let problems = replay(&case, shell, &dialect);
     assert!(problems.is_empty(), "{selected}:\n{}", problems.join("\n"));
@@ -211,47 +230,34 @@ fn replay(case: &Case, shell: &str, dialect: &Dialect) -> Vec<String> {
     lay_out(case.fixture);
     let predictions = predict(case.command, dialect);
     let before = observe::snapshot(&WRITABLE).unwrap();
-    let status = Command::new("timeout")
-        .args(["-k", "5", "30", "strace", "-f", "-qq", "-xx", "-s", "65536"])
-        .args(["-e", "signal=none", "-e", "status=successful"])
-        .args(["-e", "trace=execve,execveat", "-o", TRACE, "--"])
-        .args([shell, "-c", case.command])
-        .env_clear()
-        .env("HOME", HOME)
-        .env("PATH", PATH)
-        .current_dir(WORKSPACE)
-        .status()
-        .unwrap()
-        .code();
+    let (status, mut events) = trace(shell, case.command);
     let after = observe::snapshot(&WRITABLE).unwrap();
-    let log = std::fs::read_to_string(TRACE).unwrap();
-    let mut events = observe::executions(&log).unwrap();
-    // The first execution is the harness launching the shell, which no prediction covers.
-    let launch = events.first().cloned();
-    assert!(
-        matches!(&launch, Some(Event::Exec { argv, .. }) if argv == &[shell, "-c", case.command]),
-        "the trace does not start with the shell: {launch:?}"
-    );
-    events.remove(0);
     events.extend(observe::changes(&before, &after));
 
     let mut problems = Vec::new();
     if status != Some(case.status) {
         problems.push(format!("exited with {status:?} instead of {}", case.status));
     }
+    // A required effect must be predicted precisely, so that neither an unknown nor an
+    // opaque prediction can pass for the model the case checks.
     for required in &case.required {
         if !events.contains(required) {
             problems.push(format!("did not happen: {required:?}"));
+        } else if compare::judge(required, &predictions) != Verdict::Exact {
+            problems.push(format!("not predicted precisely: {required:?}"));
         }
     }
     for event in &events {
-        match compare::judge(event, &predictions, &before) {
-            Verdict::Predicted => println!("  predicted: {event:?}"),
+        match compare::judge(event, &predictions) {
+            Verdict::Exact => println!("  predicted: {event:?}"),
+            Verdict::Loose => println!("  predicted loosely: {event:?}"),
             Verdict::Opaque(reasons) => {
-                println!(
-                    "  explained only by opacity ({}): {event:?}",
-                    reasons.join("; ")
-                );
+                let reasons = reasons.join("; ");
+                println!("  explained only by opacity ({reasons}): {event:?}");
+            }
+            Verdict::Unsupported(form) => {
+                println!("  UNSUPPORTED ({form}): {event:?}");
+                problems.push(format!("unsupported: {event:?}"));
             }
             Verdict::Unpredicted => {
                 println!("  UNPREDICTED: {event:?}");
@@ -260,6 +266,52 @@ fn replay(case: &Case, shell: &str, dialect: &Dialect) -> Vec<String> {
         }
     }
     problems
+}
+
+/// Runs the command under `strace` and returns its exit status and every program it
+/// executed.
+fn trace(shell: &str, command: &str) -> (Option<i32>, Vec<Event>) {
+    let output = Command::new("timeout")
+        .args(["-k", "5", "30", "strace", "-f", "-qq", "-xx", "-s", "65536"])
+        .args(["-e", "signal=none", "-e", "status=successful"])
+        .args(["-e", "trace=execve,execveat", "-o", "/dev/stdout", "--"])
+        .args(["sh", "-c", LAUNCH, shell, command])
+        .env_clear()
+        .env("HOME", HOME)
+        .env("PATH", PATH)
+        .current_dir(WORKSPACE)
+        .stderr(Stdio::inherit())
+        .output()
+        .unwrap();
+    let log = String::from_utf8(output.stdout).unwrap();
+    let mut events = observe::executions(&log, &WRITABLE).unwrap();
+    // The first two executions are the launch of the shell, which no prediction covers.
+    let launch: Vec<Event> = events.drain(..2.min(events.len())).collect();
+    let expected = [
+        Event::exec("/usr/bin/dash", &["sh", "-c", LAUNCH, shell, command]),
+        Event::exec(&format!("/usr/bin/{shell}"), &[shell, "-c", command]),
+    ];
+    assert_eq!(launch, expected, "the trace does not start with the launch");
+    (output.status.code(), events)
+}
+
+/// Fails unless every mount the replay user can write to is a snapshot root, so that no
+/// lasting change can land where the snapshots do not look.
+///
+/// A device such as `/dev/null` takes writes without storing them.
+fn check_writable_mounts() {
+    let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+    for mount in mounts.lines().filter_map(|line| line.split(' ').nth(4)) {
+        let writable = accessat(CWD, mount, Access::WRITE_OK, AtFlags::EACCESS).is_ok();
+        let device = std::fs::metadata(mount)
+            .unwrap()
+            .file_type()
+            .is_char_device();
+        assert!(
+            !writable || device || WRITABLE.contains(&mount),
+            "the replay can write to {mount}, which no snapshot covers"
+        );
+    }
 }
 
 fn lay_out(fixture: &[Fixture]) {

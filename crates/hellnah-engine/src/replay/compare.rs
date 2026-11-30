@@ -2,39 +2,40 @@
 //!
 //! Coverage is membership: some prediction must admit the event, no prediction has to occur,
 //! and one prediction may cover many events.
+//! The comparator reads only the prediction forms the replayed cases need, and reports any
+//! other form it would have to read as unsupported rather than guess.
 
-use super::observe::{Event, Node, Snapshot};
-use crate::execution::{Arg, Effect, EffectKind, Execution, Identity, Recursion, Run};
+use super::observe::Event;
+use crate::execution::{Effect, EffectKind, Execution, Identity, Recursion, Run};
 use crate::path::{AbsPath, Place};
 
-/// How the predictions account for one event.
+/// How the predictions account for one event, from the strongest answer to the weakest.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Verdict {
-    /// An analyzed execution admits it.
-    Predicted,
+    /// A prediction names it precisely: an exec by its file and literal argv, a change by its
+    /// kind and an exact target.
+    Exact,
+    /// Only a prediction that leaves its kind, target, recursion or file unknown admits it.
+    Loose,
+    /// A prediction may admit it in a form the comparator does not read.
+    Unsupported(String),
     /// Only code the engine could not analyze admits it, for these reasons.
     Opaque(Vec<String>),
     /// Nothing admits it: the engine ruled it out.
     Unpredicted,
 }
 
-/// Judges one event against every prediction, reading symlinks from the snapshot before the
-/// run.
-pub(super) fn judge(event: &Event, predictions: &[Execution], before: &Snapshot) -> Verdict {
-    let runs = predictions
-        .iter()
-        .filter_map(|prediction| match prediction {
-            Execution::Run(run) => Some(run),
-            Execution::Opaque { .. } => None,
-        });
-    let predicted = runs.clone().any(|run| match event {
-        Event::Exec { path, argv } => runs_program(run, path, argv),
-        Event::Write(path) => changes(run, EffectKind::Write, path, before),
-        Event::Delete(path) => changes(run, EffectKind::Delete, path, before),
+/// Judges one event against every prediction.
+pub(super) fn judge(event: &Event, predictions: &[Execution]) -> Verdict {
+    let fits = predictions.iter().map(|prediction| match prediction {
+        Execution::Run(run) => match event {
+            Event::Exec { path, argv } => runs_program(run, path, argv),
+            Event::Write(path) => changes(run, EffectKind::Write, path),
+            Event::Delete(path) => changes(run, EffectKind::Delete, path),
+        },
+        Execution::Opaque { .. } => Verdict::Unpredicted,
     });
-    if predicted {
-        return Verdict::Predicted;
-    }
+    let verdict = strongest(fits);
     let reasons: Vec<String> = predictions
         .iter()
         .filter_map(|prediction| match prediction {
@@ -42,110 +43,91 @@ pub(super) fn judge(event: &Event, predictions: &[Execution], before: &Snapshot)
             Execution::Run(_) => None,
         })
         .collect();
-    if reasons.is_empty() {
-        Verdict::Unpredicted
-    } else {
+    if verdict == Verdict::Unpredicted && !reasons.is_empty() {
         Verdict::Opaque(reasons)
+    } else {
+        verdict
     }
 }
 
-/// Returns whether a run admits executing the file at `path` with `argv`.
-fn runs_program(run: &Run, path: &str, argv: &[String]) -> bool {
+/// Returns the strongest of several answers.
+fn strongest(verdicts: impl Iterator<Item = Verdict>) -> Verdict {
+    let rank = |verdict: &Verdict| match verdict {
+        Verdict::Exact => 3,
+        Verdict::Loose => 2,
+        Verdict::Unsupported(_) => 1,
+        Verdict::Opaque(_) | Verdict::Unpredicted => 0,
+    };
+    verdicts.max_by_key(rank).unwrap_or(Verdict::Unpredicted)
+}
+
+/// Returns how a run admits executing the file at `path` with `argv`.
+fn runs_program(run: &Run, path: &str, argv: &[String]) -> Verdict {
     let Some(program) = &run.program else {
-        return false;
+        return Verdict::Unpredicted;
     };
-    let Some((first, words)) = argv.split_first() else {
-        return false;
-    };
-    // A builtin runs in the shell, so it never executes a file.
-    let identity = match &program.identity {
-        Identity::Builtin => false,
-        Identity::File(Place::Exact(file)) => file.as_str() == path,
-        Identity::File(Place::Below(root)) => {
-            AbsPath::parse(path).is_some_and(|file| file.is_at_or_below(root))
+    if argv.first().and_then(|first| first.rsplit('/').next()) != Some(program.name.as_str()) {
+        return Verdict::Unpredicted;
+    }
+    let exact = match &program.identity {
+        Identity::File(Place::Exact(file)) if file.as_str() == path => true,
+        Identity::File(Place::Below(root))
+            if AbsPath::parse(path).is_some_and(|file| file.is_at_or_below(root)) =>
+        {
+            false
         }
-        Identity::File(Place::Unknown) => true,
+        Identity::File(Place::Unknown) => false,
+        // A builtin runs in the shell, so it never executes a file.
+        Identity::Builtin | Identity::File(Place::Exact(_) | Place::Below(_)) => {
+            return Verdict::Unpredicted;
+        }
     };
-    identity
-        && first.rsplit('/').next() == Some(program.name.as_str())
-        && fits(&program.args, words)
-}
-
-/// Returns whether predicted arguments admit exactly these words.
-fn fits(args: &[Arg], words: &[String]) -> bool {
-    let Some((arg, rest)) = args.split_first() else {
-        return words.is_empty();
-    };
-    if let Arg::Unknown {
-        prefix,
-        one_word: false,
-    } = arg
+    let mut words = Vec::new();
+    for arg in &program.args {
+        let Some(word) = arg.literal() else {
+            return Verdict::Unsupported(format!("{} has the argument {arg:?}", program.name));
+        };
+        words.push(word);
+    }
+    if argv
+        .get(1..)
+        .is_none_or(|actual| actual != words.as_slice())
     {
-        // Zero words, or one or more starting with the prefix.
-        return (prefix.is_empty() && fits(rest, words))
-            || words
-                .first()
-                .is_some_and(|word| word.starts_with(prefix.as_str()))
-                && (1..=words.len())
-                    .any(|taken| fits(rest, words.get(taken..).unwrap_or_default()));
-    }
-    let Some((word, after)) = words.split_first() else {
-        return false;
-    };
-    let admitted = match arg {
-        Arg::Literal(text) => text == word,
-        Arg::Unknown { prefix, .. } => word.starts_with(prefix.as_str()),
-        Arg::Below { root } => AbsPath::parse(word)
-            .zip(AbsPath::parse(root))
-            .is_some_and(|(path, root)| path.is_at_or_below(&root)),
-        Arg::Pipe(_) => word.starts_with("/dev/fd/") || word.starts_with("/proc/self/fd/"),
-    };
-    admitted && fits(rest, after)
-}
-
-/// Returns whether a run admits a change of `kind` to the entry at `path`.
-fn changes(run: &Run, kind: EffectKind, path: &AbsPath, before: &Snapshot) -> bool {
-    run.effects.iter().any(|effect| {
-        (effect.kind == kind || effect.kind == EffectKind::Unknown) && reaches(effect, path, before)
-    })
-}
-
-/// Returns whether an effect reaches the entry at `path`: the object its target resolves to,
-/// and the trees below it that its recursion walks.
-fn reaches(effect: &Effect, path: &AbsPath, before: &Snapshot) -> bool {
-    let (start, exact) = match &effect.target.object {
-        Place::Exact(start) => (start, true),
-        Place::Below(root) => (root, false),
-        Place::Unknown => return true,
-    };
-    match effect.recursion {
-        Recursion::No if exact => path == start,
-        Recursion::No | Recursion::Physical => path.is_at_or_below(start),
-        Recursion::Following | Recursion::Unknown => linked_trees(start, before)
-            .iter()
-            .any(|tree| path.is_at_or_below(tree)),
+        Verdict::Unpredicted
+    } else if exact {
+        Verdict::Exact
+    } else {
+        Verdict::Loose
     }
 }
 
-/// Returns the trees a walk from `start` reaches through the symlinks in the snapshot, which
-/// holds every path physically.
-fn linked_trees(start: &AbsPath, before: &Snapshot) -> Vec<AbsPath> {
-    let mut trees = vec![start.clone()];
-    let mut walked = 0;
-    while let Some(tree) = trees.get(walked).cloned() {
-        for (link, node) in before {
-            if let Node::Link(target) = node
-                && link.is_at_or_below(&tree)
-            {
-                let reached = link.parent().join_lexically(target);
-                if !trees.iter().any(|known| reached.is_at_or_below(known)) {
-                    trees.push(reached);
-                }
-            }
-        }
-        walked += 1;
+/// Returns how a run admits a change of `kind` to the entry at `path`.
+fn changes(run: &Run, kind: EffectKind, path: &AbsPath) -> Verdict {
+    strongest(run.effects.iter().map(|effect| change(effect, kind, path)))
+}
+
+/// Returns how an effect admits a change of `kind` to the entry at `path`: on the object its
+/// target resolves to, or below it when it recurses.
+///
+/// A recursion that follows symlinks reaches only the tree below the object here, so a change
+/// it made through a link counts as unpredicted.
+fn change(effect: &Effect, kind: EffectKind, path: &AbsPath) -> Verdict {
+    if effect.kind != kind && effect.kind != EffectKind::Unknown {
+        return Verdict::Unpredicted;
     }
-    trees
+    let (reached, exact) = match &effect.target.object {
+        Place::Exact(start) if effect.recursion == Recursion::No => (path == start, true),
+        Place::Exact(start) => (path.is_at_or_below(start), true),
+        Place::Below(root) => (path.is_at_or_below(root), false),
+        Place::Unknown => (true, false),
+    };
+    if !reached {
+        Verdict::Unpredicted
+    } else if exact && effect.kind == kind && effect.recursion != Recursion::Unknown {
+        Verdict::Exact
+    } else {
+        Verdict::Loose
+    }
 }
 
 #[cfg(test)]
@@ -157,31 +139,24 @@ mod tests {
     };
     use crate::models::options::Reading;
     use crate::path::Place;
-    use crate::replay::observe::{Event, Node, Snapshot, absolute};
+    use crate::replay::observe::{Event, absolute};
 
-    /// The engine's prediction for `rm -r /w/dir`, with the given recursion.
-    fn remove_tree(recursion: Recursion) -> Execution {
-        let dir = Place::Exact(absolute("/w/dir"));
+    /// A prediction of `rm` with these arguments and one effect.
+    fn remove(args: Vec<Arg>, kind: EffectKind, object: Place, recursion: Recursion) -> Execution {
         Execution::Run(Run {
             program: Some(Program {
                 name: "rm".to_owned(),
                 subcommand: Subcommand::Known(Vec::new()),
-                args: vec![
-                    Arg::Literal("-r".to_owned()),
-                    Arg::Unknown {
-                        prefix: "/w/".to_owned(),
-                        one_word: true,
-                    },
-                ],
+                args,
                 options: Reading::Raw,
                 identity: Identity::File(Place::Exact(absolute("/usr/bin/rm"))),
             }),
             facts: Vec::new(),
             effects: vec![Effect {
-                kind: EffectKind::Delete,
+                kind,
                 target: Target {
-                    name: dir.clone(),
-                    object: dir,
+                    name: object.clone(),
+                    object,
                 },
                 recursion,
                 operation: Operation::Any,
@@ -190,81 +165,84 @@ mod tests {
         })
     }
 
-    fn verdict(event: &Event, predictions: &[Execution]) -> Verdict {
-        judge(event, predictions, &Snapshot::new())
+    /// The engine's prediction for `rm -r /w/dir`.
+    fn remove_tree() -> Execution {
+        let args = ["-r", "/w/dir"].map(|word| Arg::Literal(word.to_owned()));
+        let dir = Place::Exact(absolute("/w/dir"));
+        remove(args.to_vec(), EffectKind::Delete, dir, Recursion::Physical)
     }
 
-    /// The exact argv and the tree below the target are covered.
+    /// The exact argv and the tree below the target are covered precisely.
     #[test]
     fn covers_what_was_predicted() {
-        let predictions = [remove_tree(Recursion::Physical)];
+        let predictions = [remove_tree()];
         for event in [
             Event::exec("/usr/bin/rm", &["rm", "-r", "/w/dir"]),
             Event::delete("/w/dir"),
             Event::delete("/w/dir/sub/file"),
         ] {
-            assert_eq!(
-                verdict(&event, &predictions),
-                Verdict::Predicted,
-                "{event:?}"
-            );
+            assert_eq!(judge(&event, &predictions), Verdict::Exact, "{event:?}");
         }
     }
 
     /// A wrong argument, a wrong file and a wrong target are each ruled out.
     #[test]
     fn rejects_what_was_not_predicted() {
-        let predictions = [remove_tree(Recursion::Physical)];
+        let predictions = [remove_tree()];
         for event in [
             Event::exec("/usr/bin/rm", &["rm", "-rf", "/w/dir"]),
             Event::exec("/usr/bin/rm", &["rm", "-r", "/etc"]),
             Event::exec("/usr/bin/rm", &["rm", "-r", "/w/dir", "/w/more"]),
+            Event::exec("/usr/bin/rm", &["rm", "-r"]),
             Event::exec("/tmp/rm", &["rm", "-r", "/w/dir"]),
             Event::delete("/w/dirt"),
             Event::delete("/w"),
             Event::write("/w/dir/file"),
         ] {
             assert_eq!(
-                verdict(&event, &predictions),
+                judge(&event, &predictions),
                 Verdict::Unpredicted,
                 "{event:?}"
             );
         }
     }
 
-    /// An event only opaque code admits is reported with the engine's reason.
+    /// An unknown kind, object or recursion admits a change only loosely, and opaque code
+    /// admits anything with the engine's reason, so neither can stand in for a precise
+    /// prediction.
     #[test]
-    fn opacity_explains_the_rest() {
+    fn weak_predictions_stay_weak() {
+        let delete = Event::delete("/w/dir/f");
+        let dir = || Place::Exact(absolute("/w/dir"));
+        for prediction in [
+            remove(Vec::new(), EffectKind::Unknown, dir(), Recursion::Physical),
+            remove(
+                Vec::new(),
+                EffectKind::Delete,
+                Place::Unknown,
+                Recursion::No,
+            ),
+            remove(Vec::new(), EffectKind::Delete, dir(), Recursion::Unknown),
+        ] {
+            assert_eq!(judge(&delete, &[prediction]), Verdict::Loose);
+        }
         let opaque = Execution::Opaque {
             reason: "an expansion".to_owned(),
         };
         assert_eq!(
-            verdict(
-                &Event::delete("/etc/hosts"),
-                &[remove_tree(Recursion::Physical), opaque]
-            ),
+            judge(&Event::delete("/etc/hosts"), &[remove_tree(), opaque]),
             Verdict::Opaque(vec!["an expansion".to_owned()])
         );
     }
 
-    /// A walk that follows symlinks reaches the trees they lead to, and no others.
+    /// An argument the comparator cannot read is reported, not guessed.
     #[test]
-    fn following_reaches_through_links() {
-        let predictions = [remove_tree(Recursion::Following)];
-        let before = Snapshot::from([
-            (
-                absolute("/w/dir/up"),
-                Node::Link("../../outside".to_owned()),
-            ),
-            (absolute("/outside/next"), Node::Link("/far".to_owned())),
-        ]);
-        assert_eq!(
-            judge(&Event::delete("/far/file"), &predictions, &before),
-            Verdict::Predicted
-        );
-        assert_eq!(
-            judge(&Event::delete("/other"), &predictions, &before),
-            Verdict::Unpredicted
-        );
+    fn unread_arguments_are_unsupported() {
+        let dir = Place::Exact(absolute("/w/dir"));
+        let prediction = remove(vec![Arg::unknown()], EffectKind::Delete, dir, Recursion::No);
+        assert!(matches!(
+            judge(&Event::exec("/usr/bin/rm", &["rm", "x"]), &[prediction]),
+            Verdict::Unsupported(_)
+        ));
     }
 }

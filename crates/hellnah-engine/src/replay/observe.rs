@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
+use std::time::SystemTime;
 
 use crate::path::AbsPath;
 
@@ -43,20 +44,57 @@ pub(super) fn absolute(path: &str) -> AbsPath {
 ///
 /// Any line that is not such an execution makes the log unusable, since a missed execution
 /// would pass for one that never happened.
-pub(super) fn executions(log: &str) -> Result<Vec<Event>, String> {
+/// So does an executable path that leads through `writable` storage, which the command may
+/// have changed after the execution.
+pub(super) fn executions(log: &str, writable: &[&str]) -> Result<Vec<Event>, String> {
     log.lines()
         .map(|line| {
-            let (path, argv) =
-                execution(line).map_err(|problem| format!("{problem} in trace line {line:?}"))?;
-            // The kernel ran the file the path resolves to, which still exists after the run
-            // unless the command deleted it.
-            let path = std::fs::canonicalize(&path)
-                .ok()
-                .and_then(|resolved| resolved.to_str().map(str::to_owned))
-                .unwrap_or(path);
+            let (path, argv) = execution(line)
+                .and_then(|(path, argv)| Ok((fixed_file(&path, writable)?, argv)))
+                .map_err(|problem| format!("{problem} in trace line {line:?}"))?;
             Ok(Event::Exec { path, argv })
         })
         .collect()
+}
+
+/// Resolves an executable path through its symlinks, one step at a time, as the kernel did.
+///
+/// Every step must stay outside the writable storage, since only the rest of the filesystem
+/// is certain to read after the run the way it did at the execution.
+fn fixed_file(path: &str, writable: &[&str]) -> Result<String, String> {
+    let mut resolved = AbsPath::root();
+    // The components still to resolve, the next one last.
+    let mut pending: Vec<String> = path.split('/').rev().map(str::to_owned).collect();
+    let mut links = 0;
+    while let Some(component) = pending.pop() {
+        let next = match component.as_str() {
+            "" | "." => continue,
+            ".." => resolved.parent(),
+            name => resolved.child(name),
+        };
+        if writable
+            .iter()
+            .any(|root| next.is_at_or_below(&absolute(root)))
+        {
+            return Err(format!(
+                "unsupported: the executable path reaches {next}, which can change"
+            ));
+        }
+        let Ok(target) = std::fs::read_link(next.as_str()) else {
+            resolved = next;
+            continue;
+        };
+        links += 1;
+        let target = target.to_str().ok_or("a non-UTF-8 link target")?;
+        if links > 40 || target.is_empty() {
+            return Err(format!("unsupported: {path} does not resolve"));
+        }
+        if target.starts_with('/') {
+            resolved = AbsPath::root();
+        }
+        pending.extend(target.split('/').rev().map(str::to_owned));
+    }
+    Ok(resolved.to_string())
 }
 
 /// Reads the path and argv from one log line, such as
@@ -107,11 +145,17 @@ fn strings(text: &str) -> Result<Vec<String>, String> {
 }
 
 /// What a snapshot keeps of an entry: what a lasting change alters, without access times or
-/// the bookkeeping a directory gets when entries come and go in it.
+/// the times a directory gets when entries come and go in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Node {
-    Directory { mode: u32 },
-    File { mode: u32, contents: Vec<u8> },
+    Directory {
+        mode: u32,
+    },
+    File {
+        mode: u32,
+        modified: SystemTime,
+        contents: Vec<u8>,
+    },
     Link(String),
 }
 
@@ -147,8 +191,14 @@ fn record(path: &AbsPath, snapshot: &mut Snapshot) -> Result<(), String> {
             record(&path.child(name), snapshot)?;
         }
     } else {
+        let modified = metadata.modified().map_err(failed)?;
         let contents = std::fs::read(path.as_str()).map_err(failed)?;
-        snapshot.insert(path.clone(), Node::File { mode, contents });
+        let file = Node::File {
+            mode,
+            modified,
+            contents,
+        };
+        snapshot.insert(path.clone(), file);
     }
     Ok(())
 }
@@ -170,8 +220,10 @@ pub(super) fn changes(before: &Snapshot, after: &Snapshot) -> Vec<Event> {
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
+    use std::fs::{File, FileTimes};
+    use std::time::{Duration, SystemTime};
 
-    use super::{Event, executions};
+    use super::{Event, changes, executions, snapshot};
 
     /// Quotes a string the way `strace -xx` does.
     fn quoted(text: &str) -> String {
@@ -188,21 +240,52 @@ mod tests {
         let (path, program, word) = (quoted("/no/x"), quoted("x"), quoted("a \"b"));
         let line = format!("7 execve({path}, [{program}, {word}], 0x7ffd /* 2 vars */) = 0");
         assert_eq!(
-            executions(&line),
+            executions(&line, &[]),
             Ok(vec![Event::exec("/no/x", &["x", "a \"b"])])
         );
     }
 
-    /// A truncated argv, a relative path and any other line make the log unusable.
+    /// A truncated argv, a relative path, a path in writable storage and any other line make
+    /// the log unusable.
     #[test]
     fn rejects_what_it_cannot_read_fully() {
         let (path, program) = (quoted("/no/x"), quoted("x"));
         for line in [
             format!("7 execve({path}, [{program}, ...], 0x7ffd /* 2 vars */) = 0"),
             format!("7 execve({program}, [{program}], 0x7ffd /* 2 vars */) = 0"),
+            format!("7 execve({path}, [{program}], 0x7ffd /* 2 vars */) = 0"),
             "7 +++ killed by SIGKILL +++".to_owned(),
         ] {
-            assert!(executions(&line).is_err(), "{line}");
+            assert!(executions(&line, &["/no"]).is_err(), "{line}");
         }
+    }
+
+    /// A file whose modification time alone changes is written, while reading it, which
+    /// moves only its access time, changes nothing.
+    #[test]
+    fn sees_a_changed_modification_time() {
+        let root = std::env::temp_dir().join(format!("hellnah-snapshot-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("f");
+        std::fs::write(&file, "same").unwrap();
+        let roots = [root.to_str().unwrap()];
+        let before = snapshot(&roots).unwrap();
+        let earlier = SystemTime::now() - Duration::from_secs(3600);
+        let handle = File::options().write(true).open(&file).unwrap();
+        handle
+            .set_times(FileTimes::new().set_accessed(earlier))
+            .unwrap();
+        let read = snapshot(&roots).unwrap();
+        handle
+            .set_times(FileTimes::new().set_modified(earlier))
+            .unwrap();
+        let touched = snapshot(&roots).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(changes(&before, &read), []);
+        assert_eq!(
+            changes(&before, &touched),
+            [Event::write(file.to_str().unwrap())]
+        );
     }
 }
