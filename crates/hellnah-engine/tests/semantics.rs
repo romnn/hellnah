@@ -434,6 +434,18 @@ fn changes_invalidate_later_resolution() -> Result<()> {
     Ok(())
 }
 
+/// After `--` a word that starts with a dash may still be a path.
+#[gtest]
+fn words_after_end_of_options_are_paths() -> Result<()> {
+    assert_decisions(&[
+        ("git checkout -- --a/../.git/HEAD", Unknown),
+        ("git checkout -- --a/../build/out.o", Defer),
+        // Without `--` a dash word is an option.
+        ("git -C .git log --oneline", Defer),
+        ("git -C .git log -- --oneline", Unknown),
+    ])
+}
+
 /// An open for output leaves what a path names: a written file stays a file, and an absent
 /// one becomes a file at most, while whether it exists afterwards stays unknown.
 #[gtest]
@@ -1734,6 +1746,8 @@ fn models_read_their_own_options() -> Result<()> {
         ("git add --pathspec-from-file -", Unknown),
         // An abbreviated negation leaves `git config` unread, so `--patch` may be its file.
         ("git config --no-glo --file --patch --list", Unknown),
+        // A dash name after `--` is a path to the fallback too.
+        ("git rm -- --patch", Deny),
     ] {
         expect_that!(
             outcome(&paths.decide_example(command)),

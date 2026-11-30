@@ -304,10 +304,20 @@ fn reads_own_options(program: &str) -> bool {
 /// and on that path alone, since only a model knows that a program walks a tree.
 pub(crate) fn fallback(args: &[Arg]) -> Behavior {
     let mut behavior = Behavior::nothing();
+    let mut after_end = false;
     for arg in args {
         let paths = match arg {
             Arg::Literal(text) => match possible_paths(text) {
-                Some(paths) => paths.into_iter().map(literal).collect(),
+                Some(mut paths) => {
+                    // After `--` a word that starts with a dash is an operand too, as
+                    // `git rm -- --a/../.env` deletes `.env`. The `--` may also be an option's
+                    // value, so the word keeps its other candidates.
+                    if after_end && text.starts_with('-') {
+                        paths.push(text);
+                    }
+                    after_end |= text == "--";
+                    paths.into_iter().map(literal).collect()
+                }
                 None => vec![Arg::unknown()],
             },
             // An unknown word may hold a path, even after a dash.
