@@ -35,10 +35,8 @@ it would do (the files it touches, the programs it starts, whether a `git push` 
 denies, asks you, or allows it by your policy. When it cannot tell what a command does, it stays
 out of the way and the agent's own permission rules decide.
 
-```bash
-git push --force origin main
-# hell-nah! 🙅
-```
+> `git push --force origin main`<br />
+> hell-nah! 🙅
 
 **Good for**
 
@@ -67,6 +65,7 @@ git push --force origin main
         <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-narrow.svg" />
         <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-light.svg" />
         <img
+            width="85%"
             alt="The path of a call: `hellnah` reads it, then asks whether a deny rule, an ask rule or an allow rule decides it, and otherwise leaves it to Claude Code, with what each decision does."
             src="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions.svg"
         />
