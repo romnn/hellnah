@@ -78,31 +78,31 @@ to the harness's own permission rules, so keep them in place.
 
     An empty `rules.toml` is enough to start, and leaves every call to your harness.
 
-    > [!TIP]
-    > <details>
-    > <summary><strong>Let your agent help you define rules and build a corpus</strong>, with a
-    > prompt to paste</summary>
-    > <br />
-    >
-    > Paste this into the coding agent you use:
-    >
-    > ```markdown
-    > Find the session history of the coding agents I use on this machine, such as
-    > Claude Code, Codex, OpenCode, agy or pi, and collect the shell commands the
-    > agent ran and the files it read or wrote, each with its working directory, the
-    > session's project directory, and the session's `HOME` and `PATH`. Pick the
-    > ones whose outcome I care about, such as deleting, pushing, rewriting history,
-    > reading secrets or writing outside the project, and a few harmless
-    > look-alikes. Write them as `hellnah` corpus files in
-    > `~/.config/hellnah/corpus/`, one file per project or theme, with what I want
-    > for each: `always_deny`, `ask_user`, `allow` or `let_harness_decide`. Then
-    > write the rules in `~/.config/hellnah/` that give those decisions, using
-    > https://github.com/romnn/hellnah/tree/main/policy as a reference, and run
-    > `hellnah test` until every case holds. Replace tokens, passwords and other
-    > secrets in a command with made-up values. Ask me where you are unsure.
-    > ```
-    >
-    > </details>
+> [!TIP]
+> <details>
+> <summary><strong>Let your agent help you define rules and build a corpus</strong>, with a
+> prompt to paste</summary>
+> <br />
+>
+> Paste this into the coding agent you use:
+>
+> ```markdown
+> Find the session history of the coding agents I use on this machine, such as
+> Claude Code, Codex, OpenCode, agy or pi, and collect the shell commands the
+> agent ran and the files it read or wrote, each with its working directory, the
+> session's project directory, and the session's `HOME` and `PATH`. Pick the
+> ones whose outcome I care about, such as deleting, pushing, rewriting history,
+> reading secrets or writing outside the project, and a few harmless
+> look-alikes. Write them as `hellnah` corpus files in
+> `~/.config/hellnah/corpus/`, one file per project or theme, with what I want
+> for each: `always_deny`, `ask_user`, `allow` or `let_harness_decide`. Then
+> write the rules in `~/.config/hellnah/` that give those decisions, using
+> https://github.com/romnn/hellnah/tree/main/policy as a reference, and run
+> `hellnah test` until every case holds. Replace tokens, passwords and other
+> secrets in a command with made-up values. Ask me where you are unsure.
+> ```
+>
+> </details>
 
 2. **Check it.** `hellnah test` runs every rule example and every corpus case, and names each one
    that fails:
@@ -134,100 +134,100 @@ to the harness's own permission rules, so keep them in place.
     }
     ```
 
-    > [!TIP]
-    > <details>
-    > <summary><strong>Codex</strong>, with its config</summary>
-    > <br />
-    >
-    > Add the hook to `~/.codex/config.toml`, then start Codex and trust it under `/hooks`:
-    >
-    > ```toml
-    > [[hooks.PreToolUse]]
-    > matcher = "^(Bash|apply_patch)$"
-    >
-    > [[hooks.PreToolUse.hooks]]
-    > type = "command"
-    > command = "hellnah hook codex --log-only ~/.local/state/hellnah/decisions.jsonl"
-    > ```
-    >
-    > </details>
-    >
-    > <details>
-    > <summary><strong>OpenCode</strong>, with its plugin</summary>
-    > <br />
-    >
-    > Copy the plugin into `~/.config/opencode/plugins/`:
-    >
-    > ```bash
-    > mkdir -p ~/.config/opencode/plugins
-    > curl -fsSL -o ~/.config/opencode/plugins/hellnah.ts \
-    >   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/opencode/hellnah.ts
-    > ```
-    >
-    > Then turn on log-only mode in its `ARGS`, with a full path to the log:
-    >
-    > ```ts
-    > const ARGS = [
-    >   "hook",
-    >   "opencode",
-    >   "--log-only",
-    >   `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
-    > ]
-    > ```
-    >
-    > </details>
-    >
-    > <details>
-    > <summary><strong>agy</strong>, with its config</summary>
-    > <br />
-    >
-    > Add the hook to the global `~/.gemini/config/hooks.json`, since agy skips a workspace's hooks
-    > until you trust the workspace:
-    >
-    > ```json
-    > {
-    >   "hellnah": {
-    >     "PreToolUse": [
-    >       {
-    >         "matcher": "run_command|write_file",
-    >         "hooks": [
-    >           {
-    >             "type": "command",
-    >             "command": "hellnah hook agy --log-only ~/.local/state/hellnah/decisions.jsonl"
-    >           }
-    >         ]
-    >       }
-    >     ]
-    >   }
-    > }
-    > ```
-    >
-    > </details>
-    >
-    > <details>
-    > <summary><strong>pi</strong>, with its extension</summary>
-    > <br />
-    >
-    > Copy the extension into `~/.pi/agent/extensions/`:
-    >
-    > ```bash
-    > mkdir -p ~/.pi/agent/extensions
-    > curl -fsSL -o ~/.pi/agent/extensions/hellnah.ts \
-    >   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/pi/hellnah.ts
-    > ```
-    >
-    > Then turn on log-only mode in its `ARGS`, with a full path to the log:
-    >
-    > ```ts
-    > const ARGS = [
-    >   "hook",
-    >   "pi",
-    >   "--log-only",
-    >   `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
-    > ]
-    > ```
-    >
-    > </details>
+> [!TIP]
+> <details>
+> <summary><strong>Codex</strong>, with its config</summary>
+> <br />
+>
+> Add the hook to `~/.codex/config.toml`, then start Codex and trust it under `/hooks`:
+>
+> ```toml
+> [[hooks.PreToolUse]]
+> matcher = "^(Bash|apply_patch)$"
+>
+> [[hooks.PreToolUse.hooks]]
+> type = "command"
+> command = "hellnah hook codex --log-only ~/.local/state/hellnah/decisions.jsonl"
+> ```
+>
+> </details>
+>
+> <details>
+> <summary><strong>OpenCode</strong>, with its plugin</summary>
+> <br />
+>
+> Copy the plugin into `~/.config/opencode/plugins/`:
+>
+> ```bash
+> mkdir -p ~/.config/opencode/plugins
+> curl -fsSL -o ~/.config/opencode/plugins/hellnah.ts \
+>   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/opencode/hellnah.ts
+> ```
+>
+> Then turn on log-only mode in its `ARGS`, with a full path to the log:
+>
+> ```ts
+> const ARGS = [
+>   "hook",
+>   "opencode",
+>   "--log-only",
+>   `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
+> ]
+> ```
+>
+> </details>
+>
+> <details>
+> <summary><strong>agy</strong>, with its config</summary>
+> <br />
+>
+> Add the hook to the global `~/.gemini/config/hooks.json`, since agy skips a workspace's hooks
+> until you trust the workspace:
+>
+> ```json
+> {
+>   "hellnah": {
+>     "PreToolUse": [
+>       {
+>         "matcher": "run_command|write_file",
+>         "hooks": [
+>           {
+>             "type": "command",
+>             "command": "hellnah hook agy --log-only ~/.local/state/hellnah/decisions.jsonl"
+>           }
+>         ]
+>       }
+>     ]
+>   }
+> }
+> ```
+>
+> </details>
+>
+> <details>
+> <summary><strong>pi</strong>, with its extension</summary>
+> <br />
+>
+> Copy the extension into `~/.pi/agent/extensions/`:
+>
+> ```bash
+> mkdir -p ~/.pi/agent/extensions
+> curl -fsSL -o ~/.pi/agent/extensions/hellnah.ts \
+>   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/pi/hellnah.ts
+> ```
+>
+> Then turn on log-only mode in its `ARGS`, with a full path to the log:
+>
+> ```ts
+> const ARGS = [
+>   "hook",
+>   "pi",
+>   "--log-only",
+>   `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
+> ]
+> ```
+>
+> </details>
 
 4. **Turn it on.** Once the log looks right, remove `--log-only` and its file:
 
