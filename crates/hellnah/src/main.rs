@@ -1,22 +1,31 @@
 //! Command-line entry point for the `hellnah` permission engine.
 //!
 //! - `hellnah test` runs every example in the policy and every case in its corpus.
-//! - `hellnah hook claude` answers a Claude Code `PreToolUse` hook.
-//! - `hellnah hook claude --log-only FILE` records what it would answer, and answers nothing.
+//! - `hellnah hook HARNESS` answers one tool call of Claude Code, Codex, agy, OpenCode or pi.
+//! - `hellnah hook HARNESS --log-only FILE` records what it would answer, and lets the call go
+//!   on as if the hook were not there.
 //!
+//! Every harness shares one driver: it reads the payload, decides each request the call makes,
+//! and answers for the strictest of them in the harness's own terms, which each harness's module
+//! owns.
 //! A policy that fails to load is answered as `always_deny` with the error and how to repair
-//! it, and an internal error or panic exits with status 2 and a message on stderr, which Claude
-//! Code also treats as a deny.
+//! it, and an internal error or panic exits with status 2 and a message on stderr, which every
+//! harness but Codex reads as a block, and Codex as a deny.
 //! The answer is at most 512 bytes, POSIX's smallest `PIPE_BUF`, and goes to stdout in one
-//! `write`, which to a pipe writes all of it or fails, so Claude Code reads all of the answer
+//! `write`, which to a pipe writes all of it or fails, so the harness reads all of the answer
 //! or none of it; a write that reports fewer bytes exits with status 2.
-//! A crash the process cannot catch, such as an abort or a timeout, blocks the call only when
-//! the hook is registered with `onFailure: "block"`.
+//! A crash the process cannot catch, such as an abort or a timeout, is the harness's to handle:
+//! Claude Code blocks the call only when the hook is registered with `onFailure: "block"`, and
+//! Codex lets it run.
 //!
-//! In log-only mode every call goes on as if the hook were not there: it prints nothing and
-//! exits with status 0, an error included, which it logs instead.
+//! In log-only mode every call goes on as if the hook were not there: it exits with status 0,
+//! an error included, which it logs instead, and prints nothing, except the `defer` answer the
+//! OpenCode and pi shims need to let the call through.
 
+mod agy;
+mod bridge;
 mod claude;
+mod codex;
 
 // musl's own allocator serializes every allocation and holds on to freed memory.
 #[cfg(target_env = "musl")]
@@ -27,8 +36,11 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
-use hellnah_engine::{Action, CorpusFile, Decision, Policy, RealFilesystem, Verdict};
+use clap::{Parser, Subcommand, ValueEnum};
+use hellnah_engine::{
+    Action, CorpusFile, Decision, Environment, Policy, RealFilesystem, Request, Verdict,
+};
+use serde_json::json;
 
 /// Decides whether coding agents may run shell commands and file-tool calls.
 #[derive(Debug, Parser)]
@@ -47,27 +59,34 @@ enum Command {
     /// Runs every example in the policy, and every case in the `corpus/` directory beside
     /// it, and reports those that fail.
     Test,
-    /// Answers a harness's permission hook.
+    /// Answers a harness's permission hook: a JSON payload on stdin, the answer on stdout.
     Hook {
-        #[command(subcommand)]
+        /// The harness that runs the hook
         harness: Harness,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-enum Harness {
-    /// Claude Code's `PreToolUse` hook: a JSON payload on stdin, the answer on stdout.
-    ///
-    /// Register it with `onFailure: "block"`, so that a timeout or crash blocks the call.
-    Claude {
         /// Appends what each call would be answered to FILE, one JSON object per line, and
-        /// answers nothing, so the session runs as if the hook were not there
+        /// lets every call go on, so the session runs as if the hook were not there
         #[arg(long, value_name = "FILE")]
         log_only: Option<PathBuf>,
     },
 }
 
-/// Claude Code reads exit status 2 as a deny and shows stderr to the agent.
+/// A harness whose hook `hellnah hook` answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Harness {
+    /// Claude Code's `PreToolUse` hook; register it with `onFailure: "block"`
+    Claude,
+    /// Codex's `PreToolUse` hook, which can deny but neither ask nor allow
+    Codex,
+    /// agy's `PreToolUse` hook, registered in its global hooks file
+    Agy,
+    /// The OpenCode plugin in `integrations/opencode`
+    Opencode,
+    /// The pi extension in `integrations/pi`
+    Pi,
+}
+
+/// Every harness reads exit status 2 as a block: Claude Code, Codex and agy show stderr to the
+/// agent, and the OpenCode and pi shims block on any status but 0.
 const BLOCKED: u8 = 2;
 
 fn main() -> ExitCode {
@@ -79,28 +98,31 @@ fn main() -> ExitCode {
     });
     match cli.command {
         Command::Test => test(policy_path.as_deref()),
-        Command::Hook {
-            harness: Harness::Claude { log_only },
-        } => {
-            // Claude Code keeps its shell snapshots in its configuration directory.
-            let snapshots = std::env::var_os("CLAUDE_CONFIG_DIR")
-                .map(PathBuf::from)
-                .or_else(|| home.as_ref().map(|home| Path::new(home).join(".claude")))
-                .map(|directory| directory.join("shell-snapshots"));
-            let environment = hellnah_engine::Environment {
+        Command::Hook { harness, log_only } => {
+            let project_dir = match harness {
+                Harness::Claude => std::env::var("CLAUDE_PROJECT_DIR").ok(),
+                // Codex starts its hooks in the session's directory, which the model cannot
+                // move; the payload's `cwd` follows the call's `workdir` instead.
+                Harness::Codex => std::env::current_dir()
+                    .ok()
+                    .map(|directory| directory.display().to_string()),
+                // Their payloads carry the workspace roots.
+                Harness::Agy | Harness::Opencode | Harness::Pi => None,
+            };
+            let environment = Environment {
                 home,
                 path: std::env::var("PATH").ok(),
                 cdpath: std::env::var("CDPATH").ok(),
-                project_dir: std::env::var("CLAUDE_PROJECT_DIR").ok(),
+                project_dir,
                 tmpdir: std::env::var("TMPDIR").ok(),
                 names: std::env::vars_os()
                     .map(|(name, _)| name.to_string_lossy().into_owned())
                     .collect(),
             };
-            hook_claude(
+            hook(
+                harness,
                 policy_path.as_deref(),
                 &environment,
-                snapshots.as_deref(),
                 log_only.as_deref(),
             )
         }
@@ -279,22 +301,68 @@ fn describe(action: &Action) -> String {
     }
 }
 
-fn hook_claude(
+/// Which call a payload is, for the log: its tool and working directory, and where the raw
+/// payload holds the session and tool-call ids that find it in the session's transcript.
+pub(crate) struct Call {
+    tool: String,
+    cwd: String,
+    /// The JSON pointer to the session id.
+    session: &'static str,
+    /// The JSON pointer to the tool-call id.
+    id: &'static str,
+}
+
+impl Call {
+    /// Returns a call whose ids the JSON pointers `session` and `id` find in its raw payload.
+    ///
+    /// Only the log reads the ids, so answering never depends on them.
+    pub(crate) fn new(tool: &str, cwd: &str, session: &'static str, id: &'static str) -> Self {
+        Self {
+            tool: tool.to_owned(),
+            cwd: cwd.to_owned(),
+            session,
+            id,
+        }
+    }
+}
+
+/// A payload as a harness's module reads it.
+pub(crate) struct Read {
+    /// Which call it is.
+    pub(crate) call: Call,
+    /// The requests the call makes, none for a tool the engine has no opinion on, or why the
+    /// input of a tool it knows is malformed.
+    pub(crate) requests: Result<Vec<Request>, String>,
+}
+
+/// What the hook made of one call, for the log and the answer.
+struct Decided {
+    /// The raw payload, which the log reads the call's ids from.
+    input: String,
+    /// The call, unless its payload does not parse.
+    call: Option<Call>,
+    /// The requests and the verdict for the whole call, `None` for a tool the engine has no
+    /// opinion on, or why there is none.
+    outcome: Result<Option<(Vec<Request>, Verdict)>, String>,
+}
+
+fn hook(
+    harness: Harness,
     path: Option<&Path>,
-    environment: &hellnah_engine::Environment,
-    snapshots: Option<&Path>,
+    environment: &Environment,
     log_only: Option<&Path>,
 ) -> ExitCode {
     // A panic is reported once, below, instead of by the default hook.
     std::panic::set_hook(Box::new(|_| {}));
-    let decided = std::panic::catch_unwind(|| decide_claude(path, environment, snapshots))
-        .unwrap_or_else(|payload| {
+    let decided =
+        std::panic::catch_unwind(|| decide(harness, path, environment)).unwrap_or_else(|payload| {
             let message = payload
                 .downcast_ref::<&str>()
                 .map(|message| (*message).to_owned())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown panic".to_owned());
-            claude::Decided {
+            Decided {
+                input: String::new(),
                 call: None,
                 outcome: Err(format!("hellnah panicked: {message}")),
             }
@@ -303,23 +371,39 @@ fn hook_claude(
         let time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        if let Some(line) = claude::log_line(&decided, time)
+        if let Some(line) = log_line(&decided, time)
             && let Err(err) = append(log, &line)
         {
             eprintln!("hellnah: cannot log to {}: {err}", log.display());
         }
-        return ExitCode::SUCCESS;
+        return match harness {
+            // The shims block a call that gets no answer.
+            Harness::Opencode | Harness::Pi => write_answer(bridge::DEFER),
+            Harness::Claude | Harness::Codex | Harness::Agy => ExitCode::SUCCESS,
+        };
     }
-    let answer = match decided.outcome {
-        Ok(decided) => decided.and_then(|(_, verdict)| claude::answer(&verdict)),
+    let verdict = match decided.outcome {
+        Ok(Some((_, verdict))) => verdict,
+        Ok(None) => Verdict {
+            decision: Decision::LetHarnessDecide,
+            reasons: Vec::new(),
+        },
         Err(message) => {
             eprintln!("{message}; the call is blocked. Report the command that caused this.");
             return ExitCode::from(BLOCKED);
         }
     };
-    let Some(answer) = answer else {
-        return ExitCode::SUCCESS;
+    let answer = match harness {
+        Harness::Claude => claude::answer(&verdict),
+        Harness::Codex => codex::answer(&verdict),
+        Harness::Agy => agy::answer(&verdict),
+        Harness::Opencode | Harness::Pi => Some(bridge::answer(&verdict)),
     };
+    answer.map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
+}
+
+/// Writes an answer to stdout in one piece, or exits with [`BLOCKED`].
+fn write_answer(answer: &str) -> ExitCode {
     match write_once(answer.as_bytes()) {
         Ok(written) if written == answer.len() => ExitCode::SUCCESS,
         Ok(written) => {
@@ -334,6 +418,165 @@ fn hook_claude(
             ExitCode::from(BLOCKED)
         }
     }
+}
+
+/// Decides one payload on stdin.
+fn decide(harness: Harness, path: Option<&Path>, environment: &Environment) -> Decided {
+    let mut input = String::new();
+    let read = std::io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|err| format!("hellnah: cannot read the hook payload: {err}"))
+        .and_then(|_| match harness {
+            Harness::Claude => {
+                // Claude Code keeps its shell snapshots in its configuration directory.
+                let snapshots = std::env::var_os("CLAUDE_CONFIG_DIR")
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        environment
+                            .home
+                            .as_ref()
+                            .map(|home| Path::new(home).join(".claude"))
+                    })
+                    .map(|directory| directory.join("shell-snapshots"));
+                claude::read(&input, environment, snapshots.as_deref())
+            }
+            Harness::Codex => codex::read(&input, environment),
+            Harness::Agy => agy::read(&input, environment),
+            Harness::Opencode | Harness::Pi => bridge::read(harness, &input, environment),
+        });
+    match read {
+        Ok(Read { call, requests }) => Decided {
+            input,
+            call: Some(call),
+            outcome: requests.map(|requests| {
+                (!requests.is_empty()).then(|| {
+                    let verdict = verdict(path, &requests);
+                    (requests, verdict)
+                })
+            }),
+        },
+        Err(message) => Decided {
+            input,
+            call: None,
+            outcome: Err(message),
+        },
+    }
+}
+
+/// Decides each request of one call, of which the strictest decision governs the call, with
+/// the reasons for it.
+///
+/// [`Decision`] orders its variants from the least strict to the most, so an allow needs every
+/// request allowed.
+fn verdict(path: Option<&Path>, requests: &[Request]) -> Verdict {
+    let policy = match load(path) {
+        Ok(policy) => policy,
+        // A broken policy cannot tell a hard deny from anything else, so it denies everything.
+        Err(message) => {
+            return Verdict {
+                decision: Decision::AlwaysDeny,
+                reasons: vec![format!(
+                    "{message}. Fix it, then run `hellnah test` to check it."
+                )],
+            };
+        }
+    };
+    let verdicts: Vec<Verdict> = requests
+        .iter()
+        .map(|request| hellnah_engine::decide(&policy, request, &RealFilesystem))
+        .collect();
+    let decision = verdicts
+        .iter()
+        .map(|verdict| verdict.decision)
+        .max()
+        .unwrap_or(Decision::LetHarnessDecide);
+    let mut reasons: Vec<String> = Vec::new();
+    for verdict in verdicts {
+        if verdict.decision == decision {
+            for reason in verdict.reasons {
+                if !reasons.contains(&reason) {
+                    reasons.push(reason);
+                }
+            }
+        }
+    }
+    Verdict { decision, reasons }
+}
+
+/// The longest answer, in bytes: POSIX's smallest `PIPE_BUF`, so that one write of it to the
+/// hook's stdout pipe is atomic and the harness never reads part of it.
+pub(crate) const MAX_ANSWER_BYTES: usize = 512;
+
+/// Returns what a verdict tells the agent: its reasons, or its decision when it has none.
+pub(crate) fn reasons(verdict: &Verdict) -> String {
+    if verdict.reasons.is_empty() {
+        verdict.decision.to_string()
+    } else {
+        verdict.reasons.join(" ")
+    }
+}
+
+/// Returns the JSON that `render` makes of a reason, with its final newline, in at most
+/// [`MAX_ANSWER_BYTES`], cutting the end off the reason until it fits.
+pub(crate) fn bounded(mut reason: String, render: impl Fn(&str) -> serde_json::Value) -> String {
+    loop {
+        let mut output = render(&reason).to_string();
+        output.push('\n');
+        if output.len() <= MAX_ANSWER_BYTES || reason.is_empty() {
+            return output;
+        }
+        // Escaping only lengthens the reason, so cutting the excess off it shortens the answer
+        // by at least as much.
+        let mut end = reason.len().saturating_sub(output.len() - MAX_ANSWER_BYTES);
+        while !reason.is_char_boundary(end) {
+            end -= 1;
+        }
+        reason.truncate(end);
+    }
+}
+
+/// Returns the log line for a call, with its final newline, or `None` for a tool the engine
+/// has no opinion on: when it ran, `time` in seconds since the Unix epoch, which call it was,
+/// and what the hook decided or why it could not.
+///
+/// The `action` is the request the call makes, or `actions` lists them when it makes several,
+/// as a patch does.
+/// A file tool's line holds its path, never the content it writes.
+fn log_line(decided: &Decided, time: u64) -> Option<String> {
+    let mut line = serde_json::Map::new();
+    line.insert("time".to_owned(), json!(time));
+    if let Some(call) = &decided.call {
+        let raw: serde_json::Value = serde_json::from_str(&decided.input).unwrap_or_default();
+        let id_at = |pointer| raw.pointer(pointer).and_then(serde_json::Value::as_str);
+        line.insert("session_id".to_owned(), json!(id_at(call.session)));
+        line.insert("tool_use_id".to_owned(), json!(id_at(call.id)));
+        line.insert("tool".to_owned(), json!(call.tool));
+        line.insert("cwd".to_owned(), json!(call.cwd));
+    }
+    match &decided.outcome {
+        Ok(None) => return None,
+        Ok(Some((requests, verdict))) => {
+            let actions: Vec<serde_json::Value> = requests
+                .iter()
+                .map(|request| match &request.action {
+                    Action::Shell { command, .. } => json!({ "command": command }),
+                    Action::File { access, path } => {
+                        json!({ "access": format!("{access:?}").to_lowercase(), "path": path })
+                    }
+                })
+                .collect();
+            match actions.as_slice() {
+                [action] => line.insert("action".to_owned(), action.clone()),
+                _ => line.insert("actions".to_owned(), json!(actions)),
+            };
+            line.insert("decision".to_owned(), json!(verdict.decision.to_string()));
+            line.insert("reasons".to_owned(), json!(verdict.reasons));
+        }
+        Err(message) => {
+            line.insert("error".to_owned(), json!(message));
+        }
+    }
+    Some(format!("{}\n", serde_json::Value::Object(line)))
 }
 
 /// Appends a record to the log with one `write` call, so records from hooks that run at once
@@ -396,48 +639,22 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
     std::os::windows::io::AsHandle::as_handle(&std::io::stdout()).try_clone_to_owned()
 }
 
-/// Decides one Claude Code payload.
-fn decide_claude(
-    path: Option<&Path>,
-    environment: &hellnah_engine::Environment,
-    snapshots: Option<&Path>,
-) -> claude::Decided {
-    let mut input = String::new();
-    let payload = std::io::stdin()
-        .read_to_string(&mut input)
-        .map_err(|err| format!("hellnah: cannot read the hook payload: {err}"))
-        .and_then(|_| {
-            serde_json::from_str::<claude::Payload>(&input).map_err(|err| {
-                format!("hellnah: the hook payload is not a PreToolUse payload: {err}")
-            })
-        });
-    let payload = match payload {
-        Ok(payload) => payload,
-        Err(message) => {
-            return claude::Decided {
-                call: None,
-                outcome: Err(message),
-            };
-        }
-    };
-    let outcome = claude::request(&payload, environment, snapshots).map(|request| {
-        request.map(|request| {
-            let verdict = match load(path) {
-                Ok(policy) => hellnah_engine::decide(&policy, &request, &RealFilesystem),
-                // A broken policy cannot tell a hard deny from anything else, so it denies
-                // everything.
-                Err(message) => Verdict {
-                    decision: Decision::AlwaysDeny,
-                    reasons: vec![format!(
-                        "{message}. Fix it, then run `hellnah test` to check it."
-                    )],
-                },
-            };
-            (request, verdict)
-        })
-    });
-    claude::Decided {
-        call: Some(claude::Call::of(&payload, &input)),
-        outcome,
+#[cfg(test)]
+mod tests {
+    use super::{Call, Decided, log_line};
+
+    /// The log reads a call's ids from its raw payload, and records a non-string id as null.
+    #[test]
+    fn logs_ids_from_the_payload() {
+        let decided = Decided {
+            input: r#"{"session_id": "s", "tool_use_id": 7}"#.to_owned(),
+            call: Some(Call::new("Bash", "/w", "/session_id", "/tool_use_id")),
+            outcome: Err("broken".to_owned()),
+        };
+        let line: serde_json::Value =
+            serde_json::from_str(&log_line(&decided, 0).unwrap()).unwrap();
+        assert_eq!(line["session_id"], "s");
+        assert_eq!(line["tool_use_id"], serde_json::Value::Null);
+        assert_eq!(line["error"], "broken");
     }
 }

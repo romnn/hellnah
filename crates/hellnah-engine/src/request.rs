@@ -39,6 +39,8 @@ pub enum FileAccess {
     Read,
     /// Creates or changes one file.
     Write,
+    /// Removes one file, or a symlink itself rather than what it points to.
+    Delete,
     /// Reads every file below a directory, as a content search does.
     Search,
     /// Lists the names below a directory.

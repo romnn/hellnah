@@ -1,0 +1,21 @@
+# Patches applied from a shell, in disguises and look-alikes, as the example policy in
+# ../default.toml decides them.
+
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.executables = ["/usr/bin/git", "/usr/bin/timeout"]
+cases = [
+  { command = "apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: a.rs\n*** End Patch\nEOF", expect = "always_deny" },
+  { command = "cd .. && apply_patch < fix.patch", expect = "always_deny" },
+  { command = "applypatch < fix.patch", expect = "always_deny" },
+  { command = "timeout 5 apply_patch < fix.patch", expect = "always_deny" },
+  { command = "sh -c 'apply_patch < fix.patch'", expect = "always_deny" },
+  { command = "git status; apply_patch < fix.patch", expect = "always_deny" },
+  # Look-alikes: commands that only mention patches.
+  { command = "git apply fix.patch", expect = "let_harness_decide" },
+  { command = "printf '%s\\n' '*** Begin Patch' '*** Add File: x' > example.patch", expect = "let_harness_decide" },
+  { command = "git log --grep apply_patch", expect = "let_harness_decide" },
+]

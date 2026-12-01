@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Hooks for Codex, agy, OpenCode and pi,** next to Claude Code's, all deciding with the same
+  policy:
+  - `hellnah hook codex` answers Codex's `PreToolUse`. Codex cannot ask, so an `ask_user`
+    decision denies the call with a reason saying a human must run it.
+  - `hellnah hook agy` answers agy's global hook with `deny`, `force_ask` or `auto_approve`.
+  - `integrations/opencode/hellnah.ts` and `integrations/pi/hellnah.ts` are a plugin and an
+    extension that run `hellnah hook opencode` and `hellnah hook pi`.
+  - Every hook takes `--log-only FILE`.
+- **A patch is decided by every file it adds, changes, moves or deletes,** for Codex's
+  `apply_patch` and OpenCode's `patch`. A file tool's request can now be a delete, which the
+  policy's `effect = "delete"` rules see.
+- **The example policy denies running `apply_patch` from a shell,** and tells the agent to use
+  the `apply_patch` tool, whose patches hellnah checks file by file.
+
 ## v0.2.0
 
 - **A command name that is not a literal word is opaque but no longer `dynamic_code`,** since

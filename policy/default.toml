@@ -129,6 +129,21 @@ reason = "git clean deletes untracked files."
 match = ["git clean -fdx", "git clean --force"]
 not_match = ["git clean -n", "git clean -fn"]
 
+# Codex applies a patch that a shell command hands to `apply_patch` or `applypatch` itself,
+# with paths that follow the command's `cd`s, so hellnah cannot tell which files it changes;
+# the `apply_patch` tool's patches it checks file by file.
+[[rule]]
+decision = "always_deny"
+run = ["apply_patch", "applypatch"]
+reason = "Apply patches with the apply_patch tool, whose files hellnah checks, not from a shell."
+match = [
+  "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: notes.md\n+x\n*** End Patch\nEOF",
+  "cd src && apply_patch < fix.patch",
+  "bash -c 'apply_patch < fix.patch'",
+  "applypatch < fix.patch",
+]
+not_match = ["echo '*** Begin Patch'", "git apply fix.patch", "cat apply_patch.md"]
+
 [[rule]]
 decision = "allow"
 run = "gh api"
