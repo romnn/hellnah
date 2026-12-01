@@ -12,7 +12,7 @@ hook, and the shape of a rule. These pages go into the details.
 - **[Getting started]({{< ref "getting-started.md" >}})** — from installing `hellnah` to a hook that
   answers every call, by way of log-only mode.
 - **[Decisions]({{< ref "decisions" >}})** — the four decisions, the order `hellnah` checks them in,
-  and what each does in Claude Code and in the harnesses without a hook yet.
+  and what each does in Claude Code, Codex, OpenCode, agy and pi.
 - **[Writing a policy]({{< ref "policy.md" >}})** — locations, command rules, path rules, and how
   the decisions of several rules combine.
 - **[Commands `hellnah` reads]({{< ref "commands.md" >}})** — the programs `hellnah` understands, the

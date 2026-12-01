@@ -6,11 +6,12 @@ weight: 1
 
 # Getting started
 
-This page takes you from installing `hellnah` to a hook that answers every Claude Code call. It takes
-about ten minutes, and nothing changes for your sessions until the last step.
+This page takes you from installing `hellnah` to a hook that answers every call of your coding
+agent. It takes about ten minutes, and nothing changes for your sessions until the last step.
 
-`hellnah` works with Claude Code. Its decisions build on Claude Code's own permission rules: a call
-`hellnah` is not sure about goes on to them, so keep them in place.
+`hellnah` works with Claude Code, Codex, OpenCode, agy and pi. A call `hellnah` is not sure about
+goes on to the harness's own permission rules, so keep them in place. pi has none, so there such a
+call runs.
 
 ## 1. Install it
 
@@ -32,7 +33,7 @@ cargo install --locked hellnah
 - `corpus/*.toml`: the calls each rule must decide, as in the
   [example corpus](https://github.com/romnn/hellnah/tree/main/policy/corpus).
 
-An empty `rules.toml` is enough to start, and leaves every call to Claude Code. Without any
+An empty `rules.toml` is enough to start, and leaves every call to your harness. Without any
 `*.toml` file there, the hook denies every call until you add one.
 
 The example policy denies force pushes and deleting the root or home directory, and asks before
@@ -70,8 +71,10 @@ failure.
 ## 4. Try it in log-only mode
 
 In log-only mode `hellnah` answers nothing and appends what it would have answered to a file, so you
-can compare it with what your sessions did. Add the hook to `~/.claude/settings.json`:
+can compare it with what your sessions did. Register it with your harness:
 
+{{< tabs group="harness" >}}
+{{< tab name="claude" label="Claude Code" >}}
 ```json {title="~/.claude/settings.json"}
 {
   "hooks": {
@@ -90,14 +93,95 @@ can compare it with what your sessions did. Add the hook to `~/.claude/settings.
   }
 }
 ```
+{{< /tab >}}
+{{< tab name="codex" label="Codex" >}}
+```toml {title="~/.codex/config.toml"}
+[[hooks.PreToolUse]]
+matcher = "^(Bash|apply_patch)$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "hellnah hook codex --log-only ~/.local/state/hellnah/decisions.jsonl"
+```
+
+Then start Codex and trust the hook under `/hooks`. Codex skips a hook until you trust it.
+{{< /tab >}}
+{{< tab name="opencode" label="OpenCode" >}}
+Copy the plugin into OpenCode's plugin directory:
+
+```bash
+mkdir -p ~/.config/opencode/plugins
+curl -fsSL -o ~/.config/opencode/plugins/hellnah.ts \
+  https://raw.githubusercontent.com/romnn/hellnah/main/integrations/opencode/hellnah.ts
+```
+
+Then add log-only mode to `ARGS` in the copy. The log needs a full path, since the plugin starts
+`hellnah` without a shell and nothing expands `~`:
+
+```ts {title="~/.config/opencode/plugins/hellnah.ts"}
+const ARGS = [
+  "hook",
+  "opencode",
+  "--log-only",
+  `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
+]
+```
+{{< /tab >}}
+{{< tab name="agy" label="agy" >}}
+```json {title="~/.gemini/config/hooks.json"}
+{
+  "hellnah": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hellnah hook agy --log-only ~/.local/state/hellnah/decisions.jsonl"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Use this global file, not a workspace's `.agents/hooks.json`, which agy skips until you trust the
+workspace.
+{{< /tab >}}
+{{< tab name="pi" label="pi" >}}
+Copy the extension into pi's extension directory, which pi loads at start:
+
+```bash
+mkdir -p ~/.pi/agent/extensions
+curl -fsSL -o ~/.pi/agent/extensions/hellnah.ts \
+  https://raw.githubusercontent.com/romnn/hellnah/main/integrations/pi/hellnah.ts
+```
+
+Then add log-only mode to `ARGS` in the copy. The log needs a full path, since the extension starts
+`hellnah` without a shell and nothing expands `~`:
+
+```ts {title="~/.pi/agent/extensions/hellnah.ts"}
+const ARGS = [
+  "hook",
+  "pi",
+  "--log-only",
+  `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
+]
+```
+{{< /tab >}}
+{{< /tabs >}}
 
 Work as usual for a while, then read the file. [Log-only mode]({{< ref "log-only.md" >}}) shows
 what each line holds and how to find the calls where `hellnah` would have answered differently.
 
 ## 5. Turn it on
 
-Once the log looks right, let `hellnah` answer. Replace the hook's command, and let a crash or a
-timeout block the call rather than let it through:
+Once the log looks right, let `hellnah` answer:
+
+{{< tabs group="harness" >}}
+{{< tab name="claude" label="Claude Code" >}}
+Replace the hook's command, and let a crash or a timeout block the call rather than let it through:
 
 ```json {title="~/.claude/settings.json", hl_lines=["3-4"]}
 {
@@ -106,10 +190,60 @@ timeout block the call rather than let it through:
   "onFailure": "block"
 }
 ```
+{{< /tab >}}
+{{< tab name="codex" label="Codex" >}}
+Replace the hook's command:
 
-A call the policy denies now stops with the rule's `reason`, which the agent reads, and a call it
-asks about shows Claude Code's permission prompt. [Decisions]({{< ref "decisions" >}}) shows what
-each decision does.
+```toml {title="~/.codex/config.toml", hl_lines=[6]}
+[[hooks.PreToolUse]]
+matcher = "^(Bash|apply_patch)$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "hellnah hook codex"
+```
+
+Then trust the changed hook under `/hooks`. Until you do, Codex skips it and runs every call.
+{{< /tab >}}
+{{< tab name="opencode" label="OpenCode" >}}
+Set `ARGS` in the plugin back to how it came:
+
+```ts {title="~/.config/opencode/plugins/hellnah.ts"}
+const ARGS = ["hook", "opencode"]
+```
+{{< /tab >}}
+{{< tab name="agy" label="agy" >}}
+Replace the hook's command:
+
+```json {title="~/.gemini/config/hooks.json", hl_lines=[9]}
+{
+  "hellnah": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hellnah hook agy"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+{{< /tab >}}
+{{< tab name="pi" label="pi" >}}
+Set `ARGS` in the extension back to how it came:
+
+```ts {title="~/.pi/agent/extensions/hellnah.ts"}
+const ARGS = ["hook", "pi"]
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+A call the policy denies now stops with the rule's `reason`, which the agent reads. What an ask
+or an allow does depends on the harness; [Decisions]({{< ref "decisions" >}}) shows it for each.
 
 ## Next
 

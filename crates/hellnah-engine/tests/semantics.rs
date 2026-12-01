@@ -1200,6 +1200,8 @@ fn file_tools_use_path_rules() -> Result<()> {
     expect_that!(decide(file(FileAccess::Write, "/etc/hosts"))?, eq(Ask));
     expect_that!(decide(file(FileAccess::Write, "src/main.rs"))?, eq(Defer));
     expect_that!(decide(file(FileAccess::Write, "/w/.git/config"))?, eq(Ask));
+    // A delete meets the delete rules, which a write does not.
+    expect_that!(decide(file(FileAccess::Delete, "/"))?, eq(Deny));
     // A content search reads every file below the directory, `.env` included.
     expect_that!(decide(file(FileAccess::Search, "/w"))?, eq(Ask));
     expect_that!(decide(file(FileAccess::List, "/w"))?, eq(Defer));

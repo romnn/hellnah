@@ -1,19 +1,25 @@
 ---
 title: agy
-description: What each hellnah decision will do in the Antigravity CLI, agy, which hellnah has no hook for yet.
+description: What each hellnah decision does in the Antigravity CLI, agy, where to register the hook, and the flag that turns an ask into a run.
 weight: 4
 ---
 
 # agy
 
-> [!NOTE]
-> `hellnah` has no hook for agy yet; `hellnah hook claude` is the only one. This page says what
-> each decision will do there, from live probes of agy's hooks.
+`hellnah hook agy` answers agy's `PreToolUse` hook for `run_command` and `write_file`.
+[Getting started]({{< ref "/docs/getting-started.md#4-try-it-in-log-only-mode" >}}) shows how to
+register it.
 
-agy's hook can deny, ask and allow. It is registered globally, since agy skips a workspace's
-hooks until the workspace is trusted, and agy blocks a call when the hook fails.
-`--dangerously-skip-permissions` turns every ask into a run, and the hook cannot tell it is on.
+Register it in agy's global hooks file, `~/.gemini/config/hooks.json`. agy skips a workspace's own
+`.agents/hooks.json` until you trust the workspace, and runs the agent's commands meanwhile.
 
-## What each decision will do
+## What each decision does
 
 {{< decision-tree "agy" >}}
+
+## Limits
+
+- **`--dangerously-skip-permissions`** turns every ask into a run. The hook is not told that the
+  flag is on, so `hellnah` cannot deny instead. Denies still hold under it.
+- **A hook that fails** blocks the call: a timeout, a crash or an answer agy cannot read. agy waits
+  30 seconds for the hook unless its entry sets another `timeout`.

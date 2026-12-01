@@ -27,14 +27,14 @@ in `files.toml`. A location defined in two files fails the load, naming both.
 Every rule has one of four decisions:
 
 - `always_deny`: the call does not run, and the agent reads the rule's `reason`.
-- `ask_user`: Claude Code asks you before the call runs.
+- `ask_user`: the harness asks you before the call runs, or denies it where it cannot ask.
 - `allow`: the call runs without asking.
-- `let_harness_decide`: `hellnah` says nothing, and Claude Code's own rules decide.
+- `let_harness_decide`: `hellnah` says nothing, and the harness's own rules decide.
 
 For each call, the strongest rule wins: a deny if any deny rule matches, else an ask if any ask rule
 matches. A call is allowed only when an allow rule matches every program it runs, every one of those
 programs is a shell builtin or a file in the `programs` location, and no rule matched as unknown.
-Everything else is left to Claude Code.
+Everything else is left to the harness.
 
 ## Locations
 

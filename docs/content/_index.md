@@ -1,7 +1,7 @@
 ---
 title: hellnah
 intro:
-  lead: A Claude Code hook that **reads what each command does**, then denies, asks or allows it by your policy.
+  lead: A permission hook for coding agents that **reads what each command does**, then denies, asks or allows it by your policy.
   install:
     - via: Homebrew
       command: brew install --cask romnn/tap/hellnah
@@ -21,8 +21,8 @@ An empty `rules.toml` is enough to start. Then check that every case holds:
 
 {{< command "hellnah test" >}}
 
-Then register the hook in log-only mode, in `~/.claude/settings.json`. It answers nothing and
-writes what `hellnah` would have answered, so your sessions run as before:
+Then register the hook in log-only mode. It answers nothing and writes what `hellnah` would have
+answered, so your sessions run as before. For Claude Code:
 
 ```json {title="~/.claude/settings.json, under hooks"}
 "PreToolUse": [{
@@ -35,5 +35,6 @@ writes what `hellnah` would have answered, so your sessions run as before:
 }]
 ```
 
-[The guide]({{< ref "/docs/getting-started.md" >}}) has a prompt that lets your agent write the
-rules, and goes on to reading the log and letting `hellnah` answer.
+[The guide]({{< ref "/docs/getting-started.md" >}}) registers it with Codex, OpenCode, agy and pi
+too. It also has a prompt that lets your agent write the rules, and goes on to reading the log and
+letting `hellnah` answer.

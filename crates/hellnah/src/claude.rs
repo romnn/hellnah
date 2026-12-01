@@ -21,9 +21,7 @@ use hellnah_engine::{
 use serde::Deserialize;
 use serde_json::json;
 
-/// The longest answer, in bytes: POSIX's smallest `PIPE_BUF`, so that one write of it to the
-/// hook's stdout pipe is atomic and Claude Code never reads part of it.
-pub(crate) const MAX_ANSWER_BYTES: usize = 512;
+use crate::{Call, Read};
 
 /// The parts of a `PreToolUse` payload the adapter reads.
 #[derive(Debug, Deserialize)]
@@ -34,42 +32,24 @@ pub(crate) struct Payload {
     cwd: String,
 }
 
-/// Which call a payload is, for the log: its tool and working directory, and the session and
-/// tool-call ids that find it in the session's transcript.
-pub(crate) struct Call {
-    tool: String,
-    cwd: String,
-    session_id: Option<String>,
-    tool_use_id: Option<String>,
-}
-
-impl Call {
-    /// Returns the call a payload is, with the ids of its raw `input` when they are strings.
-    ///
-    /// The ids are read apart from the [`Payload`], so answering never depends on them.
-    pub(crate) fn of(payload: &Payload, input: &str) -> Self {
-        let raw: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
-        let id = |key: &str| {
-            raw.get(key)
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        };
-        Self {
-            tool: payload.tool_name.clone(),
-            cwd: payload.cwd.clone(),
-            session_id: id("session_id"),
-            tool_use_id: id("tool_use_id"),
-        }
-    }
-}
-
-/// What the hook made of one call, for the log.
-pub(crate) struct Decided {
-    /// The call, unless its payload does not parse.
-    pub(crate) call: Option<Call>,
-    /// The request and its verdict, `None` for a tool the engine has no opinion on, or why
-    /// there is none.
-    pub(crate) outcome: Result<Option<(Request, Verdict)>, String>,
+/// Reads a payload, or says why it is none.
+pub(crate) fn read(
+    input: &str,
+    environment: &Environment,
+    snapshots: Option<&Path>,
+) -> Result<Read, String> {
+    let payload: Payload = serde_json::from_str(input)
+        .map_err(|err| format!("hellnah: the hook payload is not a PreToolUse payload: {err}"))?;
+    Ok(Read {
+        call: Call::new(
+            &payload.tool_name,
+            &payload.cwd,
+            "/session_id",
+            "/tool_use_id",
+        ),
+        requests: request(&payload, environment, snapshots)
+            .map(|request| request.into_iter().collect()),
+    })
 }
 
 /// Returns the request a payload asks about, `None` for a tool the engine has no opinion on,
@@ -136,15 +116,8 @@ const fn file(access: FileAccess, path: String) -> Action {
     Action::File { access, path }
 }
 
-/// The part of [`MAX_ANSWER_BYTES`] the answer's JSON keeps for the reason; the rest holds
-/// the envelope and the final newline.
-const MAX_REASON_BYTES: usize = MAX_ANSWER_BYTES - 128;
-
 /// Returns the answer to print for a verdict, with its final newline, or `None` to stay
 /// silent.
-///
-/// The reason is cut to [`MAX_REASON_BYTES`] before it is serialized; when escaping still
-/// makes the answer longer than [`MAX_ANSWER_BYTES`], a short fixed reason replaces it.
 pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
     let decision = match verdict.decision {
         Decision::AlwaysDeny => "deny",
@@ -152,72 +125,24 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
         Decision::Allow => "allow",
         Decision::LetHarnessDecide => return None,
     };
-    let mut reason = if verdict.reasons.is_empty() {
-        format!("hellnah: {}", verdict.decision)
-    } else {
-        format!("hellnah: {}", verdict.reasons.join(" "))
-    };
-    if reason.len() > MAX_REASON_BYTES {
-        let mut end = MAX_REASON_BYTES;
-        while !reason.is_char_boundary(end) {
-            end -= 1;
-        }
-        reason.truncate(end);
-    }
-    let output = |reason: &str| {
-        let mut output = json!({
+    Some(pre_tool_use(
+        decision,
+        format!("hellnah: {}", crate::reasons(verdict)),
+    ))
+}
+
+/// Returns a `PreToolUse` answer with a permission decision and its reason, which Codex reads
+/// as well.
+pub(crate) fn pre_tool_use(decision: &str, reason: String) -> String {
+    crate::bounded(reason, |reason| {
+        json!({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": decision,
                 "permissionDecisionReason": reason,
             }
         })
-        .to_string();
-        output.push('\n');
-        output
-    };
-    let full = output(&reason);
-    if full.len() <= MAX_ANSWER_BYTES {
-        return Some(full);
-    }
-    Some(output(&format!(
-        "hellnah: {}; the reason is too long to show",
-        verdict.decision
-    )))
-}
-
-/// Returns the log line for a call, with its final newline, or `None` for a tool the engine
-/// has no opinion on: when it ran, `time` in seconds since the Unix epoch, which call it was,
-/// and what the hook decided or why it could not.
-///
-/// A file tool's line holds its path, never the content it writes.
-pub(crate) fn log_line(decided: &Decided, time: u64) -> Option<String> {
-    let mut line = serde_json::Map::new();
-    line.insert("time".to_owned(), json!(time));
-    if let Some(call) = &decided.call {
-        line.insert("session_id".to_owned(), json!(call.session_id));
-        line.insert("tool_use_id".to_owned(), json!(call.tool_use_id));
-        line.insert("tool".to_owned(), json!(call.tool));
-        line.insert("cwd".to_owned(), json!(call.cwd));
-    }
-    match &decided.outcome {
-        Ok(None) => return None,
-        Ok(Some((request, verdict))) => {
-            let action = match &request.action {
-                Action::Shell { command, .. } => json!({ "command": command }),
-                Action::File { access, path } => {
-                    json!({ "access": format!("{access:?}").to_lowercase(), "path": path })
-                }
-            };
-            line.insert("action".to_owned(), action);
-            line.insert("decision".to_owned(), json!(verdict.decision.to_string()));
-            line.insert("reasons".to_owned(), json!(verdict.reasons));
-        }
-        Err(message) => {
-            line.insert("error".to_owned(), json!(message));
-        }
-    }
-    Some(format!("{}\n", serde_json::Value::Object(line)))
+    })
 }
 
 /// Claude Code's own wrapper functions, which a snapshot defines after the user's and which
@@ -374,7 +299,8 @@ fn ends_quoted(line: &str, mut quoted: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Environment, MAX_ANSWER_BYTES, Payload, answer, defined_names, request};
+    use super::{Environment, Payload, answer, defined_names, request};
+    use crate::MAX_ANSWER_BYTES;
     use hellnah_engine::{Action, Decision, Dialect, FileAccess, Verdict};
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {

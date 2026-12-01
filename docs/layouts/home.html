@@ -27,14 +27,11 @@
     <div class="decide__tabs">
       {{- range $index, $harness := hugo.Data.harnesses.harnesses }}
       <input type="radio" name="harness" id="harness-{{ .id }}" class="decide__radio"{{ if eq $index 0 }} checked{{ end }}>
-      <label for="harness-{{ .id }}" class="decide__tab{{ if not .hook }} decide__tab--planned{{ end }}">{{ .name }}{{ if not .hook }}<span class="decide__planned">planned</span>{{ end }}</label>
+      <label for="harness-{{ .id }}" class="decide__tab">{{ .name }}</label>
       <div class="decide__panel">
-        {{- if not .hook }}
-        <p class="decide__status"><code>hellnah</code> has no {{ .name }} hook yet. This is what each decision will do there, from probes of {{ .name }}'s hooks.</p>
-        {{- end }}
         {{ partial "decision-tree.html" (dict "page" $ "harness" . "note" false) }}
         {{- with .note }}
-        <p class="decide__status decide__status--after">{{ $.RenderString . }}</p>
+        <div class="decide__note">{{ $.RenderString (dict "display" "block") . }}</div>
         {{- end }}
         {{- with site.GetPage (printf "/docs/decisions/%s" .id) }}
         <p class="decide__more"><a href="{{ .RelPermalink }}">More on {{ .Title }}</a></p>

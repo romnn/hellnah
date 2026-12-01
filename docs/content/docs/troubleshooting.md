@@ -38,16 +38,16 @@ not read, such as a config file the program loads. The call is then not decided 
 cannot be allowed by any rule. If that is what you want, remove the example from `not_match`; if
 the call should be allowed, it needs to be written in a form `hellnah` can read.
 
-## A call goes to Claude Code when you expected a decision
+## A call is left to the harness when you expected a decision
 
 Run it through log-only mode, or a one-case corpus file, and read its `reasons`:
 
 - `could not rule out: rule "…" matched`: that rule's fact or option is unknown for this call.
   [Commands `hellnah` reads]({{< ref "commands.md" >}}) says when each fact is unknown.
 - `part of the command cannot be analyzed: …`: part of the command is opaque, such as a variable as
-  a command name or code made while it runs. `hellnah` leaves such calls to Claude Code on purpose.
-- An empty list: no rule applies to the call. Add one, or leave it to Claude Code.
+  a command name or code made while it runs. `hellnah` leaves such calls to the harness on purpose.
+- An empty list: no rule applies to the call. Add one, or leave it to the harness.
 
-A call an `allow` rule matches is still left to Claude Code when one of its programs is not in the
+A call an `allow` rule matches is still left to the harness when one of its programs is not in the
 `programs` location. Add the program's directory there, and remember that a symlink counts by the
 file it leads to.

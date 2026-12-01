@@ -1,20 +1,27 @@
 ---
 title: pi
-description: What each hellnah decision will do in the pi coding agent, which hellnah has no hook for yet.
+description: What each hellnah decision does in the pi coding agent, which has no permission system of its own.
 weight: 5
 ---
 
 # pi
 
-> [!NOTE]
-> `hellnah` has no hook for pi yet; `hellnah hook claude` is the only one. This page says what
-> each decision will do there, from live probes of pi's hooks.
+pi has no permission system of its own, so `hellnah` comes as an extension,
+[`integrations/pi/hellnah.ts`](https://github.com/romnn/hellnah/blob/main/integrations/pi/hellnah.ts),
+which runs `hellnah hook pi` for every tool call.
+[Getting started]({{< ref "/docs/getting-started.md#4-try-it-in-log-only-mode" >}}) shows how to
+install it.
 
-pi has no permission system of its own, so `hellnah` will be a pi extension, and both `allow` and
-`let_harness_decide` mean the call runs. An ask is pi's confirmation dialog, always with a
-timeout: in RPC mode pi reports a UI whether or not anyone is behind the client, and an unanswered
-dialog would wait forever.
-
-## What each decision will do
+## What each decision does
 
 {{< decision-tree "pi" >}}
+
+An `allow` rule changes nothing in pi, since every call that `hellnah` does not stop runs.
+
+## Limits
+
+- **An ask without a human** is blocked. Print mode has no UI, so the dialog answers no at once. In
+  RPC mode the dialog waits 60 seconds for the client, then answers no.
+- **When `hellnah` fails** to answer within 10 seconds, exits with an error or does not start, the
+  call is blocked with the error as its reason.
+- **An extension that fails to load** stops pi from starting.

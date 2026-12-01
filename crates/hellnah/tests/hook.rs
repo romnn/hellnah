@@ -371,3 +371,105 @@ fn tests_the_corpus() -> Result<()> {
     }
     Ok(())
 }
+
+/// Codex gets a deny for a deny and for an ask, which it cannot show, and nothing otherwise.
+/// The Codex hook's workspace is the directory it starts in, and hellnah reads only POSIX paths,
+/// so on Windows, where that directory is a drive path, the hook cannot decide.
+#[cfg(unix)]
+#[gtest]
+fn answers_codex() -> Result<()> {
+    let policy = default_policy();
+    let hook = ["hook", "codex"];
+    let deny = run(&hook, &policy, &bash_payload("timeout 5 git push --force"))?;
+    expect_that!(decision(&deny)?, eq("deny"));
+    let ask = run(&hook, &policy, &bash_payload("git reset --hard"))?;
+    expect_that!(decision(&ask)?, eq("deny"));
+    expect_that!(reason(&ask)?, contains_substring("a human must run this"));
+    let silent = run(&hook, &policy, &bash_payload("git status"))?;
+    expect_that!(silent.stdout, is_empty());
+    // A patch is decided by every file it touches, so one secret among them asks.
+    let patch = indoc! {"
+        *** Begin Patch
+        *** Add File: /w/notes.md
+        +x
+        *** Update File: /h/.ssh/config
+        *** End Patch
+    "};
+    let patched = run(
+        &hook,
+        &policy,
+        &payload("apply_patch", &serde_json::json!({"command": patch})),
+    )?;
+    expect_that!(decision(&patched)?, eq("deny"));
+    // A malformed payload exits with status 2, which Codex reads as a deny.
+    let malformed = run(
+        &hook,
+        &policy,
+        &payload("apply_patch", &serde_json::json!({})),
+    )?;
+    expect_that!(malformed.status.code(), some(eq(2)));
+    expect_that!(malformed.stdout, is_empty());
+    Ok(())
+}
+
+/// agy gets exactly `decision` and `reason`, with its own names for the decisions.
+#[gtest]
+fn answers_agy() -> Result<()> {
+    let call = |command: &str| {
+        serde_json::json!({
+            "conversationId": "c",
+            "cwd": "/w",
+            "workspacePaths": ["/w"],
+            "toolCall": {"name": "run_command", "id": "t", "args": {"CommandLine": command}},
+        })
+        .to_string()
+    };
+    let hook = ["hook", "agy"];
+    let deny = run(&hook, &default_policy(), &call("git push --force"))?;
+    let answer: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&deny.stdout)?;
+    expect_that!(
+        answer.keys().cloned().collect::<Vec<_>>(),
+        elements_are![eq("decision"), eq("reason")]
+    );
+    expect_that!(answer["decision"].as_str(), some(eq("deny")));
+    let ask = run(&hook, &default_policy(), &call("git reset --hard"))?;
+    let answer: serde_json::Value = serde_json::from_slice(&ask.stdout)?;
+    expect_that!(answer["decision"].as_str(), some(eq("force_ask")));
+    expect_that!(
+        run(&hook, &default_policy(), &call("git status"))?.stdout,
+        is_empty()
+    );
+    Ok(())
+}
+
+/// The shims always get one answer: the decision by its policy name, `let_harness_decide`
+/// included, and `defer` in log-only mode, even for a payload that does not parse.
+#[gtest]
+fn answers_shims() -> Result<()> {
+    let call = |tool: &str, input: serde_json::Value| {
+        serde_json::json!({"tool": tool, "input": input, "cwd": "/w", "workspace": ["/w"]})
+            .to_string()
+    };
+    let answer = |output: &Output| -> Result<String> {
+        let answer: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        Ok(answer["decision"].as_str().or_fail()?.to_owned())
+    };
+    let push = call("shell", serde_json::json!({"command": "git push --force"}));
+    let deny = run(&["hook", "opencode"], &default_policy(), &push)?;
+    expect_that!(answer(&deny)?, eq("always_deny"));
+    let status = call("bash", serde_json::json!({"command": "git status"}));
+    let silent = run(&["hook", "pi"], &default_policy(), &status)?;
+    expect_that!(answer(&silent)?, eq("let_harness_decide"));
+    let malformed = run(&["hook", "pi"], &default_policy(), "not json")?;
+    expect_that!(malformed.status.code(), some(eq(2)));
+    expect_that!(malformed.stdout, is_empty());
+
+    let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log-only/shims.jsonl");
+    let hook = ["hook", "opencode", "--log-only", log.to_str().or_fail()?];
+    for input in [push.as_str(), "not json"] {
+        let output = run(&hook, &default_policy(), input)?;
+        expect_that!(output.status.code(), some(eq(0)));
+        expect_that!(answer(&output)?, eq("defer"));
+    }
+    Ok(())
+}

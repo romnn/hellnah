@@ -12,19 +12,20 @@ against your real sessions before it decides anything.
 
 ## Turn it on
 
-Register the hook with `--log-only` and the file to write:
+Register the hook with `--log-only` and the file to write.
+[Getting started]({{< ref "getting-started.md#4-try-it-in-log-only-mode" >}}) shows how for each
+harness.
 
-```json {title="~/.claude/settings.json"}
-{
-  "type": "command",
-  "command": "hellnah hook claude --log-only ~/.local/state/hellnah/decisions.jsonl",
-  "onFailure": "continue"
-}
-```
+`hellnah` creates the file and its directory, readable only by you. An error, a policy that does not
+load included, goes into the log instead of stopping the call.
 
-`hellnah` creates the file and its directory, readable only by you, and always exits with status 0:
-an error, a policy that does not load included, goes into the log instead. `"onFailure":
-"continue"` keeps a crash or a timeout from blocking the call.
+A crash or a timeout, which `hellnah` cannot log, is the harness's to handle:
+
+- **Claude Code** lets the call through, with `"onFailure": "continue"`.
+- **Codex** lets the call through.
+- **agy** blocks the call.
+- **The OpenCode plugin and the pi extension** block the call, as they do when `hellnah` does not
+  start. They give `hellnah` 10 seconds.
 
 ## What each line holds
 
@@ -38,8 +39,11 @@ One JSON object per call of a tool `hellnah` reads:
   `reasons` says what it could not rule out, such as `could not rule out: rule "git push" matched`
   or `part of the command cannot be analyzed: …`, and is empty when no rule applied.
 - `action`: the shell `command`, or the file-tool call's `access` and `path`.
-- `session_id` and `tool_use_id`: where to find the call in the session's transcript, under
-  `~/.claude/projects/`, to see what actually happened.
+- `tool`: the harness's name for the tool, such as `Bash` in Claude Code and Codex, `shell` in
+  OpenCode or `run_command` in agy.
+- `session_id` and `tool_use_id`: where to find the call in the session's transcript, such as
+  Claude Code's under `~/.claude/projects/`, to see what actually happened. The pi extension
+  reports no session, so its `session_id` is `null`.
 
 ## Read it
 
