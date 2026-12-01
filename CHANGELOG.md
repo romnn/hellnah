@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.3.0
+
 - **Hooks for Codex, agy, OpenCode and pi,** next to Claude Code's, all deciding with the same
   policy:
   - `hellnah hook codex` answers Codex's `PreToolUse`. Codex cannot ask, so an `ask_user`
