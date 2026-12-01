@@ -65,7 +65,7 @@ out of the way and the agent's own permission rules decide.
         <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-narrow.svg" />
         <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-light.svg" />
         <img
-            width="90%"
+            width="85%"
             alt="The path of a call: `hellnah` reads it, then asks whether a deny rule, an ask rule or an allow rule decides it, and otherwise leaves it to Claude Code, with what each decision does."
             src="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions.svg"
         />
