@@ -373,6 +373,9 @@ fn tests_the_corpus() -> Result<()> {
 }
 
 /// Codex gets a deny for a deny and for an ask, which it cannot show, and nothing otherwise.
+/// The Codex hook's workspace is the directory it starts in, and hellnah reads only POSIX paths,
+/// so on Windows, where that directory is a drive path, the hook cannot decide.
+#[cfg(unix)]
 #[gtest]
 fn answers_codex() -> Result<()> {
     let policy = default_policy();
