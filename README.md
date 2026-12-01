@@ -3,8 +3,8 @@
 <p align="center">A permission hook that reads what an agent's commands do.</p>
 
 <p align="center">
-    <a href="#install">Install</a> · <a href="#example">Example</a> ·
-    <a href="#decisions">Decisions</a> · <a href="#the-policy">Policy</a> ·
+    <a href="#decisions">Decisions</a> · <a href="#install">Install</a> ·
+    <a href="#example">Example</a> · <a href="#the-policy">Policy</a> ·
     <a href="https://romnn.github.io/hellnah/">Documentation</a>
 </p>
 
@@ -53,6 +53,30 @@ git push --force origin main
 
 - Sandboxing. `hellnah` decides before a call runs; it does not watch what the call does. Use the
   harness's sandbox, a container or a VM for that.
+
+## Decisions
+
+`hellnah` asks its questions in this order, and the first "yes" decides:
+
+<p align="center">
+    <picture>
+        <source
+            media="(max-width: 600px) and (prefers-color-scheme: light)"
+            srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-narrow-light.svg"
+        />
+        <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-narrow.svg" />
+        <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-light.svg" />
+        <img
+            alt="The path of a call: `hellnah` reads it, then asks whether a deny rule, an ask rule or an allow rule decides it, and otherwise leaves it to Claude Code, with what each decision does."
+            src="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions.svg"
+        />
+    </picture>
+</p>
+
+When `hellnah` cannot be sure a rule applies, that rule decides nothing, and the call is never
+allowed. The [decisions page](https://romnn.github.io/hellnah/docs/decisions/) has the same diagram
+for Codex, OpenCode, agy and pi, where some decisions differ. Codex's hook cannot ask, for one, so an
+ask is a deny there.
 
 ## Install
 
@@ -239,30 +263,6 @@ to the harness's own permission rules, so keep them in place.
 
 [Getting started](https://romnn.github.io/hellnah/docs/getting-started/) goes through each step,
 and [log-only mode](https://romnn.github.io/hellnah/docs/log-only/) shows how to read the log.
-
-## Decisions
-
-`hellnah` asks its questions in this order, and the first "yes" decides:
-
-<p align="center">
-    <picture>
-        <source
-            media="(max-width: 600px) and (prefers-color-scheme: light)"
-            srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-narrow-light.svg"
-        />
-        <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-narrow.svg" />
-        <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions-light.svg" />
-        <img
-            alt="The path of a call: `hellnah` reads it, then asks whether a deny rule, an ask rule or an allow rule decides it, and otherwise leaves it to Claude Code, with what each decision does."
-            src="https://raw.githubusercontent.com/romnn/hellnah/main/docs/screenshots/decisions.svg"
-        />
-    </picture>
-</p>
-
-When `hellnah` cannot be sure a rule applies, that rule decides nothing, and the call is never
-allowed. The [decisions page](https://romnn.github.io/hellnah/docs/decisions/) has the same diagram
-for Codex, OpenCode, agy and pi, where some decisions differ. Codex's hook cannot ask, for one, so an
-ask is a deny there.
 
 ## The policy
 
