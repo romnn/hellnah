@@ -1,6 +1,7 @@
 # What each decision does in each harness, shown by the decision diagram on the landing page and on
-# each harness's page. The meanings of the harnesses without a hook yet come from live probes of
-# their hooks, recorded in research/harness-contracts.md.
+# each harness's page. Each text follows the harness's adapter in crates/hellnah/src, or its shim in
+# integrations/, and what the harness does with that answer comes from the live probes recorded in
+# research/harness-contracts.md.
 
 # Every text is Markdown: one sentence a line, separated by a blank line, and a list after a colon
 # as `- ` items, so each box reads at a glance.
@@ -48,6 +49,7 @@ harnesses:
         - its classifier, when auto mode is on
   - id: codex
     name: Codex
+    hook: hellnah hook codex
     outcomes:
       always_deny: |
         Blocked, and the agent reads the reason.
@@ -58,34 +60,47 @@ harnesses:
 
         The call is denied, with a reason saying that a human must run it.
       allow: |
-        Codex's hook cannot allow a call outright, only approve a prompt Codex raises itself.
+        `hellnah` says nothing, since Codex's hook cannot allow a call.
 
-        In a headless run, nothing allows a call Codex would prompt for.
+        Codex decides as if `hellnah` were not there.
       let_harness_decide: |
         Codex decides, by:
 
         - its execpolicy rules
         - its sandbox
-        - its approval reviewer
-    note: Every hook failure lets the call run, and `write_stdin` bypasses hooks, so Codex's execpolicy and sandbox stay the layer that enforces; `hellnah` adds denies and their reasons.
+        - its approval prompt or reviewer
+    note: |
+      Codex runs a call without the hook when:
+
+      - the hook times out or crashes
+      - you have not trusted the hook, or it changed since you did
+      - the agent types into a running program with `write_stdin`
+
+      So Codex's execpolicy and sandbox stay the layer that enforces.
   - id: opencode
     name: OpenCode
+    hook: hellnah hook opencode
     outcomes:
       always_deny: Blocked.
       ask_user: |
-        It depends on how OpenCode runs:
+        A shell command is denied, with a reason saying that a human must run it.
 
-        - the TUI asks you
+        A file tool's call gets OpenCode's prompt with the reason, except:
+
         - `opencode run` rejects the call
-        - `opencode run --auto` approves it, which the hook cannot see
+        - `opencode run --auto` approves it, which the plugin cannot see
       allow: |
         Runs, even over an `ask` in OpenCode's permission configuration.
 
-        A configured `deny` still wins.
+        A deny from that configuration or from another plugin still wins.
       let_harness_decide: OpenCode's permission configuration decides.
-    note: A plugin that fails to load is skipped, so calls then run unchecked.
+    note: |
+      When `hellnah` gives no answer within 10 seconds, the call is blocked.
+
+      A plugin that fails to load is skipped, so calls then run unchecked.
   - id: agy
     name: agy
+    hook: hellnah hook agy
     outcomes:
       always_deny: Blocked, even under `--dangerously-skip-permissions`.
       ask_user: |
@@ -103,15 +118,19 @@ harnesses:
         agy's own rules and prompts decide.
 
         Headless, a call that would prompt is denied.
-    note: The hook is registered globally, since agy skips a workspace's hooks until the workspace is trusted. A hook failure blocks the call.
+    note: |
+      The hook goes in agy's global hooks file, since agy skips a workspace's hooks until you trust the workspace.
+
+      A hook that fails blocks the call.
   - id: pi
     name: pi
+    hook: hellnah hook pi
     outcomes:
       always_deny: Blocked, and the agent reads the reason.
       ask_user: |
-        pi shows a confirmation dialog:
+        pi shows a confirmation dialog with the reason:
 
-        - confirmed before it times out, the call runs
+        - confirmed within 60 seconds, the call runs
         - otherwise, it is blocked
         - without a UI, as in print mode, it is blocked at once
       allow: Runs.
@@ -119,4 +138,7 @@ harnesses:
         Runs.
 
         pi has no permission system of its own, so leaving a call to pi allows it.
-    note: A hook that throws blocks the call, and one that fails to load stops pi from starting.
+    note: |
+      When `hellnah` gives no answer within 10 seconds, the call is blocked.
+
+      An extension that fails to load stops pi from starting.

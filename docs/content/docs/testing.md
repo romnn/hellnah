@@ -16,7 +16,7 @@ weight: 5
 On the [example policy](https://github.com/romnn/hellnah/tree/main/policy) it prints:
 
 ```text
-the policy's examples and 261 corpus cases in 10 files hold
+the policy's examples and 270 corpus cases in 11 files hold
 ```
 
 It exits with status 1 when a check fails, so it can guard a deployment or run in CI.
@@ -73,7 +73,7 @@ reasons of the rules that decided it:
 
 ```text
 corpus/app.toml:13: "rm -rf ../..": expected allow, got always_deny (Deleting the root or home directory deletes everything under it. This changes files outside the workspace.)
-1 failures in the policy's examples and 261 corpus cases in 10 files
+1 failures in the policy's examples and 270 corpus cases in 11 files
 ```
 
 A failing example names the file, the rule and the example instead:

@@ -132,9 +132,6 @@
     margin-right: 0.25rem;
   }
 
-
-
-  /* The tabs fit one row; a panel says when its harness is planned. */
   .intro__title {
     font-size: 2.2rem;
   }
@@ -306,9 +303,10 @@
   color: var(--muted);
 }
 
-/* Inline code looks as the theme sets it in prose, which the landing page's diagram sits outside
-   of; a flag broken across lines reads as two words. */
-.tree code {
+/* Inline code looks as the theme sets it in prose, which the landing page's diagram and its notes
+   sit outside of; a flag broken across lines reads as two words. */
+.tree code,
+.decide__note code {
   padding: 0.1em 0;
   border-inline: 0.2em solid var(--gray-100);
   border-radius: 0.25rem;
@@ -490,15 +488,6 @@
   outline-offset: 2px;
 }
 
-.decide__planned {
-  padding: 0 0.35rem;
-  border: 1px solid var(--gray-200);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 0.7rem;
-  font-weight: 400;
-}
-
 .decide__panel {
   order: 2;
   display: none;
@@ -511,14 +500,25 @@
   display: block;
 }
 
-.decide__status {
-  margin: 0 0 1.25rem;
-  color: var(--muted);
-  font-size: 0.92rem;
+/* The harness's limits, under its diagram, in the diagram's line-by-line style. */
+/* What the harness cannot enforce, at the size of the diagram's own text, since it is easy to miss. */
+.decide__note {
+  margin: 1.25rem 0 0;
+  font-size: 0.95rem;
 }
 
-.decide__status--after {
-  margin: 1rem 0 0;
+.decide__note :where(p, ul) {
+  max-width: none;
+  margin: 0;
+}
+
+.decide__note :where(p, ul) + :where(p, ul) {
+  margin-top: 0.2rem;
+}
+
+.decide__note ul {
+  padding-left: 1.1rem;
+  list-style: disc;
 }
 
 .decide__more {
@@ -527,8 +527,7 @@
 }
 
 @media (max-width: 40rem) {
-  /* The tab labels share one row as grid columns; the open panel spans the row below and says
-     when its harness is planned. */
+  /* The tab labels share one row as grid columns; the open panel spans the row below. */
   .decide__tabs {
     display: grid;
     grid-template-columns: repeat(5, auto);
@@ -545,17 +544,6 @@
     font-size: 0.8rem;
     white-space: nowrap;
   }
-
-
-
-  .decide__planned {
-    display: none;
-  }
-}
-
-/* A planned harness's tab is dimmed; its panel says that it is planned. */
-.decide__tab--planned {
-  opacity: 0.6;
 }
 
 @media (max-width: 44rem) {

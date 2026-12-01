@@ -1,6 +1,6 @@
 ---
 title: Decisions
-description: The four decisions hellnah gives, the order it checks them in, and what each one does in Claude Code and in the harnesses that do not have a hook yet.
+description: The four decisions hellnah gives, the order it checks them in, and what each one does in Claude Code, Codex, OpenCode, agy and pi.
 weight: 2
 ---
 
@@ -30,7 +30,8 @@ What a decision does depends on the harness, since each one gives its hook diffe
 Codex, for example, a hook cannot ask, so an ask becomes a deny that tells the agent a human must
 run the command.
 
-- **[Claude Code]({{< ref "claude-code.md" >}})** — `hellnah hook claude`.
-- **[Codex]({{< ref "codex.md" >}})**, **[OpenCode]({{< ref "opencode.md" >}})**,
-  **[agy]({{< ref "agy.md" >}})** and **[pi]({{< ref "pi.md" >}})** — planned: `hellnah` has no hook
-  for them yet, and these pages say what each decision will do there.
+- **[Claude Code]({{< ref "claude-code.md" >}})** — `hellnah hook claude`, a `PreToolUse` hook.
+- **[Codex]({{< ref "codex.md" >}})** — `hellnah hook codex`, a `PreToolUse` hook that can only deny.
+- **[OpenCode]({{< ref "opencode.md" >}})** — `hellnah hook opencode`, run by a plugin.
+- **[agy]({{< ref "agy.md" >}})** — `hellnah hook agy`, a `PreToolUse` hook in agy's global hooks file.
+- **[pi]({{< ref "pi.md" >}})** — `hellnah hook pi`, run by an extension.

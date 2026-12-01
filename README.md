@@ -53,8 +53,6 @@ git push --force origin main
 
 - Sandboxing. `hellnah` decides before a call runs; it does not watch what the call does. Use the
   harness's sandbox, a container or a VM for that.
-- Harnesses other than Claude Code, for now. Hooks for Codex, OpenCode, agy and pi are
-  [planned](https://romnn.github.io/hellnah/docs/decisions/).
 
 ## Install
 
@@ -68,8 +66,8 @@ brew install --cask romnn/tap/hellnah
 cargo install --locked hellnah
 ```
 
-It needs [Claude Code](https://code.claude.com), and keeps Claude Code's own permission rules in
-place: a call `hellnah` is not sure about goes on to them.
+It works with Claude Code, Codex, OpenCode, agy and pi. A call `hellnah` is not sure about goes on
+to the harness's own permission rules, so keep them in place.
 
 ## Example
 
@@ -78,7 +76,7 @@ place: a call `hellnah` is not sure about goes on to them.
     - `*.toml`: the rules, as in [`policy/default.toml`](policy/default.toml).
     - `corpus/*.toml`: the calls each rule must decide, as in [`policy/corpus/`](policy/corpus).
 
-    An empty `rules.toml` is enough to start, and leaves every call to Claude Code.
+    An empty `rules.toml` is enough to start, and leaves every call to your harness.
 
     > [!TIP]
     > <details>
@@ -113,8 +111,9 @@ place: a call `hellnah` is not sure about goes on to them.
     hellnah test
     ```
 
-3. **Try it in log-only mode.** Add the hook to `~/.claude/settings.json`. It answers nothing and
-   writes what it would have answered, one JSON line per call, so your sessions run as before:
+3. **Try it in log-only mode.** The hook answers nothing and writes what it would have answered,
+   one JSON line per call, so your sessions run as before. For Claude Code, add it to
+   `~/.claude/settings.json`:
 
     ```json
     {
@@ -135,8 +134,108 @@ place: a call `hellnah` is not sure about goes on to them.
     }
     ```
 
-4. **Turn it on.** Once the log looks right, change the command to `hellnah hook claude` and
-   `onFailure` to `"block"`, so a crash or a timeout blocks the call instead of letting it through.
+    > [!TIP]
+    > <details>
+    > <summary><strong>Codex</strong>, with its config</summary>
+    > <br />
+    >
+    > Add the hook to `~/.codex/config.toml`, then start Codex and trust it under `/hooks`:
+    >
+    > ```toml
+    > [[hooks.PreToolUse]]
+    > matcher = "^(Bash|apply_patch)$"
+    >
+    > [[hooks.PreToolUse.hooks]]
+    > type = "command"
+    > command = "hellnah hook codex --log-only ~/.local/state/hellnah/decisions.jsonl"
+    > ```
+    >
+    > </details>
+    >
+    > <details>
+    > <summary><strong>OpenCode</strong>, with its plugin</summary>
+    > <br />
+    >
+    > Copy the plugin into `~/.config/opencode/plugins/`:
+    >
+    > ```bash
+    > mkdir -p ~/.config/opencode/plugins
+    > curl -fsSL -o ~/.config/opencode/plugins/hellnah.ts \
+    >   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/opencode/hellnah.ts
+    > ```
+    >
+    > Then turn on log-only mode in its `ARGS`, with a full path to the log:
+    >
+    > ```ts
+    > const ARGS = [
+    >   "hook",
+    >   "opencode",
+    >   "--log-only",
+    >   `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
+    > ]
+    > ```
+    >
+    > </details>
+    >
+    > <details>
+    > <summary><strong>agy</strong>, with its config</summary>
+    > <br />
+    >
+    > Add the hook to the global `~/.gemini/config/hooks.json`, since agy skips a workspace's hooks
+    > until you trust the workspace:
+    >
+    > ```json
+    > {
+    >   "hellnah": {
+    >     "PreToolUse": [
+    >       {
+    >         "matcher": "run_command|write_file",
+    >         "hooks": [
+    >           {
+    >             "type": "command",
+    >             "command": "hellnah hook agy --log-only ~/.local/state/hellnah/decisions.jsonl"
+    >           }
+    >         ]
+    >       }
+    >     ]
+    >   }
+    > }
+    > ```
+    >
+    > </details>
+    >
+    > <details>
+    > <summary><strong>pi</strong>, with its extension</summary>
+    > <br />
+    >
+    > Copy the extension into `~/.pi/agent/extensions/`:
+    >
+    > ```bash
+    > mkdir -p ~/.pi/agent/extensions
+    > curl -fsSL -o ~/.pi/agent/extensions/hellnah.ts \
+    >   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/pi/hellnah.ts
+    > ```
+    >
+    > Then turn on log-only mode in its `ARGS`, with a full path to the log:
+    >
+    > ```ts
+    > const ARGS = [
+    >   "hook",
+    >   "pi",
+    >   "--log-only",
+    >   `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
+    > ]
+    > ```
+    >
+    > </details>
+
+4. **Turn it on.** Once the log looks right, remove `--log-only` and its file:
+
+    - **Claude Code:** from the command, and set `onFailure` to `"block"`, so a crash or a timeout
+      blocks the call instead of letting it through.
+    - **Codex:** from the command, then trust the changed hook under `/hooks`.
+    - **agy:** from the command.
+    - **OpenCode and pi:** from `ARGS`.
 
 [Getting started](https://romnn.github.io/hellnah/docs/getting-started/) goes through each step,
 and [log-only mode](https://romnn.github.io/hellnah/docs/log-only/) shows how to read the log.
@@ -162,7 +261,8 @@ and [log-only mode](https://romnn.github.io/hellnah/docs/log-only/) shows how to
 
 When `hellnah` cannot be sure a rule applies, that rule decides nothing, and the call is never
 allowed. The [decisions page](https://romnn.github.io/hellnah/docs/decisions/) has the same diagram
-for Codex, OpenCode, agy and pi, whose hooks are planned.
+for Codex, OpenCode, agy and pi, where some decisions differ. Codex's hook cannot ask, for one, so an
+ask is a deny there.
 
 ## The policy
 

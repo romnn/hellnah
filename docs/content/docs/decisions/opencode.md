@@ -1,19 +1,34 @@
 ---
 title: OpenCode
-description: What each hellnah decision will do in OpenCode, which hellnah has no hook for yet.
+description: What each hellnah decision does in OpenCode, which calls it can ask about, and what happens when the plugin fails.
 weight: 3
 ---
 
 # OpenCode
 
-> [!NOTE]
-> `hellnah` has no hook for OpenCode yet; `hellnah hook claude` is the only one. This page says what
-> each decision will do there, from live probes of OpenCode's hooks.
+OpenCode has no command hook, so `hellnah` comes as a plugin,
+[`integrations/opencode/hellnah.ts`](https://github.com/romnn/hellnah/blob/main/integrations/opencode/hellnah.ts),
+which runs `hellnah hook opencode` for every tool call.
+[Getting started]({{< ref "/docs/getting-started.md#4-try-it-in-log-only-mode" >}}) shows how to
+install it.
 
-OpenCode has no command hook, so `hellnah` will come as a plugin. The plugin reads the command,
-its directory and its shell before OpenCode runs it, and gives the decision in OpenCode's
-permission check, which sees only OpenCode's own reading of the command.
-
-## What each decision will do
+## What each decision does
 
 {{< decision-tree "opencode" >}}
+
+OpenCode can only ask about a call it checks itself, and a shell command may get no check, as
+`cd dir` gets none. So the plugin asks only for a direct call of a file tool:
+
+- `read`, `write`, `edit` and `patch`
+- `glob` and `grep`
+
+Every other call an ask rule matches is denied, with a reason saying that a human must run it. That
+includes every shell command, and a file tool called from OpenCode's code mode.
+
+## Limits
+
+- **`opencode run --auto`** approves a file tool's ask without a prompt. The plugin is not told
+  that the flag is on.
+- **A plugin that fails to load** is skipped, and OpenCode then runs every call without it.
+- **When `hellnah` fails** to answer within 10 seconds, exits with an error or does not start, the
+  call is blocked with the error as its reason.

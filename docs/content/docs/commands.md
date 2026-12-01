@@ -73,7 +73,7 @@ with `effect = ["unknown"]` can match.
 ## What hellnah cannot read
 
 A command, or part of one, that `hellnah` cannot read is opaque: every rule matches it as unknown, so
-nothing allows it and the call goes to Claude Code, while a definite deny or ask elsewhere in the
+nothing allows it and the call goes to the harness, while a definite deny or ask elsewhere in the
 command still decides. Examples:
 
 - code that only exists while the command runs, such as `sh -c "$script"`, which also has
@@ -85,4 +85,4 @@ command still decides. Examples:
 - a git alias or an external git command, a `gh` extension or a kubectl plugin.
 
 `hellnah` never allows what it cannot read. The worst a gap in its models causes is a call left to
-Claude Code.
+the harness.
