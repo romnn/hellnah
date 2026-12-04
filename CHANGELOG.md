@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A lease that names an abbreviated commit id reads like a full one:** `unpinned_lease` is
+  unknown for `git push --force-with-lease=main:c9b2915`, as for a full id, since git resolves
+  both to the commit unless a ref has that name. It is `yes` for a value shorter than git's
+  four-digit minimum.
+
 ## v0.3.0
 
 - **Hooks for Codex, agy, OpenCode and pi,** next to Claude Code's, all deciding with the same

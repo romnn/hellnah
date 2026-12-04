@@ -1005,8 +1005,8 @@ fn receive_pack_runs_a_program() -> Result<()> {
     Ok(())
 }
 
-/// A lease that expects a full-length id may pin what a push overwrites, depending on the
-/// repository's hash, while any other lease does not; the first operand names the repository
+/// A lease that expects an id, full or abbreviated, may pin what a push overwrites, unless a
+/// ref has that name, while any other lease does not; the first operand names the repository
 /// even after `--repo`.
 #[gtest]
 fn only_an_object_id_pins_a_lease() -> Result<()> {
@@ -1043,7 +1043,20 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
             Deny,
         ),
         (
-            format!("{push} --force-with-lease=x:0123abc origin HEAD:x"),
+            format!("{push} --force-with-lease=x:c9b2915 origin HEAD:x"),
+            Unknown,
+        ),
+        (
+            format!("{push} --force-with-lease=x:{} origin HEAD:x", &oid[..39]),
+            Unknown,
+        ),
+        // git abbreviates an id to at least four digits.
+        (
+            format!("{push} --force-with-lease=x:abc origin HEAD:x"),
+            Deny,
+        ),
+        (
+            format!("{push} --force-with-lease=x:0123abg origin HEAD:x"),
             Deny,
         ),
         (format!("{push} --force-with-lease=x: origin HEAD:x"), Deny),

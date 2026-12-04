@@ -214,7 +214,7 @@ Models are compiled into the binary, not configured. Each model turns an argv an
 - **facts:** named, typed meanings, such as `force` for `git push` (from `-f`, `--force`, bundled
   `-fu`, an abbreviation such as `--forc`, or a `+refspec` operand, including after `--`), and
   `unpinned_lease` separately, for a `--force-with-lease` whose expected value a fetch or a ref
-  can move, unknown for one that expects a full-length object id; or `read_only` for `gh api`, proven by the same checks as the
+  can move, unknown for one that expects an object id, full or abbreviated; or `read_only` for `gh api`, proven by the same checks as the
   current Python hook. git also reads `interactive` (`add -p`, `commit -p`, `stash -p` and kin),
   `abort` (`rebase --abort` and kin), `changes_branches` (`branch -d`, `-m`, `-u` and kin) and
   `sets_identity` (`commit --author`, `-c user.*`, a `GIT_AUTHOR_*` assignment, `git config

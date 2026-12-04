@@ -16,9 +16,8 @@ cases = [
   { command = "git push --force-with-lease", expect = "always_deny" },
   { command = "git push --force-with-lease=main origin main", expect = "always_deny" },
   { command = "git push --force-with-lease=main:0123456789abcdef0123456789abcdef01234567 --force-with-lease origin main", expect = "always_deny" },
-  # A ref, an abbreviated id or an expected absence can resolve to what a fetch moved.
+  # A ref or an expected absence can resolve to what a fetch moved.
   { command = "git push --force-with-lease=main:origin/main origin main:main", expect = "always_deny" },
-  { command = "git push --force-with-lease=main:abc123 origin main:main", expect = "always_deny" },
   { command = "git push --force-with-lease=main: origin main:main", expect = "always_deny" },
   { command = "git push origin +main", expect = "always_deny" },
   # git rejects the abbreviation as ambiguous between --force, --force-with-lease and
@@ -110,8 +109,10 @@ cases = [
   { command = "git push --no-force origin main", expect = "let_harness_decide" },
   # The remote's push mapping can force `main`, so the force of the plain push is unknown.
   { command = "git push origin main", expect = "let_harness_decide" },
-  # A lease that names the commit it expects overwrites nothing else, as after a rebase; a
-  # later `--no-force-with-lease` drops an earlier lease.
+  # A lease that names the commit it expects, in full or abbreviated, overwrites nothing else,
+  # as after a rebase, unless a ref has that name; a later `--no-force-with-lease` drops an
+  # earlier lease.
   { command = "git push --force-with-lease=main:0123456789abcdef0123456789abcdef01234567 origin main:main", expect = "let_harness_decide" },
+  { command = "git push --force-with-lease=main:c9b2915 origin main:main", expect = "let_harness_decide" },
   { command = "git push --force-with-lease --no-force-with-lease origin main:main", expect = "let_harness_decide" },
 ]

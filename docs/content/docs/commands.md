@@ -48,9 +48,9 @@ Where configuration can decide it, the fact is unknown. Two examples from git:
   submodules through their own mappings, so it is unknown too; with `--recurse-submodules=no` it is
   `no`.
 - `unpinned_lease` is `yes` for a `--force-with-lease` whose expected value can move, as the
-  remote-tracking branch does when a background fetch updates it. A lease that names a full commit
-  id, as `--force-with-lease=main:<40 hex digits>` does after a rebase, is unknown, so a policy that
-  denies force pushes leaves it to its other rules.
+  remote-tracking branch does when a background fetch updates it. A lease that names a commit id,
+  in full or abbreviated as `--force-with-lease=main:c9b2915` does after a rebase, is unknown, since
+  a ref of that name would win, so a policy that denies force pushes leaves it to its other rules.
 
 ## Files
 
