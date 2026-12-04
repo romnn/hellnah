@@ -83,7 +83,7 @@ impl Behavior {
             transparent: false,
             stdout: Stream::Unknown,
             links: Vec::new(),
-            options: Reading::Raw,
+            options: Reading::Raw { start: 0 },
         }
     }
 

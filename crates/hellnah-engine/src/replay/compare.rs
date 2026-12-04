@@ -162,7 +162,7 @@ mod tests {
                 name: "rm".to_owned(),
                 subcommand: Subcommand::Known(Vec::new()),
                 args,
-                options: Reading::Raw,
+                options: Reading::Raw { start: 0 },
                 identity: Identity::File(Place::Exact(absolute("/usr/bin/rm"))),
             }),
             facts: Vec::new(),

@@ -215,11 +215,13 @@ impl<'policy> Evaluator<'policy> {
                         Reading::Unknown => Truth::Unknown,
                         // Only the program's own reading knows which words are values, so the
                         // raw readers apply only without one.
-                        Reading::Raw => self
-                            .policy
-                            .arities()
-                            .option(&program.name, &program.args, if_option)
-                            .unwrap_or_else(|| options::given(&program.args, if_option)),
+                        Reading::Raw { start } => {
+                            let args = program.args.get(*start..).unwrap_or_default();
+                            self.policy
+                                .arities()
+                                .option(&program.name, args, if_option)
+                                .unwrap_or_else(|| options::given(args, if_option))
+                        }
                     },
                 };
                 let excused_by_args = excused_by_args(commands, unless_args, run);

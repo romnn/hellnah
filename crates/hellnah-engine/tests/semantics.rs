@@ -1880,8 +1880,19 @@ fn models_read_their_own_options() -> Result<()> {
         decision = "ask_user"
         run = "git branch"
         if_any = ["changes_branches"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = ["git branch", "git switch"]
+        if_option = ["-C"]
     "#})?;
     for (command, expected) in [
+        // git's own options before the subcommand are not the subcommand's, whether the model
+        // reads the subcommand's options or a rule scans its words.
+        ("git -C ../other branch --show-current", Allow),
+        ("git -C ../other branch -r --contains abc123", Allow),
+        ("git -C ../other switch main", Allow),
+        ("git -C ../other switch -C topic", Ask),
         // After `--end-of-options` or `--`, `--patch` is a path, and so it is after `-C`.
         ("git add --end-of-options --patch", Allow),
         ("git add -- --patch", Allow),

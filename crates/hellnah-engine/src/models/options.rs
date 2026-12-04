@@ -276,8 +276,9 @@ impl Parsed {
 /// How a model read the options of an invocation, which a rule's `if_option` asks about.
 #[derive(Clone, Debug)]
 pub(crate) enum Reading {
-    /// No model read them, so a rule reads the raw words.
-    Raw,
+    /// No model read them, so a rule reads the raw words from `start` on, past the words that
+    /// come before the program's own options, as git's own options and its subcommand do.
+    Raw { start: usize },
     /// The model read every word the way the program does.
     Known(Parsed),
     /// The model cannot tell which words are options.

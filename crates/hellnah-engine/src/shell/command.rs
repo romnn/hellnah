@@ -1010,7 +1010,7 @@ impl Walker<'_, '_> {
                 name: name.to_owned(),
                 subcommand: models::leading_words(args),
                 args: args.to_vec(),
-                options: Reading::Raw,
+                options: Reading::Raw { start: 0 },
                 identity: Identity::Builtin,
             }),
             facts: Vec::new(),

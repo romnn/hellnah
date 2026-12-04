@@ -7,14 +7,13 @@
 //! Every subcommand's operands get the fallback's unknown effects, relative to `-C`, except
 //! for the `git config` forms whose only effect is on the file `--file` names, and `git add` and
 //! `git stash`, which act on the pathspecs their options leave.
-//! For `git add`, `git stash` and `git branch`, rules read the options as git does, with git's
-//! own options before the subcommand.
+//! For `git add`, `git stash` and `git branch`, rules read the options as git does.
+//! A rule's options are the subcommand's own, so git's options before it, such as `-C`, are not.
 
 use super::options::{
     END_OF_OPTIONS, Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, given, long, parse,
     short,
 };
-use std::rc::Rc;
 use std::sync::LazyLock;
 
 use super::{Behavior, Child, fallback, join, literal};
@@ -260,7 +259,6 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let mut cwd: Option<Arg> = None;
     let mut repository_paths = Vec::new();
     let mut opaque = None;
-    let mut globals = Vec::new();
     let mut index = 0;
     // An option the table does not hold may end git before the subcommand, as
     // `--html-path` does, so then no word is known to be an option.
@@ -329,19 +327,13 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
             ("--git-dir" | "--work-tree", Some(path)) => repository_paths.push(path.clone()),
             _ => {}
         }
-        globals.push(Item::Flag {
-            option,
-            value,
-            negated: false,
-            word: Rc::from(text.as_str()),
-        });
     };
     let rest = args.get(index..).unwrap_or_default();
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, mut facts) = run_subcommand(&command, rest);
     facts.extend(word_facts(&command, rest, identity));
-    if let Reading::Known(parsed) = &mut behavior.options {
-        parsed.items.splice(0..0, globals);
+    if let Reading::Raw { start } = &mut behavior.options {
+        *start += index;
     }
     if command == "push" && push_runs_programs(rest) {
         opaque = Some("git push may run a program from its command line or push submodules");
