@@ -45,6 +45,10 @@ One JSON object per call of a tool `hellnah` reads:
   Claude Code's under `~/.claude/projects/`, to see what actually happened. The pi extension
   reports no session, so its `session_id` is `null`.
 
+A hook that the harness stops while it writes, such as one past the 10 seconds the OpenCode plugin
+waits, can leave its line unfinished. The next record still starts on a line of its own, and
+`jq -R 'fromjson?'` reads the log past such a line, where `jq` stops at it.
+
 ## Read it
 
 Count the decisions:
