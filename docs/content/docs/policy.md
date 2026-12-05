@@ -18,14 +18,20 @@ or a single file:
 
 {{< command "hellnah --policy ./policy test" >}}
 
-`HELLNAH_POLICY` names it too, for every `hellnah` that runs with the variable in its environment,
-and `--policy` wins over it. The hooks find the policy through `HOME`, so a harness started with a
-temporary `HOME`, as tests of agent tooling do, finds none and every call is denied. Set the
-variable where you start such a run, to point its hooks at your own policy or at a test one:
+`HELLNAH_POLICY` names it too, as an absolute path, for every `hellnah` that runs with the variable
+in its environment, and `--policy` wins over it. Without either, the hooks find the policy through
+`HOME`, so a run with a temporary `HOME`, as tests of agent tooling start one, finds none and every
+call is denied. Set the variable before you change `HOME`, to point that run's hooks at your own
+policy or at a test one:
 
 ```bash
-HELLNAH_POLICY="$HOME/.config/hellnah" HOME="$(mktemp -d)" claude
+export HELLNAH_POLICY="$HOME/.config/hellnah"
+export HOME="$(mktemp -d)"
+# Register the hook in the harness's settings under the new HOME, then start the harness.
 ```
+
+The policy's `~` and its `home` then stand for the temporary `HOME`, so a rule on `~/.ssh/**` covers
+the new home's, not yours.
 
 Files have no order and no includes. Each file may define locations, rules and fixture entries, and
 every rule sees the locations of all of them, so you can keep git rules in `git.toml` and file rules

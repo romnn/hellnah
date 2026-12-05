@@ -55,14 +55,14 @@ fn decision(output: &Output) -> Result<String> {
     Ok(decision.to_owned())
 }
 
-/// `HELLNAH_POLICY` names the policy when `--policy` does not, so a harness started with a
-/// temporary `HOME` still finds it.
-#[gtest]
-fn reads_the_policy_named_by_the_environment() -> Result<()> {
+/// Runs `hellnah hook claude` on a force push without `--policy`, with `HELLNAH_POLICY` set,
+/// in a session whose `HOME` holds no policy.
+fn run_with_policy_variable(policy: &std::ffi::OsStr, args: &[&str]) -> Result<Output> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
         .args(["hook", "claude"])
+        .args(args)
         .env("HOME", "/nonexistent")
-        .env("HELLNAH_POLICY", default_policy())
+        .env("HELLNAH_POLICY", policy)
         .env("CLAUDE_PROJECT_DIR", "/w")
         .env_remove("CDPATH")
         .stdin(Stdio::piped())
@@ -74,9 +74,28 @@ fn reads_the_policy_named_by_the_environment() -> Result<()> {
         .take()
         .or_fail()?
         .write_all(bash_payload("git push --force").as_bytes())?;
-    let output = child.wait_with_output()?;
-    expect_that!(output.status.code(), some(eq(0)));
-    expect_that!(decision(&output)?, eq("deny"));
+    Ok(child.wait_with_output()?)
+}
+
+/// `HELLNAH_POLICY` names the policy when `--policy` does not, so a harness started with a
+/// temporary `HOME` still finds it. It must be absolute, and an empty one names nothing.
+#[gtest]
+fn reads_the_policy_named_by_the_environment() -> Result<()> {
+    let policy = default_policy().canonicalize()?;
+    let named = run_with_policy_variable(policy.as_os_str(), &[])?;
+    expect_that!(named.status.code(), some(eq(0)));
+    expect_that!(reason(&named)?, contains_substring("Force pushes"));
+
+    let relative = run_with_policy_variable("policy/default.toml".as_ref(), &[])?;
+    expect_that!(
+        reason(&relative)?,
+        contains_substring("not an absolute path")
+    );
+
+    let flag = ["--policy", policy.to_str().or_fail()?];
+    let empty = run_with_policy_variable("".as_ref(), &flag)?;
+    expect_that!(empty.status.code(), some(eq(0)));
+    expect_that!(reason(&empty)?, contains_substring("Force pushes"));
     Ok(())
 }
 

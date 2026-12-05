@@ -48,8 +48,8 @@ use serde_json::json;
 #[command(version)]
 struct Cli {
     /// The policy: a file, or a directory whose `*.toml` files make up one policy
-    /// [default: ~/.config/hellnah]
-    #[arg(long, global = true, env = "HELLNAH_POLICY")]
+    /// [default: $HELLNAH_POLICY, or else ~/.config/hellnah]
+    #[arg(long, global = true)]
     policy: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
@@ -93,12 +93,10 @@ const BLOCKED: u8 = 2;
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let home = std::env::var("HOME").ok();
-    let policy_path = cli.policy.clone().or_else(|| {
-        home.as_ref()
-            .map(|home| Path::new(home).join(".config/hellnah"))
-    });
+    let policy_path = policy_path(cli.policy.clone(), home.as_deref());
+    let policy_path = policy_path.as_deref().map_err(String::as_str);
     match cli.command {
-        Command::Test => test(policy_path.as_deref()),
+        Command::Test => test(policy_path),
         Command::Hook { harness, log_only } => {
             let project_dir = match harness {
                 Harness::Claude => std::env::var("CLAUDE_PROJECT_DIR").ok(),
@@ -120,25 +118,40 @@ fn main() -> ExitCode {
                     .map(|(name, _)| name.to_string_lossy().into_owned())
                     .collect(),
             };
-            hook(
-                harness,
-                policy_path.as_deref(),
-                &environment,
-                log_only.as_deref(),
-            )
+            hook(harness, policy_path, &environment, log_only.as_deref())
         }
     }
 }
 
-/// Loads the policy, or explains how to repair it.
-fn load(path: Option<&Path>) -> Result<Policy, String> {
-    let Some(path) = path else {
-        return Err(
+/// Returns where the policy is: `--policy`, or else `HELLNAH_POLICY` unless it is empty, or
+/// else `~/.config/hellnah`.
+///
+/// `HELLNAH_POLICY` must be absolute, since a hook may run in a directory the agent writes to.
+fn policy_path(flag: Option<PathBuf>, home: Option<&str>) -> Result<PathBuf, String> {
+    if let Some(path) = flag {
+        return Ok(path);
+    }
+    if let Some(named) = std::env::var_os("HELLNAH_POLICY").filter(|named| !named.is_empty()) {
+        let path = PathBuf::from(named);
+        return if path.is_absolute() {
+            Ok(path)
+        } else {
+            Err(format!(
+                "HELLNAH_POLICY is {}, which is not an absolute path",
+                path.display()
+            ))
+        };
+    }
+    home.map(|home| Path::new(home).join(".config/hellnah"))
+        .ok_or_else(|| {
             "no policy path: HOME is not set, and neither --policy nor HELLNAH_POLICY names one"
-                .to_owned(),
-        );
-    };
-    let files = read_policy(path)?;
+                .to_owned()
+        })
+}
+
+/// Loads the policy, or explains how to repair it.
+fn load(path: Result<&Path, &str>) -> Result<Policy, String> {
+    let files = read_policy(path?)?;
     Policy::parse_files(
         files
             .iter()
@@ -233,14 +246,8 @@ fn read_corpus(path: &Path) -> Result<Vec<CorpusFile>, String> {
         .collect()
 }
 
-fn test(path: Option<&Path>) -> ExitCode {
-    let loaded = load(path).and_then(|policy| {
-        let corpus = match path {
-            Some(path) => read_corpus(path)?,
-            None => Vec::new(),
-        };
-        Ok((policy, corpus))
-    });
+fn test(path: Result<&Path, &str>) -> ExitCode {
+    let loaded = load(path).and_then(|policy| Ok((policy, read_corpus(path?)?)));
     let (policy, corpus) = match loaded {
         Ok(loaded) => loaded,
         Err(message) => {
@@ -352,7 +359,7 @@ struct Decided {
 
 fn hook(
     harness: Harness,
-    path: Option<&Path>,
+    path: Result<&Path, &str>,
     environment: &Environment,
     log_only: Option<&Path>,
 ) -> ExitCode {
@@ -425,7 +432,7 @@ fn write_answer(answer: &str) -> ExitCode {
 }
 
 /// Decides one payload on stdin.
-fn decide(harness: Harness, path: Option<&Path>, environment: &Environment) -> Decided {
+fn decide(harness: Harness, path: Result<&Path, &str>, environment: &Environment) -> Decided {
     let mut input = String::new();
     let read = std::io::stdin()
         .read_to_string(&mut input)
@@ -472,7 +479,7 @@ fn decide(harness: Harness, path: Option<&Path>, environment: &Environment) -> D
 ///
 /// [`Decision`] orders its variants from the least strict to the most, so an allow needs every
 /// request allowed.
-fn verdict(path: Option<&Path>, requests: &[Request]) -> Verdict {
+fn verdict(path: Result<&Path, &str>, requests: &[Request]) -> Verdict {
     let policy = match load(path) {
         Ok(policy) => policy,
         // A broken policy cannot tell a hard deny from anything else, so it denies everything.
