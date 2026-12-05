@@ -239,7 +239,9 @@ fn python(args: &[Arg], stdin: &Stream) -> Behavior {
 ///
 /// `interpreter script args…` executes the script, whose own effects are unknown, and a lone
 /// flag from `info` only prints; any other command line gives the interpreter code another way,
-/// an option from `code` or stdin among them, and is opaque.
+/// an option from `code` or stdin among them, and is opaque. A script operand that is a
+/// directory runs a file in it, such as Python's `__main__.py` or node's `index.js`, so the
+/// execution reaches everything below it.
 fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Behavior {
     let reason = "an interpreter runs code from an option, a module or stdin";
     match args.split_first() {
@@ -248,7 +250,7 @@ fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Be
             effects: fallback(arguments).effects,
             ..Behavior::nothing()
         }
-        .on_each(EffectKind::Execute, [script], Recursion::No),
+        .on_each(EffectKind::Execute, [script], Recursion::Following),
         Some((Arg::Literal(flag), rest)) if code.contains(&flag.as_str()) => {
             let code = match rest.first() {
                 Some(Arg::Literal(code)) => Stream::Literal(code.clone()),

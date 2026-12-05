@@ -954,6 +954,46 @@ fn tmp_holds_the_system_aliases() -> Result<()> {
     Ok(())
 }
 
+/// An interpreter does not always run the file its operand names: Python runs a directory's
+/// `__main__.py`, and a shell runs a script named without a slash from `PATH` when the working
+/// directory has none.
+#[gtest]
+fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*", "~/tools/*"]
+
+        [fixture]
+        executables = ["/usr/bin/python3", "/usr/bin/bash"]
+        paths = ["/h/tools/app/__main__.py", "/h/tools/run.py", "/w/run.sh"]
+
+        [[rule]]
+        decision = "allow"
+        run = ["python3", "bash"]
+
+        [[path]]
+        decision = "ask_user"
+        effect = "execute"
+        outside = ["workspace", "programs"]
+    "#})?;
+    for (command, expected) in [
+        ("python3 ~/tools/run.py", Allow),
+        // `~/tools/*` holds the directory but not its `__main__.py`.
+        ("python3 ~/tools/app", Unknown),
+        ("bash run.sh", Allow),
+        ("bash deploy.sh", Unknown),
+        // The command may have made the script, or failed to.
+        ("touch deploy.sh; bash deploy.sh", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `find` matches its start point unless a test before the action can rule it out.
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {

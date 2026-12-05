@@ -1088,14 +1088,28 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
             if text.is_empty() {
                 return None;
             }
-            // An interpreter such as node may apply `..` to the path as written before it
-            // follows a link, so the file it opens is not known.
-            let object =
-                if spec.kind == EffectKind::Execute && text.split('/').any(|part| part == "..") {
+            let object = physical_place(view, cwd, text, spec.follow);
+            let object = match &object {
+                // An interpreter such as node may apply `..` to the path as written before it
+                // follows a link, so the file it opens is not known.
+                _ if spec.kind == EffectKind::Execute
+                    && text.split('/').any(|part| part == "..") =>
+                {
                     Place::Unknown
-                } else {
-                    physical_place(view, cwd, text, spec.follow)
-                };
+                }
+                // A shell runs a script named without a slash from `PATH` when the working
+                // directory has none, so only a file there for certain is the one it runs.
+                Place::Exact(path)
+                    if spec.kind == EffectKind::Execute
+                        && !text.contains('/')
+                        && view
+                            .entry_of(path)
+                            .is_none_or(|entry| entry == Entry::Missing) =>
+                {
+                    Place::Unknown
+                }
+                _ => object,
+            };
             // Setting a device's times changes it, while a stream through it changes nothing.
             if spec.operation != Operation::Touch
                 && is_stream_device(view, spec.kind, text, &object)

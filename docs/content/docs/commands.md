@@ -67,7 +67,9 @@ run:
   differently, or that read more files, are left to the fallback;
 - redirections such as `> file` and `2>> log`, whatever the program;
 - shells and interpreters running a script named by a path, such as `bash ./build.sh` or
-  `python3 tool.py`;
+  `python3 tool.py`. A directory runs a file inside it, such as Python's `__main__.py`, and a
+  shell runs a script named without a slash from `PATH` when the working directory has none, so
+  such a script is placed only where it exists for certain;
 - wrappers that run another command, such as `timeout`, `nice`, `nohup`, `stdbuf`, `time` and
   `watch`, whose command gets its own rules. `sudo`, and `env` when it changes the environment, also
   keep the call from being allowed, since the command then runs as another user or with variables

@@ -40,6 +40,10 @@
   `/private/var/…`, so a rule exempting `tmp` no longer asks about every scratch file there. Only
   those two system links count, only on macOS and only for a directory, since any other link may
   be one the agent made.
+- **An interpreter's script runs where the interpreter finds it:** a directory such as
+  `python3 app` runs a file below it, so a location must hold everything below the directory,
+  and `bash deploy.sh` runs a script from `PATH` when the working directory has none, so its
+  place is unknown unless the file exists there for certain.
 
 ## v0.3.0
 
