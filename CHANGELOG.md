@@ -6,6 +6,9 @@
   unknown for `git push --force-with-lease=main:c9b2915`, as for a full id, since git resolves
   an abbreviation to the commit unless a ref has its name. It is `yes` for a value shorter than
   git's four-digit minimum.
+- **A record a killed hook left unfinished in the log-only file costs only its own line:** the
+  next record starts on a line of its own instead of after the cut, so a reader loses one record
+  rather than two.
 
 ## v0.3.0
 

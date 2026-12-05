@@ -134,6 +134,62 @@ fn malformed_payloads_block() -> Result<()> {
     Ok(())
 }
 
+/// Hooks that log long records at once write each record whole, and a record that a killed
+/// hook left unfinished costs only its own line.
+#[gtest]
+fn logs_whole_records_from_concurrent_hooks() -> Result<()> {
+    let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log-only/concurrent.jsonl");
+    std::fs::create_dir_all(log.parent().or_fail()?)?;
+    let broken = r#"{"action":{"command":"cut off"#;
+    std::fs::write(&log, broken)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    let hook = ["hook", "claude", "--log-only", log.to_str().or_fail()?];
+    let hooks = 8;
+    let outputs = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..hooks)
+            .map(|index| {
+                let command = format!("echo {index} {}", "x".repeat(64 * 1024));
+                let hook = &hook;
+                scope.spawn(move || run(hook, &default_policy(), &bash_payload(&command)))
+            })
+            .collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().or_fail()?)
+            .collect::<Result<Vec<_>>>()
+    })?;
+    for output in outputs {
+        expect_that!(output.status.code(), some(eq(0)));
+    }
+    let text = std::fs::read_to_string(&log)?;
+    let mut lines = text.lines();
+    expect_that!(lines.next(), some(eq(broken)));
+    let records: Vec<serde_json::Value> = lines
+        .map(serde_json::from_str)
+        .collect::<std::result::Result<_, _>>()?;
+    let mut indexes: Vec<&str> = records
+        .iter()
+        .filter_map(|record| record["action"]["command"].as_str()?.split(' ').nth(1))
+        .collect();
+    indexes.sort_unstable();
+    expect_that!(indexes, eq(&["0", "1", "2", "3", "4", "5", "6", "7"]));
+    // A hook that holds the lock and is stopped keeps no other hook from its record. Windows
+    // locks keep every other handle from the file, so there the record is lost instead.
+    #[cfg(unix)]
+    {
+        let held = std::fs::OpenOptions::new().append(true).open(&log)?;
+        held.lock()?;
+        let output = run(&hook, &default_policy(), &bash_payload("echo held"))?;
+        expect_that!(output.status.code(), some(eq(0)));
+        expect_that!(
+            std::fs::read_to_string(&log)?.lines().last(),
+            some(contains_substring("echo held"))
+        );
+    }
+    Ok(())
+}
+
 /// In log-only mode the hook answers nothing and exits with status 0, a malformed payload
 /// included, and appends what it decided to the log, one JSON object per line, with the ids
 /// of the call whenever the payload parses.
