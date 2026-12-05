@@ -1,8 +1,7 @@
 //! The binary as Claude Code runs it: a payload on stdin, the answer on stdout.
 
-use std::ffi::OsStr;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use googletest::prelude::*;
@@ -58,7 +57,12 @@ fn decision(output: &Output) -> Result<String> {
 
 /// Runs `hellnah hook claude` on a force push without `--policy`, with `HOME` and
 /// `HELLNAH_POLICY` set.
-fn run_with_policy_variable(home: &Path, policy: &OsStr, args: &[&str]) -> Result<Output> {
+#[cfg(unix)]
+fn run_with_policy_variable(
+    home: &std::path::Path,
+    policy: &std::ffi::OsStr,
+    args: &[&str],
+) -> Result<Output> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
         .args(["hook", "claude"])
         .args(args)
