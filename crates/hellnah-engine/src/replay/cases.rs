@@ -125,8 +125,9 @@ const fn git(file: &'static str, line: usize, events: &'static [&'static str]) -
 /// Corpus cases whose effects the engine is known to leave unpredicted, by file and line.
 ///
 /// A listed case fails when it leaves an event unpredicted that its entry does not name, and
-/// when an event its entry names no longer happens unpredicted, so that the list shrinks as the
-/// engine is fixed.
+/// when an event its entry names in `events` no longer happens unpredicted, so that the list
+/// shrinks as the engine is fixed; an event in `may` never fails it, so a fix that predicts one
+/// leaves its entry to be removed by hand.
 const KNOWN: &[Known] = &[
     git("hard-reset.toml", 11, RESET),
     git("hard-reset.toml", 12, RESET_MOVING),
