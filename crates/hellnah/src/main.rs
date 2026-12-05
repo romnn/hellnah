@@ -124,7 +124,7 @@ fn main() -> ExitCode {
 }
 
 /// Returns where the policy is: `--policy`, or else `HELLNAH_POLICY` unless it is empty, when
-/// `HOME` is not the account's own home, or else `~/.config/hellnah`.
+/// `HOME` is unset or a temporary one, or else `~/.config/hellnah`.
 ///
 /// The variable is for a run with a temporary `HOME`, which then never decides the policy, so
 /// an agent cannot plant one there. In a session with the account's own `HOME` it is ignored,
@@ -134,10 +134,7 @@ fn policy_path(flag: Option<PathBuf>, home: Option<&str>) -> Result<PathBuf, Str
     if let Some(path) = flag {
         return Ok(path);
     }
-    let named = std::env::var_os("HELLNAH_POLICY").filter(|named| !named.is_empty());
-    if let Some(named) = named
-        && home.is_none_or(|home| !is_account_home(Path::new(home)))
-    {
+    if let Some(named) = temporary_home_policy() {
         let path = PathBuf::from(named);
         return if path.is_absolute() {
             Ok(path)
@@ -155,25 +152,31 @@ fn policy_path(flag: Option<PathBuf>, home: Option<&str>) -> Result<PathBuf, Str
         })
 }
 
-/// Returns whether `home` is the home directory the user database gives the account, the
-/// same directory when either is reached through a link.
+/// Returns `HELLNAH_POLICY` unless it is empty, when `HOME` is unset or a directory other than
+/// the account's own home in the user database. A home that cannot be told apart, because the
+/// lookup fails or a path does not resolve, counts as the account's.
 #[cfg(unix)]
-fn is_account_home(home: &Path) -> bool {
-    let Ok(Some(user)) = nix::unistd::User::from_uid(nix::unistd::getuid()) else {
-        return false;
+fn temporary_home_policy() -> Option<std::ffi::OsString> {
+    let named = std::env::var_os("HELLNAH_POLICY").filter(|named| !named.is_empty())?;
+    let Some(home) = std::env::var_os("HOME") else {
+        return Some(named);
     };
-    home == user.dir
-        || matches!(
-            (home.canonicalize(), user.dir.canonicalize()),
-            (Ok(home), Ok(account)) if home == account
-        )
+    let home = Path::new(&home);
+    let Ok(Some(account)) = nix::unistd::User::from_uid(nix::unistd::getuid()) else {
+        return None;
+    };
+    let temporary = home != account.dir
+        && matches!(
+            (home.canonicalize(), account.dir.canonicalize()),
+            (Ok(home), Ok(account)) if home != account
+        );
+    temporary.then_some(named)
 }
 
-/// Windows has no user database to tell a temporary home apart, so every home is the
-/// account's.
+/// Windows has no user database to tell a temporary home apart, so the variable is ignored.
 #[cfg(not(unix))]
-fn is_account_home(_home: &Path) -> bool {
-    true
+fn temporary_home_policy() -> Option<std::ffi::OsString> {
+    None
 }
 
 /// Loads the policy, or explains how to repair it.

@@ -111,13 +111,15 @@ fn reads_the_policy_named_by_the_environment() -> Result<()> {
     let unset = run_with_policy_variable(&temporary, "".as_ref(), &[])?;
     expect_that!(reason(&unset)?, ends_with("From home."));
 
-    // The test runs with the account's own home, where a project may set the variable.
+    // The account's own home, where a project may set the variable.
     let variable = temporary.join("variable.toml");
     std::fs::write(
         &variable,
         "[[rule]]\ndecision = \"ask_user\"\nrun = \"git push\"\nreason = \"From the variable.\"\n",
     )?;
-    let account = PathBuf::from(std::env::var_os("HOME").or_fail()?);
+    let account = nix::unistd::User::from_uid(nix::unistd::getuid())?
+        .or_fail()?
+        .dir;
     let ignored = run_with_policy_variable(&account, variable.as_os_str(), &[])?;
     expect_that!(
         String::from_utf8_lossy(&ignored.stdout).into_owned(),

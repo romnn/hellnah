@@ -26,5 +26,8 @@ mimalloc = "0"
 googletest = "0.14"
 indoc = "2"
 
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.32", default-features = false, features = ["user"] }
+
 [lints]
 workspace = true
