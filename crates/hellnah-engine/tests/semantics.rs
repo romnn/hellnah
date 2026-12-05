@@ -870,6 +870,9 @@ fn readers_change_nothing() -> Result<()> {
         ("awk '{system($0)}' README.md", Unknown),
         ("awk -v f=x '{ARGV[1] = f} 1' README.md", Unknown),
         ("awk -f prog.awk README.md", Unknown),
+        ("awk '{print}' \"$f\"", Unknown),
+        // An option `du` cannot read leaves it walking an unknown tree.
+        ("cd ~ && du --inodes", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

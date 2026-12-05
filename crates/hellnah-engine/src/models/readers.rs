@@ -11,7 +11,7 @@
 
 use super::files::{HELP, VERSION, informational};
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, fallback};
+use super::{Behavior, Child, fallback, fallback_tree};
 use crate::execution::{Arg, EffectKind, Recursion};
 
 /// Returns the behavior of a reading program, or `None` when the name is not one.
@@ -243,7 +243,8 @@ fn checksums(args: &[Arg]) -> Behavior {
 }
 
 /// `du`, which lists the trees it names, `.` when it names none; `--files0-from` and
-/// `--exclude-from` read more files, so they are not in the table.
+/// `--exclude-from` read more files, so they are not in the table, and an argv the table
+/// cannot read may walk any tree.
 fn du(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('a', "all", Takes::Nothing),
@@ -262,7 +263,7 @@ fn du(args: &[Arg]) -> Behavior {
         VERSION,
     ];
     let Some(reading) = reading(args, OPTIONS) else {
-        return fallback(args);
+        return fallback_tree(args);
     };
     if reading.informational {
         return Behavior::nothing();
@@ -299,8 +300,9 @@ fn which(args: &[Arg]) -> Behavior {
 ///
 /// Any other program, one from `-f`, or an option the table does not hold may run commands or
 /// read other files, so it is opaque; so is a program with a `>`, even one that only compares,
-/// and one that names `ARGV` or `SYMTAB`, which can make it read any file. An operand such as
-/// `n=1` assigns a variable rather than naming a file.
+/// one that names `ARGV` or `SYMTAB`, which can make it read any file, and an operand that is
+/// not a literal file name, since some builds read an option there. An operand such as `n=1`
+/// may assign a variable, but is read as a file too.
 fn awk(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[short('F', Takes::Value), short('v', Takes::Value)];
     const ACTIONS: &[&str] = &[
@@ -326,15 +328,11 @@ fn awk(args: &[Arg]) -> Behavior {
         // An option after the program is one to some builds.
         && files
             .iter()
-            .all(|file| file.literal().is_none_or(|text| !text.starts_with('-') || text == "-"));
+            .all(|file| file.literal().is_some_and(|text| !text.starts_with('-') || text == "-"));
     if !readable {
         return opaque_awk(args);
     }
-    let files = files
-        .iter()
-        .copied()
-        .filter(|file| !file.literal().is_some_and(assigns));
-    Behavior::nothing().on_each(EffectKind::Read, files, Recursion::No)
+    Behavior::nothing().on_each(EffectKind::Read, files.iter().copied(), Recursion::No)
 }
 
 fn opaque_awk(args: &[Arg]) -> Behavior {
@@ -342,14 +340,4 @@ fn opaque_awk(args: &[Arg]) -> Behavior {
         children: vec![Child::Opaque("an awk program that may run commands")],
         ..fallback(args)
     }
-}
-
-/// Returns whether an awk operand assigns a variable, as `name=value` does.
-fn assigns(operand: &str) -> bool {
-    operand.split_once('=').is_some_and(|(name, _)| {
-        name.chars()
-            .next()
-            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
 }
