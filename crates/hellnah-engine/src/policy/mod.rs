@@ -557,14 +557,15 @@ fn path_rule(
     let effects_text = rule.effect.into_vec();
     let inside = rule.inside.map(OneOrMany::into_vec).unwrap_or_default();
     let outside = rule.outside.map(OneOrMany::into_vec).unwrap_or_default();
+    let places: Vec<String> = [("inside", &inside), ("outside", &outside)]
+        .into_iter()
+        .filter(|(_, names)| !names.is_empty())
+        .map(|(word, names)| format!("{word} {}", names.join(", ")))
+        .collect();
     let label = format!(
         "path rule ({} {})",
         effects_text.join("/"),
-        if inside.is_empty() {
-            format!("outside {}", outside.join(", "))
-        } else {
-            format!("inside {}", inside.join(", "))
-        }
+        places.join("; ")
     );
     let decision = decision(&label, &rule.decision)?;
     // A path rule can only restrict: allowing a call takes evidence about its whole command.

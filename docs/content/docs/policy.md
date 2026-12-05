@@ -143,7 +143,27 @@ not_match = ["rm -rf build", "find . -name '*.o' -delete"]
 
 - **`effect`** names what is done: `read`, `write`, `delete`, `execute`, `list`, or `unknown`, the
   effect of a program `hellnah` has no model for.
-- **`inside`** or **`outside`** names one or more locations. A rule needs one of them.
+- **`inside`** or **`outside`** names one or more locations. A rule needs one of them, and with both
+  it covers what is inside the one and outside the other, so `outside` exempts locations from an
+  `inside`. A path counts as outside only when it is not in the location for certain.
+
+A rule that asks before hand edits of a repository's internals would also ask before every cleanup
+of a scratch repository a test built in `/tmp`, since deleting it deletes its `.git`. `outside`
+leaves those alone:
+
+```toml
+[locations]
+git_directories = ["**/.git/**"]
+
+[[path]]
+decision = "ask_user"
+effect = ["write", "delete"]
+inside = "git_directories"
+outside = ["tmp"]
+reason = "This edits a repository's internals."
+match = ["rm -rf .git", "rm .git/index.lock"]
+not_match = ["rm -rf /tmp/t.x/repo"]
+```
 
 Path rules cover file-tool calls too: Claude Code's `Read` reads its file, `Write`, `Edit`,
 `MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory.
