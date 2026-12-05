@@ -1,16 +1,16 @@
 //! Models for programs that only read what they name and print what they find: `nl`, `comm`,
-//! `column`, `od`, `xxd`, `file`, the checksum programs, `stat`, `realpath`, `readlink`, `df`,
-//! `du`, `awk` with a program the model reads, which is opaque otherwise, and `basename`,
-//! `dirname`, `date`, `which` and `ps`, which name no file they read.
+//! `column`, `od`, `stat`, `readlink`, `df`, the checksum programs, `file`, `realpath`, `du`,
+//! `which`, `awk` with a program the model reads, which is opaque otherwise, and `basename` and
+//! `dirname`, which read nothing.
 //!
-//! GNU, BSD and uutils builds read some options differently. Where one takes a value that
-//! another does not, the table lists the option as taking none, so the word is read as one more
-//! file rather than a file being read as a value. Any option a table does not list leaves the
-//! argv to the fallback.
+//! GNU, BSD and uutils builds share these names but not their syntax, so each table holds only
+//! the options every build reads alike or rejects, and any other option leaves the argv to the
+//! fallback. BSD's options end at the first operand, so every word from there on may be a file,
+//! and GNU's options may follow operands, so their flags count wherever they are. A `-` may be
+//! a file, so it is read as one too.
 
-use super::files::{HELP, VERSION, gnu, informational};
-use super::options::{Opt, Style, Syntax, Takes, both, long, parse, short};
-use super::text::{files, reads};
+use super::files::{HELP, VERSION, informational};
+use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, fallback};
 use crate::execution::{Arg, EffectKind, Recursion};
 
@@ -24,20 +24,64 @@ pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
         "stat" => reads(args, STAT),
         "readlink" => reads(args, READLINK),
         "df" => reads(args, DF),
+        "file" => reads(args, FILE),
+        "realpath" => reads(args, REALPATH),
         "md5sum" | "sha1sum" | "sha224sum" | "sha256sum" | "sha384sum" | "sha512sum" | "b2sum" => {
             checksums(args)
         }
-        "file" => file(args),
-        "realpath" => realpath(args),
         "du" => du(args),
-        "xxd" => xxd(args),
+        "which" => which(args),
         "awk" | "gawk" | "mawk" | "nawk" => awk(args),
-        "date" => date(args),
-        // They print what they compute from their words, the process table or `PATH`.
-        "basename" | "dirname" | "which" | "ps" => Behavior::nothing(),
+        // They print what they compute from their words.
+        "basename" | "dirname" => Behavior::nothing(),
         _ => return None,
     };
     Some(behavior)
+}
+
+/// An argv as every build reads it: the flags GNU's syntax finds, and the files either syntax
+/// may read.
+struct Reading {
+    flags: Parsed,
+    files: Vec<Arg>,
+    /// Whether it only asks for help or the version, before any operand, so that no build
+    /// reads a file.
+    informational: bool,
+}
+
+/// Reads an argv both ways, or returns `None` when a word's meaning is unknown.
+fn reading(args: &[Arg], options: &'static [Opt]) -> Option<Reading> {
+    let read = |stop_at_operand| {
+        let parsed = parse(
+            args,
+            &Syntax {
+                style: Style::Gnu,
+                options,
+                stop_at_operand,
+            },
+        );
+        (!parsed.uncertain).then_some(parsed)
+    };
+    let gnu = read(false)?;
+    let bsd = read(true)?;
+    let mut files: Vec<Arg> = gnu.operands().into_iter().cloned().collect();
+    files.extend(bsd.operands().into_iter().cloned());
+    Some(Reading {
+        informational: informational(&bsd),
+        flags: gnu,
+        files,
+    })
+}
+
+/// A program that reads the files it names.
+fn reads(args: &[Arg], options: &'static [Opt]) -> Behavior {
+    match reading(args, options) {
+        Some(reading) if reading.informational => Behavior::nothing(),
+        Some(reading) => {
+            Behavior::nothing().on_each(EffectKind::Read, &reading.files, Recursion::No)
+        }
+        None => fallback(args),
+    }
 }
 
 const NL: &[Opt] = &[
@@ -85,8 +129,6 @@ const OD: &[Opt] = &[
     both('N', "read-bytes", Takes::Value),
     both('t', "format", Takes::Value),
     both('v', "output-duplicates", Takes::Nothing),
-    both('w', "width", Takes::Optional),
-    long("endian", Takes::Value),
     short('a', Takes::Nothing),
     short('b', Takes::Nothing),
     short('c', Takes::Nothing),
@@ -101,15 +143,11 @@ const OD: &[Opt] = &[
     VERSION,
 ];
 
-/// GNU's options of `stat`, where BSD's `-f` and `-t` take a format: as switches they leave the
-/// format a file read.
+/// BSD's `-f` and `-t` take a format where GNU's take none, so neither is here.
 const STAT: &[Opt] = &[
     both('L', "dereference", Takes::Nothing),
-    both('f', "file-system", Takes::Nothing),
-    both('t', "terse", Takes::Nothing),
     both('c', "format", Takes::Value),
     long("printf", Takes::Value),
-    long("cached", Takes::Value),
     HELP,
     VERSION,
 ];
@@ -127,22 +165,47 @@ const READLINK: &[Opt] = &[
     VERSION,
 ];
 
+/// Without `-t`, `-T` and `-x`, which take a value in one build and none in another.
 const DF: &[Opt] = &[
     both('a', "all", Takes::Nothing),
-    both('B', "block-size", Takes::Value),
     both('h', "human-readable", Takes::Nothing),
     both('H', "si", Takes::Nothing),
     both('i', "inodes", Takes::Nothing),
     short('k', Takes::Nothing),
     both('l', "local", Takes::Nothing),
     both('P', "portability", Takes::Nothing),
-    both('T', "print-type", Takes::Nothing),
-    both('t', "type", Takes::Value),
-    both('x', "exclude-type", Takes::Value),
-    long("output", Takes::Optional),
     long("total", Takes::Nothing),
-    long("sync", Takes::Nothing),
-    long("no-sync", Takes::Nothing),
+    HELP,
+    VERSION,
+];
+
+/// `file` without `-m`, `-f` and `-C`, which name more files to read or write, and `-z`, which
+/// may run a decompressor.
+const FILE: &[Opt] = &[
+    both('b', "brief", Takes::Nothing),
+    both('i', "mime", Takes::Nothing),
+    long("mime-type", Takes::Nothing),
+    long("mime-encoding", Takes::Nothing),
+    both('L', "dereference", Takes::Nothing),
+    both('h', "no-dereference", Takes::Nothing),
+    both('k', "keep-going", Takes::Nothing),
+    both('r', "raw", Takes::Nothing),
+    both('s', "special-files", Takes::Nothing),
+    both('N', "no-pad", Takes::Nothing),
+    HELP,
+    VERSION,
+];
+
+/// `realpath` without `-L`, which applies `..` before it resolves links, and the bases, which
+/// it resolves too.
+const REALPATH: &[Opt] = &[
+    both('e', "canonicalize-existing", Takes::Nothing),
+    both('m', "canonicalize-missing", Takes::Nothing),
+    both('P', "physical", Takes::Nothing),
+    both('q', "quiet", Takes::Nothing),
+    both('s', "strip", Takes::Nothing),
+    long("no-symlinks", Takes::Nothing),
+    both('z', "zero", Takes::Nothing),
     HELP,
     VERSION,
 ];
@@ -165,197 +228,84 @@ fn checksums(args: &[Arg]) -> Behavior {
         HELP,
         VERSION,
     ];
-    let Some(parsed) = gnu(args, OPTIONS) else {
+    let Some(reading) = reading(args, OPTIONS) else {
         return fallback(args);
     };
-    if informational(&parsed) {
+    if reading.informational {
         return Behavior::nothing();
     }
-    let behavior = Behavior::nothing().on_each(EffectKind::Read, &files(&parsed, 0), Recursion::No);
-    if parsed.has("check") {
+    let behavior = Behavior::nothing().on_each(EffectKind::Read, &reading.files, Recursion::No);
+    if reading.flags.has("check") {
         behavior.on_each(EffectKind::Read, [&Arg::unknown()], Recursion::No)
     } else {
         behavior
     }
 }
 
-/// `file`, which reads its files and a magic file `-m` names; `-f` reads the files a list
-/// names and `-C` compiles a magic file, so neither is in the table.
-fn file(args: &[Arg]) -> Behavior {
-    const OPTIONS: &[Opt] = &[
-        both('b', "brief", Takes::Nothing),
-        both('i', "mime", Takes::Nothing),
-        long("mime-type", Takes::Nothing),
-        long("mime-encoding", Takes::Nothing),
-        both('L', "dereference", Takes::Nothing),
-        both('h', "no-dereference", Takes::Nothing),
-        both('z', "uncompress", Takes::Nothing),
-        both('k', "keep-going", Takes::Nothing),
-        both('r', "raw", Takes::Nothing),
-        both('s', "special-files", Takes::Nothing),
-        both('N', "no-pad", Takes::Nothing),
-        both('F', "separator", Takes::Value),
-        both('e', "exclude", Takes::Value),
-        both('m', "magic-file", Takes::Value),
-        HELP,
-        VERSION,
-    ];
-    let Some(parsed) = gnu(args, OPTIONS) else {
-        return fallback(args);
-    };
-    if informational(&parsed) {
-        return Behavior::nothing();
-    }
-    Behavior::nothing()
-        .on_each(EffectKind::Read, &files(&parsed, 0), Recursion::No)
-        .on_each(EffectKind::Read, parsed.values("magic-file"), Recursion::No)
-}
-
-/// `realpath`, which resolves its files and the directories it prints them relative to.
-fn realpath(args: &[Arg]) -> Behavior {
-    const OPTIONS: &[Opt] = &[
-        both('e', "canonicalize-existing", Takes::Nothing),
-        both('m', "canonicalize-missing", Takes::Nothing),
-        both('L', "logical", Takes::Nothing),
-        both('P', "physical", Takes::Nothing),
-        both('q', "quiet", Takes::Nothing),
-        both('s', "strip", Takes::Nothing),
-        long("no-symlinks", Takes::Nothing),
-        both('z', "zero", Takes::Nothing),
-        long("relative-to", Takes::Value),
-        long("relative-base", Takes::Value),
-        HELP,
-        VERSION,
-    ];
-    let Some(parsed) = gnu(args, OPTIONS) else {
-        return fallback(args);
-    };
-    if informational(&parsed) {
-        return Behavior::nothing();
-    }
-    let mut bases = parsed.values("relative-to");
-    bases.extend(parsed.values("relative-base"));
-    Behavior::nothing()
-        .on_each(EffectKind::Read, &files(&parsed, 0), Recursion::No)
-        .on_each(EffectKind::Read, bases, Recursion::No)
-}
-
-/// `du`, which lists the trees it names, `.` when it names none, and reads the patterns
-/// `--exclude-from` names; `--files0-from` reads the trees a list names, so it is not in the
-/// table.
+/// `du`, which lists the trees it names, `.` when it names none; `--files0-from` and
+/// `--exclude-from` read more files, so they are not in the table.
 fn du(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[
-        both('0', "null", Takes::Nothing),
         both('a', "all", Takes::Nothing),
-        long("apparent-size", Takes::Nothing),
-        both('B', "block-size", Takes::Value),
-        both('b', "bytes", Takes::Nothing),
         both('c', "total", Takes::Nothing),
-        both('D', "dereference-args", Takes::Nothing),
         both('d', "max-depth", Takes::Value),
         short('H', Takes::Nothing),
         both('h', "human-readable", Takes::Nothing),
-        long("inodes", Takes::Nothing),
         short('k', Takes::Nothing),
         both('L', "dereference", Takes::Nothing),
-        both('l', "count-links", Takes::Nothing),
         short('m', Takes::Nothing),
         both('P', "no-dereference", Takes::Nothing),
-        both('S', "separate-dirs", Takes::Nothing),
-        long("si", Takes::Nothing),
         both('s', "summarize", Takes::Nothing),
         both('t', "threshold", Takes::Value),
-        long("time", Takes::Optional),
-        long("time-style", Takes::Value),
-        both('X', "exclude-from", Takes::Value),
-        long("exclude", Takes::Value),
         both('x', "one-file-system", Takes::Nothing),
         HELP,
         VERSION,
     ];
-    let Some(parsed) = gnu(args, OPTIONS) else {
+    let Some(reading) = reading(args, OPTIONS) else {
         return fallback(args);
     };
-    if informational(&parsed) {
+    if reading.informational {
         return Behavior::nothing();
     }
-    let mut trees = files(&parsed, 0);
+    let mut trees = reading.files;
     if trees.is_empty() {
         trees.push(Arg::Literal(".".to_owned()));
     }
-    // `-H` and `-D` follow only the links the command line names, which the walk resolves.
-    let recursion = if parsed.has("dereference") {
+    // `-H` follows only the links the command line names, which the walk resolves; `-L` may
+    // be undone by a later `-P`, which the walk does not know.
+    let recursion = if reading.flags.has("dereference") {
         Recursion::Following
     } else {
         Recursion::Physical
     };
-    Behavior::nothing()
-        .on_each(EffectKind::List, &trees, recursion)
-        .on_each(
-            EffectKind::Read,
-            parsed.values("exclude-from"),
-            Recursion::No,
-        )
+    Behavior::nothing().on_each(EffectKind::List, &trees, recursion)
 }
 
-/// `xxd [options] [infile [outfile]]`, which reads its input and writes its output.
-///
-/// xxd reads every option with a single dash and matches it by its first letter, so `-ps` is
-/// `-p` and `-cols 8` is `-c 8`; a value-taking letter followed by more text is a value
-/// attached, as in `-c8`, unless the word is the option's own long name.
-fn xxd(args: &[Arg]) -> Behavior {
-    const SWITCHES: &str = "abCEehiprudv";
-    const VALUED: &[(char, &str)] = &[
-        ('c', "-cols"),
-        ('g', "-groupsize"),
-        ('l', "-len"),
-        ('n', "-name"),
-        ('o', "-offset"),
-        ('s', "-seek"),
-        ('R', ""),
-    ];
-    let mut operands: Vec<&Arg> = Vec::new();
-    let mut words = args.iter();
-    while let Some(arg) = words.next() {
-        let Arg::Literal(word) = arg else {
-            return fallback(args);
-        };
-        if word == "-" || !word.starts_with('-') || !operands.is_empty() {
-            operands.push(arg);
-            continue;
-        }
-        let Some(letter) = word.chars().nth(1) else {
-            return fallback(args);
-        };
-        if let Some(&(_, name)) = VALUED.iter().find(|&&(valued, _)| valued == letter) {
-            let separate = word.len() == 2 || (!name.is_empty() && word == name);
-            if separate && words.next().is_none() {
-                return fallback(args);
-            }
-        } else if !SWITCHES.contains(letter) {
-            return fallback(args);
-        }
-    }
-    let (input, output) = match operands.as_slice() {
-        [] => (None, None),
-        [input] => (Some(*input), None),
-        [input, output] => (Some(*input), Some(*output)),
-        _ => return fallback(args),
+/// `which`, which looks programs up in `PATH` and reads a name with a `/` as a path.
+fn which(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[short('a', Takes::Nothing), short('s', Takes::Nothing)];
+    let Some(reading) = reading(args, OPTIONS) else {
+        return fallback(args);
     };
-    let stdio = |arg: &&Arg| arg.literal() != Some("-");
-    Behavior::nothing()
-        .on_each(EffectKind::Read, input.filter(stdio), Recursion::No)
-        .on_each(EffectKind::Write, output.filter(stdio), Recursion::No)
+    let paths = reading
+        .files
+        .iter()
+        .filter(|name| name.literal().is_none_or(|text| text.contains('/')));
+    Behavior::nothing().on_each(EffectKind::Read, paths, Recursion::No)
 }
 
-/// `awk`, which reads the files it names when its program is literal and runs, pipes, redirects
-/// and includes nothing.
+/// `awk`, which reads the files it names when its program is literal and runs, pipes,
+/// redirects, includes and reaches nothing else.
 ///
-/// Any other program, one from `-f` or an option the table does not hold, may run commands, so
-/// it is opaque; so is a program with a `>`, even one that only compares.
+/// Any other program, one from `-f`, or an option the table does not hold may run commands or
+/// read other files, so it is opaque; so is a program with a `>`, even one that only compares,
+/// and one that names `ARGV` or `SYMTAB`, which can make it read any file. An operand such as
+/// `n=1` assigns a variable rather than naming a file.
 fn awk(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[short('F', Takes::Value), short('v', Takes::Value)];
-    const ACTIONS: &[&str] = &["system", "getline", "close", "fflush", "|", ">", "@"];
+    const ACTIONS: &[&str] = &[
+        "system", "getline", "close", "fflush", "ARGV", "SYMTAB", "|", ">", "@",
+    ];
     // awk's options end at its program, so a later `-F` is a file.
     let parsed = parse(
         args,
@@ -366,46 +316,40 @@ fn awk(args: &[Arg]) -> Behavior {
         },
     );
     let operands = parsed.operands();
-    let program = operands
-        .first()
-        .and_then(|program| program.literal())
-        .filter(|program| {
-            !parsed.uncertain && !ACTIONS.iter().any(|action| program.contains(action))
-        });
-    if program.is_none() {
-        return Behavior {
-            children: vec![Child::Opaque("an awk program that may run commands")],
-            ..fallback(args)
-        };
+    let Some((program, files)) = operands.split_first() else {
+        return opaque_awk(args);
+    };
+    let readable = !parsed.uncertain
+        && program
+            .literal()
+            .is_some_and(|program| !ACTIONS.iter().any(|action| program.contains(action)))
+        // An option after the program is one to some builds.
+        && files
+            .iter()
+            .all(|file| file.literal().is_none_or(|text| !text.starts_with('-') || text == "-"));
+    if !readable {
+        return opaque_awk(args);
     }
-    Behavior::nothing().on_each(EffectKind::Read, &files(&parsed, 1), Recursion::No)
+    let files = files
+        .iter()
+        .copied()
+        .filter(|file| !file.literal().is_some_and(assigns));
+    Behavior::nothing().on_each(EffectKind::Read, files, Recursion::No)
 }
 
-/// `date`, which reads the dates `-f` names and the time of the file `-r` names; setting the
-/// clock, with `-s` or an operand other than `+FORMAT`, is not in the table.
-fn date(args: &[Arg]) -> Behavior {
-    const OPTIONS: &[Opt] = &[
-        both('d', "date", Takes::Value),
-        both('f', "file", Takes::Value),
-        both('r', "reference", Takes::Value),
-        both('I', "iso-8601", Takes::Optional),
-        both('R', "rfc-email", Takes::Nothing),
-        long("rfc-3339", Takes::Value),
-        both('u', "utc", Takes::Nothing),
-        HELP,
-        VERSION,
-    ];
-    let Some(parsed) = gnu(args, OPTIONS) else {
-        return fallback(args);
-    };
-    let formats = parsed.operands();
-    if !formats
-        .iter()
-        .all(|operand| operand.literal().is_some_and(|text| text.starts_with('+')))
-    {
-        return fallback(args);
+fn opaque_awk(args: &[Arg]) -> Behavior {
+    Behavior {
+        children: vec![Child::Opaque("an awk program that may run commands")],
+        ..fallback(args)
     }
-    let mut read = parsed.values("file");
-    read.extend(parsed.values("reference"));
-    Behavior::nothing().on_each(EffectKind::Read, read, Recursion::No)
+}
+
+/// Returns whether an awk operand assigns a variable, as `name=value` does.
+fn assigns(operand: &str) -> bool {
+    operand.split_once('=').is_some_and(|(name, _)| {
+        name.chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }

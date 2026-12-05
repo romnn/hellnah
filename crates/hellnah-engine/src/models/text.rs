@@ -110,7 +110,7 @@ fn counted(args: &[Arg]) -> &[Arg] {
 
 /// Returns the files a reading names after `skip` operands that are not files, without `-`,
 /// which is stdin.
-pub(super) fn files(parsed: &Parsed, skip: usize) -> Vec<Arg> {
+fn files(parsed: &Parsed, skip: usize) -> Vec<Arg> {
     parsed
         .operands()
         .into_iter()
@@ -121,7 +121,7 @@ pub(super) fn files(parsed: &Parsed, skip: usize) -> Vec<Arg> {
 }
 
 /// A program that reads the files it names.
-pub(super) fn reads(args: &[Arg], options: &'static [Opt]) -> Behavior {
+fn reads(args: &[Arg], options: &'static [Opt]) -> Behavior {
     match gnu(args, options) {
         Some(parsed) if informational(&parsed) => Behavior::nothing(),
         Some(parsed) => {
