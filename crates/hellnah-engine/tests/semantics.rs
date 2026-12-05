@@ -1015,13 +1015,13 @@ fn a_failed_ln_leaves_its_link_unknown() -> Result<()> {
         secrets = ["~/.ssh/**"]
 
         [fixture]
-        executables = ["/usr/bin/cat", "/usr/bin/ln"]
+        executables = ["/usr/bin/cat", "/usr/bin/ln", "/usr/bin/timeout", "/usr/bin/mv"]
         paths = ["/w/plain/hosts", "/h/.ssh/hosts"]
         links = { "/w/k" = "/h/.ssh" }
 
         [[rule]]
         decision = "allow"
-        run = ["cat", "ln"]
+        run = ["cat", "ln", "timeout", "mv"]
 
         [[path]]
         decision = "ask_user"
@@ -1032,6 +1032,9 @@ fn a_failed_ln_leaves_its_link_unknown() -> Result<()> {
         ("ln -sfn plain k && cat k/hosts", Allow),
         ("ln -sfn plain k; cat k/hosts", Unknown),
         ("ln -sfn plain k || cat k/hosts", Unknown),
+        // What a program a wrapper runs changes reaches both outcomes.
+        ("timeout 5 ln -sfn plain k; cat k/hosts", Unknown),
+        ("timeout 5 mv ~/.ssh k2 || cat k2/hosts", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

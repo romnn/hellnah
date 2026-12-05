@@ -837,11 +837,8 @@ impl Walker<'_, '_> {
         {
             state.changes.record_everything();
         }
-        // A link is there only once the program succeeded; after a failure, what its path names
-        // is unknown, since the program may have removed what was there before.
-        let mut failed = state.changes.clone();
+        let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
-            failed.record(&path);
             state.changes.link(path, target);
         }
         // A variable set for a program also reaches the programs it starts, which the walk
@@ -864,11 +861,15 @@ impl Walker<'_, '_> {
         for child in children {
             self.run_child(&mut state, child);
         }
-        let mut failed_state = state.clone();
-        failed_state.changes = failed;
+        // A link is there only once the program succeeded; after a failure, what its path names
+        // is unknown, since the program may have removed what was there before.
+        let mut failed = state.clone();
+        for path in &made {
+            failed.changes.record(path);
+        }
         ProgramRun {
             succeeded: state,
-            failed: failed_state,
+            failed,
             stdout,
         }
     }
