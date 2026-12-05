@@ -16,7 +16,6 @@ use crate::decision::{Decision, Verdict};
 use crate::execution::{Arg, EffectKind, Execution, Identity, Program, Run, Subcommand};
 use crate::fs::FsView;
 use crate::models::{self, options, options::Reading};
-use crate::path::Place;
 use crate::truth::Truth;
 
 /// The decision for a call and how each rule matched it.
@@ -151,13 +150,8 @@ impl<'policy> Evaluator<'policy> {
     pub(crate) fn trusted(&self, program: &Program) -> bool {
         match &program.identity {
             Identity::Builtin => true,
-            Identity::File(place) => self.trusts_file(place),
+            Identity::File(place) => self.locations.trusts_program(place),
         }
-    }
-
-    /// Returns whether a file is one the policy trusts as a program.
-    pub(crate) fn trusts_file(&self, place: &Place) -> bool {
-        self.locations.trusts_program(place)
     }
 
     fn matches(&self, condition: &Condition, run: &Run, view: &FsView<'_>) -> Truth {

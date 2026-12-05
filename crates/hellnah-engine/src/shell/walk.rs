@@ -118,12 +118,6 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         self.evaluator.trusted(program)
     }
 
-    /// Returns whether the policy trusts a file as a program, whose model then says what it
-    /// does.
-    pub(super) fn trusts_file(&self, place: &crate::path::Place) -> bool {
-        self.evaluator.trusts_file(place)
-    }
-
     /// Hands an execution to the evaluator.
     pub(super) fn emit(&mut self, state: &State, execution: &Execution) {
         let view = FsView {

@@ -711,6 +711,11 @@ fn a_script_runs_from_where_its_path_leads() -> Result<()> {
         ("cat k", Allow),
         ("python3 a.py; cat k", Unknown),
         ("bash ./a.py && cat k", Unknown),
+        // So may a script in `programs`, which the policy trusts to run but nobody read.
+        (
+            "python3 ~/skills/wait-ci/scripts/wait_ci.py; python3 ~/.agents/skills/wait-ci/scripts/wait_ci.py",
+            Unknown,
+        ),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

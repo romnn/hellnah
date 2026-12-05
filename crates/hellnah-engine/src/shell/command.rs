@@ -827,11 +827,13 @@ impl Walker<'_, '_> {
             .filter_map(|link| self.new_link(&state, link))
             .collect();
         record_changes(&mut state, &effects, vouched);
-        // Any other file it executes, such as a script an interpreter runs, is code the walk
-        // does not read, which may change any file.
-        if effects.iter().any(|effect| {
-            effect.kind == EffectKind::Execute && !self.trusts_file(&effect.target.object)
-        }) {
+        // A script the model says it runs is code the walk does not read, wherever the script
+        // is, and may change any file.
+        if behavior
+            .effects
+            .iter()
+            .any(|spec| spec.kind == EffectKind::Execute)
+        {
             state.changes.record_everything();
         }
         for (path, target) in links {
