@@ -51,6 +51,11 @@
   which every harness reads as a deny or a block, instead of being left to a harness that may let
   the call run. The decision runs on a thread with a 64 MiB stack. The Codex page shows a wrapper
   that also denies when `hellnah` crashes or is missing.
+- **The hook denies a call whose decision fails:** it decides in a child process of itself, and
+  answers for it, in the harness's own terms, when that child crashes, errs, gets a payload over
+  16 MiB, answers something the harness cannot read, or has no answer after 5 seconds, so no
+  harness reads a failure as an allow. In log-only mode such a call goes on, as every call does.
+  The Codex page shows a wrapper that also denies when `hellnah` cannot run.
 
 ## v0.3.0
 

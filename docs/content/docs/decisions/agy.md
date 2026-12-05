@@ -22,5 +22,5 @@ Register it in agy's global hooks file, `~/.gemini/config/hooks.json`. agy skips
 - **`--dangerously-skip-permissions`** turns every ask into a run. The hook is not told that the
   flag is on, so `hellnah` cannot deny instead. Denies still hold under it.
 - **A hook that fails** blocks the call: a timeout, a crash or an answer agy cannot read. agy waits
-  30 seconds for the hook unless its entry sets another `timeout`, and `hellnah` blocks a call it
+  30 seconds for the hook unless its entry sets another `timeout`, and `hellnah` denies a call it
   cannot decide within 5 seconds itself.

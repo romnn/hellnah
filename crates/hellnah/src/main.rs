@@ -8,16 +8,17 @@
 //! Every harness shares one driver: it reads the payload, decides each request the call makes,
 //! and answers for the strictest of them in the harness's own terms, which each harness's module
 //! owns.
-//! A policy that fails to load is answered as `always_deny` with the error and how to repair
-//! it. An internal error, a panic, a payload longer than 16 MiB and a decision that has not
-//! finished after 5 seconds exit with status 2 and a message on stderr, which every harness reads
-//! as a deny or a block.
+//! The hook decides in a child process of itself, and answers for it: an error, a panic, a
+//! crash, a payload longer than 16 MiB, an answer the harness cannot read, and no answer within
+//! 5 seconds are each a deny in the harness's own terms, or in log-only mode the answer that lets
+//! the call go on. A policy that fails to load is answered as `always_deny` with the error and
+//! how to repair it.
 //! The answer is at most 512 bytes, POSIX's smallest `PIPE_BUF`, and goes to stdout in one
 //! `write`, which to a pipe writes all of it or fails, so the harness reads all of the answer
 //! or none of it; a write that reports fewer bytes exits with status 2.
-//! A crash the process cannot catch, a missing binary and a hook timeout below that deadline are
-//! the harness's to handle: Claude Code blocks the call only when the hook is registered with
-//! `onFailure: "block"`, and Codex lets it run.
+//! A binary that cannot run and a hook timeout below the deadline are the harness's to handle:
+//! Claude Code blocks the call only when the hook is registered with `onFailure: "block"`, and
+//! Codex lets it run.
 //!
 //! In log-only mode every call goes on as if the hook were not there: it exits with status 0,
 //! an error included, which it logs instead, and prints nothing, except the `defer` answer the
@@ -70,6 +71,9 @@ enum Command {
         /// lets every call go on, so the session runs as if the hook were not there
         #[arg(long, value_name = "FILE")]
         log_only: Option<PathBuf>,
+        /// Decides the call itself, as the child process the hook supervises
+        #[arg(long, hide = true)]
+        decide: bool,
     },
 }
 
@@ -99,7 +103,14 @@ fn main() -> ExitCode {
     let policy_path = policy_path.as_deref().map_err(String::as_str);
     match cli.command {
         Command::Test => test(policy_path),
-        Command::Hook { harness, log_only } => {
+        Command::Hook {
+            harness,
+            log_only,
+            decide: false,
+        } => supervise(harness, log_only.is_some()),
+        Command::Hook {
+            harness, log_only, ..
+        } => {
             let project_dir = match harness {
                 Harness::Claude => std::env::var("CLAUDE_PROJECT_DIR").ok(),
                 // Codex starts its hooks in the session's directory, which the model cannot
@@ -397,11 +408,19 @@ fn hook(
 ) -> ExitCode {
     // A panic is reported once, below, instead of by the default hook.
     std::panic::set_hook(Box::new(|_| {}));
-    let decided = decide_in_time(
-        harness,
-        path.map(Path::to_path_buf).map_err(str::to_owned),
-        environment.clone(),
-    );
+    let decided =
+        std::panic::catch_unwind(|| decide(harness, path, environment)).unwrap_or_else(|payload| {
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|message| (*message).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".to_owned());
+            Decided {
+                input: String::new(),
+                call: None,
+                outcome: Err(format!("hellnah panicked: {message}")),
+            }
+        });
     if let Some(log) = log_only {
         let time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -409,7 +428,7 @@ fn hook(
         if let Some(line) = log_line(&decided, time)
             && let Err(err) = append(log, &line)
         {
-            eprintln!("hellnah: cannot log to {}: {err}", log.display());
+            report(&format!("hellnah: cannot log to {}: {err}", log.display()));
         }
         return match harness {
             // The shims block a call that gets no answer.
@@ -424,7 +443,7 @@ fn hook(
             reasons: Vec::new(),
         },
         Err(message) => {
-            eprintln!("{message}; the call is blocked. Report the command that caused this.");
+            report(&message);
             return ExitCode::from(BLOCKED);
         }
     };
@@ -437,113 +456,216 @@ fn hook(
     answer.map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
 }
 
+/// How long the hook takes at most before it blocks the call. The harnesses' default hook
+/// timeouts are longer: 600 seconds in Claude Code and Codex, 30 in agy, and 10 in the OpenCode
+/// and pi shims.
+const DEADLINE: Duration = Duration::from_secs(5);
+
+/// Answers a hook call by running the decision in a child process of this program, so that
+/// every way the decision can fail, a crash, an abort, running out of memory or time, or an
+/// answer the harness cannot read included, ends in an answer this process gives: a deny in
+/// the harness's own terms, or in log-only mode the answer that lets the call go on.
+fn supervise(harness: Harness, log_only: bool) -> ExitCode {
+    let mut args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    args.push("--decide".into());
+    let spawned = std::env::current_exe().and_then(|program| {
+        std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::inherit())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+    });
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(err) => {
+            return fail(
+                harness,
+                log_only,
+                &format!("cannot start the decision: {err}"),
+            );
+        }
+    };
+    let readers = [
+        child.stdout.take().map(drain),
+        child.stderr.take().map(drain),
+    ];
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < DEADLINE => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(None) | Err(_) => {
+                child.kill().ok();
+                child.wait().ok();
+                let reason = format!("did not decide within {} seconds", DEADLINE.as_secs());
+                return fail(harness, log_only, &reason);
+            }
+        }
+    };
+    let [stdout, stderr] = readers.map(|reader| {
+        reader
+            .and_then(|reader| reader.join().ok())
+            .unwrap_or_default()
+    });
+    // What a decision reports beside its answer, such as a log it could not write, passes on
+    // as far as stderr takes it.
+    if status.success() {
+        std::io::stderr().write_all(&stderr).ok();
+    }
+    match status.code() {
+        Some(0) if readable(harness, &stdout) => match std::str::from_utf8(&stdout) {
+            Ok("") => ExitCode::SUCCESS,
+            Ok(answer) => write_answer(answer),
+            Err(_) => fail(
+                harness,
+                log_only,
+                "answered something the harness cannot read",
+            ),
+        },
+        Some(0) => fail(
+            harness,
+            log_only,
+            "answered something the harness cannot read",
+        ),
+        Some(BLOCKED_CODE) => {
+            let message = String::from_utf8_lossy(&stderr);
+            let message = message.trim();
+            let message = message.strip_prefix("hellnah: ").unwrap_or(message);
+            fail(harness, log_only, message)
+        }
+        _ => fail(harness, log_only, &format!("failed: {status}")),
+    }
+}
+
+/// [`BLOCKED`] as a process's status code.
+const BLOCKED_CODE: i32 = BLOCKED as i32;
+
+/// Reads a pipe to its end on a thread of its own, so that a child writing more than the pipe
+/// holds still finishes.
+fn drain(mut pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes).ok();
+        bytes
+    })
+}
+
+/// Returns whether the child's answer is one the harness reads: nothing, where the harness
+/// takes silence as no opinion, or a JSON object.
+fn readable(harness: Harness, answer: &[u8]) -> bool {
+    match harness {
+        Harness::Claude | Harness::Codex | Harness::Agy if answer.is_empty() => true,
+        _ => {
+            serde_json::from_slice::<serde_json::Value>(answer).is_ok_and(|value| value.is_object())
+        }
+    }
+}
+
+/// Answers a call whose decision failed: a deny with the reason, or in log-only mode the answer
+/// that lets the call go on.
+fn fail(harness: Harness, log_only: bool, reason: &str) -> ExitCode {
+    if log_only {
+        return match harness {
+            Harness::Opencode | Harness::Pi => write_answer(bridge::DEFER),
+            Harness::Claude | Harness::Codex | Harness::Agy => ExitCode::SUCCESS,
+        };
+    }
+    let verdict = Verdict {
+        decision: Decision::AlwaysDeny,
+        reasons: vec![format!(
+            "{reason}; the call is blocked. Report the command that caused this."
+        )],
+    };
+    let answer = match harness {
+        Harness::Claude => claude::answer(&verdict),
+        Harness::Codex => codex::answer(&verdict),
+        Harness::Agy => agy::answer(&verdict),
+        Harness::Opencode | Harness::Pi => Some(bridge::answer(&verdict)),
+    };
+    if let Some(answer) = answer {
+        write_answer(&answer)
+    } else {
+        report(&format!("hellnah: {reason}; the call is blocked"));
+        ExitCode::from(BLOCKED)
+    }
+}
+
+/// Writes a message to stderr, as far as stderr takes it.
+fn report(message: &str) {
+    writeln!(std::io::stderr(), "{message}").ok();
+}
+
 /// Writes an answer to stdout in one piece, or exits with [`BLOCKED`].
 fn write_answer(answer: &str) -> ExitCode {
     match write_once(answer.as_bytes()) {
         Ok(written) if written == answer.len() => ExitCode::SUCCESS,
         Ok(written) => {
-            eprintln!(
+            report(&format!(
                 "hellnah: wrote {written} of the answer's {} bytes; the call is blocked",
                 answer.len()
-            );
+            ));
             ExitCode::from(BLOCKED)
         }
         Err(err) => {
-            eprintln!("hellnah: cannot write the answer: {err}; the call is blocked");
+            report(&format!(
+                "hellnah: cannot write the answer: {err}; the call is blocked"
+            ));
             ExitCode::from(BLOCKED)
         }
     }
 }
-
-/// How long the hook takes at most before it blocks the call: well inside every harness's hook
-/// timeout, of which the OpenCode and pi shims' 10 seconds is the shortest, since a harness may
-/// let a call through when its hook times out.
-const DEADLINE: Duration = Duration::from_secs(5);
-
-/// The stack the decision runs on, so that deeply nested input ends in an answer rather than in
-/// a crash.
-const STACK_BYTES: usize = 64 << 20;
 
 /// The longest payload the hook reads; a longer one blocks the call before it is parsed.
 const MAX_PAYLOAD_BYTES: u64 = 16 << 20;
 
-/// Decides one payload on stdin on a thread of its own, or fails once [`DEADLINE`] passes, a
-/// panic included, so that the hook always answers in time.
-///
-/// A decision still running at the deadline is left to end with the process.
-fn decide_in_time(
-    harness: Harness,
-    path: Result<PathBuf, String>,
-    environment: Environment,
-) -> Decided {
-    let failed = |message: String| Decided {
-        input: String::new(),
-        call: None,
-        outcome: Err(message),
-    };
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let spawned = std::thread::Builder::new()
-        .stack_size(STACK_BYTES)
-        .spawn(move || {
-            let path = path.as_deref().map_err(String::as_str);
-            let decided = std::panic::catch_unwind(|| decide(harness, path, &environment))
-                .unwrap_or_else(|payload| {
-                    let message = payload
-                        .downcast_ref::<&str>()
-                        .map(|message| (*message).to_owned())
-                        .or_else(|| payload.downcast_ref::<String>().cloned())
-                        .unwrap_or_else(|| "unknown panic".to_owned());
-                    failed(format!("hellnah panicked: {message}"))
-                });
-            // The hook stopped waiting once the deadline passed.
-            sender.send(decided).ok();
-        });
-    if let Err(err) = spawned {
-        return failed(format!("hellnah: cannot start the decision: {err}"));
-    }
-    receiver.recv_timeout(DEADLINE).unwrap_or_else(|_| {
-        failed(format!(
-            "hellnah did not decide within {} seconds",
-            DEADLINE.as_secs()
-        ))
-    })
-}
-
 /// Decides one payload on stdin.
 fn decide(harness: Harness, path: Result<&Path, &str>, environment: &Environment) -> Decided {
-    let mut input = String::new();
+    let mut bytes = Vec::new();
     let read = std::io::stdin()
         .take(MAX_PAYLOAD_BYTES + 1)
-        .read_to_string(&mut input)
+        .read_to_end(&mut bytes)
         .map_err(|err| format!("hellnah: cannot read the hook payload: {err}"))
         .and_then(|read| {
             if u64::try_from(read).unwrap_or(u64::MAX) > MAX_PAYLOAD_BYTES {
-                Err(format!(
+                return Err(format!(
                     "hellnah: the hook payload is longer than {} MiB",
                     MAX_PAYLOAD_BYTES >> 20
-                ))
-            } else {
-                Ok(read)
+                ));
             }
-        })
-        .and_then(|_| match harness {
-            Harness::Claude => {
-                // Claude Code keeps its shell snapshots in its configuration directory.
-                let snapshots = std::env::var_os("CLAUDE_CONFIG_DIR")
-                    .map(PathBuf::from)
-                    .or_else(|| {
-                        environment
-                            .home
-                            .as_ref()
-                            .map(|home| Path::new(home).join(".claude"))
-                    })
-                    .map(|directory| directory.join("shell-snapshots"));
-                claude::read(&input, environment, snapshots.as_deref())
-            }
-            Harness::Codex => codex::read(&input, environment),
-            Harness::Agy => agy::read(&input, environment),
-            Harness::Opencode | Harness::Pi => bridge::read(harness, &input, environment),
+            String::from_utf8(std::mem::take(&mut bytes))
+                .map_err(|err| format!("hellnah: the hook payload is not UTF-8: {err}"))
         });
+    let input = match read {
+        Ok(input) => input,
+        Err(message) => {
+            return Decided {
+                input: String::new(),
+                call: None,
+                outcome: Err(message),
+            };
+        }
+    };
+    let read = match harness {
+        Harness::Claude => {
+            // Claude Code keeps its shell snapshots in its configuration directory.
+            let snapshots = std::env::var_os("CLAUDE_CONFIG_DIR")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    environment
+                        .home
+                        .as_ref()
+                        .map(|home| Path::new(home).join(".claude"))
+                })
+                .map(|directory| directory.join("shell-snapshots"));
+            claude::read(&input, environment, snapshots.as_deref())
+        }
+        Harness::Codex => codex::read(&input, environment),
+        Harness::Agy => agy::read(&input, environment),
+        Harness::Opencode | Harness::Pi => bridge::read(harness, &input, environment),
+    };
     match read {
         Ok(Read { call, requests }) => Decided {
             input,

@@ -65,7 +65,8 @@ secrets in a command with made-up values. Ask me where you are unsure.
 {{< command "hellnah test" >}}
 
 `hellnah test` runs every rule's examples and every corpus case. Run it after each change to the
-policy, and before you deploy one: a policy that fails to load denies every call in every harness.
+policy, and before you deploy one: a policy that fails to load denies every call `hellnah` decides,
+in every harness, unless it runs in log-only mode.
 [Testing a policy]({{< ref "testing.md" >}}) explains what it checks and how to read a failure.
 
 ## 4. Try it in log-only mode

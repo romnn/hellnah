@@ -28,9 +28,10 @@ push:
 - **A policy that does not load** answers every call with `always_deny`, the error and how to fix
   it, so a mistake in the policy never lets calls through. Run `hellnah test` after every change;
   it reports the same error before any session sees it.
-- **An internal error, a payload over 16 MiB, or a decision that would take longer than 5 seconds**
-  exits with status 2 and a message on stderr, which Claude Code treats as a deny.
-- **A crash `hellnah` cannot catch, a missing `hellnah` binary, or a hook timeout below 5 seconds**
+- **A decision that fails** is denied with the reason: an internal error, a crash, a payload over
+  16 MiB, an answer Claude Code could not read, or no answer within 5 seconds. The hook decides in
+  a child process of its own and answers for it.
+- **A `hellnah` that cannot run,** such as a missing binary, or a hook timeout below 5 seconds,
   blocks the call only when the hook is registered with `"onFailure": "block"`, as
   [Getting started]({{< ref "getting-started.md" >}}) does.
 
