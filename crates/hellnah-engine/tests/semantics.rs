@@ -870,12 +870,41 @@ fn readers_change_nothing() -> Result<()> {
         ("awk '{system($0)}' README.md", Unknown),
         ("awk -v f=x '{ARGV[1] = f} 1' README.md", Unknown),
         ("awk -f prog.awk README.md", Unknown),
-        ("awk '{print}' \"$f\"", Unknown),
+        // A file whose name looks like an assignment may still be read.
+        ("cd ~/.ssh && awk '{print}' print=x", Ask),
         // An option `du` cannot read leaves it walking an unknown tree.
         ("cd ~ && du --inodes", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    // An awk operand of unknown text may be an option that writes, so the call is opaque even
+    // where only writes are guarded.
+    let writes = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/awk"]
+
+        [[rule]]
+        decision = "allow"
+        run = "awk"
+
+        [[path]]
+        decision = "ask_user"
+        effect = "write"
+        outside = ["tmp"]
+    "#})?;
+    for (command, expected) in [
+        ("awk '{print}' README.md", Allow),
+        ("awk '{print}' \"$f\"", Unknown),
+    ] {
+        expect_that!(
+            outcome(&writes.decide_example(command)),
             eq(expected),
             "for {command:?}"
         );
