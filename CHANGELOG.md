@@ -9,6 +9,9 @@
 - **A record a killed hook left unfinished in the log-only file costs only its own line:** the
   next record starts on a line of its own instead of after the cut, so a reader loses one record
   rather than two.
+- **`if_option` on a git subcommand reads only the options after it,** so git's own `-C` in
+  `git -C ../other branch --show-current` no longer gives `git branch`'s `-C`, which copies a
+  branch. A rule on `git` itself still reads both.
 
 ## v0.3.0
 

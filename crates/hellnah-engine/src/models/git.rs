@@ -7,12 +7,13 @@
 //! Every subcommand's operands get the fallback's unknown effects, relative to `-C`, except
 //! for the `git config` forms whose only effect is on the file `--file` names, and `git add` and
 //! `git stash`, which act on the pathspecs their options leave.
-//! For `git add`, `git stash` and `git branch`, rules read the options as git does, with git's
-//! own options before the subcommand.
+//! For `git add`, `git stash` and `git branch`, rules read the options as git does.
+//! A rule that names a subcommand reads only the subcommand's own options, so git's before it,
+//! such as `-C`, are not among them, while a rule on `git` itself reads both.
 
 use super::options::{
-    END_OF_OPTIONS, Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, given, long, parse,
-    short,
+    END_OF_OPTIONS, Item, Leading, Opt, Parsed, Reading, Style, Syntax, Takes, both, given, long,
+    parse, short,
 };
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -340,9 +341,13 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, mut facts) = run_subcommand(&command, rest);
     facts.extend(word_facts(&command, rest, identity));
-    if let Reading::Known(parsed) = &mut behavior.options {
-        parsed.items.splice(0..0, globals);
-    }
+    behavior.leading = Leading {
+        options: Parsed {
+            items: globals,
+            uncertain: false,
+        },
+        words: index,
+    };
     if command == "push" && push_runs_programs(rest) {
         opaque = Some("git push may run a program from its command line or push submodules");
     }

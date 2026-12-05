@@ -1,6 +1,6 @@
 //! What the walk hands to the policy: executions with their facts and path effects.
 
-use crate::models::options::Reading;
+use crate::models::options::{Leading, Reading};
 use crate::path::Place;
 use crate::truth::Truth;
 
@@ -79,7 +79,7 @@ pub(crate) enum Execution {
     /// An execution of an unknown program with unknown arguments.
     Opaque { reason: String },
     /// An analyzed execution.
-    Run(Run),
+    Run(Box<Run>),
 }
 
 /// An analyzed execution.
@@ -105,6 +105,8 @@ pub(crate) struct Program {
     pub(crate) args: Vec<Arg>,
     /// How the program's model read the options in `args`.
     pub(crate) options: Reading,
+    /// The options before the subcommand, which `options` leaves out.
+    pub(crate) leading: Leading,
     /// What actually runs under that name.
     pub(crate) identity: Identity,
 }

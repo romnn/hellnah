@@ -284,6 +284,16 @@ pub(crate) enum Reading {
     Unknown,
 }
 
+/// The options a program reads before its subcommand, as git does `-C`, which only a rule on
+/// the program itself reads.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Leading {
+    pub(crate) options: Parsed,
+    /// How many words those options and the subcommand take, after which the subcommand's own
+    /// words start.
+    pub(crate) words: usize,
+}
+
 /// Returns whether an argv gives one of `options`, read as raw words up to `--`, without a
 /// table of the program's options.
 ///
