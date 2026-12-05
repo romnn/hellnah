@@ -35,6 +35,12 @@ push:
   blocks the call only when the hook is registered with `"onFailure": "block"`, as
   [Getting started]({{< ref "getting-started.md" >}}) does.
 
+## A project's settings
+
+`"disableAllHooks": true` in a project's `.claude/settings.json` or `.claude/settings.local.json`
+turns off the hooks in your own settings, `hellnah` included; a hook an administrator installs in
+managed settings keeps running. The example policy asks before a write to either file.
+
 ## Claude Code's shell snapshot
 
 Before each Bash command, Claude Code sources a snapshot of your interactive shell, from

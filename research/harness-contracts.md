@@ -311,6 +311,35 @@ Payload, as the extension sees it:
 - The shell is `/bin/bash -c`, else `bash` on `PATH`, else `sh`, unless `shellPath` is set (docs, `shell-aliases.md`).
 - User `!` commands go through `user_bash`, not `tool_call` (docs).
 
+## What a project can change about the hooks
+
+Whether files in the workspace, which the agent may write, can redirect or turn off the user's hook, as #107 asks.
+The probes set `HOME`, `HELLNAH_POLICY` and a marker in a project's config, with the probe hook logging their values.
+
+- **Claude Code** (2.1.336) passes a project's `.claude/settings.json` `env` to hooks, but keeps the account's
+  `HOME`: `HELLNAH_POLICY` and the marker arrived, `HOME` stayed `/home/roman` (probed C30). hellnah reads
+  `HELLNAH_POLICY` only when `HOME` is unset or is not the account's own home, so a project cannot redirect its
+  policy. But `"disableAllHooks": true` in the project's `.claude/settings.json` or `.claude/settings.local.json`
+  turns off the user's hooks, even those passed with `--settings` (managed hooks were not probed): the hook never ran (probed C31, and C34 with
+  `--setting-sources project,local`), where without it the hook ran (probed C32).
+- **Codex** (0.174.0, app-server turns) loads a trusted project's `.codex/config.toml`: `config/read` listed its
+  layer, with `shell_environment_policy.set` in effect. Yet none of it reached the hook's environment, which kept
+  the account's `HOME` (probed X30). A project layer setting the user's hooks to `enabled = false` left them
+  enabled and running (probed X31).
+- **OpenCode** loads project plugins from `.opencode/`, which run inside OpenCode (the probes here used one), so a
+  project can change anything about how the hellnah plugin runs, its environment included.
+- **pi** loads project extensions from `.pi/extensions` once the folder is trusted, and keeps that trust per
+  directory path in `~/.pi/agent/trust.json`, so an extension an agent writes into a trusted project loads at the
+  next start and runs inside pi
+  ([security](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md), docs of pi 1.7.0).
+- **agy** runs a workspace's own `.agents/hooks.json` under `agy -p` without asking for trust (probed A01). Whether a
+  workspace can set the environment of the user's global hook is **unverified**.
+
+So in Claude Code, OpenCode and pi a write to a project's settings or code can turn the hook off, and the example
+policy asks before one. It does not cover a plugin or package directory that project settings name elsewhere in
+the workspace, nor a guarded file that is a symlink to an unguarded target written through that target; a policy
+that relies on such paths adds them. `opencode run --auto` approves the ask without a person.
+
 ## Corrected adapter table
 
 | Harness | `always_deny` | `ask_user` | `allow` | `let_harness_decide` | Hook failure |
@@ -325,8 +354,8 @@ The "to verify" items from the plan:
 
 - Claude `onFailure: "block"`: exists and works, except for exit 0 with unparseable output (probed C12, C13).
 - Claude headless `ask`: denied with the reason (probed C04).
-- Codex `auto_review` interplay: PermissionRequest fires under it and its `deny` wins (probed X06b, X10); whether its
-  `allow` skips the reviewer is unverified.
+- Codex `auto_review` interplay: PermissionRequest fires under it and its `deny` wins (probed X06b, X10, X24); its
+  `allow` skips the reviewer in an app-server turn (probed X22), and in `codex exec` that is unverified.
 - Codex `write_stdin`: bypasses hooks (probed X14).
 - agy headless `force_ask`: auto-denied (probed A02, A04), but runs under `--dangerously-skip-permissions` (probed
   A09).
