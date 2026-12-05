@@ -2054,6 +2054,47 @@ fn a_rule_on_git_reads_its_own_options() -> Result<()> {
     Ok(())
 }
 
+/// An option may take `--` as its value, so a word after it may still be an option: git
+/// subcommands read it from their own parse, and a program without one gives it at most as
+/// unknown.
+#[gtest]
+fn an_option_may_take_dashdash_as_its_value() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/tool"]
+
+        [[rule]]
+        decision = "allow"
+        run = ["git", "tool"]
+
+        [[rule]]
+        decision = "always_deny"
+        run = ["git commit", "git checkout", "tool"]
+        if_option = ["--amend", "--force", "--danger"]
+    "#})?;
+    for (command, expected) in [
+        // `-m` takes `--` as the message, so `--amend` is an option.
+        ("git commit -m -- --amend", Deny),
+        ("git commit -m msg -- --amend", Allow),
+        ("git commit --amend", Deny),
+        ("git checkout -b -- --force", Deny),
+        ("git checkout -- --force", Allow),
+        ("tool -m -- --danger", Unknown),
+        ("tool x -- --danger", Allow),
+        ("tool -- --danger", Allow),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// For `git add`, `git stash`, `git branch` and `grep`, `if_option` and the paths come from the
 /// model's own reading of the argv, so a value or path that looks like an option is neither.
 #[gtest]

@@ -26,6 +26,10 @@
   the rule's label in messages names both.
 - **A relative `--git-dir` or `--work-tree` is read in the directory `-C` leads to,** as git
   reads it, so `git --git-dir=.git -C ../other status` acts on `../other/.git`.
+- **`if_option` reads an option after a `--` that an option took as its value:** git's
+  `commit`, `push`, `reset`, `checkout`, `checkout-index`, `restore`, `switch` and `clean` give
+  rules their own parse, so `git commit -m -- --amend` gives `--amend`, and for a program
+  without one, such an option matches as unknown rather than `no`.
 
 ## v0.3.0
 

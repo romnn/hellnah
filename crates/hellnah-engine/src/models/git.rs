@@ -7,7 +7,7 @@
 //! Every subcommand's operands get the fallback's unknown effects, relative to `-C`, except
 //! for the `git config` forms whose only effect is on the file `--file` names, and `git add` and
 //! `git stash`, which act on the pathspecs their options leave.
-//! For `git add`, `git stash` and `git branch`, rules read the options as git does.
+//! For the subcommands the model reads options of, rules read them as git does.
 //! A rule that names a subcommand reads only the subcommand's own options, so git's before it,
 //! such as `-C`, are not among them, while a rule on `git` itself reads both.
 
@@ -390,17 +390,17 @@ fn place(
 fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     match command {
         "config" => (config(rest), Vec::new()),
-        "checkout-index" => (fallback(rest), checkout_index(rest)),
-        "push" => (fallback(rest), push(rest)),
-        "reset" => (fallback(rest), reset(rest)),
-        "checkout" => (fallback(rest), checkout(rest)),
-        "restore" => (fallback(rest), restore(rest)),
-        "switch" => (fallback(rest), switch(rest)),
-        "clean" => (fallback(rest), clean(rest)),
+        "checkout-index" => (read_with(rest, CHECKOUT_INDEX), checkout_index(rest)),
+        "push" => (read_with(rest, PUSH), push(rest)),
+        "reset" => (read_with(rest, RESET), reset(rest)),
+        "checkout" => (read_with(rest, CHECKOUT), checkout(rest)),
+        "restore" => (read_with(rest, RESTORE), restore(rest)),
+        "switch" => (read_with(rest, SWITCH), switch(rest)),
+        "clean" => (read_with(rest, CLEAN), clean(rest)),
         "add" => add(rest),
         "stash" => stash(rest),
         "branch" => branch(rest),
-        "commit" => (fallback(rest), commit(rest)),
+        "commit" => (read_with(rest, COMMIT), commit(rest)),
         command if COMMANDS.split_whitespace().any(|known| known == command) => {
             (fallback(rest), Vec::new())
         }
@@ -411,6 +411,15 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
                 .push(Child::Opaque("a git alias or external command"));
             (behavior, Vec::new())
         }
+    }
+}
+
+/// The fallback's effects, with the options read as git reads them with `options`, which a
+/// rule's `if_option` asks about.
+fn read_with(args: &[Arg], options: &'static [Opt]) -> Behavior {
+    Behavior {
+        options: git_options(args, options).map_or(Reading::Unknown, Reading::Known),
+        ..fallback(args)
     }
 }
 
@@ -566,26 +575,28 @@ fn expects_id(value: &str) -> bool {
     })
 }
 
+/// The options of `git reset`.
+const RESET: &[Opt] = &[
+    QUIET,
+    long("refresh", Takes::Nothing),
+    long("mixed", Takes::Nothing),
+    long("soft", Takes::Nothing),
+    long("hard", Takes::Nothing),
+    long("merge", Takes::Nothing),
+    long("keep", Takes::Nothing),
+    long("recurse-submodules", Takes::Optional),
+    both('p', "patch", Takes::Nothing),
+    both('U', "unified", Takes::Value),
+    long("inter-hunk-context", Takes::Value),
+    long("auto-advance", Takes::Nothing),
+    both('N', "intent-to-add", Takes::Nothing),
+    long("pathspec-from-file", Takes::Value),
+    long("pathspec-file-nul", Takes::Nothing),
+];
+
 /// `git reset`, whose last mode decides.
 fn reset(args: &[Arg]) -> Vec<(&'static str, Truth)> {
-    const OPTIONS: &[Opt] = &[
-        QUIET,
-        long("refresh", Takes::Nothing),
-        long("mixed", Takes::Nothing),
-        long("soft", Takes::Nothing),
-        long("hard", Takes::Nothing),
-        long("merge", Takes::Nothing),
-        long("keep", Takes::Nothing),
-        long("recurse-submodules", Takes::Optional),
-        both('p', "patch", Takes::Nothing),
-        both('U', "unified", Takes::Value),
-        long("inter-hunk-context", Takes::Value),
-        long("auto-advance", Takes::Nothing),
-        both('N', "intent-to-add", Takes::Nothing),
-        long("pathspec-from-file", Takes::Value),
-        long("pathspec-file-nul", Takes::Nothing),
-    ];
-    let Some(parsed) = git_options(args, OPTIONS) else {
+    let Some(parsed) = git_options(args, RESET) else {
         return unknown(&["hard", "interactive"]);
     };
     let mode = parsed.last_of(&["mixed", "soft", "hard", "merge", "keep"]);
@@ -635,36 +646,38 @@ fn pathspecs(parsed: &Parsed) -> Truth {
     }
 }
 
+/// The options of `git checkout`.
+const CHECKOUT: &[Opt] = &[
+    short('b', Takes::Value),
+    short('B', Takes::Value),
+    short('l', Takes::Nothing),
+    long("guess", Takes::Nothing),
+    long("overlay", Takes::Nothing),
+    QUIET,
+    long("recurse-submodules", Takes::Optional),
+    long("progress", Takes::Nothing),
+    both('m', "merge", Takes::Nothing),
+    long("conflict", Takes::Value),
+    both('d', "detach", Takes::Nothing),
+    both('t', "track", Takes::Optional),
+    both('f', "force", Takes::Nothing),
+    long("orphan", Takes::Value),
+    long("overwrite-ignore", Takes::Nothing),
+    long("ignore-other-worktrees", Takes::Nothing),
+    both('2', "ours", Takes::Nothing),
+    both('3', "theirs", Takes::Nothing),
+    both('p', "patch", Takes::Nothing),
+    both('U', "unified", Takes::Value),
+    long("inter-hunk-context", Takes::Value),
+    long("auto-advance", Takes::Nothing),
+    long("ignore-skip-worktree-bits", Takes::Nothing),
+    long("pathspec-from-file", Takes::Value),
+    long("pathspec-file-nul", Takes::Nothing),
+];
+
 /// `git checkout`: a forced checkout or checking out paths throws away local changes.
 fn checkout(args: &[Arg]) -> Vec<(&'static str, Truth)> {
-    const OPTIONS: &[Opt] = &[
-        short('b', Takes::Value),
-        short('B', Takes::Value),
-        short('l', Takes::Nothing),
-        long("guess", Takes::Nothing),
-        long("overlay", Takes::Nothing),
-        QUIET,
-        long("recurse-submodules", Takes::Optional),
-        long("progress", Takes::Nothing),
-        both('m', "merge", Takes::Nothing),
-        long("conflict", Takes::Value),
-        both('d', "detach", Takes::Nothing),
-        both('t', "track", Takes::Optional),
-        both('f', "force", Takes::Nothing),
-        long("orphan", Takes::Value),
-        long("overwrite-ignore", Takes::Nothing),
-        long("ignore-other-worktrees", Takes::Nothing),
-        both('2', "ours", Takes::Nothing),
-        both('3', "theirs", Takes::Nothing),
-        both('p', "patch", Takes::Nothing),
-        both('U', "unified", Takes::Value),
-        long("inter-hunk-context", Takes::Value),
-        long("auto-advance", Takes::Nothing),
-        long("ignore-skip-worktree-bits", Takes::Nothing),
-        long("pathspec-from-file", Takes::Value),
-        long("pathspec-file-nul", Takes::Nothing),
-    ];
-    let Some(parsed) = git_options(args, OPTIONS) else {
+    let Some(parsed) = git_options(args, CHECKOUT) else {
         return unknown(&["discards_changes", "interactive"]);
     };
     let discards = if parsed.has("force") || parsed.has("ours") || parsed.has("theirs") {
@@ -685,23 +698,25 @@ fn checkout(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     ]
 }
 
+/// The options of `git checkout-index`.
+const CHECKOUT_INDEX: &[Opt] = &[
+    both('u', "index", Takes::Nothing),
+    QUIET,
+    both('f', "force", Takes::Nothing),
+    both('a', "all", Takes::Nothing),
+    both('n', "no-create", Takes::Nothing),
+    long("prefix", Takes::Value),
+    long("stage", Takes::Value),
+    long("temp", Takes::Nothing),
+    long("ignore-skip-worktree-bits", Takes::Nothing),
+    short('z', Takes::Nothing),
+    long("stdin", Takes::Nothing),
+];
+
 /// `git checkout-index`, which overwrites working-tree files with `-f`, and with `-a` writes
 /// every file the index holds.
 fn checkout_index(args: &[Arg]) -> Vec<(&'static str, Truth)> {
-    const OPTIONS: &[Opt] = &[
-        both('u', "index", Takes::Nothing),
-        QUIET,
-        both('f', "force", Takes::Nothing),
-        both('a', "all", Takes::Nothing),
-        both('n', "no-create", Takes::Nothing),
-        long("prefix", Takes::Value),
-        long("stage", Takes::Value),
-        long("temp", Takes::Nothing),
-        long("ignore-skip-worktree-bits", Takes::Nothing),
-        short('z', Takes::Nothing),
-        long("stdin", Takes::Nothing),
-    ];
-    let Some(parsed) = git_options(args, OPTIONS) else {
+    let Some(parsed) = git_options(args, CHECKOUT_INDEX) else {
         return unknown(&["discards_changes"]);
     };
     let discards = parsed.has("force") || parsed.has("all");
@@ -812,29 +827,31 @@ fn config(args: &[Arg]) -> Behavior {
     Behavior::nothing().on_each(kind, &file, Recursion::No)
 }
 
+/// The options of `git restore`.
+const RESTORE: &[Opt] = &[
+    both('s', "source", Takes::Value),
+    both('S', "staged", Takes::Nothing),
+    both('W', "worktree", Takes::Nothing),
+    long("ignore-unmerged", Takes::Nothing),
+    long("overlay", Takes::Nothing),
+    QUIET,
+    long("recurse-submodules", Takes::Optional),
+    long("progress", Takes::Nothing),
+    both('m', "merge", Takes::Nothing),
+    long("conflict", Takes::Value),
+    both('2', "ours", Takes::Nothing),
+    both('3', "theirs", Takes::Nothing),
+    both('p', "patch", Takes::Nothing),
+    both('U', "unified", Takes::Value),
+    long("inter-hunk-context", Takes::Value),
+    long("ignore-skip-worktree-bits", Takes::Nothing),
+    long("pathspec-from-file", Takes::Value),
+    long("pathspec-file-nul", Takes::Nothing),
+];
+
 /// `git restore`, which overwrites working-tree files unless it only restores the index.
 fn restore(args: &[Arg]) -> Vec<(&'static str, Truth)> {
-    const OPTIONS: &[Opt] = &[
-        both('s', "source", Takes::Value),
-        both('S', "staged", Takes::Nothing),
-        both('W', "worktree", Takes::Nothing),
-        long("ignore-unmerged", Takes::Nothing),
-        long("overlay", Takes::Nothing),
-        QUIET,
-        long("recurse-submodules", Takes::Optional),
-        long("progress", Takes::Nothing),
-        both('m', "merge", Takes::Nothing),
-        long("conflict", Takes::Value),
-        both('2', "ours", Takes::Nothing),
-        both('3', "theirs", Takes::Nothing),
-        both('p', "patch", Takes::Nothing),
-        both('U', "unified", Takes::Value),
-        long("inter-hunk-context", Takes::Value),
-        long("ignore-skip-worktree-bits", Takes::Nothing),
-        long("pathspec-from-file", Takes::Value),
-        long("pathspec-file-nul", Takes::Nothing),
-    ];
-    let Some(parsed) = git_options(args, OPTIONS) else {
+    let Some(parsed) = git_options(args, RESTORE) else {
         return unknown(&["discards_changes", "interactive"]);
     };
     let worktree = parsed.has("worktree") || !parsed.has("staged");
@@ -852,46 +869,50 @@ fn restore(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     ]
 }
 
+/// The options of `git switch`.
+const SWITCH: &[Opt] = &[
+    both('c', "create", Takes::Value),
+    both('C', "force-create", Takes::Value),
+    long("guess", Takes::Nothing),
+    long("discard-changes", Takes::Nothing),
+    QUIET,
+    long("recurse-submodules", Takes::Optional),
+    long("progress", Takes::Nothing),
+    both('m', "merge", Takes::Nothing),
+    long("conflict", Takes::Value),
+    both('d', "detach", Takes::Nothing),
+    both('t', "track", Takes::Optional),
+    both('f', "force", Takes::Nothing),
+    long("orphan", Takes::Value),
+    long("overwrite-ignore", Takes::Nothing),
+    long("ignore-other-worktrees", Takes::Nothing),
+];
+
 /// `git switch`, which throws away local changes only when forced.
 fn switch(args: &[Arg]) -> Vec<(&'static str, Truth)> {
-    const OPTIONS: &[Opt] = &[
-        both('c', "create", Takes::Value),
-        both('C', "force-create", Takes::Value),
-        long("guess", Takes::Nothing),
-        long("discard-changes", Takes::Nothing),
-        QUIET,
-        long("recurse-submodules", Takes::Optional),
-        long("progress", Takes::Nothing),
-        both('m', "merge", Takes::Nothing),
-        long("conflict", Takes::Value),
-        both('d', "detach", Takes::Nothing),
-        both('t', "track", Takes::Optional),
-        both('f', "force", Takes::Nothing),
-        long("orphan", Takes::Value),
-        long("overwrite-ignore", Takes::Nothing),
-        long("ignore-other-worktrees", Takes::Nothing),
-    ];
-    let Some(parsed) = git_options(args, OPTIONS) else {
+    let Some(parsed) = git_options(args, SWITCH) else {
         return unknown(&["discards_changes"]);
     };
     let discards = parsed.has("force") || parsed.has("discard-changes");
     vec![("discards_changes", Truth::from_bool(discards))]
 }
 
+/// The options of `git clean`.
+const CLEAN: &[Opt] = &[
+    QUIET,
+    both('n', "dry-run", Takes::Nothing),
+    both('f', "force", Takes::Nothing),
+    both('i', "interactive", Takes::Nothing),
+    short('d', Takes::Nothing),
+    both('e', "exclude", Takes::Value),
+    short('x', Takes::Nothing),
+    short('X', Takes::Nothing),
+];
+
 /// `git clean`, which deletes untracked files with `-f`, or without it when configuration
 /// lets it.
 fn clean(args: &[Arg]) -> Vec<(&'static str, Truth)> {
-    const OPTIONS: &[Opt] = &[
-        QUIET,
-        both('n', "dry-run", Takes::Nothing),
-        both('f', "force", Takes::Nothing),
-        both('i', "interactive", Takes::Nothing),
-        short('d', Takes::Nothing),
-        both('e', "exclude", Takes::Value),
-        short('x', Takes::Nothing),
-        short('X', Takes::Nothing),
-    ];
-    let Some(parsed) = git_options(args, OPTIONS) else {
+    let Some(parsed) = git_options(args, CLEAN) else {
         return unknown(&["force", "interactive"]);
     };
     let force = if parsed.has("dry-run") {
