@@ -44,6 +44,10 @@
   `python3 app` runs a file below it, so a location must hold everything below the directory,
   and `bash deploy.sh` runs a script from `PATH` when the working directory has none, so its
   place is unknown unless the file exists there for certain.
+- **A script runs from its path only when that is a regular file:** `bash deploy.sh` runs a
+  script from `PATH` when the working directory has none, `python3 app` runs a directory's
+  `__main__.py`, and `node tool` may run `tool.js`, so for any operand other than a regular file,
+  or one the command itself writes, where the run happens is unknown.
 
 ## v0.3.0
 

@@ -954,9 +954,9 @@ fn tmp_holds_the_system_aliases() -> Result<()> {
     Ok(())
 }
 
-/// An interpreter does not always run the file its operand names: Python runs a directory's
-/// `__main__.py`, and a shell runs a script named without a slash from `PATH` when the working
-/// directory has none.
+/// An interpreter runs the file its operand names only when that is a regular file: a shell
+/// runs a script missing from the working directory from `PATH`, Python runs a directory's
+/// `__main__.py`, and node tries `x.js` for a missing `x`.
 #[gtest]
 fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -964,12 +964,15 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
         programs = ["/usr/bin/*", "~/tools/*"]
 
         [fixture]
-        executables = ["/usr/bin/python3", "/usr/bin/bash"]
-        paths = ["/h/tools/app/__main__.py", "/h/tools/run.py", "/w/run.sh"]
+        executables = [
+          "/usr/bin/python3", "/usr/bin/bash", "/usr/bin/sh", "/usr/bin/node", "/usr/bin/mkdir",
+          "/usr/bin/cat",
+        ]
+        paths = ["/h/tools/app/__main__.py", "/h/tools/run.py", "/w/run.sh", "/w/index.js"]
 
         [[rule]]
         decision = "allow"
-        run = ["python3", "bash"]
+        run = ["python3", "bash", "sh", "node", "mkdir", "cat"]
 
         [[path]]
         decision = "ask_user"
@@ -978,12 +981,17 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
     "#})?;
     for (command, expected) in [
         ("python3 ~/tools/run.py", Allow),
+        ("bash run.sh", Allow),
+        ("node index.js", Allow),
         // `~/tools/*` holds the directory but not its `__main__.py`.
         ("python3 ~/tools/app", Unknown),
-        ("bash run.sh", Allow),
         ("bash deploy.sh", Unknown),
-        // The command may have made the script, or failed to.
-        ("touch deploy.sh; bash deploy.sh", Unknown),
+        ("node tool", Unknown),
+        // A file the command writes is a regular file, and a directory it makes is not.
+        ("cat run.sh > new.sh; bash new.sh", Allow),
+        ("mkdir app; python3 app", Unknown),
+        // dash reads `+s` as turning stdin mode off, so the operand is a script.
+        ("echo ls | sh +s ~/x.sh", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

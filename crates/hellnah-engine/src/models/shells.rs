@@ -94,10 +94,11 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
                 let enable = text.starts_with('-');
                 for option in text.chars().skip(1) {
                     match option {
-                        'c' => command_mode = true,
-                        's' => read_stdin = true,
-                        'i' => (read_stdin, startup) = (true, true),
-                        'l' => startup = true,
+                        // With `+` these turn a mode off, which dash reads and bash may not.
+                        'c' if enable => command_mode = true,
+                        's' if enable => read_stdin = true,
+                        'i' if enable => (read_stdin, startup) = (true, true),
+                        'l' if enable => startup = true,
                         'o' | 'O' => {
                             index += 1;
                             let plain = match args.get(index).and_then(Arg::literal) {
@@ -239,18 +240,20 @@ fn python(args: &[Arg], stdin: &Stream) -> Behavior {
 ///
 /// `interpreter script args…` executes the script, whose own effects are unknown, and a lone
 /// flag from `info` only prints; any other command line gives the interpreter code another way,
-/// an option from `code` or stdin among them, and is opaque. A script operand that is a
-/// directory runs a file in it, such as Python's `__main__.py` or node's `index.js`, so the
-/// execution reaches everything below it.
+/// an option from `code` or stdin among them, and is opaque. An empty operand is node's stdin.
 fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Behavior {
     let reason = "an interpreter runs code from an option, a module or stdin";
     match args.split_first() {
         Some((Arg::Literal(flag), [])) if info.contains(&flag.as_str()) => Behavior::nothing(),
-        Some((script @ Arg::Literal(text), arguments)) if !text.starts_with('-') => Behavior {
-            effects: fallback(arguments).effects,
-            ..Behavior::nothing()
+        Some((script @ Arg::Literal(text), arguments))
+            if !text.is_empty() && !text.starts_with('-') =>
+        {
+            Behavior {
+                effects: fallback(arguments).effects,
+                ..Behavior::nothing()
+            }
+            .on_each(EffectKind::Execute, [script], Recursion::No)
         }
-        .on_each(EffectKind::Execute, [script], Recursion::Following),
         Some((Arg::Literal(flag), rest)) if code.contains(&flag.as_str()) => {
             let code = match rest.first() {
                 Some(Arg::Literal(code)) => Stream::Literal(code.clone()),

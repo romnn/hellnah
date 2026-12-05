@@ -407,6 +407,19 @@ impl FsView<'_> {
         }
     }
 
+    /// Returns whether a resolved path names a regular file for certain, counting one an open
+    /// for output made where nothing was, unless that open failed.
+    pub(crate) fn is_regular_file(&self, path: &AbsPath) -> bool {
+        if self.changes.links.contains_key(path) || self.changes.path_changed(path) {
+            return false;
+        }
+        match self.entry(path) {
+            Some(Entry::File { .. }) => true,
+            Some(Entry::Missing) => self.changes.written(path),
+            Some(Entry::Directory | Entry::Device | Entry::Symlink(_)) | None => false,
+        }
+    }
+
     fn spend(&self, amount: u32) -> Option<()> {
         let total = self.work.get().saturating_add(amount);
         self.work.set(total);
