@@ -174,15 +174,19 @@ fn logs_whole_records_from_concurrent_hooks() -> Result<()> {
         .collect();
     indexes.sort_unstable();
     expect_that!(indexes, eq(&["0", "1", "2", "3", "4", "5", "6", "7"]));
-    // A hook that holds the lock and is stopped keeps no other hook from its record.
-    let held = std::fs::OpenOptions::new().append(true).open(&log)?;
-    held.lock()?;
-    let output = run(&hook, &default_policy(), &bash_payload("echo held"))?;
-    expect_that!(output.status.code(), some(eq(0)));
-    expect_that!(
-        std::fs::read_to_string(&log)?.lines().last(),
-        some(contains_substring("echo held"))
-    );
+    // A hook that holds the lock and is stopped keeps no other hook from its record. Windows
+    // locks keep every other handle from the file, so there the record is lost instead.
+    #[cfg(unix)]
+    {
+        let held = std::fs::OpenOptions::new().append(true).open(&log)?;
+        held.lock()?;
+        let output = run(&hook, &default_policy(), &bash_payload("echo held"))?;
+        expect_that!(output.status.code(), some(eq(0)));
+        expect_that!(
+            std::fs::read_to_string(&log)?.lines().last(),
+            some(contains_substring("echo held"))
+        );
+    }
     Ok(())
 }
 

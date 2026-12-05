@@ -46,9 +46,9 @@ One JSON object per call of a tool `hellnah` reads:
   reports no session, so its `session_id` is `null`.
 
 A hook that the harness stops while it writes, such as one past the 10 seconds the OpenCode plugin
-waits, can leave its line unfinished. The next record still starts on a line of its own, and the
-examples below read each line with `jq -R 'fromjson?'`, which skips such a line where plain `jq`
-stops.
+waits, can leave its line unfinished. The next record still starts on a line of its own, unless
+another hook held up the log for over a second, and the examples below read each line with
+`jq -R 'fromjson?'`, which skips such a line where plain `jq` stops.
 
 ## Read it
 
