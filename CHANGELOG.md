@@ -24,6 +24,8 @@
 - **The policy docs say a path rule may name both `inside` and `outside`,** so `outside` exempts
   locations from an `inside`, such as a scratch repository in `/tmp` from a rule on `.git`, and
   the rule's label in messages names both.
+- **A relative `--git-dir` or `--work-tree` is read in the directory `-C` leads to,** as git
+  reads it, so `git --git-dir=.git -C ../other status` acts on `../other/.git`.
 
 ## v0.3.0
 

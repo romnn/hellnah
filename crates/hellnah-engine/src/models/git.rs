@@ -352,9 +352,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         opaque = Some("git push may run a program from its command line or push submodules");
     }
     if let Some(directory) = &cwd {
-        for effect in &mut behavior.effects {
-            effect.path = join(directory, &effect.path);
-        }
+        move_into(directory, &mut behavior, &mut repository_paths);
     }
     // The parse knows these values are paths, even one that starts with a dash.
     let mut behavior = behavior.on_each(EffectKind::Unknown, &repository_paths, Recursion::No);
@@ -364,6 +362,15 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     behavior.subcommand = subcommand;
     behavior.facts = facts;
     behavior
+}
+
+/// Moves the paths a subcommand acts on into the directory every `-C` leads to, where git also
+/// reads a relative `--git-dir` or `--work-tree`, wherever the options stand.
+fn move_into(directory: &Arg, behavior: &mut Behavior, repository_paths: &mut [Arg]) {
+    let effects = behavior.effects.iter_mut().map(|effect| &mut effect.path);
+    for path in effects.chain(repository_paths) {
+        *path = join(directory, path);
+    }
 }
 
 /// Returns what a subcommand does and its facts.
