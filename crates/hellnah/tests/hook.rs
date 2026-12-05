@@ -57,6 +57,7 @@ fn decision(output: &Output) -> Result<String> {
 
 /// Runs `hellnah hook claude` on a force push without `--policy`, with `HOME` and
 /// `HELLNAH_POLICY` set.
+#[cfg(unix)]
 fn run_with_policy_variable(
     home: &std::path::Path,
     policy: &std::ffi::OsStr,
@@ -128,15 +129,27 @@ fn reads_the_policy_named_by_the_environment() -> Result<()> {
 }
 
 /// Windows has no user database to tell a temporary home apart, so it ignores
-/// `HELLNAH_POLICY`, with `HOME` set or not.
+/// `HELLNAH_POLICY`, even without `HOME`.
 #[cfg(windows)]
 #[gtest]
 fn windows_ignores_the_policy_variable() -> Result<()> {
-    let policy = default_policy().canonicalize()?;
-    let empty = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("empty-home");
-    std::fs::create_dir_all(&empty)?;
-    let output = run_with_policy_variable(&empty, policy.as_os_str(), &[])?;
-    expect_that!(reason(&output)?, not(contains_substring("Force pushes")));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["hook", "claude"])
+        .env_remove("HOME")
+        .env("HELLNAH_POLICY", default_policy().canonicalize()?)
+        .env("CLAUDE_PROJECT_DIR", "/w")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .or_fail()?
+        .write_all(bash_payload("git push --force").as_bytes())?;
+    let output = child.wait_with_output()?;
+    expect_that!(decision(&output)?, eq("deny"));
+    expect_that!(reason(&output)?, contains_substring("no policy path"));
     Ok(())
 }
 
