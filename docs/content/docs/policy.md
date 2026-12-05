@@ -103,9 +103,9 @@ not_match = ["git reset --soft HEAD~1"]
   [Commands `hellnah` reads]({{< ref "commands.md" >}}) lists every fact; a name the program does not
   define fails the load.
 - **`if_option`** names options, as in `if_option = ["--patch"]`. For `grep` and the git
-  subcommands `add`, `branch`, `checkout`, `checkout-index`, `clean`, `commit`, `config`, `push`,
-  `reset`, `restore`, `stash` and `switch`, `hellnah` reads them as the program does, so `-vp`
-  gives `--patch` and `git commit -m -- --amend` gives `--amend`.
+  subcommands `add`, `branch`, `checkout`, `checkout-index`, `clean`, `commit`, `push`, `reset`,
+  `restore`, `stash` and `switch`, `hellnah` reads them as the program does, so `-vp` gives
+  `--patch` and `git commit -m -- --amend` gives `--amend`.
 - **`unless_args`** excuses calls whose whole rest is one of the listed argument lists, as
   `unless_args = ["--help"]` lets `agentmux start --help` past a rule on `agentmux start`.
 

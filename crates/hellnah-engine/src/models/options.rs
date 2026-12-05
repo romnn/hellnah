@@ -235,7 +235,8 @@ impl Parsed {
     /// An option gives each of its spellings, whatever word spelled it, so an abbreviation or a
     /// letter in a bundle gives the long name, while `--no-name` gives only itself.
     /// `--name=value` asks for that value too, and the exact word that gave an option always
-    /// matches, as `-vp` does.
+    /// matches, as `-vp` does, and so does its name before an attached value, as `--excl` does
+    /// for `--excl=*.tmp`.
     /// A value or operand never gives an option, however it looks.
     pub(crate) fn gives(&self, spelling: &str) -> Truth {
         Truth::any(self.items.iter().map(|item| {
@@ -248,7 +249,9 @@ impl Parsed {
             else {
                 return Truth::No;
             };
-            if **word == *spelling {
+            // The exact word that gave the option, before any value attached to it.
+            let spelled = word.split_once('=').map_or(&**word, |(name, _)| name);
+            if **word == *spelling || spelled == spelling {
                 return Truth::Yes;
             }
             let (name, wanted) = match spelling.split_once('=') {

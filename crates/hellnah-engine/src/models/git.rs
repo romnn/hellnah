@@ -389,13 +389,7 @@ fn place(
 /// Returns what a subcommand does and its facts.
 fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     match command {
-        "config" => (
-            Behavior {
-                options: config_options(rest).map_or(Reading::Raw, Reading::Known),
-                ..config(rest)
-            },
-            Vec::new(),
-        ),
+        "config" => (config(rest), Vec::new()),
         "checkout-index" => (read_with(rest, CHECKOUT_INDEX), checkout_index(rest)),
         "push" => (read_with(rest, PUSH), push(rest)),
         "reset" => (read_with(rest, RESET), reset(rest)),

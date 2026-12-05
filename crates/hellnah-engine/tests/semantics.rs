@@ -2072,7 +2072,7 @@ fn git_reads_an_option_after_a_dashdash_value() -> Result<()> {
         [[rule]]
         decision = "always_deny"
         run = ["git commit", "git clean", "git push", "git config"]
-        if_option = ["--amend", "--force", "--all", "--global"]
+        if_option = ["--amend", "--force", "--all", "--global", "--excl"]
     "#})?;
     for (command, expected) in [
         // `-m` takes `--` as the message, so `--amend` is an option.
@@ -2084,8 +2084,10 @@ fn git_reads_an_option_after_a_dashdash_value() -> Result<()> {
         ("git clean -n -- --force", Allow),
         // `--branches` is `--all`.
         ("git push --branches origin", Deny),
-        // An uncertain parse, here of git's legacy `--unset`, leaves the raw words.
+        // `git config`, whose table is partial, keeps the raw words.
         ("git config --global --unset alias.co", Deny),
+        // A rule's abbreviation matches the word that spelled it, a value attached or not.
+        ("git clean -n --excl='*.tmp' -- f", Deny),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
