@@ -163,23 +163,17 @@ impl<'policy> Evaluator<'policy> {
                 if_option,
                 unless_args,
             } => {
-                let words = Truth::any(commands.iter().map(|named| {
-                    // `*` names every execution, even one of a program nobody named.
-                    if named.program == "*" {
-                        return Truth::Yes;
+                // An entry matches when it names the program and the options it reads give
+                // one of `if_option`.
+                let mut words = Truth::No;
+                let mut entries = Truth::No;
+                for named in commands {
+                    let named_words = self.words(named, run);
+                    if named_words != Truth::No {
+                        words = words.or(named_words);
+                        entries = entries.or(named_words.and(self.option(named, run, if_option)));
                     }
-                    run.program
-                        .as_ref()
-                        .filter(|actual| actual.name == named.program)
-                        .map_or(Truth::No, |actual| {
-                            if models::has_model(&actual.name) {
-                                subcommand_match(&actual.subcommand, &named.subcommand)
-                            } else {
-                                let arities = self.policy.arities();
-                                arities.words(&actual.name, &actual.args, &named.subcommand)
-                            }
-                        })
-                }));
+                }
                 if words == Truth::No {
                     return Truth::No;
                 }
@@ -205,29 +199,9 @@ impl<'policy> Evaluator<'policy> {
                 } else {
                     Truth::any(unless_any.iter().map(fact))
                 };
-                let option = match &run.program {
-                    _ if if_option.is_empty() => Truth::Yes,
-                    None => options::given(&[], if_option),
-                    Some(program) => match &program.options {
-                        Reading::Known(parsed) => {
-                            Truth::any(if_option.iter().map(|spelling| parsed.gives(spelling)))
-                        }
-                        Reading::Unknown => Truth::Unknown,
-                        // Only the program's own reading knows which words are values, so the
-                        // raw readers apply only without one.
-                        Reading::Raw { start } => {
-                            let args = program.args.get(*start..).unwrap_or_default();
-                            self.policy
-                                .arities()
-                                .option(&program.name, args, if_option)
-                                .unwrap_or_else(|| options::given(args, if_option))
-                        }
-                    },
-                };
                 let excused_by_args = excused_by_args(commands, unless_args, run);
-                words
+                entries
                     .and(wanted)
-                    .and(option)
                     .and(excused.not())
                     .and(excused_by_args.not())
             }
@@ -257,6 +231,60 @@ impl<'policy> Evaluator<'policy> {
                         .map_or(Truth::Yes, |location| location.outside(effect, view));
                     kind.and(in_location).and(out_location)
                 }))
+            }
+        }
+    }
+
+    /// Returns whether a rule entry names the program that runs, with its subcommand.
+    fn words(&self, named: &Named, run: &Run) -> Truth {
+        // `*` names every execution, even one of a program nobody named.
+        if named.program == "*" {
+            return Truth::Yes;
+        }
+        run.program
+            .as_ref()
+            .filter(|actual| actual.name == named.program)
+            .map_or(Truth::No, |actual| {
+                if models::has_model(&actual.name) {
+                    subcommand_match(&actual.subcommand, &named.subcommand)
+                } else {
+                    let arities = self.policy.arities();
+                    arities.words(&actual.name, &actual.args, &named.subcommand)
+                }
+            })
+    }
+
+    /// Returns whether a run gives one of `if_option`, among the subcommand's own options for
+    /// an entry that names a subcommand, and among all of the program's otherwise.
+    fn option(&self, named: &Named, run: &Run, if_option: &[String]) -> Truth {
+        if if_option.is_empty() {
+            return Truth::Yes;
+        }
+        let Some(program) = &run.program else {
+            return Truth::No;
+        };
+        let subcommand = !named.subcommand.is_empty();
+        match &program.options {
+            Reading::Known { parsed, start } => {
+                let start = if subcommand { *start } else { 0 };
+                Truth::any(
+                    if_option
+                        .iter()
+                        .map(|spelling| parsed.gives(start, spelling)),
+                )
+            }
+            Reading::Unknown => Truth::Unknown,
+            // Only the program's own reading knows which words are values, so the raw readers
+            // apply only without one.
+            Reading::Raw { start } => {
+                let start = if subcommand { *start } else { 0 };
+                let Some(args) = program.args.get(start..) else {
+                    return Truth::Unknown;
+                };
+                self.policy
+                    .arities()
+                    .option(&program.name, args, if_option)
+                    .unwrap_or_else(|| options::given(args, if_option))
             }
         }
     }

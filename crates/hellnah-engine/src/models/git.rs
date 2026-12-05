@@ -8,12 +8,14 @@
 //! for the `git config` forms whose only effect is on the file `--file` names, and `git add` and
 //! `git stash`, which act on the pathspecs their options leave.
 //! For `git add`, `git stash` and `git branch`, rules read the options as git does.
-//! A rule's options are the subcommand's own, so git's options before it, such as `-C`, are not.
+//! A rule that names a subcommand reads only the subcommand's own options, so git's before it,
+//! such as `-C`, are not among them, while a rule on `git` itself reads both.
 
 use super::options::{
     END_OF_OPTIONS, Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, given, long, parse,
     short,
 };
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use super::{Behavior, Child, fallback, join, literal};
@@ -136,7 +138,7 @@ fn stash(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let interactive = vec![("interactive", Truth::from_bool(parsed.has("patch")))];
     if args.first().and_then(Arg::literal) == Some("save") {
         let behavior = Behavior {
-            options: Reading::Known(parsed),
+            options: Reading::Known { parsed, start: 0 },
             ..Behavior::nothing()
         };
         return (behavior, interactive);
@@ -169,7 +171,7 @@ fn on_pathspecs(parsed: Parsed, mut paths: Vec<Arg>) -> Behavior {
         paths.push(Arg::unknown());
     }
     Behavior {
-        options: Reading::Known(parsed),
+        options: Reading::Known { parsed, start: 0 },
         ..Behavior::nothing().on_each(EffectKind::Unknown, &paths, Recursion::No)
     }
 }
@@ -259,6 +261,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let mut cwd: Option<Arg> = None;
     let mut repository_paths = Vec::new();
     let mut opaque = None;
+    let mut globals = Vec::new();
     let mut index = 0;
     // An option the table does not hold may end git before the subcommand, as
     // `--html-path` does, so then no word is known to be an option.
@@ -327,14 +330,18 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
             ("--git-dir" | "--work-tree", Some(path)) => repository_paths.push(path.clone()),
             _ => {}
         }
+        globals.push(Item::Flag {
+            option,
+            value,
+            negated: false,
+            word: Rc::from(text.as_str()),
+        });
     };
     let rest = args.get(index..).unwrap_or_default();
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, mut facts) = run_subcommand(&command, rest);
     facts.extend(word_facts(&command, rest, identity));
-    if let Reading::Raw { start } = &mut behavior.options {
-        *start += index;
-    }
+    put_before_subcommand(&mut behavior.options, globals, index);
     if command == "push" && push_runs_programs(rest) {
         opaque = Some("git push may run a program from its command line or push submodules");
     }
@@ -351,6 +358,19 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     behavior.subcommand = subcommand;
     behavior.facts = facts;
     behavior
+}
+
+/// Puts git's own options, read from the first `index` words, before the subcommand's in its
+/// reading, where a rule on the subcommand does not read them.
+fn put_before_subcommand(reading: &mut Reading, globals: Vec<Item>, index: usize) {
+    match reading {
+        Reading::Known { parsed, start } => {
+            *start = globals.len();
+            parsed.items.splice(0..0, globals);
+        }
+        Reading::Raw { start } => *start = index,
+        Reading::Unknown => {}
+    }
 }
 
 /// Returns what a subcommand does and its facts.
@@ -962,7 +982,10 @@ fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let parsed = git_options(args, BRANCH);
     let changes = parsed.as_ref().map_or(Truth::Unknown, branch_changes);
     let behavior = Behavior {
-        options: parsed.map_or(Reading::Unknown, Reading::Known),
+        options: parsed.map_or(Reading::Unknown, |parsed| Reading::Known {
+            parsed,
+            start: 0,
+        }),
         ..fallback(args)
     };
     (behavior, vec![("changes_branches", changes)])

@@ -84,7 +84,8 @@ not_match = ["git reset --soft HEAD~1"]
   define fails the load.
 - **`if_option`** names options, as in `if_option = ["--patch"]`. For `git add`, `git stash`,
   `git branch` and `grep`, `hellnah` reads them as the program does, so `-vp` gives `--patch`.
-  For a git subcommand they are the subcommand's own: `-C` in `git -C ../other branch` is git's.
+  A rule on a git subcommand reads the subcommand's own: `-C` in `git -C ../other branch` is git's,
+  which only a rule on `git` itself reads.
 - **`unless_args`** excuses calls whose whole rest is one of the listed argument lists, as
   `unless_args = ["--help"]` lets `agentmux start --help` past a rule on `agentmux start`.
 

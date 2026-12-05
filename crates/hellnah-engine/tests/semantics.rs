@@ -1844,6 +1844,47 @@ fn options_before_the_subcommand() -> Result<()> {
     Ok(())
 }
 
+/// A rule on `git` itself reads git's own options before the subcommand, as well as the
+/// subcommand's, while a rule on a subcommand reads only the subcommand's.
+#[gtest]
+fn a_rule_on_git_reads_its_own_options() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+
+        [[rule]]
+        decision = "allow"
+        run = "git"
+
+        [[rule]]
+        decision = "always_deny"
+        run = ["git", "*"]
+        if_option = ["--git-dir"]
+
+        [[rule]]
+        decision = "ask_user"
+        run = ["git branch", "git status"]
+        if_option = ["--git-dir", "-C"]
+    "#})?;
+    for (command, expected) in [
+        ("git --git-dir=.git branch --show-current", Deny),
+        ("git --git-dir .git status --short", Deny),
+        ("git -C ../other branch --show-current", Allow),
+        ("git -C ../other status --short", Allow),
+        ("git branch -C a b", Ask),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// For `git add`, `git stash`, `git branch` and `grep`, `if_option` and the paths come from the
 /// model's own reading of the argv, so a value or path that looks like an option is neither.
 #[gtest]
@@ -1885,6 +1926,7 @@ fn models_read_their_own_options() -> Result<()> {
         decision = "ask_user"
         run = ["git branch", "git switch"]
         if_option = ["-C"]
+
     "#})?;
     for (command, expected) in [
         // git's own options before the subcommand are not the subcommand's, whether the model

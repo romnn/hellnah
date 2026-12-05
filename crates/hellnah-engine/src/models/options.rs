@@ -237,8 +237,11 @@ impl Parsed {
     /// `--name=value` asks for that value too, and the exact word that gave an option always
     /// matches, as `-vp` does.
     /// A value or operand never gives an option, however it looks.
-    pub(crate) fn gives(&self, spelling: &str) -> Truth {
-        Truth::any(self.items.iter().map(|item| {
+    pub(crate) fn gives(&self, start: usize, spelling: &str) -> Truth {
+        let Some(items) = self.items.get(start..) else {
+            return Truth::Unknown;
+        };
+        Truth::any(items.iter().map(|item| {
             let Item::Flag {
                 option,
                 value,
@@ -276,11 +279,12 @@ impl Parsed {
 /// How a model read the options of an invocation, which a rule's `if_option` asks about.
 #[derive(Clone, Debug)]
 pub(crate) enum Reading {
-    /// No model read them, so a rule reads the raw words from `start` on, past the words that
-    /// come before the program's own options, as git's own options and its subcommand do.
+    /// No model read them, so a rule reads the raw words, and a rule that names a subcommand
+    /// reads them from `start` on, past the options before the subcommand and the subcommand.
     Raw { start: usize },
-    /// The model read every word the way the program does.
-    Known(Parsed),
+    /// The model read every word the way the program does, and a rule that names a subcommand
+    /// reads the items from `start` on, past the options before the subcommand.
+    Known { parsed: Parsed, start: usize },
     /// The model cannot tell which words are options.
     Unknown,
 }
