@@ -472,8 +472,8 @@ const PUSH: &[Opt] = &[
 /// onto commits nobody has seen, or a ref given as the value; git sends an expected absence
 /// to each remote of a group as a bare lease.
 /// A lease that expects a commit id, full or abbreviated, as `--force-with-lease=main:c9b2915`
-/// does, is unknown: git resolves the value as a ref first and only then as an id, and which
-/// refs exist the walk cannot see.
+/// does, is unknown: git reads a full id as one only at the repository's own hash width, and
+/// an abbreviation only when no ref has its name, which the walk cannot see.
 /// git keeps every lease until `--no-force-with-lease` drops them all.
 fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     let Some(parsed) = git_options(args, PUSH) else {
@@ -530,13 +530,14 @@ fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
 }
 
 /// Returns whether a `--force-with-lease` value expects its ref at what may be an object id:
-/// a SHA-1 or SHA-256 id or an abbreviation of one, at least as long as git's shortest, other
-/// than an all-zero one, as in `main:c9b2915`.
+/// a SHA-1 or SHA-256 id or an abbreviation of one, at least as long as git's shortest, as in
+/// `main:c9b2915`, but not the full-length all-zero id, which expects the ref to be absent.
 fn expects_id(value: &str) -> bool {
     value.split_once(':').is_some_and(|(_, expected)| {
+        let absent = matches!(expected.len(), 40 | 64) && expected.bytes().all(|byte| byte == b'0');
         (4..=64).contains(&expected.len())
             && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && expected.bytes().any(|byte| byte != b'0')
+            && !absent
     })
 }
 

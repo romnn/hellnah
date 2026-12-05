@@ -4,8 +4,8 @@
 
 - **A lease that names an abbreviated commit id reads like a full one:** `unpinned_lease` is
   unknown for `git push --force-with-lease=main:c9b2915`, as for a full id, since git resolves
-  both to the commit unless a ref has that name. It is `yes` for a value shorter than git's
-  four-digit minimum.
+  an abbreviation to the commit unless a ref has its name. It is `yes` for a value shorter than
+  git's four-digit minimum.
 
 ## v0.3.0
 

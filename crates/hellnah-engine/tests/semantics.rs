@@ -1050,10 +1050,14 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
             format!("{push} --force-with-lease=x:{} origin HEAD:x", &oid[..39]),
             Unknown,
         ),
-        // git abbreviates an id to at least four digits.
+        // git abbreviates an id to at least four digits, which may all be zero.
         (
             format!("{push} --force-with-lease=x:abc origin HEAD:x"),
             Deny,
+        ),
+        (
+            format!("{push} --force-with-lease=x:0000 origin HEAD:x"),
+            Unknown,
         ),
         (
             format!("{push} --force-with-lease=x:0123abg origin HEAD:x"),
