@@ -9,7 +9,7 @@
 //! a file, or any other command, may run anything with `e`, so the run is opaque.
 
 use super::files::{HELP, VERSION, gnu, informational};
-use super::options::{Opt, Takes, both, long, short};
+use super::options::{Opt, Reading, Takes, both, long, short};
 use super::{Behavior, Child, Invocation, literal};
 use crate::execution::{Arg, EffectKind, Recursion};
 
@@ -51,11 +51,20 @@ const BSD: &[Opt] = &[
 ];
 
 /// `sed` with its argv read the GNU way and the BSD way.
+///
+/// Without `-i` both read the same options, so a rule's `if_option` reads them too.
 fn sed(args: &[Arg]) -> Behavior {
     let mut behavior = reading(args, GNU, false);
     let bsd = reading(args, BSD, true);
     behavior.effects.extend(bsd.effects);
     behavior.children.extend(bsd.children);
+    let agreed = [gnu(args, GNU), gnu(args, BSD)];
+    if let [Some(parsed), Some(other)] = agreed
+        && !parsed.has("in-place")
+        && !other.has("in-place")
+    {
+        behavior.options = Reading::Known(parsed);
+    }
     behavior
 }
 

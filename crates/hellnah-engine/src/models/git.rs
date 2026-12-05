@@ -391,7 +391,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
     match command {
         "config" => (
             Behavior {
-                options: config_options(rest).map_or(Reading::Unknown, Reading::Known),
+                options: config_options(rest).map_or(Reading::Raw, Reading::Known),
                 ..config(rest)
             },
             Vec::new(),
@@ -421,10 +421,10 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
 }
 
 /// The fallback's effects, with the options read as git reads them with `options`, which a
-/// rule's `if_option` asks about.
+/// rule's `if_option` asks about, or as raw words when that reading is uncertain.
 fn read_with(args: &[Arg], options: &'static [Opt]) -> Behavior {
     Behavior {
-        options: git_options(args, options).map_or(Reading::Unknown, Reading::Known),
+        options: git_options(args, options).map_or(Reading::Raw, Reading::Known),
         ..fallback(args)
     }
 }
@@ -539,7 +539,6 @@ fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
         Truth::Yes
     } else if explicit
         && !parsed.has("all")
-        && !parsed.has("branches")
         && parsed
             .values("recurse-submodules")
             .last()

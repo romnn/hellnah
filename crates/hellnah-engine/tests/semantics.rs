@@ -2064,16 +2064,16 @@ fn an_option_may_take_dashdash_as_its_value() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/tool", "/usr/bin/rg"]
+        executables = ["/usr/bin/git", "/usr/bin/tool", "/usr/bin/sed"]
 
         [[rule]]
         decision = "allow"
-        run = ["git", "tool", "rg"]
+        run = ["git", "tool", "sed"]
 
         [[rule]]
         decision = "always_deny"
-        run = ["git commit", "git clean", "git push", "tool", "rg"]
-        if_option = ["--amend", "--force", "--danger", "--all", "--hidden"]
+        run = ["git commit", "git clean", "git push", "git config", "tool", "sed"]
+        if_option = ["--amend", "--force", "--danger", "--all", "--global", "-i"]
     "#})?;
     for (command, expected) in [
         // `-m` takes `--` as the message, so `--amend` is an option.
@@ -2090,9 +2090,12 @@ fn an_option_may_take_dashdash_as_its_value() -> Result<()> {
         ("tool -m -- --danger", Unknown),
         ("tool -o x -- --danger", Unknown),
         ("tool -- --danger", Allow),
-        // `rg` reads its own options, where `--hidden` after `--` is the pattern.
-        ("rg -n -- --hidden", Allow),
-        ("rg -n --hidden x", Deny),
+        // An uncertain parse, here of git's legacy `--unset`, leaves the raw words.
+        ("git config --global --unset alias.co", Deny),
+        // sed reads its own options where GNU and BSD sed agree, so `--` ends them.
+        ("sed 's/a/b/' -- \"$file\"", Allow),
+        ("sed -n -- -i", Allow),
+        ("sed -i 's/a/b/' f", Deny),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

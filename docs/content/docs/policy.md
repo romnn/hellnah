@@ -102,7 +102,7 @@ not_match = ["git reset --soft HEAD~1"]
 - **`if_any`** and **`unless_any`** name facts of that program, such as `hard` for `git reset`.
   [Commands `hellnah` reads]({{< ref "commands.md" >}}) lists every fact; a name the program does not
   define fails the load.
-- **`if_option`** names options, as in `if_option = ["--patch"]`. For `grep`, `rg` and the git
+- **`if_option`** names options, as in `if_option = ["--patch"]`. For `grep`, `sed` and the git
   subcommands `add`, `branch`, `checkout`, `checkout-index`, `clean`, `commit`, `config`, `push`,
   `reset`, `restore`, `stash` and `switch`, `hellnah` reads them as the program does, so `-vp`
   gives `--patch` and `git commit -m -- --amend` gives `--amend`. For other programs, an option
