@@ -10,8 +10,8 @@ such as word splitting of an unquoted `$VAR` in zsh or `=cmd` at command positio
 
 ## Decision
 
-The walk reads a command once for each shell that may run it, and each reading works out its own
-words and effects.
+The walk reads a command once for each shell the adapter reports the harness may run it with,
+and each reading works out its own words and effects.
 
 - `deny` and `ask` take any reading that gives them;
 - `allow` needs every reading to allow.
@@ -21,8 +21,8 @@ without hiding a deny or an ask from another reading.
 
 ## Consequences
 
-- Which shell a harness picks never turns a deny into an allow.
-- A command whose meaning hangs on a shell difference gets no allow unless every reading allows.
+- Which of the reported shells a harness picks never turns a deny into an allow.
+- A shell the adapter does not report, such as a shell set through pi's `shellPath`, is not read.
 
 ## References
 

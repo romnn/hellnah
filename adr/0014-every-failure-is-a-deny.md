@@ -15,12 +15,12 @@ Every failure hellnah itself can catch is answered as a deny in the harness's ow
 
 - the hook decides in a child process of itself, which prints only its verdict, and the hook alone
   writes the harness's answer;
-- an error, a panic, a crash, an unreadable verdict, an oversized payload and no verdict within
-  5 seconds of the child starting are each a deny saying the call was blocked;
+- an error, a panic, a crash, an unreadable verdict and an oversized payload are each a deny
+  saying the call was blocked, and so is a child that has not exited 5 seconds after it started;
 - a policy that fails to load is a deny with the error and how to repair it;
-- the answer is at most 512 bytes and written in one `write`, so it is written whole or not at
-  all, and an answer that cannot be written exits with status 2, which the harnesses read as a
-  block.
+- the answer is at most 512 bytes and goes out in one `write`, which to a pipe writes all of it or
+  fails; an answer that cannot be written exits with status 2 and the reason on stderr, which
+  every harness reads as a block, the shims' `defer` in log-only mode included.
 
 A value hellnah cannot look up is unknown, not a failure, and goes through the rules as unknown
 (ADR 2). In log-only mode a failure lets the call go on, since that mode only records.

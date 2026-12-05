@@ -4,8 +4,8 @@
 
 ## Context
 
-hellnah is meant to be shipped in other people's setups, dotfiles and images. Some of the best
-references for shell behavior are GPL-licensed, such as bash-oracle and the yash-syntax parser.
+hellnah is meant to be shipped in other people's setups, dotfiles and images. Some references
+for shell behavior are GPL-licensed, such as bash-oracle and the yash-syntax parser.
 
 ## Decision
 

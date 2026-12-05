@@ -1,7 +1,5 @@
 # Decision records
 
-Each record states one design decision, the context it was made in, and what follows from it.
-
 | # | Decision |
 | --- | --- |
 | [1](0001-brush-parser-checked-against-bash.md) | brush-parser reads shell commands, and bash itself checks it |

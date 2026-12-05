@@ -19,8 +19,9 @@ non-zero if there is one, so it can guard a deployment.
 
 ## Consequences
 
-- A policy that `hellnah test` accepts also loads in the hook. The examples and the corpus run
-  only in `hellnah test`, so the hook does not spend time proving the policy on every call.
+- A policy that `hellnah test` accepts also loads in the hook.
+- Today the examples and the corpus run only in `hellnah test`. ADR 2 adds a load check that
+  every rule has an example for each of its branches; running the corpus stays in `hellnah test`.
 - A policy that fails to load is answered as a deny with the error and how to repair it (ADR 14).
 
 ## References

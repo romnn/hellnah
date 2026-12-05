@@ -4,14 +4,16 @@
 
 ## Context
 
-Every harness runs its hooks as a command per call. A daemon would keep a parsed policy warm, but
+Every harness runs a hook for each call: a command, or in OpenCode and pi an in-process extension
+that runs one. A daemon would keep a parsed policy warm, but
 it adds a socket, a lifecycle, a version that drifts from the binary, and a process an agent can
 kill or replace.
 
 ## Decision
 
 hellnah is one Rust binary that serves every harness through `hellnah hook <harness>`, and each
-call runs it fresh: it reads the policy, decides, answers and exits. The OpenCode plugin and the pi
+call runs it fresh: it reads the policy for a call it has an opinion on, decides, answers and
+exits. The OpenCode plugin and the pi
 extension run the same binary for every call. There is no daemon and no state shared between
 calls, apart from the log of log-only mode.
 
@@ -20,7 +22,8 @@ or a hang (ADR 14).
 
 ## Consequences
 
-- Each call reads the policy again, so reading it has to stay fast enough for every tool call.
+- Each such call reads the policy again, so reading it has to stay fast enough for every tool
+  call.
 - A policy change applies to the next call, with nothing to reload.
 - The decision lives in one place for every harness.
 

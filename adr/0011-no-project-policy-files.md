@@ -18,9 +18,9 @@ two hooks' answers. The user's hook never takes its policy from a project (#107)
 ## Consequences
 
 - hellnah needs no discovery, trust or layering mechanism.
-- How a project hook's answer combines with the user's is up to each harness.
-- Project files that a harness loads can still turn the user's hook off, which the harness
-  decides; the example policy asks before a write to them (#107).
+- Project files that a harness loads can still turn the user's hook off. The example policy asks
+  before a write to the project settings and code each harness is known to load, but not to a
+  plugin directory those settings name elsewhere (#107).
 
 ## References
 

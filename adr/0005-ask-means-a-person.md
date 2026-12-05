@@ -17,8 +17,8 @@ says a person must run or approve the command:
 
 - Claude Code and agy receive the ask, and reject it themselves when they run headless;
 - Codex has no ask, so the adapter denies;
-- OpenCode can prompt only for its own file tools, so the plugin denies an ask about any other
-  call;
+- OpenCode can prompt only for a direct call to one of its file tools outside code mode, so the
+  plugin denies an ask about any other call;
 - pi's confirm always has a timeout, and is false without a UI.
 
 ## Consequences

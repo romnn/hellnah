@@ -16,12 +16,13 @@ Answers combine by strength alone:
 - `deny` wins over `ask`, and `ask` over `allow`;
 - an `allow` needs at least one execution, and every execution on every path of the walk
   allowed;
-- a transparent wrapper such as `timeout 5` or `nice` is not an execution that needs an allow of
-  its own, though its own effects still count, so an allow for a program also covers it wrapped;
+- a transparent wrapper such as `timeout 5` or `nice` needs no allow rule of its own, though its
+  own effects count and it must be a program the policy lets an allow run, so an allow for a
+  program also covers it wrapped;
 - with no stronger answer and not every execution allowed, the call is the harness's (ADR 3).
 
 A policy has no order, no priority, no default rule and no includes. Its files are read as one set
-of rules, so moving a rule to another file changes nothing.
+of rules, so moving a rule to another file changes no decision.
 
 ## Consequences
 
