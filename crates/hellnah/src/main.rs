@@ -48,7 +48,7 @@ use serde_json::json;
 #[command(version)]
 struct Cli {
     /// The policy: a file, or a directory whose `*.toml` files make up one policy
-    /// [default: ~/.config/hellnah]
+    /// [default: ~/.config/hellnah, or on Unix `HELLNAH_POLICY` under a temporary HOME]
     #[arg(long, global = true)]
     policy: Option<PathBuf>,
     #[command(subcommand)]
@@ -93,12 +93,10 @@ const BLOCKED: u8 = 2;
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let home = std::env::var("HOME").ok();
-    let policy_path = cli.policy.clone().or_else(|| {
-        home.as_ref()
-            .map(|home| Path::new(home).join(".config/hellnah"))
-    });
+    let policy_path = policy_path(cli.policy.clone(), home.as_deref());
+    let policy_path = policy_path.as_deref().map_err(String::as_str);
     match cli.command {
-        Command::Test => test(policy_path.as_deref()),
+        Command::Test => test(policy_path),
         Command::Hook { harness, log_only } => {
             let project_dir = match harness {
                 Harness::Claude => std::env::var("CLAUDE_PROJECT_DIR").ok(),
@@ -120,22 +118,70 @@ fn main() -> ExitCode {
                     .map(|(name, _)| name.to_string_lossy().into_owned())
                     .collect(),
             };
-            hook(
-                harness,
-                policy_path.as_deref(),
-                &environment,
-                log_only.as_deref(),
-            )
+            hook(harness, policy_path, &environment, log_only.as_deref())
         }
     }
 }
 
-/// Loads the policy, or explains how to repair it.
-fn load(path: Option<&Path>) -> Result<Policy, String> {
-    let Some(path) = path else {
-        return Err("no policy path: HOME is not set and --policy was not given".to_owned());
+/// Returns where the policy is: `--policy`, or else `HELLNAH_POLICY` unless it is empty, when
+/// `HOME` is unset or a temporary one, or else `~/.config/hellnah`.
+///
+/// The variable is for a run with a temporary `HOME`, which then never decides the policy, so
+/// an agent cannot plant one there. In a session with the account's own `HOME` it is ignored,
+/// since a harness may let a project set variables for its hooks, but not `HOME`. It must be
+/// absolute, since a hook may run in a directory the agent writes to.
+fn policy_path(flag: Option<PathBuf>, home: Option<&str>) -> Result<PathBuf, String> {
+    if let Some(path) = flag {
+        return Ok(path);
+    }
+    if let Some(named) = temporary_home_policy() {
+        let path = PathBuf::from(named);
+        return if path.is_absolute() {
+            Ok(path)
+        } else {
+            Err(format!(
+                "HELLNAH_POLICY is {}, which is not an absolute path",
+                path.display()
+            ))
+        };
+    }
+    home.map(|home| Path::new(home).join(".config/hellnah"))
+        .ok_or_else(|| {
+            "no policy path: HOME is not set, and neither --policy nor HELLNAH_POLICY names one"
+                .to_owned()
+        })
+}
+
+/// Returns `HELLNAH_POLICY` unless it is empty, when `HOME` is unset or a directory other than
+/// the account's own home in the user database. A home that cannot be told apart, because the
+/// lookup fails or a path does not resolve, counts as the account's.
+#[cfg(unix)]
+fn temporary_home_policy() -> Option<std::ffi::OsString> {
+    let named = std::env::var_os("HELLNAH_POLICY").filter(|named| !named.is_empty())?;
+    let Some(home) = std::env::var_os("HOME") else {
+        return Some(named);
     };
-    let files = read_policy(path)?;
+    let home = Path::new(&home);
+    let Ok(Some(account)) = nix::unistd::User::from_uid(nix::unistd::getuid()) else {
+        return None;
+    };
+    let temporary = home != account.dir
+        && matches!(
+            (home.canonicalize(), account.dir.canonicalize()),
+            (Ok(home), Ok(account)) if home != account
+        );
+    temporary.then_some(named)
+}
+
+/// Windows has no user database to tell a temporary home apart, so the variable is ignored.
+#[cfg(not(unix))]
+fn temporary_home_policy() -> Option<std::ffi::OsString> {
+    None
+}
+
+/// Loads the policy, or explains how to repair it.
+fn load(path: Result<&Path, &str>) -> Result<Policy, String> {
+    let files = read_policy(path?)?;
     Policy::parse_files(
         files
             .iter()
@@ -230,14 +276,8 @@ fn read_corpus(path: &Path) -> Result<Vec<CorpusFile>, String> {
         .collect()
 }
 
-fn test(path: Option<&Path>) -> ExitCode {
-    let loaded = load(path).and_then(|policy| {
-        let corpus = match path {
-            Some(path) => read_corpus(path)?,
-            None => Vec::new(),
-        };
-        Ok((policy, corpus))
-    });
+fn test(path: Result<&Path, &str>) -> ExitCode {
+    let loaded = load(path).and_then(|policy| Ok((policy, read_corpus(path?)?)));
     let (policy, corpus) = match loaded {
         Ok(loaded) => loaded,
         Err(message) => {
@@ -349,7 +389,7 @@ struct Decided {
 
 fn hook(
     harness: Harness,
-    path: Option<&Path>,
+    path: Result<&Path, &str>,
     environment: &Environment,
     log_only: Option<&Path>,
 ) -> ExitCode {
@@ -422,7 +462,7 @@ fn write_answer(answer: &str) -> ExitCode {
 }
 
 /// Decides one payload on stdin.
-fn decide(harness: Harness, path: Option<&Path>, environment: &Environment) -> Decided {
+fn decide(harness: Harness, path: Result<&Path, &str>, environment: &Environment) -> Decided {
     let mut input = String::new();
     let read = std::io::stdin()
         .read_to_string(&mut input)
@@ -469,7 +509,7 @@ fn decide(harness: Harness, path: Option<&Path>, environment: &Environment) -> D
 ///
 /// [`Decision`] orders its variants from the least strict to the most, so an allow needs every
 /// request allowed.
-fn verdict(path: Option<&Path>, requests: &[Request]) -> Verdict {
+fn verdict(path: Result<&Path, &str>, requests: &[Request]) -> Verdict {
     let policy = match load(path) {
         Ok(policy) => policy,
         // A broken policy cannot tell a hard deny from anything else, so it denies everything.

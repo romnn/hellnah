@@ -19,6 +19,10 @@ causes are a fact the program does not define, often one a new version renamed (
 [changelog](https://github.com/romnn/hellnah/blob/main/CHANGELOG.md) says which), a location defined
 in two files, and invalid TOML.
 
+When it says it cannot read `…/.config/hellnah` because a run's temporary `HOME` holds no policy,
+name the policy with [`HELLNAH_POLICY`]({{< ref "policy.md#where-hellnah-looks" >}}), or on Windows
+with `--policy`.
+
 ## A test fails
 
 `hellnah test` names each failure. For a corpus case, decide which is right:

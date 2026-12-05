@@ -12,6 +12,9 @@
 - **`if_option` on a git subcommand reads only the options after it,** so git's own `-C` in
   `git -C ../other branch --show-current` no longer gives `git branch`'s `-C`, which copies a
   branch. A rule on `git` itself still reads both.
+- **`HELLNAH_POLICY` names the policy under a temporary `HOME`,** as an absolute path, so the
+  hooks of a harness started with one find a policy. It is ignored while `HOME` is the
+  account's own home, and on Windows.
 
 ## v0.3.0
 

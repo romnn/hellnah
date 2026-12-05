@@ -55,6 +55,104 @@ fn decision(output: &Output) -> Result<String> {
     Ok(decision.to_owned())
 }
 
+/// Runs `hellnah hook claude` on a force push without `--policy`, with `HOME` and
+/// `HELLNAH_POLICY` set.
+#[cfg(unix)]
+fn run_with_policy_variable(
+    home: &std::path::Path,
+    policy: &std::ffi::OsStr,
+    args: &[&str],
+) -> Result<Output> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["hook", "claude"])
+        .args(args)
+        .env("HOME", home)
+        .env("HELLNAH_POLICY", policy)
+        .env("CLAUDE_PROJECT_DIR", "/w")
+        .env_remove("CDPATH")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .or_fail()?
+        .write_all(bash_payload("git push --force").as_bytes())?;
+    Ok(child.wait_with_output()?)
+}
+
+/// Under a temporary `HOME`, `HELLNAH_POLICY` names the policy when `--policy` does not, and a
+/// policy in that home does not count. It must be absolute, and an empty one names nothing.
+/// The account's own `HOME` ignores it.
+#[cfg(unix)]
+#[gtest]
+fn reads_the_policy_named_by_the_environment() -> Result<()> {
+    let policy = default_policy().canonicalize()?;
+    let temporary = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policy-home");
+    std::fs::create_dir_all(temporary.join(".config/hellnah"))?;
+    std::fs::write(
+        temporary.join(".config/hellnah/policy.toml"),
+        "[[rule]]\ndecision = \"ask_user\"\nrun = \"git push\"\nreason = \"From home.\"\n",
+    )?;
+    let named = run_with_policy_variable(&temporary, policy.as_os_str(), &[])?;
+    expect_that!(named.status.code(), some(eq(0)));
+    expect_that!(reason(&named)?, contains_substring("Force pushes"));
+
+    let relative = run_with_policy_variable(&temporary, "policy/default.toml".as_ref(), &[])?;
+    expect_that!(
+        reason(&relative)?,
+        contains_substring("not an absolute path")
+    );
+
+    let flag = ["--policy", policy.to_str().or_fail()?];
+    let empty = run_with_policy_variable(&temporary, "".as_ref(), &flag)?;
+    expect_that!(reason(&empty)?, contains_substring("Force pushes"));
+    let unset = run_with_policy_variable(&temporary, "".as_ref(), &[])?;
+    expect_that!(reason(&unset)?, ends_with("From home."));
+
+    // The account's own home, where a project may set the variable.
+    let variable = temporary.join("variable.toml");
+    std::fs::write(
+        &variable,
+        "[[rule]]\ndecision = \"ask_user\"\nrun = \"git push\"\nreason = \"From the variable.\"\n",
+    )?;
+    let account = nix::unistd::User::from_uid(nix::unistd::getuid())?
+        .or_fail()?
+        .dir;
+    let ignored = run_with_policy_variable(&account, variable.as_os_str(), &[])?;
+    expect_that!(
+        String::from_utf8_lossy(&ignored.stdout).into_owned(),
+        not(contains_substring("From the variable."))
+    );
+    Ok(())
+}
+
+/// Windows has no user database to tell a temporary home apart, so it ignores
+/// `HELLNAH_POLICY`, even without `HOME`.
+#[cfg(windows)]
+#[gtest]
+fn windows_ignores_the_policy_variable() -> Result<()> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["hook", "claude"])
+        .env_remove("HOME")
+        .env("HELLNAH_POLICY", default_policy().canonicalize()?)
+        .env("CLAUDE_PROJECT_DIR", "/w")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .or_fail()?
+        .write_all(bash_payload("git push --force").as_bytes())?;
+    let output = child.wait_with_output()?;
+    expect_that!(decision(&output)?, eq("deny"));
+    expect_that!(reason(&output)?, contains_substring("no policy path"));
+    Ok(())
+}
+
 /// Each decision maps to Claude Code's native answer, and no opinion prints nothing.
 ///
 /// An allow depends on where the host installed the program, so the adapter's unit tests
