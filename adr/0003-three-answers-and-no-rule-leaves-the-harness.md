@@ -4,40 +4,34 @@
 
 ## Context
 
-Each harness has its own judge for calls nobody configured: Claude Code's and Codex's
-classifiers, Codex's `auto_review`, agy's and OpenCode's permission prompts. A permission engine
-that answered every call would replace that judgment with whatever its default happened to be,
-and the default would be wrong for most of the calls it decides.
-
-The harnesses also read answers differently, so the same word must not mean different things in
-different places.
+Each harness has its own judgment for calls nobody configured: Claude Code's and Codex's
+classifiers, Codex's `auto_review`, and the permission prompts of agy and OpenCode. A permission
+engine that answered every call would replace that judgment with a fixed default. The harnesses
+also read hook answers in different terms, so one word must mean one thing everywhere.
 
 ## Decision
 
-hellnah gives every call one of four results:
+hellnah gives every call one of four results, with the same meaning in every harness:
 
 | Result | Meaning |
 | --- | --- |
-| `deny` | Blocked. The reason goes back to the agent. |
+| `deny` | Blocked, and the reason goes back to the agent. |
 | `ask` | A person confirms (ADR 5). |
-| `allow` | Runs without asking anyone, the harness's own judge included. |
-| no answer | hellnah has no opinion, and the harness's own rules, judge and sandbox decide. |
+| `allow` | hellnah lets the call run without its own prompt or the harness's judge. |
+| no answer | hellnah has no opinion, and the harness's rules, judge and sandbox decide. |
 
-The meaning is the same in every harness. Each adapter maps the answer to the harness's own
-terms, and where a harness cannot deliver one, the adapter falls back to the stricter answer,
-never the looser one.
-
-No answer is the default: a call that no rule answers is left to the harness.
+No answer is the default: a call that no rule answers is the harness's.
 
 ## Consequences
 
-- The harnesses' judges keep the grey zone. A policy names what it is sure of, and nothing more.
-- An `allow` is a strong claim, since it also skips the harness's judge. A rule that allows has to
-  state what the call does (ADR 2).
-- Where a harness has no allow, such as a Codex `exec` turn without `auto_review`, an `allow`
-  cannot be delivered and the call stays with the harness.
-- `let_harness_decide` is no rule answer: a rule that means "no opinion" is a rule that does not
-  exist.
+- The harnesses' judges keep the grey zone, and a policy names only what it is sure of.
+- An allow never overrides what a harness enforces on its own: a native deny, and in Claude Code
+  and agy a native ask, still stops the call, as do Claude Code's protected paths.
+- Where a harness cannot take an answer, the adapter maps it: an ask becomes a deny saying a
+  person must run the command (ADR 5), and an allow becomes no answer, as in Codex, whose
+  `PreToolUse` hook cannot allow.
+- A rule that means "no opinion" is a rule that does not exist, so no answer is never a rule's
+  answer (ADR 2).
 
 ## References
 

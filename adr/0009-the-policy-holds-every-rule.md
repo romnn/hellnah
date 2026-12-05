@@ -4,33 +4,30 @@
 
 ## Context
 
-Each harness has native permission rules of its own: Claude Code's `permissions`, Codex's
-execpolicy, agy's and OpenCode's allow and deny lists. They match command prefixes, so they are
-wrong in both directions: `git push` matches `git push --dry-run`, and a prefix for a safe
-subcommand misses it behind `env` or `timeout`. Keeping rules in both places means two sources of
-truth, and the native one wins in several harnesses.
+Each harness has native permission rules of its own, matched on how a command is spelled: Claude
+Code's raw-string globs and Codex's token prefixes. `git push` matches `git push --dry-run`, and a
+rule for a safe subcommand misses it behind `env` or `timeout`. Keeping rules in both places means
+two sources of truth.
 
 ## Decision
 
-Every deny, ask and allow, for shell commands and for tools (#94), lives in the hellnah policy and
-nowhere else. A harness contributes its judge, its sandbox and the registration of the hellnah
-hook, never a rule.
+Every deny, ask and allow, for shell commands and for tools (#94), belongs in the hellnah policy. A
+harness contributes its judge, its sandbox and the registration of the hellnah hook, never a rule.
 
-hellnah does not sync its rules into native configuration, because a synced rule becomes a prefix
-rule, and it does not read native configuration either, because each harness merges it from
-several files of its own format.
+hellnah does not sync its rules into native configuration, because a synced rule becomes a rule
+on spelling, and it does not read native configuration either, because each harness merges it from
+several files of its own format (#96, not planned).
 
 ## Consequences
 
-- The user moves their native rules into the policy once, and keeps native rule lists empty.
-- A native ask or deny that remains still wins over a hellnah allow in Claude Code and agy, so
-  one left behind only makes the result stricter.
-- Codex is the exception for now: its hook can only deny, so its execpolicy rules and sandbox stay
-  the layer that enforces there, and hellnah adds denies and reasons.
-- Values a harness and the policy both need, such as the sandbox's writable roots, are kept in one
-  list that renders both, as a dotfiles template does.
+- The user's native rules move into the policy, as far as each harness lets hellnah answer for
+  them.
+- hellnah can only deny in Codex today, so Codex's own rules still answer the calls hellnah cannot
+  answer there until its adapter can allow (#95).
+- A native deny left behind, and in Claude Code and agy a native ask, still wins over a hellnah
+  allow, so it only makes the result stricter.
 
 ## References
 
-- #94, tools in the policy
-- [docs/plan.md](../docs/plan.md), "Paths" and "Harness adapters"
+- #94, #95, #96
+- [docs/plan.md](../docs/plan.md), "Problem" and "Harness adapters"

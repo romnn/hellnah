@@ -1,7 +1,6 @@
 # Decision records
 
 Each record states one design decision, the context it was made in, and what follows from it.
-A record that a later decision replaces stays, marked superseded.
 
 | # | Decision |
 | --- | --- |
@@ -12,7 +11,7 @@ A record that a later decision replaces stays, marked superseded.
 | [5](0005-ask-means-a-person.md) | Ask means a person |
 | [6](0006-the-engine-holds-knowledge-the-policy-holds-decisions.md) | The engine holds knowledge, the policy holds decisions |
 | [7](0007-effects-land-on-resolved-paths.md) | Effects land on resolved paths |
-| [8](0008-one-binary-one-process-per-call.md) | One Rust binary, one process per call, no daemon |
+| [8](0008-one-binary-a-fresh-run-per-call.md) | One Rust binary, a fresh run per call, no daemon |
 | [9](0009-the-policy-holds-every-rule.md) | The policy holds every rule, and nothing is exported |
 | [10](0010-shell-readings-combine-for-safety.md) | Shell readings combine for safety |
 | [11](0011-no-project-policy-files.md) | No project policy files |

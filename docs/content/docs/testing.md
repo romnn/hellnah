@@ -6,7 +6,7 @@ weight: 5
 
 # Testing a policy
 
-`hellnah test` runs two kinds of checks, and fails on the first call that comes out differently:
+`hellnah test` runs two kinds of checks, and reports every call that comes out differently:
 
 - every rule's `match` and `not_match` examples, which prove one rule each;
 - every case in the corpus, which proves the whole policy on real calls.
