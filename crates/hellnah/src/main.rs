@@ -585,7 +585,7 @@ fn log_line(decided: &Decided, time: u64) -> Option<String> {
 ///
 /// A short write, as on a full disk or from a hook the harness kills while it writes, leaves
 /// a broken line. The next record starts on a line of its own, under a lock, so only the
-/// broken record is lost.
+/// broken record is lost. A hook that cannot get the lock in time appends without it.
 ///
 /// Only its owner may read the log, since commands can hold secrets: a new one is private,
 /// and an existing one must be a regular file only its owner can read, or nothing is written.
@@ -614,7 +614,7 @@ fn append(log: &Path, record: &str) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(log)?;
-    file.lock()?;
+    lock_briefly(&file);
     let length = file.metadata()?.len();
     let mut last = *b"\n";
     if length > 0 {
@@ -634,6 +634,20 @@ fn append(log: &Path, record: &str) -> std::io::Result<()> {
             "wrote {written} of the record's {} bytes",
             record.len()
         )))
+    }
+}
+
+/// How long a hook waits for the lock on the log, which another hook holds only while it
+/// appends unless it was stopped.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Takes the lock on the log, unless another hook holds it for [`LOCK_WAIT`] or it fails.
+fn lock_briefly(file: &std::fs::File) {
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    while let Err(std::fs::TryLockError::WouldBlock) = file.try_lock()
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 

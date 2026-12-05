@@ -46,21 +46,22 @@ One JSON object per call of a tool `hellnah` reads:
   reports no session, so its `session_id` is `null`.
 
 A hook that the harness stops while it writes, such as one past the 10 seconds the OpenCode plugin
-waits, can leave its line unfinished. The next record still starts on a line of its own, and
-`jq -R 'fromjson?'` reads the log past such a line, where `jq` stops at it.
+waits, can leave its line unfinished. The next record still starts on a line of its own, and the
+examples below read each line with `jq -R 'fromjson?'`, which skips such a line where plain `jq`
+stops.
 
 ## Read it
 
 Count the decisions:
 
 ```bash
-jq -r .decision ~/.local/state/hellnah/decisions.jsonl | sort | uniq -c
+jq -Rr 'fromjson? | .decision' ~/.local/state/hellnah/decisions.jsonl | sort | uniq -c
 ```
 
 List the calls `hellnah` would have stopped:
 
 ```bash
-jq -r 'select(.decision == "always_deny" or .decision == "ask_user")
+jq -Rr 'fromjson? | select(.decision == "always_deny" or .decision == "ask_user")
   | "\(.decision)\t\(.action.command // "\(.action.access) \(.action.path)")"' \
   ~/.local/state/hellnah/decisions.jsonl
 ```
