@@ -407,17 +407,12 @@ impl FsView<'_> {
         }
     }
 
-    /// Returns whether a resolved path names a regular file for certain, counting one an open
-    /// for output made where nothing was, unless that open failed.
+    /// Returns whether a resolved path names a regular file for certain.
+    ///
+    /// A path a command may have written but that was absent is not one: the write may not
+    /// have happened, as `touch -c` leaves an absent path absent.
     pub(crate) fn is_regular_file(&self, path: &AbsPath) -> bool {
-        if self.changes.links.contains_key(path) || self.changes.path_changed(path) {
-            return false;
-        }
-        match self.entry(path) {
-            Some(Entry::File { .. }) => true,
-            Some(Entry::Missing) => self.changes.written(path),
-            Some(Entry::Directory | Entry::Device | Entry::Symlink(_)) | None => false,
-        }
+        matches!(self.entry_of(path), Some(Entry::File { .. }))
     }
 
     fn spend(&self, amount: u32) -> Option<()> {

@@ -46,8 +46,8 @@
   place is unknown unless the file exists there for certain.
 - **A script runs from its path only when that is a regular file:** `bash deploy.sh` runs a
   script from `PATH` when the working directory has none, `python3 app` runs a directory's
-  `__main__.py`, and `node tool` may run `tool.js`, so for any operand other than a regular file,
-  or one the command itself writes, where the run happens is unknown.
+  `__main__.py`, and `node tool` may run `tool.js`, so for any operand other than a regular file
+  where the run happens is unknown, as it is for a script the same command writes first.
 
 ## v0.3.0
 

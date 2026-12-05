@@ -987,11 +987,14 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
         ("python3 ~/tools/app", Unknown),
         ("bash deploy.sh", Unknown),
         ("node tool", Unknown),
-        // A file the command writes is a regular file, and a directory it makes is not.
-        ("cat run.sh > new.sh; bash new.sh", Allow),
+        // A file the command may write may still be absent, and a directory it makes is not
+        // a file.
+        ("cat run.sh > new.sh; bash new.sh", Unknown),
+        ("cat run.sh > run.sh; bash run.sh", Allow),
         ("mkdir app; python3 app", Unknown),
         // dash reads `+s` as turning stdin mode off, so the operand is a script.
-        ("echo ls | sh +s ~/x.sh", Unknown),
+        ("sh -s ~/x.sh <<< 'cat run.sh'", Allow),
+        ("sh +s ~/x.sh <<< 'cat run.sh'", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
