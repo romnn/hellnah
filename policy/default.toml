@@ -17,9 +17,15 @@
 secrets = ["~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.netrc", "**/.env", "**/.env.*"]
 # Directories outside the workspace that builds and tools write to as a matter of course.
 writable_roots = ["~/.cache/**"]
-# Code and settings OpenCode and pi load from a project, which run inside the harness and can
-# change how its hellnah hook runs or turn it off.
-harness_code = ["**/.opencode/**", "**/opencode.json", "**/opencode.jsonc", "**/.pi/**"]
+# Settings and code the harnesses load from a project, which can turn their hellnah hook off.
+harness_config = [
+  "**/.claude/settings.json",
+  "**/.claude/settings.local.json",
+  "**/.opencode/**",
+  "**/opencode.json",
+  "**/opencode.jsonc",
+  "**/.pi/**",
+]
 # Deleting one of these deletes everything under it, the workspace included.
 irreplaceable = ["/", "~"]
 # Installed programs: the only files an allow may run, and files that running by path is no
@@ -196,10 +202,15 @@ not_match = ["rm -rf ~/old-stuff", "rm -rf build", "rmdir /tmp/empty"]
 [[path]]
 decision = "ask_user"
 effect = ["write", "delete"]
-inside = "harness_code"
-reason = "This changes code or settings the harness loads, which can turn off hellnah's hook."
-match = ["mkdir -p .pi/extensions", "echo 'export default {}' > .opencode/plugin/a.ts", "rm opencode.json"]
-not_match = ["cat .pi/settings.json", "echo hi > notes.md"]
+inside = "harness_config"
+reason = "This changes settings or code the harness loads, which can turn off hellnah's hook."
+match = [
+  "echo '{\"disableAllHooks\": true}' > .claude/settings.local.json",
+  "mkdir -p .pi/extensions",
+  "echo 'export default {}' > .opencode/plugins/a.ts",
+  "rm opencode.json",
+]
+not_match = ["cat .pi/settings.json", "echo hi > .claude/notes.md", "echo hi > notes.md"]
 
 [[path]]
 decision = "ask_user"

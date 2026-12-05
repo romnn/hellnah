@@ -316,12 +316,16 @@ Payload, as the extension sees it:
 Whether files in the workspace, which the agent may write, can redirect or turn off the user's hook, as #107 asks.
 The probes set `HOME`, `HELLNAH_POLICY` and a marker in a project's config, with the probe hook logging their values.
 
-- **Claude Code** passes a project's `.claude/settings.json` `env` to hooks, but keeps the account's `HOME`:
-  `HELLNAH_POLICY` and the marker arrived, `HOME` stayed `/home/roman` (probed C30). hellnah reads
-  `HELLNAH_POLICY` only under a temporary `HOME`, so a project cannot redirect its policy.
-- **Codex** loads a trusted project's `.codex/config.toml` (its `shell_environment_policy.set` was in effect, read
-  through `config/read`), yet none of it reached the hook's environment (probed X30). A project layer setting the
-  user's hooks to `enabled = false` left them enabled and running (probed X31).
+- **Claude Code** (2.1.336) passes a project's `.claude/settings.json` `env` to hooks, but keeps the account's
+  `HOME`: `HELLNAH_POLICY` and the marker arrived, `HOME` stayed `/home/roman` (probed C30). hellnah reads
+  `HELLNAH_POLICY` only when `HOME` is unset or is not the account's own home, so a project cannot redirect its
+  policy. But `"disableAllHooks": true` in the project's `.claude/settings.json` or `.claude/settings.local.json`
+  turns off every hook, even those passed with `--settings`: the hook never ran (probed C31, and C34 with
+  `--setting-sources project,local`), where without it the hook ran (probed C32).
+- **Codex** (0.174.0, app-server turns) loads a trusted project's `.codex/config.toml`: `config/read` listed its
+  layer, with `shell_environment_policy.set` in effect. Yet none of it reached the hook's environment, which kept
+  the account's `HOME` (probed X30). A project layer setting the user's hooks to `enabled = false` left them
+  enabled and running (probed X31).
 - **OpenCode** loads project plugins from `.opencode/`, which run inside OpenCode (the probes here used one), so a
   project can change anything about how the hellnah plugin runs, its environment included.
 - **pi** loads project extensions from `.pi/extensions` once the folder is trusted, and keeps that trust per
@@ -331,8 +335,10 @@ The probes set `HOME`, `HELLNAH_POLICY` and a marker in a project's config, with
 - **agy** runs a workspace's own `.agents/hooks.json` under `agy -p` without asking for trust (probed A01). Whether a
   workspace can set the environment of the user's global hook is **unverified**.
 
-So in OpenCode and pi a write to the harness's project directory can turn the hook off, which the example policy
-asks about.
+So in Claude Code, OpenCode and pi a write to a project's settings or code can turn the hook off, and the example
+policy asks before one. It does not cover a plugin or package directory that project settings name elsewhere in
+the workspace, nor a guarded file that is a symlink to an unguarded target written through that target; a policy
+that relies on such paths adds them. `opencode run --auto` approves the ask without a person.
 
 ## Corrected adapter table
 

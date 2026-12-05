@@ -30,7 +30,8 @@ includes every shell command, and a file tool called from OpenCode's code mode.
 - **`opencode run --auto`** approves a file tool's ask without a prompt. The plugin is not told
   that the flag is on.
 - **A project's own plugins** in `.opencode/` run inside OpenCode and can change how the hellnah
-  plugin runs, or turn it off. The example policy asks before a write there or to `opencode.json`.
+  plugin runs, or turn it off. The example policy asks before a write there or to `opencode.json`, an ask that
+  `opencode run --auto` approves.
 - **A plugin that fails to load** is skipped, and OpenCode then runs every call without it.
 - **When `hellnah` fails** to answer within 10 seconds, exits with an error or does not start, the
   call is blocked with the error as its reason. `hellnah` denies a call it cannot decide within 5

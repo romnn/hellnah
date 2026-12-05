@@ -51,10 +51,10 @@
   16 MiB, answers something the harness cannot read, or has no answer after 5 seconds, so no
   harness reads a failure as an allow. In log-only mode such a call goes on, as every call does.
   The Codex page shows a wrapper that also denies when `hellnah` cannot run.
-- **The example policy asks before a write to the code OpenCode and pi load from a project**
-  (`.opencode/`, `opencode.json`, `.pi/`), which runs inside the harness and can turn its hellnah
-  hook off. Probes show that Claude Code and Codex project settings cannot redirect the hook's
-  policy or turn the hook off.
+- **The example policy asks before a write to the settings and code a harness loads from a
+  project** (`.claude/settings.json`, `.claude/settings.local.json`, `.opencode/`, `opencode.json`,
+  `.pi/`), since each can turn the hellnah hook off. Probes show that project settings cannot
+  redirect the hook's policy in Claude Code or Codex, nor turn the hook off in Codex.
 
 ## v0.3.0
 
