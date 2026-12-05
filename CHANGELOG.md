@@ -30,6 +30,12 @@
   `commit`, `push`, `reset`, `checkout`, `checkout-index`, `restore`, `switch` and `clean`, which
   now give rules their own parse, so `git commit -m -- --amend` gives `--amend`.
   `git push --branches` gives `--all`, as git reads it.
+- **Models for programs that only read what they name:** `nl`, `comm`, `column`, `od`, `file`,
+  `stat`, `realpath`, `readlink`, `df`, `du`, `which`, the checksum programs, `awk` with a program
+  that runs nothing, and `basename` and `dirname`. A step after one of them is decided on the
+  same files, as in `nl -b a a.rs; cat a.rs`, where the unknown effect the program used to get
+  left it undecided. Any other `awk` program is opaque, since it may run commands. A policy's
+  `[options]` entry for one of these programs now fails to load, as for every modeled program.
 
 ## v0.3.0
 

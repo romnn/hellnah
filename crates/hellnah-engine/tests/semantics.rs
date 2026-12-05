@@ -817,6 +817,101 @@ fn repository_paths_follow_the_c_directory() -> Result<()> {
     Ok(())
 }
 
+/// Programs that only read what they name read it and change nothing, so a step after them
+/// is decided on the same files, while the forms that read more, write or run code are left to
+/// the fallback or are opaque.
+#[gtest]
+fn readers_change_nothing() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+        secrets = ["~/.ssh/**"]
+
+        [fixture]
+        executables = [
+          "/usr/bin/cat", "/usr/bin/nl", "/usr/bin/stat", "/usr/bin/du", "/usr/bin/awk",
+          "/usr/bin/sha256sum", "/usr/bin/basename", "/usr/bin/which", "/usr/bin/column",
+        ]
+        paths = ["/w/README.md", "/w/src/a.rs", "/h/.ssh/id_ed25519"]
+
+        [[rule]]
+        decision = "allow"
+        run = [
+          "cat", "nl", "stat", "du", "awk", "sha256sum", "basename", "which", "column",
+        ]
+
+        [[path]]
+        decision = "ask_user"
+        effect = ["read", "list"]
+        inside = "secrets"
+    "#})?;
+    for (command, expected) in [
+        ("nl -b a README.md; cat README.md", Allow),
+        ("stat README.md && cat README.md", Allow),
+        ("du -sh src; cat src/a.rs", Allow),
+        ("sha256sum README.md; cat README.md", Allow),
+        ("basename /w/README.md; cat README.md", Allow),
+        ("which cat; cat README.md", Allow),
+        ("awk '{print $1}' README.md; cat README.md", Allow),
+        ("nl ~/.ssh/id_ed25519", Ask),
+        ("which ~/.ssh/id_ed25519", Ask),
+        // BSD's options end at the first operand, so later words are files to it.
+        ("stat README.md -L ~/.ssh/id_ed25519", Ask),
+        ("du src --help ~/.ssh", Ask),
+        // A `-` may be a file.
+        ("cd ~/.ssh && column -- -", Ask),
+        // awk's options end at its program, so `-F` there is a file.
+        ("awk '{print}' -F ~/.ssh/id_ed25519", Unknown),
+        ("awk '{print}' n=1 README.md", Allow),
+        // `--check` reads the files a checksum list names.
+        ("sha256sum -c sums.txt", Unknown),
+        // An awk program that may run something or read another file is opaque, as is one
+        // from a file.
+        ("awk '{system($0)}' README.md", Unknown),
+        ("awk -v f=x '{ARGV[1] = f} 1' README.md", Unknown),
+        ("awk -f prog.awk README.md", Unknown),
+        // A file whose name looks like an assignment may still be read.
+        ("cd ~/.ssh && awk '{print}' print=x", Ask),
+        // An option `du` cannot read leaves it walking an unknown tree.
+        ("cd ~ && du --inodes", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    // An awk operand of unknown text may be an option that writes, so the call is opaque even
+    // where only writes are guarded.
+    let writes = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/awk"]
+
+        [[rule]]
+        decision = "allow"
+        run = "awk"
+
+        [[path]]
+        decision = "ask_user"
+        effect = "write"
+        outside = ["tmp"]
+    "#})?;
+    for (command, expected) in [
+        ("awk '{print}' README.md", Allow),
+        ("awk '{print}' \"$f\"", Unknown),
+    ] {
+        expect_that!(
+            outcome(&writes.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `find` matches its start point unless a test before the action can rule it out.
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {

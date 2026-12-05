@@ -11,6 +11,7 @@ mod gh;
 mod git;
 mod kubectl;
 pub(crate) mod options;
+mod readers;
 mod search;
 mod sed;
 mod shells;
@@ -265,6 +266,7 @@ fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
         .or_else(|| sed::behavior(invocation))
         .or_else(|| find::behavior(invocation))
         .or_else(|| text::behavior(invocation))
+        .or_else(|| readers::behavior(invocation.name, args))
         .or_else(|| match invocation.name {
             "git" => Some(git::behavior(args, invocation.assigned)),
             "gh" => Some(gh::behavior(args)),

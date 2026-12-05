@@ -60,6 +60,11 @@ run:
 
 - `rm`, `cat`, `ls`, `cp`, `mv`, `ln`, `tee`, `touch`, `mkdir`, `head`, `tail`, `cut`, `wc`, `sort`,
   `uniq`, `tr`, `diff`, `jq`, `sed`, `find`, `grep` and `rg`;
+- programs that only read what they name: `nl`, `comm`, `column`, `od`, `file`, `stat`, `realpath`,
+  `readlink`, `df`, `du`, `which`, the checksum programs such as `sha256sum`, and `awk` with a
+  program that runs, pipes, redirects and reaches nothing else, while any other `awk` program is
+  opaque; and `basename` and `dirname`, which read nothing. Their options that some builds read
+  differently, or that read more files, are left to the fallback;
 - redirections such as `> file` and `2>> log`, whatever the program;
 - shells and interpreters running a script named by a path, such as `bash ./build.sh` or
   `python3 tool.py`;
