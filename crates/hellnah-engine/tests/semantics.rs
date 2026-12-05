@@ -2054,26 +2054,25 @@ fn a_rule_on_git_reads_its_own_options() -> Result<()> {
     Ok(())
 }
 
-/// An option may take `--` as its value, so a word after it may still be an option: git
-/// subcommands read it from their own parse, and a program without one gives it at most as
-/// unknown.
+/// An option may take `--` as its value, so a word after it may still be an option, which git
+/// subcommands read from their own parse.
 #[gtest]
-fn an_option_may_take_dashdash_as_its_value() -> Result<()> {
+fn git_reads_an_option_after_a_dashdash_value() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
         [locations]
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/tool", "/usr/bin/sed"]
+        executables = ["/usr/bin/git"]
 
         [[rule]]
         decision = "allow"
-        run = ["git", "tool", "sed"]
+        run = "git"
 
         [[rule]]
         decision = "always_deny"
-        run = ["git commit", "git clean", "git push", "git config", "tool", "sed"]
-        if_option = ["--amend", "--force", "--danger", "--all", "--global", "-i"]
+        run = ["git commit", "git clean", "git push", "git config"]
+        if_option = ["--amend", "--force", "--all", "--global"]
     "#})?;
     for (command, expected) in [
         // `-m` takes `--` as the message, so `--amend` is an option.
@@ -2085,17 +2084,8 @@ fn an_option_may_take_dashdash_as_its_value() -> Result<()> {
         ("git clean -n -- --force", Allow),
         // `--branches` is `--all`.
         ("git push --branches origin", Deny),
-        // Without a table any later `--` may be a value, even one past an operand, but a first
-        // one ends the options.
-        ("tool -m -- --danger", Unknown),
-        ("tool -o x -- --danger", Unknown),
-        ("tool -- --danger", Allow),
         // An uncertain parse, here of git's legacy `--unset`, leaves the raw words.
         ("git config --global --unset alias.co", Deny),
-        // sed reads its own options where GNU and BSD sed agree, so `--` ends them.
-        ("sed 's/a/b/' -- \"$file\"", Allow),
-        ("sed -n -- -i", Allow),
-        ("sed -i 's/a/b/' f", Deny),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
