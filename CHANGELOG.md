@@ -17,6 +17,8 @@
   account's own home, and on Windows.
 - **A script an interpreter runs is outside a location only by the file its path leads to,** as
   a program is, so `python3 ~/.agents/skills/x/run.py` through a link into `~/skills/**` no
+- **`programs` trusts a script an interpreter runs by the file its path leads to,** as it
+  trusts a program, so `python3 ~/.agents/skills/x/run.py` through a link into `~/skills/**` no
   longer matches a rule on executing outside `programs`.
 - **After a script runs, the walk no longer knows where a path leads,** since the script may
   have changed any file: in `python3 a.py; cat k`, a rule on reading secrets matches `cat k` as

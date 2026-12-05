@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use super::Policy;
-use crate::execution::{Effect, EffectKind, Recursion};
+use crate::execution::{Effect, Recursion};
 use crate::fs::FsView;
 use crate::path::{AbsPath, Place};
 use crate::pattern::PathPattern;
@@ -161,17 +161,10 @@ impl Location {
 
     /// Returns whether the effect acts on a path not in this location, by its name or its
     /// object.
-    ///
-    /// An execution is outside only by its object, the file it runs, so a script reached
-    /// through a symlink into the location runs from inside it, as a program does.
     pub(crate) fn outside(&self, effect: &Effect, view: &FsView<'_>) -> Truth {
         let target = &effect.target;
-        let object = self.place_outside(&target.object, effect.recursion, view);
-        if effect.kind == EffectKind::Execute {
-            return object;
-        }
         self.place_outside(&target.name, effect.recursion, view)
-            .or(object)
+            .or(self.place_outside(&target.object, effect.recursion, view))
     }
 
     fn place_inside(&self, place: &Place, recursion: Recursion, view: &FsView<'_>) -> Truth {

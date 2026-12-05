@@ -656,8 +656,8 @@ fn identity_is_the_file_that_runs() -> Result<()> {
     Ok(())
 }
 
-/// A script an interpreter runs is in a location by the file its path resolves to, as a
-/// program is, so a skill reached through a link into `programs` runs from there. A script may
+/// `programs` trusts a script an interpreter runs by the file its path resolves to, as it
+/// trusts a program, so a skill reached through a link into it runs from there. A script may
 /// change any file, so after one the walk no longer knows where a path leads.
 #[gtest]
 fn a_script_runs_from_where_its_path_leads() -> Result<()> {
@@ -702,11 +702,12 @@ fn a_script_runs_from_where_its_path_leads() -> Result<()> {
             "ln -sfn ~/Downloads ~/.agents/skills; python3 ~/.agents/skills/run.sh",
             Ask,
         ),
-        // A script may change any file, such as where a link leads, before the next step.
+        // A script may change any file, such as where a link leads, before the next step, so
+        // the link's name decides again.
         ("python3 a.py", Allow),
         (
             "python3 a.py; python3 ~/.agents/skills/wait-ci/scripts/wait_ci.py",
-            Unknown,
+            Ask,
         ),
         ("cat k", Allow),
         ("python3 a.py; cat k", Unknown),
@@ -714,7 +715,7 @@ fn a_script_runs_from_where_its_path_leads() -> Result<()> {
         // So may a script in `programs`, which the policy trusts to run but nobody read.
         (
             "python3 ~/skills/wait-ci/scripts/wait_ci.py; python3 ~/.agents/skills/wait-ci/scripts/wait_ci.py",
-            Unknown,
+            Ask,
         ),
     ] {
         expect_that!(
