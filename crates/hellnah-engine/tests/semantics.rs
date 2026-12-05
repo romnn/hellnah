@@ -817,6 +817,68 @@ fn repository_paths_follow_the_c_directory() -> Result<()> {
     Ok(())
 }
 
+/// Programs that only read what they name read it and change nothing, so a step after them
+/// is decided on the same files, while the forms that write, run code or read a list of files
+/// are left to the fallback or read unknown paths.
+#[gtest]
+fn readers_change_nothing() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+        secrets = ["~/.ssh/**"]
+
+        [fixture]
+        executables = [
+          "/usr/bin/cat", "/usr/bin/nl", "/usr/bin/stat", "/usr/bin/du", "/usr/bin/awk",
+          "/usr/bin/xxd", "/usr/bin/sha256sum", "/usr/bin/date", "/usr/bin/basename",
+        ]
+        paths = ["/w/README.md", "/w/src/a.rs", "/h/.ssh/id_ed25519"]
+
+        [[rule]]
+        decision = "allow"
+        run = ["cat", "nl", "stat", "du", "awk", "xxd", "sha256sum", "date", "basename"]
+
+        [[path]]
+        decision = "ask_user"
+        effect = "read"
+        inside = "secrets"
+
+        [[path]]
+        decision = "ask_user"
+        effect = ["write", "delete"]
+        outside = ["workspace"]
+    "#})?;
+    for (command, expected) in [
+        ("nl -b a README.md; cat README.md", Allow),
+        ("stat README.md && cat README.md", Allow),
+        ("du -sh src; cat src/a.rs", Allow),
+        ("sha256sum README.md; cat README.md", Allow),
+        ("basename /w/README.md; cat README.md", Allow),
+        ("date +%s; cat README.md", Allow),
+        ("awk '{print $1}' README.md; cat README.md", Allow),
+        ("nl ~/.ssh/id_ed25519", Ask),
+        ("awk '{print}' ~/.ssh/id_ed25519", Ask),
+        // awk's options end at its program, so `-F` there is a file.
+        ("awk '{print}' -F ~/.ssh/id_ed25519", Ask),
+        // xxd reads its input and writes its output; `-s` takes the next word.
+        ("xxd -s 16 README.md", Allow),
+        ("xxd README.md /tmp/out", Ask),
+        // `--check` reads the files a checksum list names.
+        ("sha256sum -c sums.txt", Unknown),
+        // An awk program that may run something is opaque, as is one from a file.
+        ("awk '{system($0)}' README.md", Unknown),
+        ("awk -f prog.awk README.md", Unknown),
+        ("date -r ~/.ssh/id_ed25519", Ask),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `find` matches its start point unless a test before the action can rule it out.
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {
