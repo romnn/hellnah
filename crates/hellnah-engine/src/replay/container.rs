@@ -125,6 +125,11 @@ fn run(replay: &Replay) -> (Vec<String>, Counts) {
     for known in replay.known.iter().flat_map(|known| known.events) {
         *unpredicted.entry((*known).to_owned()).or_default() -= 1;
     }
+    for optional in replay.known.iter().flat_map(|known| known.may) {
+        if let Some(count) = unpredicted.get_mut(*optional).filter(|count| **count > 0) {
+            *count -= 1;
+        }
+    }
     for (event, count) in unpredicted {
         if count > 0 {
             problems.push(format!(
