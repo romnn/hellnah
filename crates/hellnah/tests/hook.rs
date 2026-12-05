@@ -210,22 +210,20 @@ fn broken_policies_deny() -> Result<()> {
     Ok(())
 }
 
-/// A payload that is not JSON, or lacks the field its tool needs, exits with status 2 and
-/// nothing on stdout, which Claude Code reads as a block.
-///
-/// Panics take the same exit; aborts and timeouts are the harness's `onFailure` to handle.
+/// A payload that is not JSON, or lacks the field its tool needs, is denied with the reason, as
+/// is every other failure of the decision.
 #[gtest]
-fn malformed_payloads_block() -> Result<()> {
+fn malformed_payloads_are_denied() -> Result<()> {
     let hook = ["hook", "claude"];
     for input in [
         "{\"hookSpecificOutput\":".to_owned(),
         payload("Bash", &serde_json::json!({})),
     ] {
         let output = run(&hook, &default_policy(), &input)?;
-        expect_that!(output.status.code(), some(eq(2)));
-        expect_that!(output.stdout, is_empty());
+        expect_that!(output.status.code(), some(eq(0)));
+        expect_that!(decision(&output)?, eq("deny"));
         expect_that!(
-            String::from_utf8_lossy(&output.stderr).into_owned(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
             contains_substring("blocked")
         );
     }
@@ -555,14 +553,14 @@ fn answers_codex() -> Result<()> {
         &payload("apply_patch", &serde_json::json!({"command": patch})),
     )?;
     expect_that!(decision(&patched)?, eq("deny"));
-    // A malformed payload exits with status 2, which Codex reads as a deny.
+    // A malformed payload is denied.
     let malformed = run(
         &hook,
         &policy,
         &payload("apply_patch", &serde_json::json!({})),
     )?;
-    expect_that!(malformed.status.code(), some(eq(2)));
-    expect_that!(malformed.stdout, is_empty());
+    expect_that!(malformed.status.code(), some(eq(0)));
+    expect_that!(decision(&malformed)?, eq("deny"));
     Ok(())
 }
 
@@ -615,8 +613,8 @@ fn answers_shims() -> Result<()> {
     let silent = run(&["hook", "pi"], &default_policy(), &status)?;
     expect_that!(answer(&silent)?, eq("let_harness_decide"));
     let malformed = run(&["hook", "pi"], &default_policy(), "not json")?;
-    expect_that!(malformed.status.code(), some(eq(2)));
-    expect_that!(malformed.stdout, is_empty());
+    expect_that!(malformed.status.code(), some(eq(0)));
+    expect_that!(answer(&malformed)?, eq("always_deny"));
 
     let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log-only/shims.jsonl");
     let hook = ["hook", "opencode", "--log-only", log.to_str().or_fail()?];
@@ -625,5 +623,277 @@ fn answers_shims() -> Result<()> {
         expect_that!(output.status.code(), some(eq(0)));
         expect_that!(answer(&output)?, eq("defer"));
     }
+    Ok(())
+}
+
+/// Waits for a hook at most `limit`, killing it after that, so that a hook that hangs fails
+/// the test instead of hanging it.
+fn finish(mut child: std::process::Child, limit: std::time::Duration) -> Result<Output> {
+    let started = std::time::Instant::now();
+    while child.try_wait()?.is_none() {
+        if started.elapsed() > limit {
+            child.kill()?;
+            child.wait()?;
+            fail!("the hook did not finish within {limit:?}")?;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Ok(child.wait_with_output()?)
+}
+
+/// Starts `hellnah hook HARNESS` with the default policy, in a session whose project is `/w`.
+fn start(harness: &str) -> Result<std::process::Child> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["hook", harness, "--policy"])
+        .arg(default_policy())
+        .env("HOME", "/h")
+        .env("CLAUDE_PROJECT_DIR", "/w")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?)
+}
+
+/// A hook whose payload never ends denies the call after 5 seconds, before the harness's
+/// timeout, instead of leaving the call to a harness that may let it through.
+#[gtest]
+fn a_hook_that_cannot_finish_denies_in_time() -> Result<()> {
+    let mut child = start("claude")?;
+    // The payload never ends while this end of the pipe stays open.
+    let stdin = child.stdin.take().or_fail()?;
+    let started = std::time::Instant::now();
+    let output = finish(child, std::time::Duration::from_secs(15))?;
+    drop(stdin);
+    // The OpenCode and pi shims, the shortest to wait, give up after 10 seconds.
+    expect_that!(started.elapsed().as_secs(), lt(9));
+    expect_that!(output.status.code(), some(eq(0)));
+    expect_that!(decision(&output)?, eq("deny"));
+    expect_that!(
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        contains_substring("did not decide within")
+    );
+    Ok(())
+}
+
+/// A payload too long to read safely is denied before it is parsed.
+#[gtest]
+fn an_oversized_payload_is_denied() -> Result<()> {
+    let mut child = start("claude")?;
+    let mut stdin = child.stdin.take().or_fail()?;
+    // The hook stops reading at its limit, so the rest of the write may fail.
+    let writer = std::thread::spawn(move || {
+        stdin
+            .write_all(&bash_payload(&"a".repeat(17 << 20)).into_bytes())
+            .ok();
+    });
+    let output = finish(child, std::time::Duration::from_secs(15))?;
+    writer.join().ok();
+    expect_that!(decision(&output)?, eq("deny"));
+    expect_that!(
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        contains_substring("longer than")
+    );
+    Ok(())
+}
+
+/// A small generator of pseudo-random choices, seeded so that a failure repeats.
+struct Seeded(u64);
+
+impl Seeded {
+    fn next(&mut self) -> u64 {
+        // xorshift64
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        usize::try_from(self.next() % u64::try_from(bound).unwrap_or(1)).unwrap_or(0)
+    }
+
+    fn pick<'a>(&mut self, choices: &[&'a str]) -> &'a str {
+        choices
+            .get(self.below(choices.len()))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Returns shell text from words and operators agents and odd inputs use.
+    fn command(&mut self) -> String {
+        const WORDS: &[&str] = &[
+            "echo", "cat", "rm", "-rf", "git", "push", "--force", "ls", "cd", "..", "~", "/", "x",
+            "*", "$(", ")", "`", "'", "\"", "${", "}", "|", "||", "&&", ";", "&", "\n", "(", "{",
+            "[[", "]]", "$((", "))", ">", ">>", "<", "2>&1", "<<EOF\n", "EOF", "\\", "eval",
+            "bash", "-c", "sh", "sudo", "env", "for", "in", "do", "done", "if", "then", "fi",
+            "case", "esac", "<(", ">(", "$", "#", "!", "=", "x=1", "\u{0}", "é", "\t",
+        ];
+        let words = self.below(40);
+        (0..words)
+            .map(|_| self.pick(WORDS))
+            .collect::<Vec<_>>()
+            .join(if self.below(2) == 0 { " " } else { "" })
+    }
+}
+
+/// Returns a well-formed shell call for `harness`, as the harness sends it, running `command`.
+fn shell_call(harness: &str, command: &str) -> serde_json::Value {
+    match harness {
+        "agy" => serde_json::json!({
+            "cwd": "/w",
+            "workspacePaths": ["/w"],
+            "toolCall": {"name": "run_command", "id": "call", "args": {"CommandLine": command}},
+        }),
+        "opencode" | "pi" => serde_json::json!({
+            "tool": if harness == "opencode" { "shell" } else { "bash" },
+            "input": {"command": command},
+            "cwd": "/w",
+            "workspace": ["/w"],
+        }),
+        _ => serde_json::from_str(&bash_payload(command)).unwrap_or_default(),
+    }
+}
+
+/// Returns the decision a hook answer gives in a harness's terms, or `None` for no answer.
+fn answered(harness: &str, output: &Output) -> Result<Option<String>> {
+    if output.stdout.is_empty() {
+        return Ok(None);
+    }
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let pointer = match harness {
+        "claude" | "codex" => "/hookSpecificOutput/permissionDecision",
+        _ => "/decision",
+    };
+    Ok(Some(
+        answer
+            .pointer(pointer)
+            .and_then(serde_json::Value::as_str)
+            .or_fail()?
+            .to_owned(),
+    ))
+}
+
+/// Every payload, well formed or not, gets an answer within the deadline that its harness
+/// reads, with status 0: a shell call one of the harness's own decisions or none, and a payload
+/// that is not a call a deny.
+#[gtest]
+fn every_payload_gets_an_answer_in_time() -> Result<()> {
+    for harness in ["claude", "codex", "agy", "opencode", "pi"] {
+        let mut child = start(harness)?;
+        let call = shell_call(harness, "git push --force").to_string();
+        child.stdin.take().or_fail()?.write_all(call.as_bytes())?;
+        let output = finish(child, std::time::Duration::from_secs(15))?;
+        let deny = if matches!(harness, "opencode" | "pi") {
+            "always_deny"
+        } else {
+            "deny"
+        };
+        expect_that!(
+            answered(harness, &output)?.as_deref(),
+            some(eq(deny)),
+            "for {harness}"
+        );
+    }
+    let mut seeded = Seeded(0x9e37_79b9_7f4a_7c15);
+    for case in 0..500 {
+        let harness = seeded.pick(&["claude", "codex", "agy", "opencode", "pi"]);
+        let call = shell_call(harness, &seeded.command()).to_string();
+        let (payload, broken) = match seeded.below(4) {
+            0 => (
+                (0..seeded.below(64))
+                    .map(|_| seeded.pick(&["{", "\"", "x", "\u{0}", "]"]))
+                    .collect(),
+                true,
+            ),
+            1 => {
+                let cut = seeded.below(call.len().saturating_sub(1)).max(1);
+                (call.get(..cut).unwrap_or_default().to_owned(), true)
+            }
+            _ => (call, false),
+        };
+        let mut child = start(harness)?;
+        child
+            .stdin
+            .take()
+            .or_fail()?
+            .write_all(payload.as_bytes())
+            .ok();
+        let output = finish(child, std::time::Duration::from_secs(15))?;
+        let shown = format!("case {case} for {harness}: {payload:?}");
+        expect_that!(output.status.code(), some(eq(0)), "{shown}");
+        let decision = answered(harness, &output)?;
+        let decisions: &[&str] = match harness {
+            "claude" => &["deny", "ask", "allow"],
+            "codex" => &["deny"],
+            "agy" => &["deny", "force_ask", "auto_approve"],
+            _ => &["always_deny", "ask_user", "allow", "let_harness_decide"],
+        };
+        expect_that!(
+            decision
+                .as_deref()
+                .is_none_or(|decision| decisions.contains(&decision)),
+            eq(true),
+            "{shown}: {decision:?}"
+        );
+        if broken || matches!(harness, "opencode" | "pi") {
+            expect_that!(decision, some(anything()), "{shown}");
+        }
+        if broken {
+            let deny = if matches!(harness, "opencode" | "pi") {
+                "always_deny"
+            } else {
+                "deny"
+            };
+            expect_that!(decision.as_deref(), some(eq(deny)), "{shown}");
+        }
+    }
+    Ok(())
+}
+
+/// The child the hook supervises is started with the hook's own arguments, however they were
+/// spelled.
+#[gtest]
+fn the_decision_takes_the_hooks_arguments() -> Result<()> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .arg("--policy")
+        .arg(default_policy())
+        .args(["hook", "--", "codex"])
+        .env("HOME", "/h")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let call = bash_payload("git push --force");
+    child.stdin.take().or_fail()?.write_all(call.as_bytes())?;
+    let output = finish(child, std::time::Duration::from_secs(15))?;
+    expect_that!(output.status.code(), some(eq(0)));
+    expect_that!(
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        contains_substring("Force pushes")
+    );
+    Ok(())
+}
+
+/// A policy path that starts with `-` reaches the decision as the path it is.
+#[gtest]
+fn a_policy_path_may_start_with_a_dash() -> Result<()> {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("dash-policy");
+    std::fs::create_dir_all(&directory)?;
+    std::fs::copy(default_policy(), directory.join("-rules.toml"))?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["--policy=-rules.toml", "hook", "claude"])
+        .current_dir(&directory)
+        .env("HOME", "/h")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let call = bash_payload("git push --force");
+    child.stdin.take().or_fail()?.write_all(call.as_bytes())?;
+    let output = finish(child, std::time::Duration::from_secs(15))?;
+    expect_that!(
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        contains_substring("Force pushes")
+    );
     Ok(())
 }

@@ -46,6 +46,11 @@
   where the run happens is unknown, as it is for a script the same command creates first.
 - **A failed `ln` leaves its link unknown:** after `ln -sfn a k; cat k/x` the link may not have
   been made, so `k` no longer reads as leading to `a` unless `ln` succeeded.
+- **The hook denies a call whose decision fails:** it decides in a child process of itself, and
+  answers for it, in the harness's own terms, when that child crashes, errs, gets a payload over
+  16 MiB, answers something the harness cannot read, or has no answer after 5 seconds, so no
+  harness reads a failure as an allow. In log-only mode such a call goes on, as every call does.
+  The Codex page shows a wrapper that also denies when `hellnah` cannot run.
 
 ## v0.3.0
 

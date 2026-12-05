@@ -19,13 +19,14 @@ harness.
 `hellnah` creates the file and its directory, readable only by you. An error, a policy that does not
 load included, goes into the log instead of stopping the call.
 
-A crash or a timeout, which `hellnah` cannot log, is the harness's to handle:
+A decision that crashes, or has no answer within 5 seconds, lets the call go on too, but may leave
+no line in the log, since the hook stops it before it wrote one. A `hellnah` that cannot run at all
+is the harness's to handle:
 
 - **Claude Code** lets the call through, with `"onFailure": "continue"`.
 - **Codex** lets the call through.
 - **agy** blocks the call.
-- **The OpenCode plugin and the pi extension** block the call, as they do when `hellnah` does not
-  start. They give `hellnah` 10 seconds.
+- **The OpenCode plugin and the pi extension** block the call. They give `hellnah` 10 seconds.
 
 ## What each line holds
 

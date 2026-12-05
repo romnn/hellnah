@@ -8,15 +8,17 @@
 //! Every harness shares one driver: it reads the payload, decides each request the call makes,
 //! and answers for the strictest of them in the harness's own terms, which each harness's module
 //! owns.
-//! A policy that fails to load is answered as `always_deny` with the error and how to repair
-//! it, and an internal error or panic exits with status 2 and a message on stderr, which every
-//! harness but Codex reads as a block, and Codex as a deny.
+//! The hook decides in a child process of itself, which prints only its verdict, and the hook
+//! alone writes the harness's answer. An error, a panic, a crash, a payload longer than 16 MiB,
+//! a verdict the hook cannot read, and no verdict within 5 seconds are each a deny in the
+//! harness's own terms, or in log-only mode the answer that lets the call go on. A policy that
+//! fails to load is answered as `always_deny` with the error and how to repair it.
 //! The answer is at most 512 bytes, POSIX's smallest `PIPE_BUF`, and goes to stdout in one
 //! `write`, which to a pipe writes all of it or fails, so the harness reads all of the answer
 //! or none of it; a write that reports fewer bytes exits with status 2.
-//! A crash the process cannot catch, such as an abort or a timeout, is the harness's to handle:
-//! Claude Code blocks the call only when the hook is registered with `onFailure: "block"`, and
-//! Codex lets it run.
+//! A binary that cannot run and a hook timeout no longer than the deadline are the harness's to
+//! handle: Claude Code blocks the call only when the hook is registered with
+//! `onFailure: "block"`, and Codex lets it run.
 //!
 //! In log-only mode every call goes on as if the hook were not there: it exits with status 0,
 //! an error included, which it logs instead, and prints nothing, except the `defer` answer the
@@ -36,6 +38,7 @@ use std::borrow::Cow;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use hellnah_engine::{
@@ -68,6 +71,9 @@ enum Command {
         /// lets every call go on, so the session runs as if the hook were not there
         #[arg(long, value_name = "FILE")]
         log_only: Option<PathBuf>,
+        /// Decides the call itself, as the child process the hook supervises
+        #[arg(long, hide = true)]
+        decide: bool,
     },
 }
 
@@ -86,6 +92,19 @@ pub(crate) enum Harness {
     Pi,
 }
 
+impl Harness {
+    /// Returns the name `hellnah hook` takes for the harness.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Agy => "agy",
+            Self::Opencode => "opencode",
+            Self::Pi => "pi",
+        }
+    }
+}
+
 /// Every harness reads exit status 2 as a block: Claude Code, Codex and agy show stderr to the
 /// agent, and the OpenCode and pi shims block on any status but 0.
 const BLOCKED: u8 = 2;
@@ -93,11 +112,19 @@ const BLOCKED: u8 = 2;
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let home = std::env::var("HOME").ok();
-    let policy_path = policy_path(cli.policy.clone(), home.as_deref());
-    let policy_path = policy_path.as_deref().map_err(String::as_str);
-    match cli.command {
-        Command::Test => test(policy_path),
-        Command::Hook { harness, log_only } => {
+    // The supervising hook looks nothing up, so that no lookup can hold it past its deadline.
+    let policy = || policy_path(cli.policy.clone(), home.as_deref());
+    match &cli.command {
+        Command::Test => test(policy().as_deref().map_err(String::as_str)),
+        Command::Hook {
+            harness,
+            log_only,
+            decide: false,
+        } => supervise(*harness, cli.policy.as_deref(), log_only.as_deref()),
+        Command::Hook {
+            harness, log_only, ..
+        } => {
+            let harness = *harness;
             let project_dir = match harness {
                 Harness::Claude => std::env::var("CLAUDE_PROJECT_DIR").ok(),
                 // Codex starts its hooks in the session's directory, which the model cannot
@@ -108,8 +135,9 @@ fn main() -> ExitCode {
                 // Their payloads carry the workspace roots.
                 Harness::Agy | Harness::Opencode | Harness::Pi => None,
             };
+            let policy = policy();
             let environment = Environment {
-                home,
+                home: home.clone(),
                 path: std::env::var("PATH").ok(),
                 cdpath: std::env::var("CDPATH").ok(),
                 project_dir,
@@ -118,7 +146,12 @@ fn main() -> ExitCode {
                     .map(|(name, _)| name.to_string_lossy().into_owned())
                     .collect(),
             };
-            hook(harness, policy_path, &environment, log_only.as_deref())
+            hook(
+                harness,
+                policy.as_deref().map_err(String::as_str),
+                &environment,
+                log_only.as_deref(),
+            )
         }
     }
 }
@@ -415,32 +448,253 @@ fn hook(
         if let Some(line) = log_line(&decided, time)
             && let Err(err) = append(log, &line)
         {
-            eprintln!("hellnah: cannot log to {}: {err}", log.display());
+            report(&format!("hellnah: cannot log to {}: {err}", log.display()));
         }
-        return match harness {
-            // The shims block a call that gets no answer.
-            Harness::Opencode | Harness::Pi => write_answer(bridge::DEFER),
-            Harness::Claude | Harness::Codex | Harness::Agy => ExitCode::SUCCESS,
-        };
+        return ExitCode::SUCCESS;
     }
-    let verdict = match decided.outcome {
-        Ok(Some((_, verdict))) => verdict,
-        Ok(None) => Verdict {
+    match decided.outcome {
+        // The supervising hook answers the harness; the decision gives it only the verdict.
+        Ok(Some((_, verdict))) => {
+            let reasons = shown(verdict.reasons);
+            let verdict = json!({"decision": verdict.decision.name(), "reasons": reasons});
+            if writeln!(std::io::stdout(), "{verdict}").is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(BLOCKED)
+            }
+        }
+        Ok(None) => ExitCode::SUCCESS,
+        Err(message) => {
+            report(&message);
+            ExitCode::from(BLOCKED)
+        }
+    }
+}
+
+/// Returns the start of a verdict's reasons, at most [`MAX_REASONS_BYTES`] of them, which is
+/// more than any answer shows, so that their length cannot change the answer.
+fn shown(reasons: Vec<String>) -> Vec<String> {
+    let mut shown = Vec::new();
+    let mut left = MAX_REASONS_BYTES;
+    for mut reason in reasons {
+        if reason.len() > left {
+            let mut end = left;
+            while !reason.is_char_boundary(end) {
+                end -= 1;
+            }
+            reason.truncate(end);
+            if !reason.is_empty() {
+                shown.push(reason);
+            }
+            break;
+        }
+        left -= reason.len();
+        shown.push(reason);
+    }
+    shown
+}
+
+/// Returns the answer a harness reads for a verdict, or `None` where it reads silence.
+fn answer(harness: Harness, verdict: &Verdict) -> Option<String> {
+    match harness {
+        Harness::Claude => claude::answer(verdict),
+        Harness::Codex => codex::answer(verdict),
+        Harness::Agy => agy::answer(verdict),
+        Harness::Opencode | Harness::Pi => Some(bridge::answer(verdict)),
+    }
+}
+
+/// How long the hook takes at most before it blocks the call. The harnesses' default hook
+/// timeouts are longer: 600 seconds in Claude Code and Codex, 30 in agy, and 10 in the OpenCode
+/// and pi shims.
+const DEADLINE: Duration = Duration::from_secs(5);
+
+/// Answers a hook call by running the decision in a child process of this program, so that
+/// every way the decision can fail, a crash, an abort, running out of memory or time, or an
+/// answer the harness cannot read included, ends in an answer this process gives: a deny in
+/// the harness's own terms, or in log-only mode the answer that lets the call go on.
+fn supervise(harness: Harness, policy: Option<&Path>, log_only: Option<&Path>) -> ExitCode {
+    let logging = log_only.is_some();
+    let mut command = std::process::Command::new(match std::env::current_exe() {
+        Ok(program) => program,
+        Err(err) => return fail(harness, logging, &format!("cannot find itself: {err}")),
+    });
+    // Each path goes in the word that names its option, so a path starting with `-` stays one.
+    let option = |name: &str, path: &Path| {
+        let mut word = std::ffi::OsString::from(name);
+        word.push(path);
+        word
+    };
+    if let Some(policy) = policy {
+        command.arg(option("--policy=", policy));
+    }
+    command.arg("hook").arg(harness.name());
+    if let Some(log) = log_only {
+        command.arg(option("--log-only=", log));
+    }
+    let spawned = command
+        .arg("--decide")
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(err) => {
+            return fail(
+                harness,
+                logging,
+                &format!("cannot start the decision: {err}"),
+            );
+        }
+    };
+    let readers = (
+        child
+            .stdout
+            .take()
+            .map(|pipe| drain(pipe, MAX_VERDICT_BYTES + 1)),
+        child
+            .stderr
+            .take()
+            .map(|pipe| drain(pipe, MAX_REPORT_BYTES)),
+    );
+    let (Some(Ok(stdout)), Some(Ok(stderr))) = readers else {
+        child.kill().ok();
+        return fail(harness, logging, "cannot read the decision");
+    };
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < DEADLINE => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // The answer goes out at once: a child stuck in the kernel may not end when killed.
+            Ok(None) | Err(_) => {
+                child.kill().ok();
+                let reason = format!("did not decide within {} seconds", DEADLINE.as_secs());
+                return fail(harness, logging, &reason);
+            }
+        }
+    };
+    let (Ok(Ok(stdout)), Ok(Ok(stderr))) = (stdout.join(), stderr.join()) else {
+        return fail(harness, logging, "cannot read the decision");
+    };
+    // What a decision reports beside its answer, such as a log it could not write, passes on
+    // as far as stderr takes it.
+    if status.success() {
+        std::io::stderr().write_all(&stderr).ok();
+    }
+    match status.code() {
+        // A call in log-only mode goes on, as if the hook were not there.
+        Some(0) if logging => let_go(harness),
+        Some(0) => match printed_verdict(&stdout) {
+            Some(verdict) => {
+                answer(harness, &verdict).map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
+            }
+            None => fail(harness, logging, "gave a verdict the hook cannot read"),
+        },
+        Some(BLOCKED_CODE) => {
+            let message = String::from_utf8_lossy(&stderr);
+            let message = message.trim();
+            let message = message.strip_prefix("hellnah: ").unwrap_or(message);
+            fail(harness, logging, message)
+        }
+        _ => fail(harness, logging, &format!("failed: {status}")),
+    }
+}
+
+/// [`BLOCKED`] as a process's status code.
+const BLOCKED_CODE: i32 = BLOCKED as i32;
+
+/// The most of the decision's stderr the hook keeps, enough for its reason.
+const MAX_REPORT_BYTES: usize = 4096;
+
+/// Reads a pipe to its end on a thread of its own, keeping its first `keep` bytes, so that a
+/// child writing more than the pipe holds still finishes.
+fn drain(
+    pipe: impl std::io::Read + Send + 'static,
+    keep: usize,
+) -> std::io::Result<std::thread::JoinHandle<std::io::Result<Vec<u8>>>> {
+    std::thread::Builder::new().spawn(move || {
+        let mut pipe = pipe;
+        let mut kept = Vec::new();
+        let limit = u64::try_from(keep).unwrap_or(u64::MAX);
+        (&mut pipe).take(limit).read_to_end(&mut kept)?;
+        std::io::copy(&mut pipe, &mut std::io::sink())?;
+        Ok(kept)
+    })
+}
+
+/// The longest verdict the hook reads from its decision.
+const MAX_VERDICT_BYTES: usize = 64 << 10;
+
+/// The most of its reasons a decision prints, well within [`MAX_VERDICT_BYTES`] however JSON
+/// escapes them, and more than any answer shows.
+const MAX_REASONS_BYTES: usize = 4 << 10;
+
+/// Returns the verdict the decision printed: none for no opinion, or one decision with its
+/// reasons, and `None` for anything else.
+fn printed_verdict(printed: &[u8]) -> Option<Verdict> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Printed {
+        decision: String,
+        reasons: Vec<String>,
+    }
+    if printed.len() > MAX_VERDICT_BYTES {
+        return None;
+    }
+    if printed.is_empty() {
+        return Some(Verdict {
             decision: Decision::LetHarnessDecide,
             reasons: Vec::new(),
-        },
-        Err(message) => {
-            eprintln!("{message}; the call is blocked. Report the command that caused this.");
-            return ExitCode::from(BLOCKED);
-        }
+        });
+    }
+    // A struct also reads from an array, which no verdict is, and reading the bytes directly
+    // rejects a field given twice.
+    if printed.trim_ascii_start().first() != Some(&b'{') {
+        return None;
+    }
+    let printed: Printed = serde_json::from_slice(printed).ok()?;
+    Some(Verdict {
+        decision: Decision::from_name(&printed.decision)?,
+        reasons: printed.reasons,
+    })
+}
+
+/// Lets a call go on as if the hook were not there: nothing, or for the shims, which block a
+/// call that gets no answer, `defer`.
+fn let_go(harness: Harness) -> ExitCode {
+    match harness {
+        Harness::Opencode | Harness::Pi => write_answer(bridge::DEFER),
+        Harness::Claude | Harness::Codex | Harness::Agy => ExitCode::SUCCESS,
+    }
+}
+
+/// Answers a call whose decision failed: a deny with the reason, or in log-only mode the answer
+/// that lets the call go on.
+fn fail(harness: Harness, log_only: bool, reason: &str) -> ExitCode {
+    if log_only {
+        return let_go(harness);
+    }
+    let verdict = Verdict {
+        decision: Decision::AlwaysDeny,
+        reasons: vec![format!(
+            "{reason}; the call is blocked. Report the command that caused this."
+        )],
     };
-    let answer = match harness {
-        Harness::Claude => claude::answer(&verdict),
-        Harness::Codex => codex::answer(&verdict),
-        Harness::Agy => agy::answer(&verdict),
-        Harness::Opencode | Harness::Pi => Some(bridge::answer(&verdict)),
-    };
-    answer.map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
+    if let Some(answer) = answer(harness, &verdict) {
+        write_answer(&answer)
+    } else {
+        report(&format!("hellnah: {reason}; the call is blocked"));
+        ExitCode::from(BLOCKED)
+    }
+}
+
+/// Writes a message to stderr, as far as stderr takes it.
+fn report(message: &str) {
+    writeln!(std::io::stderr(), "{message}").ok();
 }
 
 /// Writes an answer to stdout in one piece, or exits with [`BLOCKED`].
@@ -448,43 +702,69 @@ fn write_answer(answer: &str) -> ExitCode {
     match write_once(answer.as_bytes()) {
         Ok(written) if written == answer.len() => ExitCode::SUCCESS,
         Ok(written) => {
-            eprintln!(
+            report(&format!(
                 "hellnah: wrote {written} of the answer's {} bytes; the call is blocked",
                 answer.len()
-            );
+            ));
             ExitCode::from(BLOCKED)
         }
         Err(err) => {
-            eprintln!("hellnah: cannot write the answer: {err}; the call is blocked");
+            report(&format!(
+                "hellnah: cannot write the answer: {err}; the call is blocked"
+            ));
             ExitCode::from(BLOCKED)
         }
     }
 }
 
+/// The longest payload the hook reads; a longer one blocks the call before it is parsed.
+const MAX_PAYLOAD_BYTES: u64 = 16 << 20;
+
 /// Decides one payload on stdin.
 fn decide(harness: Harness, path: Result<&Path, &str>, environment: &Environment) -> Decided {
-    let mut input = String::new();
+    let mut bytes = Vec::new();
     let read = std::io::stdin()
-        .read_to_string(&mut input)
+        .take(MAX_PAYLOAD_BYTES + 1)
+        .read_to_end(&mut bytes)
         .map_err(|err| format!("hellnah: cannot read the hook payload: {err}"))
-        .and_then(|_| match harness {
-            Harness::Claude => {
-                // Claude Code keeps its shell snapshots in its configuration directory.
-                let snapshots = std::env::var_os("CLAUDE_CONFIG_DIR")
-                    .map(PathBuf::from)
-                    .or_else(|| {
-                        environment
-                            .home
-                            .as_ref()
-                            .map(|home| Path::new(home).join(".claude"))
-                    })
-                    .map(|directory| directory.join("shell-snapshots"));
-                claude::read(&input, environment, snapshots.as_deref())
+        .and_then(|read| {
+            if u64::try_from(read).unwrap_or(u64::MAX) > MAX_PAYLOAD_BYTES {
+                return Err(format!(
+                    "hellnah: the hook payload is longer than {} MiB",
+                    MAX_PAYLOAD_BYTES >> 20
+                ));
             }
-            Harness::Codex => codex::read(&input, environment),
-            Harness::Agy => agy::read(&input, environment),
-            Harness::Opencode | Harness::Pi => bridge::read(harness, &input, environment),
+            String::from_utf8(std::mem::take(&mut bytes))
+                .map_err(|err| format!("hellnah: the hook payload is not UTF-8: {err}"))
         });
+    let input = match read {
+        Ok(input) => input,
+        Err(message) => {
+            return Decided {
+                input: String::new(),
+                call: None,
+                outcome: Err(message),
+            };
+        }
+    };
+    let read = match harness {
+        Harness::Claude => {
+            // Claude Code keeps its shell snapshots in its configuration directory.
+            let snapshots = std::env::var_os("CLAUDE_CONFIG_DIR")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    environment
+                        .home
+                        .as_ref()
+                        .map(|home| Path::new(home).join(".claude"))
+                })
+                .map(|directory| directory.join("shell-snapshots"));
+            claude::read(&input, environment, snapshots.as_deref())
+        }
+        Harness::Codex => codex::read(&input, environment),
+        Harness::Agy => agy::read(&input, environment),
+        Harness::Opencode | Harness::Pi => bridge::read(harness, &input, environment),
+    };
     match read {
         Ok(Read { call, requests }) => Decided {
             input,
@@ -566,9 +846,9 @@ pub(crate) fn bounded(mut reason: String, render: impl Fn(&str) -> serde_json::V
         if output.len() <= MAX_ANSWER_BYTES || reason.is_empty() {
             return output;
         }
-        // Escaping only lengthens the reason, so cutting the excess off it shortens the answer
-        // by at least as much.
-        let mut end = reason.len().saturating_sub(output.len() - MAX_ANSWER_BYTES);
+        // Escaping may lengthen a reason several times over, so the reason is cut in proportion
+        // to how far the answer is over, which keeps its start, and by at least one character.
+        let mut end = (reason.len() * MAX_ANSWER_BYTES / output.len()).min(reason.len() - 1);
         while !reason.is_char_boundary(end) {
             end -= 1;
         }
@@ -712,7 +992,10 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, Decided, log_line};
+    use super::{
+        Call, Decided, Decision, MAX_REASONS_BYTES, MAX_VERDICT_BYTES, bounded, log_line,
+        printed_verdict, shown,
+    };
 
     /// The log reads a call's ids from its raw payload, and records a non-string id as null.
     #[test]
@@ -727,5 +1010,52 @@ mod tests {
         assert_eq!(line["session_id"], "s");
         assert_eq!(line["tool_use_id"], serde_json::Value::Null);
         assert_eq!(line["error"], "broken");
+    }
+
+    /// The hook reads from its decision only a verdict in its own form, or nothing for no
+    /// opinion.
+    #[test]
+    fn reads_only_verdicts() {
+        let read =
+            |printed: &str| printed_verdict(printed.as_bytes()).map(|verdict| verdict.decision);
+        assert_eq!(read(""), Some(Decision::LetHarnessDecide));
+        assert_eq!(
+            read(r#"{"decision":"ask_user","reasons":["why"]}"#),
+            Some(Decision::AskUser)
+        );
+        assert_eq!(read(r#"{"decision":"ask","reasons":[]}"#), None);
+        assert_eq!(read(r#"{"decision":"allow","reasons":[],"extra":1}"#), None);
+        assert_eq!(read(r#"{"decision":"allow""#), None);
+        assert_eq!(read(r#"["allow", []]"#), None);
+        assert_eq!(
+            read(r#"{"decision":"always_deny","decision":"allow","reasons":[]}"#),
+            None
+        );
+        assert_eq!(read(&" ".repeat(MAX_VERDICT_BYTES + 1)), None);
+    }
+
+    /// A decision prints at most the start of its reasons, so no length of theirs turns a
+    /// verdict into one the hook cannot read.
+    #[test]
+    fn prints_the_start_of_long_reasons() {
+        let reasons = shown(vec!["é".repeat(MAX_REASONS_BYTES), "more".to_owned()]);
+        assert_eq!(reasons.len(), 1);
+        let odd = "x".repeat(MAX_REASONS_BYTES - 1);
+        assert_eq!(shown(vec![odd, "é".to_owned(), "é".to_owned()]).len(), 1);
+        assert!(reasons.iter().map(String::len).sum::<usize>() <= MAX_REASONS_BYTES);
+        let printed = serde_json::json!({"decision": "ask_user", "reasons": reasons}).to_string();
+        assert_eq!(
+            printed_verdict(printed.as_bytes()).map(|verdict| verdict.decision),
+            Some(Decision::AskUser)
+        );
+    }
+
+    /// An answer keeps the start of its reason however much escaping lengthens it.
+    #[test]
+    fn answers_keep_a_reason() {
+        let reason = format!("hellnah: {}", "\u{1}".repeat(400));
+        let answer = bounded(reason, |reason| serde_json::json!({ "reason": reason }));
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert!(answer["reason"].as_str().unwrap().starts_with("hellnah:"));
     }
 }
