@@ -10,11 +10,13 @@
 //! it, the `inside` of a rule, when it matches ignoring case, and inside a location that lifts a
 //! restriction, the `outside` of a rule, only when it matches exactly.
 //! A recursive walk that may follow symlinks may leave any location through one.
+//! An execution is outside a location only by its object, the file the kernel or interpreter
+//! opens, as a program is trusted by the file a link to it leads to.
 
 use std::collections::BTreeMap;
 
 use super::Policy;
-use crate::execution::{Effect, Recursion};
+use crate::execution::{Effect, EffectKind, Recursion};
 use crate::fs::FsView;
 use crate::path::{AbsPath, Place};
 use crate::pattern::PathPattern;
@@ -161,10 +163,17 @@ impl Location {
 
     /// Returns whether the effect acts on a path not in this location, by its name or its
     /// object.
+    ///
+    /// What an execution runs is its object, so a script reached through a symlink into the
+    /// location runs from inside it, as a program does.
     pub(crate) fn outside(&self, effect: &Effect, view: &FsView<'_>) -> Truth {
         let target = &effect.target;
+        let object = self.place_outside(&target.object, effect.recursion, view);
+        if effect.kind == EffectKind::Execute {
+            return object;
+        }
         self.place_outside(&target.name, effect.recursion, view)
-            .or(self.place_outside(&target.object, effect.recursion, view))
+            .or(object)
     }
 
     fn place_inside(&self, place: &Place, recursion: Recursion, view: &FsView<'_>) -> Truth {

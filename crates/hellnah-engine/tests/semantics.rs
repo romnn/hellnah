@@ -656,6 +656,49 @@ fn identity_is_the_file_that_runs() -> Result<()> {
     Ok(())
 }
 
+/// A script an interpreter runs is in a location by the file its path resolves to, as a
+/// program is, so a skill reached through a link into `programs` runs from there.
+#[gtest]
+fn a_script_runs_from_where_its_path_leads() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*", "~/skills/**"]
+
+        [fixture]
+        executables = ["/usr/bin/python3", "/usr/bin/bash"]
+        paths = ["/h/skills/wait-ci/scripts/wait_ci.py", "/h/Downloads/run.sh"]
+        links = { "/h/.agents/skills" = "/h/skills", "/usr/bin/run.sh" = "/h/Downloads/run.sh" }
+
+        [[rule]]
+        decision = "allow"
+        run = ["python3", "bash"]
+
+        [[path]]
+        decision = "ask_user"
+        effect = "execute"
+        outside = ["programs"]
+    "#})?;
+    for (command, expected) in [
+        ("python3 ~/skills/wait-ci/scripts/wait_ci.py", Allow),
+        ("python3 ~/.agents/skills/wait-ci/scripts/wait_ci.py", Allow),
+        // A link in `programs` to a file outside it runs that file.
+        ("bash /usr/bin/run.sh", Ask),
+        ("bash ~/Downloads/run.sh", Ask),
+        // The command may have replaced the link before the script runs.
+        (
+            "ln -sfn ~/Downloads ~/.agents/skills; python3 ~/.agents/skills/run.sh",
+            Ask,
+        ),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `find` matches its start point unless a test before the action can rule it out.
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {

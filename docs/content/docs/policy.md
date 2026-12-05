@@ -72,7 +72,8 @@ programs = ["/bin/*", "/usr/bin/*", "/usr/local/bin/*", "/opt/homebrew/Cellar/*/
 
 `**` matches any number of path components, so `~/.cache/**` holds that directory and everything in
 it, while `/` holds only the root. A program matches by the file a symlink to it leads to, which is
-why Homebrew's programs are listed by their cellar.
+why Homebrew's programs are listed by their cellar, and so does a script an interpreter runs, such as
+a skill reached through a link.
 
 Four locations are built in and cannot be redefined:
 
