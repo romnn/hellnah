@@ -250,7 +250,10 @@ impl Parsed {
                 return Truth::No;
             };
             // The exact word that gave the option, before any value attached to it.
-            let spelled = word.split_once('=').map_or(&**word, |(name, _)| name);
+            let spelled = word
+                .split_once('=')
+                .filter(|(name, _)| name.starts_with("--"))
+                .map_or(&**word, |(name, _)| name);
             if **word == *spelling || spelled == spelling {
                 return Truth::Yes;
             }
