@@ -455,7 +455,8 @@ fn hook(
     match decided.outcome {
         // The supervising hook answers the harness; the decision gives it only the verdict.
         Ok(Some((_, verdict))) => {
-            let verdict = json!({"decision": verdict.decision.name(), "reasons": verdict.reasons});
+            let reasons = shown(verdict.reasons);
+            let verdict = json!({"decision": verdict.decision.name(), "reasons": reasons});
             if writeln!(std::io::stdout(), "{verdict}").is_ok() {
                 ExitCode::SUCCESS
             } else {
@@ -468,6 +469,26 @@ fn hook(
             ExitCode::from(BLOCKED)
         }
     }
+}
+
+/// Returns the start of a verdict's reasons, at most [`MAX_REASONS_BYTES`] of them, which is
+/// more than any answer shows, so that their length cannot change the answer.
+fn shown(reasons: Vec<String>) -> Vec<String> {
+    let mut shown = Vec::new();
+    let mut left = MAX_REASONS_BYTES;
+    for mut reason in reasons {
+        if left == 0 {
+            break;
+        }
+        let mut end = reason.len().min(left);
+        while !reason.is_char_boundary(end) {
+            end -= 1;
+        }
+        reason.truncate(end);
+        left -= reason.len();
+        shown.push(reason);
+    }
+    shown
 }
 
 /// Returns the answer a harness reads for a verdict, or `None` where it reads silence.
@@ -605,6 +626,10 @@ fn drain(
 /// The longest verdict the hook reads from its decision.
 const MAX_VERDICT_BYTES: usize = 64 << 10;
 
+/// The most of its reasons a decision prints, well within [`MAX_VERDICT_BYTES`] however JSON
+/// escapes them, and more than any answer shows.
+const MAX_REASONS_BYTES: usize = 4 << 10;
+
 /// Returns the verdict the decision printed: none for no opinion, or one decision with its
 /// reasons, and `None` for anything else.
 fn printed_verdict(printed: &[u8]) -> Option<Verdict> {
@@ -623,7 +648,12 @@ fn printed_verdict(printed: &[u8]) -> Option<Verdict> {
             reasons: Vec::new(),
         });
     }
-    let printed: Printed = serde_json::from_slice(printed).ok()?;
+    // A struct also reads from an array, which no verdict is.
+    let printed: serde_json::Value = serde_json::from_slice(printed).ok()?;
+    if !printed.is_object() {
+        return None;
+    }
+    let printed: Printed = serde_json::from_value(printed).ok()?;
     Some(Verdict {
         decision: Decision::from_name(&printed.decision)?,
         reasons: printed.reasons,
@@ -959,7 +989,10 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, Decided, Decision, MAX_VERDICT_BYTES, bounded, log_line, printed_verdict};
+    use super::{
+        Call, Decided, Decision, MAX_REASONS_BYTES, MAX_VERDICT_BYTES, bounded, log_line,
+        printed_verdict, shown,
+    };
 
     /// The log reads a call's ids from its raw payload, and records a non-string id as null.
     #[test]
@@ -990,7 +1023,22 @@ mod tests {
         assert_eq!(read(r#"{"decision":"ask","reasons":[]}"#), None);
         assert_eq!(read(r#"{"decision":"allow","reasons":[],"extra":1}"#), None);
         assert_eq!(read(r#"{"decision":"allow""#), None);
+        assert_eq!(read(r#"["allow", []]"#), None);
         assert_eq!(read(&" ".repeat(MAX_VERDICT_BYTES + 1)), None);
+    }
+
+    /// A decision prints at most the start of its reasons, so no length of theirs turns a
+    /// verdict into one the hook cannot read.
+    #[test]
+    fn prints_the_start_of_long_reasons() {
+        let reasons = shown(vec!["é".repeat(MAX_REASONS_BYTES), "more".to_owned()]);
+        assert_eq!(reasons.len(), 1);
+        assert!(reasons.iter().map(String::len).sum::<usize>() <= MAX_REASONS_BYTES);
+        let printed = serde_json::json!({"decision": "ask_user", "reasons": reasons}).to_string();
+        assert_eq!(
+            printed_verdict(printed.as_bytes()).map(|verdict| verdict.decision),
+            Some(Decision::AskUser)
+        );
     }
 
     /// An answer keeps the start of its reason however much escaping lengthens it.
