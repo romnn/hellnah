@@ -12,8 +12,8 @@
 //! such as `-C`, are not among them, while a rule on `git` itself reads both.
 
 use super::options::{
-    END_OF_OPTIONS, Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, given, long, parse,
-    short,
+    END_OF_OPTIONS, Item, Leading, Opt, Parsed, Reading, Style, Syntax, Takes, both, given, long,
+    parse, short,
 };
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -138,7 +138,7 @@ fn stash(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let interactive = vec![("interactive", Truth::from_bool(parsed.has("patch")))];
     if args.first().and_then(Arg::literal) == Some("save") {
         let behavior = Behavior {
-            options: Reading::Known { parsed, start: 0 },
+            options: Reading::Known(parsed),
             ..Behavior::nothing()
         };
         return (behavior, interactive);
@@ -171,7 +171,7 @@ fn on_pathspecs(parsed: Parsed, mut paths: Vec<Arg>) -> Behavior {
         paths.push(Arg::unknown());
     }
     Behavior {
-        options: Reading::Known { parsed, start: 0 },
+        options: Reading::Known(parsed),
         ..Behavior::nothing().on_each(EffectKind::Unknown, &paths, Recursion::No)
     }
 }
@@ -341,7 +341,13 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, mut facts) = run_subcommand(&command, rest);
     facts.extend(word_facts(&command, rest, identity));
-    put_before_subcommand(&mut behavior.options, globals, index);
+    behavior.leading = Leading {
+        options: Parsed {
+            items: globals,
+            uncertain: false,
+        },
+        words: index,
+    };
     if command == "push" && push_runs_programs(rest) {
         opaque = Some("git push may run a program from its command line or push submodules");
     }
@@ -358,19 +364,6 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     behavior.subcommand = subcommand;
     behavior.facts = facts;
     behavior
-}
-
-/// Puts git's own options, read from the first `index` words, before the subcommand's in its
-/// reading, where a rule on the subcommand does not read them.
-fn put_before_subcommand(reading: &mut Reading, globals: Vec<Item>, index: usize) {
-    match reading {
-        Reading::Known { parsed, start } => {
-            *start = globals.len();
-            parsed.items.splice(0..0, globals);
-        }
-        Reading::Raw { start } => *start = index,
-        Reading::Unknown => {}
-    }
 }
 
 /// Returns what a subcommand does and its facts.
@@ -982,10 +975,7 @@ fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let parsed = git_options(args, BRANCH);
     let changes = parsed.as_ref().map_or(Truth::Unknown, branch_changes);
     let behavior = Behavior {
-        options: parsed.map_or(Reading::Unknown, |parsed| Reading::Known {
-            parsed,
-            start: 0,
-        }),
+        options: parsed.map_or(Reading::Unknown, Reading::Known),
         ..fallback(args)
     };
     (behavior, vec![("changes_branches", changes)])

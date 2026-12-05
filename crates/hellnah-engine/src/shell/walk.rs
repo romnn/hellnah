@@ -174,14 +174,15 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 name: name.to_owned(),
                 subcommand: crate::models::leading_words(args),
                 args: args.to_vec(),
-                options: crate::models::options::Reading::Raw { start: 0 },
+                options: crate::models::options::Reading::Raw,
+                leading: crate::models::options::Leading::default(),
                 identity: Identity::Builtin,
             }),
             facts: vec![(crate::models::DYNAMIC_CODE, crate::truth::Truth::Yes)],
             effects: Vec::new(),
             transparent: true,
         };
-        self.emit(state, &Execution::Run(run));
+        self.emit(state, &Execution::Run(Box::new(run)));
     }
 
     /// Records an opaque execution in a child process, which may have changed any file but not

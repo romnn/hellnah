@@ -151,18 +151,19 @@ mod tests {
         Subcommand, Target,
     };
     use crate::models::literal;
-    use crate::models::options::Reading;
+    use crate::models::options::{Leading, Reading};
     use crate::path::Place;
     use crate::replay::observe::{Event, absolute};
 
     /// A prediction of `rm` with these arguments and one effect.
     fn remove(args: Vec<Arg>, kind: EffectKind, object: Place, recursion: Recursion) -> Execution {
-        Execution::Run(Run {
+        Execution::Run(Box::new(Run {
             program: Some(Program {
                 name: "rm".to_owned(),
                 subcommand: Subcommand::Known(Vec::new()),
                 args,
-                options: Reading::Raw { start: 0 },
+                options: Reading::Raw,
+                leading: Leading::default(),
                 identity: Identity::File(Place::Exact(absolute("/usr/bin/rm"))),
             }),
             facts: Vec::new(),
@@ -176,7 +177,7 @@ mod tests {
                 operation: Operation::Any,
             }],
             transparent: false,
-        })
+        }))
     }
 
     /// The engine's prediction for `rm -r /w/dir`.

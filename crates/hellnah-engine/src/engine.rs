@@ -77,7 +77,7 @@ pub(crate) fn decide_outcome(policy: &Policy, request: &Request, fs: &dyn Filesy
                 transparent: false,
             };
             let mut evaluator = Evaluator::new(policy, &locations);
-            evaluator.observe(&Execution::Run(run), view);
+            evaluator.observe(&Execution::Run(Box::new(run)), view);
             evaluator.finish()
         }
     }

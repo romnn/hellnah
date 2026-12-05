@@ -96,7 +96,7 @@ fn grep(invocation: &Invocation<'_>) -> Behavior {
     let options = if invocation.environment_changed && !assigned {
         Reading::Unknown
     } else {
-        Reading::Known { parsed, start: 0 }
+        Reading::Known(parsed)
     };
     Behavior {
         options,

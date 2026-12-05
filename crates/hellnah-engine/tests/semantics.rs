@@ -1844,8 +1844,8 @@ fn options_before_the_subcommand() -> Result<()> {
     Ok(())
 }
 
-/// A rule on `git` itself reads git's own options before the subcommand, as well as the
-/// subcommand's, while a rule on a subcommand reads only the subcommand's.
+/// A rule on `git` itself, or on every program, reads git's own options before the subcommand
+/// as well as the subcommand's, while a rule on a subcommand reads only the subcommand's.
 #[gtest]
 fn a_rule_on_git_reads_its_own_options() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -1861,8 +1861,13 @@ fn a_rule_on_git_reads_its_own_options() -> Result<()> {
 
         [[rule]]
         decision = "always_deny"
-        run = ["git", "*"]
+        run = ["git", "*", "* branch"]
         if_option = ["--git-dir"]
+
+        [[rule]]
+        decision = "always_deny"
+        run = "git"
+        if_option = ["--hard"]
 
         [[rule]]
         decision = "ask_user"
@@ -1875,6 +1880,8 @@ fn a_rule_on_git_reads_its_own_options() -> Result<()> {
         ("git -C ../other branch --show-current", Allow),
         ("git -C ../other status --short", Allow),
         ("git branch -C a b", Ask),
+        // `-C` takes `--` as its directory, so `--hard` is an option.
+        ("git -C -- reset --hard", Deny),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

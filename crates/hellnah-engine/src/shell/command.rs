@@ -13,7 +13,7 @@ use crate::execution::{
     Subcommand, Target,
 };
 use crate::fs::{Entry, FsView};
-use crate::models::options::Reading;
+use crate::models::options::{Leading, Reading};
 use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
@@ -408,7 +408,7 @@ impl Walker<'_, '_> {
             effects,
             transparent: true,
         };
-        self.emit(&state, &Execution::Run(run.clone()));
+        self.emit(&state, &Execution::Run(Box::new(run.clone())));
         record_changes(&mut state, &run.effects, true);
         state
     }
@@ -809,6 +809,7 @@ impl Walker<'_, '_> {
             subcommand: behavior.subcommand.clone(),
             args: args.to_vec(),
             options: behavior.options,
+            leading: behavior.leading,
             identity,
         };
         // A model describes the program it is named after, which only a trusted file is.
@@ -819,7 +820,7 @@ impl Walker<'_, '_> {
             effects: effects.clone(),
             transparent: behavior.transparent,
         };
-        self.emit(&state, &Execution::Run(run));
+        self.emit(&state, &Execution::Run(Box::new(run)));
         let links: Vec<(AbsPath, String)> = behavior
             .links
             .iter()
@@ -1010,14 +1011,15 @@ impl Walker<'_, '_> {
                 name: name.to_owned(),
                 subcommand: models::leading_words(args),
                 args: args.to_vec(),
-                options: Reading::Raw { start: 0 },
+                options: Reading::Raw,
+                leading: Leading::default(),
                 identity: Identity::Builtin,
             }),
             facts: Vec::new(),
             effects,
             transparent: false,
         };
-        self.emit(state, &Execution::Run(run));
+        self.emit(state, &Execution::Run(Box::new(run)));
     }
 }
 
