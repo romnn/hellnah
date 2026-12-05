@@ -778,6 +778,45 @@ fn outside_exempts_locations_from_inside() -> Result<()> {
     Ok(())
 }
 
+/// git reads a relative `--git-dir` or `--work-tree` in the directory every `-C` leads to,
+/// whichever comes first.
+#[gtest]
+fn repository_paths_follow_the_c_directory() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+        other = ["/other/**"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+
+        [[rule]]
+        decision = "allow"
+        run = "git"
+
+        [[path]]
+        decision = "always_deny"
+        effect = "unknown"
+        inside = "other"
+    "#})?;
+    for (command, expected) in [
+        ("git --git-dir=.git -C ../other status", Deny),
+        ("git -C ../other --work-tree . status", Deny),
+        ("git --git-dir=.git status", Allow),
+        ("git --git-dir=/w/.git -C ../other log", Allow),
+        // git skips an empty `-C`, and `init` enters its directory before it reads the path.
+        ("git --git-dir=../other/.git -C '' status", Deny),
+        ("git --git-dir=.git init /tmp/x", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `find` matches its start point unless a test before the action can rule it out.
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {
