@@ -657,26 +657,39 @@ fn identity_is_the_file_that_runs() -> Result<()> {
 }
 
 /// A script an interpreter runs is in a location by the file its path resolves to, as a
-/// program is, so a skill reached through a link into `programs` runs from there.
+/// program is, so a skill reached through a link into `programs` runs from there. A script may
+/// change any file, so after one the walk no longer knows where a path leads.
 #[gtest]
 fn a_script_runs_from_where_its_path_leads() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
         [locations]
         programs = ["/usr/bin/*", "~/skills/**"]
+        secrets = ["~/.ssh/**"]
 
         [fixture]
-        executables = ["/usr/bin/python3", "/usr/bin/bash"]
-        paths = ["/h/skills/wait-ci/scripts/wait_ci.py", "/h/Downloads/run.sh"]
-        links = { "/h/.agents/skills" = "/h/skills", "/usr/bin/run.sh" = "/h/Downloads/run.sh" }
+        executables = ["/usr/bin/python3", "/usr/bin/bash", "/usr/bin/cat"]
+        paths = [
+          "/h/skills/wait-ci/scripts/wait_ci.py",
+          "/h/Downloads/run.sh",
+          "/h/.ssh/id_ed25519",
+          "/w/a.py",
+          "/w/plain",
+        ]
+        links = { "/h/.agents/skills" = "/h/skills", "/usr/bin/run.sh" = "/h/Downloads/run.sh", "/w/k" = "/w/plain" }
 
         [[rule]]
         decision = "allow"
-        run = ["python3", "bash"]
+        run = ["python3", "bash", "cat"]
 
         [[path]]
         decision = "ask_user"
         effect = "execute"
-        outside = ["programs"]
+        outside = ["workspace", "programs"]
+
+        [[path]]
+        decision = "ask_user"
+        effect = "read"
+        inside = "secrets"
     "#})?;
     for (command, expected) in [
         ("python3 ~/skills/wait-ci/scripts/wait_ci.py", Allow),
@@ -689,6 +702,15 @@ fn a_script_runs_from_where_its_path_leads() -> Result<()> {
             "ln -sfn ~/Downloads ~/.agents/skills; python3 ~/.agents/skills/run.sh",
             Ask,
         ),
+        // A script may change any file, such as where a link leads, before the next step.
+        ("python3 a.py", Allow),
+        (
+            "python3 a.py; python3 ~/.agents/skills/wait-ci/scripts/wait_ci.py",
+            Unknown,
+        ),
+        ("cat k", Allow),
+        ("python3 a.py; cat k", Unknown),
+        ("bash ./a.py && cat k", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

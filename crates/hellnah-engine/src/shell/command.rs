@@ -827,6 +827,13 @@ impl Walker<'_, '_> {
             .filter_map(|link| self.new_link(&state, link))
             .collect();
         record_changes(&mut state, &effects, vouched);
+        // Any other file it executes, such as a script an interpreter runs, is code the walk
+        // does not read, which may change any file.
+        if effects.iter().any(|effect| {
+            effect.kind == EffectKind::Execute && !self.trusts_file(&effect.target.object)
+        }) {
+            state.changes.record_everything();
+        }
         for (path, target) in links {
             state.changes.link(path, target);
         }

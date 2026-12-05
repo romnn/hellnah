@@ -5,6 +5,9 @@
 - **A script an interpreter runs is outside a location only by the file its path leads to,** as
   a program is, so `python3 ~/.agents/skills/x/run.py` through a link into `~/skills/**` no
   longer matches a rule on executing outside `programs`.
+- **After a script runs, the walk no longer knows where a path leads,** since the script may
+  have changed any file: in `python3 a.py; cat k`, a rule on reading secrets matches `cat k` as
+  unknown, where the link `k` led elsewhere before.
 
 - **A lease that names an abbreviated commit id reads like a full one:** `unpinned_lease` is
   unknown for `git push --force-with-lease=main:c9b2915`, as for a full id, since git resolves
