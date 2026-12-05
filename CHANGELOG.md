@@ -44,6 +44,8 @@
   script from `PATH` when the working directory has none, `python3 app` runs a directory's
   `__main__.py`, and `node tool` may run `tool.js`, so for any operand other than a regular file
   where the run happens is unknown, as it is for a script the same command creates first.
+- **A failed `ln` leaves its link unknown:** after `ln -sfn a k; cat k/x` the link may not have
+  been made, so `k` no longer reads as leading to `a` unless `ln` succeeded.
 
 ## v0.3.0
 

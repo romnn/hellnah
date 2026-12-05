@@ -94,3 +94,10 @@ command still decides. Examples:
 
 `hellnah` never allows what it cannot read. The worst a gap in its models causes is a call left to
 the harness.
+
+Later steps are decided on the files as the earlier ones leave them. A change `hellnah` cannot
+place is unknown to the steps after it, such as whatever a script may change and a link a failed
+`ln` was to make. Two limits remain. A program without a model is taken to change only the paths
+it names, so after `helper; cat link/x` the read follows `link` as it was before `helper`. And the
+stages of a pipeline, a background job and a process substitution run at the same time as other
+steps, which may see their changes in either order (#137).

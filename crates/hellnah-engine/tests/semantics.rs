@@ -1005,6 +1005,46 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
     Ok(())
 }
 
+/// A link a failed `ln` was to make may not be there, so after a failure what its path names is
+/// unknown, while after success it is the link.
+#[gtest]
+fn a_failed_ln_leaves_its_link_unknown() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+        secrets = ["~/.ssh/**"]
+
+        [fixture]
+        executables = ["/usr/bin/cat", "/usr/bin/ln", "/usr/bin/timeout", "/usr/bin/mv"]
+        paths = ["/w/plain/hosts", "/h/.ssh/hosts"]
+        links = { "/w/k" = "/h/.ssh" }
+
+        [[rule]]
+        decision = "allow"
+        run = ["cat", "ln", "timeout", "mv"]
+
+        [[path]]
+        decision = "ask_user"
+        effect = "read"
+        inside = "secrets"
+    "#})?;
+    for (command, expected) in [
+        ("ln -sfn plain k && cat k/hosts", Allow),
+        ("ln -sfn plain k; cat k/hosts", Unknown),
+        ("ln -sfn plain k || cat k/hosts", Unknown),
+        // What a program a wrapper runs changes reaches both outcomes.
+        ("timeout 5 ln -sfn plain k; cat k/hosts", Unknown),
+        ("timeout 5 mv ~/.ssh k2 || cat k2/hosts", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `find` matches its start point unless a test before the action can rule it out.
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {

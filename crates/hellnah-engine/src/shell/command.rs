@@ -629,20 +629,21 @@ impl Walker<'_, '_> {
                 return ran;
             }
             // A builtin that changes nothing the walk tracks, whose model gives its effects.
-            let (state, stdout) = self.run_program(state, &name, args, true, &[], stdin);
-            return Ran {
-                outcomes: Outcomes::both(vec![state]),
-                stdout,
-            };
+            let (outcomes, stdout) = self
+                .run_program(state, &name, args, true, &[], stdin)
+                .outcomes();
+            return Ran { outcomes, stdout };
         }
-        let (state, stdout) = self.run_program(state, &name, args, false, assignments, stdin);
+        let run = self.run_program(state, &name, args, false, assignments, stdin);
         // The program replaces the shell, or the shell exits when it cannot start it, so
         // nothing after it runs.
-        let outcomes = if replaces {
-            Outcomes::ended(Truth::Unknown, state.changes)
-        } else {
-            Outcomes::both(vec![state])
-        };
+        if replaces {
+            return Ran {
+                outcomes: Outcomes::ended(Truth::Unknown, run.failed.changes),
+                stdout: run.stdout,
+            };
+        }
+        let (outcomes, stdout) = run.outcomes();
         Ran { outcomes, stdout }
     }
 
@@ -758,7 +759,7 @@ impl Walker<'_, '_> {
         builtin: bool,
         assigned: &[(String, Value)],
         stdin: &Stream,
-    ) -> (State, Stream) {
+    ) -> ProgramRun {
         let name = word.rsplit('/').next().unwrap_or(word);
         let names: Vec<String> = assigned.iter().map(|(name, _)| name.clone()).collect();
         let behavior = models::behavior(&Invocation {
@@ -836,6 +837,7 @@ impl Walker<'_, '_> {
         {
             state.changes.record_everything();
         }
+        let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
             state.changes.link(path, target);
         }
@@ -859,7 +861,7 @@ impl Walker<'_, '_> {
         for child in children {
             self.run_child(&mut state, child);
         }
-        (state, stdout)
+        ProgramRun::new(state, stdout, &made)
     }
 
     /// Returns where a symlink a program is about to make lands, when nothing it would keep or
@@ -967,7 +969,10 @@ impl Walker<'_, '_> {
                 self.depth += 1;
                 let path_unknown = self.path_unknown;
                 self.path_unknown |= own_path;
-                let (after, _) = self.run_program(child_state, word, args, false, &[], &stdin);
+                // The child may have failed, which the parent does not see.
+                let after = self
+                    .run_program(child_state, word, args, false, &[], &stdin)
+                    .failed;
                 self.path_unknown = path_unknown;
                 self.depth -= 1;
                 state.changes.merge(&after.changes);
@@ -1149,6 +1154,40 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
         recursion: spec.recursion,
         operation: spec.operation,
     })
+}
+
+/// A program's run: the state after it succeeded and after it failed, and its output.
+pub(super) struct ProgramRun {
+    succeeded: State,
+    failed: State,
+    stdout: Stream,
+}
+
+impl ProgramRun {
+    /// Returns the run that ended in `state`, where the links at `made` are there only once
+    /// the program succeeded: after a failure what their paths name is unknown, since the
+    /// program may have removed what was there before.
+    fn new(state: State, stdout: Stream, made: &[AbsPath]) -> Self {
+        let mut failed = state.clone();
+        for path in made {
+            failed.changes.record(path);
+        }
+        Self {
+            succeeded: state,
+            failed,
+            stdout,
+        }
+    }
+
+    /// Returns the outcomes of the run, which may have succeeded or failed, and its output.
+    fn outcomes(self) -> (Outcomes, Stream) {
+        let outcomes = Outcomes {
+            ok: vec![self.succeeded],
+            fail: vec![self.failed],
+            ..Outcomes::default()
+        };
+        (outcomes, self.stdout)
+    }
 }
 
 /// Records the paths effects may have changed.
