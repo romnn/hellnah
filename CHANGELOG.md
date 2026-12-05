@@ -30,6 +30,11 @@
   `commit`, `push`, `reset`, `checkout`, `checkout-index`, `restore`, `switch` and `clean` give
   rules their own parse, so `git commit -m -- --amend` gives `--amend`, and for a program
   without one, such an option matches as unknown rather than `no`.
+- **`if_option` reads an option after a `--` that an option took as its value:** `rg` and git's
+  `commit`, `push`, `reset`, `checkout`, `checkout-index`, `restore`, `switch`, `clean` and
+  `config` give rules their own parse, so `git commit -m -- --amend` gives `--amend`, and for a
+  program without one, an option after a `--` that is not the first word matches as unknown
+  rather than `no`. `git push --branches` gives `--all`, as git reads it.
 
 ## v0.3.0
 

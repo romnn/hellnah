@@ -297,8 +297,9 @@ pub(crate) struct Leading {
 /// Returns whether an argv gives one of `options`, read as raw words up to `--`, without a
 /// table of the program's options.
 ///
-/// A `--` after a word that looks like an option may be that option's value, so the words
-/// after it give an option at most as unknown.
+/// A `--` after the first word may be the value of an option before it, even one past an
+/// operand, as in `find -fprintf FILE -- -print`, so the words after it give an option at
+/// most as unknown.
 ///
 /// A word that equals an option, or is `--long=value` for one, gives it.
 /// A word that may give one is unknown: a bundle of short options that holds a listed letter, a
@@ -309,17 +310,11 @@ pub(crate) struct Leading {
 pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
     let mut result = Truth::No;
     let mut past_value = false;
-    let mut previous: Option<&str> = None;
-    for arg in args {
+    for (index, arg) in args.iter().enumerate() {
         let word = match arg {
+            Arg::Literal(word) if word == "--" && index == 0 => break,
             Arg::Literal(word) if word == "--" => {
-                let may_be_value = previous
-                    .is_some_and(|previous| previous.starts_with('-') && previous.len() > 1);
-                if !may_be_value {
-                    break;
-                }
                 past_value = true;
-                previous = Some(word);
                 continue;
             }
             Arg::Literal(word) => word.as_str(),
@@ -335,7 +330,6 @@ pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
                 Truth::No => {}
             }
         }
-        previous = Some(word);
     }
     result
 }
@@ -592,11 +586,10 @@ mod tests {
         assert_eq!(given(&["--in-place=.bak"]), Truth::Yes);
         assert_eq!(given(&["-ni"]), Truth::Unknown);
         assert_eq!(given(&["--in"]), Truth::Unknown);
-        // `--` ends the options after an operand, and after an option may be its value.
-        assert_eq!(given(&["x", "--", "-i"]), Truth::No);
+        // A first `--` ends the options, and any later one may be an option's value.
         assert_eq!(given(&["--", "-i"]), Truth::No);
         assert_eq!(given(&["-n", "--", "-i"]), Truth::Unknown);
-        assert_eq!(given(&["-n", "--", "x", "--", "-i"]), Truth::No);
+        assert_eq!(given(&["-o", "x", "--", "-i"]), Truth::Unknown);
         assert_eq!(given(&["--include", "x"]), Truth::No);
     }
 

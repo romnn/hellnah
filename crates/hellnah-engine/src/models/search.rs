@@ -242,7 +242,10 @@ const RG_OPTIONS: &[Opt] = &[
 /// make its effects unknown.
 fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
     let Some(parsed) = gnu(args, RG_OPTIONS) else {
-        return fallback_tree(args);
+        return Behavior {
+            options: Reading::Unknown,
+            ..fallback_tree(args)
+        };
     };
     if informational(&parsed) || parsed.has("type-list") || parsed.has("pcre2-version") {
         return Behavior::nothing();
@@ -310,5 +313,6 @@ fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
             })
             .collect();
     }
+    behavior.options = Reading::Known(parsed.clone());
     behavior
 }

@@ -2064,27 +2064,35 @@ fn an_option_may_take_dashdash_as_its_value() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/tool"]
+        executables = ["/usr/bin/git", "/usr/bin/tool", "/usr/bin/rg"]
 
         [[rule]]
         decision = "allow"
-        run = ["git", "tool"]
+        run = ["git", "tool", "rg"]
 
         [[rule]]
         decision = "always_deny"
-        run = ["git commit", "git checkout", "tool"]
-        if_option = ["--amend", "--force", "--danger"]
+        run = ["git commit", "git clean", "git push", "tool", "rg"]
+        if_option = ["--amend", "--force", "--danger", "--all", "--hidden"]
     "#})?;
     for (command, expected) in [
         // `-m` takes `--` as the message, so `--amend` is an option.
         ("git commit -m -- --amend", Deny),
         ("git commit -m msg -- --amend", Allow),
         ("git commit --amend", Deny),
-        ("git checkout -b -- --force", Deny),
-        ("git checkout -- --force", Allow),
+        // `-e` takes `--` as a pattern to keep.
+        ("git clean -e -- --force", Deny),
+        ("git clean -n -- --force", Allow),
+        // `--branches` is `--all`.
+        ("git push --branches origin", Deny),
+        // Without a table any later `--` may be a value, even one past an operand, but a first
+        // one ends the options.
         ("tool -m -- --danger", Unknown),
-        ("tool x -- --danger", Allow),
+        ("tool -o x -- --danger", Unknown),
         ("tool -- --danger", Allow),
+        // `rg` reads its own options, where `--hidden` after `--` is the pattern.
+        ("rg -n -- --hidden", Allow),
+        ("rg -n --hidden x", Deny),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
