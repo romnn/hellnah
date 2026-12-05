@@ -96,7 +96,8 @@ command still decides. Examples:
 the harness.
 
 Later steps are decided on the files as the earlier ones leave them. A change `hellnah` cannot
-place is unknown to the steps after it: whatever a script may change, what the stages of a
-pipeline change, since they run at once, and a link a failed `ln` was to make. A program without a
-model is taken to change only the paths it names. One that changes more, such as a link a later
-step follows, runs code it was given, and that code could read the file itself.
+place is unknown to the steps after it, such as whatever a script may change and a link a failed
+`ln` was to make. Two limits remain. A program without a model is taken to change only the paths
+it names, so after `helper; cat link/x` the read follows `link` as it was before `helper`. And the
+stages of a pipeline, a background job and a process substitution run at the same time as other
+steps, which may see their changes in either order (#137).

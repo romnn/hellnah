@@ -629,24 +629,22 @@ impl Walker<'_, '_> {
                 return ran;
             }
             // A builtin that changes nothing the walk tracks, whose model gives its effects.
-            let run = self.run_program(state, &name, args, true, &[], stdin);
-            return Ran {
-                outcomes: run.outcomes(),
-                stdout: run.stdout,
-            };
+            let (outcomes, stdout) = self
+                .run_program(state, &name, args, true, &[], stdin)
+                .outcomes();
+            return Ran { outcomes, stdout };
         }
         let run = self.run_program(state, &name, args, false, assignments, stdin);
         // The program replaces the shell, or the shell exits when it cannot start it, so
         // nothing after it runs.
-        let outcomes = if replaces {
-            Outcomes::ended(Truth::Unknown, run.failed().changes)
-        } else {
-            run.outcomes()
-        };
-        Ran {
-            outcomes,
-            stdout: run.stdout,
+        if replaces {
+            return Ran {
+                outcomes: Outcomes::ended(Truth::Unknown, run.failed.changes),
+                stdout: run.stdout,
+            };
         }
+        let (outcomes, stdout) = run.outcomes();
+        Ran { outcomes, stdout }
     }
 
     /// Returns why the walk cannot follow how the shell looks `name` up under `lookup`, if it
@@ -839,8 +837,11 @@ impl Walker<'_, '_> {
         {
             state.changes.record_everything();
         }
-        let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
+        // A link is there only once the program succeeded; after a failure, what its path names
+        // is unknown, since the program may have removed what was there before.
+        let mut failed = state.changes.clone();
         for (path, target) in links {
+            failed.record(&path);
             state.changes.link(path, target);
         }
         // A variable set for a program also reaches the programs it starts, which the walk
@@ -863,10 +864,12 @@ impl Walker<'_, '_> {
         for child in children {
             self.run_child(&mut state, child);
         }
+        let mut failed_state = state.clone();
+        failed_state.changes = failed;
         ProgramRun {
-            state,
+            succeeded: state,
+            failed: failed_state,
             stdout,
-            made,
         }
     }
 
@@ -975,9 +978,10 @@ impl Walker<'_, '_> {
                 self.depth += 1;
                 let path_unknown = self.path_unknown;
                 self.path_unknown |= own_path;
+                // The child may have failed, which the parent does not see.
                 let after = self
                     .run_program(child_state, word, args, false, &[], &stdin)
-                    .state;
+                    .failed;
                 self.path_unknown = path_unknown;
                 self.depth -= 1;
                 state.changes.merge(&after.changes);
@@ -1161,32 +1165,22 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
     })
 }
 
-/// A program's run: the state after it, its output, and the symlinks it made, which only a
-/// run that succeeded made for certain.
+/// A program's run: the state after it succeeded and after it failed, and its output.
 pub(super) struct ProgramRun {
-    pub(super) state: State,
-    pub(super) stdout: Stream,
-    made: Vec<AbsPath>,
+    succeeded: State,
+    failed: State,
+    stdout: Stream,
 }
 
 impl ProgramRun {
-    /// Returns the outcomes of the run, which may have succeeded or failed.
-    fn outcomes(&self) -> Outcomes {
-        Outcomes {
-            ok: vec![self.state.clone()],
-            fail: vec![self.failed()],
+    /// Returns the outcomes of the run, which may have succeeded or failed, and its output.
+    fn outcomes(self) -> (Outcomes, Stream) {
+        let outcomes = Outcomes {
+            ok: vec![self.succeeded],
+            fail: vec![self.failed],
             ..Outcomes::default()
-        }
-    }
-
-    /// Returns the state after the run failed, where a symlink it was to make may be missing,
-    /// or replaced only in part.
-    fn failed(&self) -> State {
-        let mut state = self.state.clone();
-        for path in &self.made {
-            state.changes.record(path);
-        }
-        state
+        };
+        (outcomes, self.stdout)
     }
 }
 

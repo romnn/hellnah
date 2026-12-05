@@ -1005,25 +1005,23 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
     Ok(())
 }
 
-/// A step that runs at the same time as another, or that may have failed, leaves the paths it
-/// changes unknown to the steps after it: a pipeline's stages run at once, and a link a failed
-/// `ln` was to make may not be there. A program without a model is trusted to change only what
-/// it names, since one that changes more runs code that could read the file itself.
+/// A link a failed `ln` was to make may not be there, so after a failure what its path names is
+/// unknown, while after success it is the link.
 #[gtest]
-fn concurrent_and_failed_steps_leave_their_changes_unknown() -> Result<()> {
+fn a_failed_ln_leaves_its_link_unknown() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
         [locations]
         programs = ["/usr/bin/*"]
         secrets = ["~/.ssh/**"]
 
         [fixture]
-        executables = ["/usr/bin/cat", "/usr/bin/ln", "/usr/bin/tee", "/usr/bin/helper"]
+        executables = ["/usr/bin/cat", "/usr/bin/ln"]
         paths = ["/w/plain/hosts", "/h/.ssh/hosts"]
-        links = { "/w/k" = "/h/.ssh", "/w/p" = "/w/plain" }
+        links = { "/w/k" = "/h/.ssh" }
 
         [[rule]]
         decision = "allow"
-        run = ["cat", "ln", "tee", "helper"]
+        run = ["cat", "ln"]
 
         [[path]]
         decision = "ask_user"
@@ -1031,17 +1029,9 @@ fn concurrent_and_failed_steps_leave_their_changes_unknown() -> Result<()> {
         inside = "secrets"
     "#})?;
     for (command, expected) in [
-        ("cat p/hosts", Allow),
-        // `cat` may read through `p` before or after `ln` changes it.
-        ("cat p/hosts | ln -sfn ~/.ssh p", Unknown),
-        ("ln -sfn ~/.ssh p | cat p/hosts", Unknown),
-        ("ln -sfn ~/.ssh p & cat p/hosts", Unknown),
-        // A write keeps what the path names, so a pipeline into `tee` is decided.
-        ("cat p/hosts | tee out.txt", Allow),
-        // After a failed `ln`, `k` may still lead to `~/.ssh`.
         ("ln -sfn plain k && cat k/hosts", Allow),
         ("ln -sfn plain k; cat k/hosts", Unknown),
-        ("helper; cat p/hosts", Allow),
+        ("ln -sfn plain k || cat k/hosts", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

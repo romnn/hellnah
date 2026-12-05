@@ -16,7 +16,7 @@ use super::parse;
 use super::state::{Function, Outcomes, State, Value, dedup};
 use super::words::Mode;
 use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
-use crate::fs::{Changes, Filesystem, FsView};
+use crate::fs::{Filesystem, FsView};
 use crate::policy::Evaluator;
 use crate::request::{Context, Dialect};
 
@@ -377,55 +377,14 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 ran
             };
         }
-        // The stages run at once, so each may see what the others change before or after its
-        // own steps. A stage already sees what the stages before it change as unknown; when a
-        // later stage changes anything, the walk goes over the stages again, each with what
-        // the stages after it change unknown too, until no walk adds a change a stage missed.
-        let mut unseen = vec![Changes::default(); pipeline.seq.len()];
-        for _ in 0..MAX_PIPELINE_WALKS {
-            let (ran, made) = self.stages(last, earlier, states.clone(), stdin, &unseen);
-            let after = after_each(&made);
-            if !after
-                .iter()
-                .zip(&unseen)
-                .any(|(after, seen)| after.reaches_beyond(seen))
-            {
-                return ran;
-            }
-            for (seen, after) in unseen.iter_mut().zip(&after) {
-                seen.unknown(after);
-            }
-        }
-        let reason = "pipeline stages that change files the others may use";
-        Ran {
-            outcomes: self.stop_all(states, reason),
-            stdout: Stream::Unknown,
-        }
-    }
-
-    /// Walks a pipeline of more than one stage, each stage after the changes of those before
-    /// it and with what `unseen` holds for it unknown, and returns what each stage changed.
-    fn stages(
-        &mut self,
-        last: &ast::Command,
-        earlier: &[ast::Command],
-        states: Vec<State>,
-        stdin: &Stream,
-        unseen: &[Changes],
-    ) -> (Ran, Vec<Changes>) {
-        let mut made = Vec::new();
         let mut current = states;
         let mut input = stdin.clone();
-        for (stage, unseen) in earlier.iter().zip(unseen) {
-            let entry = with_unknown(&current, unseen);
-            let ran = self.command(stage, entry.clone(), &input);
-            made.push(made_since(&ran.outcomes, &entry));
+        for stage in earlier {
+            let ran = self.command(stage, current.clone(), &input);
             current = with_changes(current, &ran.outcomes);
             input = ran.stdout.produced();
         }
-        let entry = with_unknown(&current, unseen.last().unwrap_or(&Changes::default()));
-        let ran = self.command(last, entry.clone(), &input);
-        made.push(made_since(&ran.outcomes, &entry));
+        let ran = self.command(last, current.clone(), &input);
         let mut outcomes = match self.dialect {
             Dialect::Zsh => ran.outcomes,
             Dialect::Bash => {
@@ -447,11 +406,10 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         let mut decided = std::mem::take(&mut outcomes.ok);
         decided.append(&mut outcomes.fail);
         outcomes.add(Outcomes::both(decided));
-        let ran = Ran {
+        Ran {
             outcomes: self.limit_outcomes(outcomes),
             stdout: ran.stdout,
-        };
-        (ran, made)
+        }
     }
 
     /// Walks one command, which is opaque after a command changed how the shell parses or
@@ -725,47 +683,6 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         }
         (values.len() <= MAX_ITERATIONS).then_some(values)
     }
-}
-
-/// Returns what the paths of `outcomes` changed beyond the states they started from.
-fn made_since(outcomes: &Outcomes, states: &[State]) -> Changes {
-    let mut before = states
-        .first()
-        .map(|state| state.changes.clone())
-        .unwrap_or_default();
-    for state in states.iter().skip(1) {
-        before.merge(&state.changes);
-    }
-    let mut made = Changes::default();
-    for changes in outcomes.changes() {
-        made.unknown(&changes.since(&before));
-    }
-    made
-}
-
-/// How many times the walk goes over a pipeline's stages to show each what the others change.
-const MAX_PIPELINE_WALKS: usize = 3;
-
-/// Returns, for each stage, what the stages after it changed.
-fn after_each(made: &[Changes]) -> Vec<Changes> {
-    let mut after = Vec::with_capacity(made.len());
-    let mut later = Changes::default();
-    for changes in made.iter().rev() {
-        after.push(later.clone());
-        later.unknown(changes);
-    }
-    after.reverse();
-    after
-}
-
-/// Returns `states` with every path in `made` changed in a way the walk does not know.
-fn with_unknown(states: &[State], made: &Changes) -> Vec<State> {
-    let mut states = states.to_vec();
-    for state in &mut states {
-        state.changes.unknown(made);
-    }
-    dedup(&mut states);
-    states
 }
 
 /// Returns `states` with every filesystem change made in `inner`, as a subshell leaves them.
