@@ -912,10 +912,10 @@ fn readers_change_nothing() -> Result<()> {
     Ok(())
 }
 
-/// A temporary directory is temporary under the spelling the system's own links give it too,
+/// A temporary directory is temporary under the name macOS's own links give it too,
 /// such as macOS's `/private/tmp` for `/tmp`, but a link below it may lead anywhere.
 #[gtest]
-fn tmp_holds_the_spelling_of_the_root_links() -> Result<()> {
+fn tmp_holds_the_system_aliases() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
         [locations]
         programs = ["/usr/bin/*"]
