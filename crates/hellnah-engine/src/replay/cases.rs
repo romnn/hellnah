@@ -81,6 +81,9 @@ pub(super) struct Known {
     pub(super) reason: &'static str,
     /// Every event the case leaves unpredicted, as the replay prints it.
     pub(super) events: &'static [&'static str],
+    /// Events the case may leave unpredicted once or not at all, such as an index refresh git
+    /// does only when the timestamps it cached call for one.
+    pub(super) may: &'static [&'static str],
 }
 
 /// What a local git command that changes a repository leaves unpredicted.
@@ -115,6 +118,7 @@ const fn git(file: &'static str, line: usize, events: &'static [&'static str]) -
         line,
         reason: GIT_REPOSITORY,
         events,
+        may: &[],
     }
 }
 
@@ -153,7 +157,10 @@ const KNOWN: &[Known] = &[
             r#"Write("/w/.git/refs/heads/feature")"#,
         ],
     ),
-    git("hard-reset.toml", 27, &[r#"Write("/w/.git/index")"#]),
+    Known {
+        may: &[r#"Write("/w/.git/index")"#],
+        ..git("hard-reset.toml", 27, &[])
+    },
     git("transformed.toml", 14, RESET_MOVING),
     git("transformed.toml", 17, RESET_MOVING),
     git("transformed.toml", 19, RESET_MOVING),
@@ -166,6 +173,7 @@ const KNOWN: &[Known] = &[
             r#"Exec { path: "/usr/bin/dash", argv: ["/bin/sh", "-c", "gzip"] }"#,
             r#"Exec { path: "/usr/bin/gzip", argv: ["gzip"] }"#,
         ],
+        may: &[],
     },
 ];
 
