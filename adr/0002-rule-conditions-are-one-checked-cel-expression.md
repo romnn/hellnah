@@ -1,0 +1,113 @@
+# 2. Rule conditions are one checked CEL expression over one call model
+
+**Status:** proposed · **Date:** 2026-12-06
+
+## Context
+
+A rule's condition grew one field or fact per use case: `if_any`, `unless_any`, `if_option`,
+`unless_args`, `inside` and `outside`, with proposals for `unless_option`, operand patterns,
+repository conditions and typed keys still queued. Facts copied options, such as `delete_branch`
+and `watch`, or encoded one user's rule, such as `kills_default_server`. Each new need added
+policy syntax, and the syntax never stopped growing.
+
+Names that only some programs provide made rules that silently never fire. A misspelled or
+misplaced fact or option leaves a deny rule unable to match, and nothing says so.
+
+Issues: #106 (the rule language), #89 (what an undecided rule does), #79, #111, #112, #118, #125,
+#130, #131, #132 and #105 (the names and predicates it reads).
+
+## Decision
+
+### A rule
+
+A policy is a set of `[[rule]]` tables. Each rule has exactly one subject:
+
+- `command`: program and subcommand words, a list of them, or `"*"`;
+- `access`: `read`, `write`, `delete` or `execute` of a path, by any command or file tool;
+- `tool`: an MCP, web or file tool (#94).
+
+Then `when`, a condition that is absent for "always"; `then`; an optional `else`; `reason`; and
+`examples`. The answers are `deny`, `ask` and `allow`. `then` applies when `when` is true, `else`
+when it is false.
+
+An allow states what a call does, such as "every option is one of these", never "anything but
+these bad forms", so an option nobody listed falls to `else`.
+
+### The expression
+
+`when` is one expression in a checked subset of [CEL](https://cel.dev):
+
+- `&&`, `||`, `!` and parentheses;
+- hellnah's predicates, each taking strings or a `[let]` list and meaning "any of": `flag()` and
+  `value()`, `arg()`, `runs_in()`, `inside()` for an `access` rule's path, `says()` and `check()`;
+- typed names: those every call has, such as `flags`, `args`, `read_only`, `dynamic_code` and
+  `repo.*`, and names in a namespace of the program that provides them, such as `git.force` and
+  `git.pushed`;
+- `in` against a list, `==` and `!=` between a name and a value of its type, `.all()` and
+  `.exists()` over a list name, and `startsWith`, `endsWith` and `matches` with a literal argument.
+
+Arithmetic, ternaries, `has()`, indexing such as `args[0]` and string building fail the load.
+
+`[let]` holds the named lists expressions use, such as `secrets` or `squash_merge_repos`. The
+locations hellnah knows itself (`workspace`, `writable`, `tmp`) are built-in names, and built-in
+names are reserved.
+
+### Checked when the policy loads
+
+The load rejects, naming the file, the line and the fix:
+
+- a name or predicate hellnah does not know, and a `[let]` name that clashes with a built-in one;
+- a name the subject does not provide: every command a rule names must provide every name it
+  uses, so `git.pushed` loads only for `git push` and `read_only` only for programs whose model
+  reports it, while a `"*"` rule may use only names every call has;
+- a comparison with a value of the wrong type, and a pattern that does not compile;
+- a rule without an example that reaches `then`, or with `else` but no example that reaches it.
+
+So a misspelled or misplaced name never leaves a rule silently unable to fire.
+
+### Three outcomes
+
+A value hellnah cannot work out is unknown, and `&&` and `||` absorb it on either side as CEL
+specifies, so `false && unknown` is false. The load checks make sure only hellnah's own unknowns
+reach this point, never a typo.
+
+An undecided rule asks if its subject is a `command` other than `"*"` and its `then` or `else` is
+`ask` or `deny` (#89): the program the rule is about runs, and hellnah cannot tell which way the
+rule goes, so a person decides. Every other undecided rule gives no answer: a `"*"`, `access` or
+`tool` rule asking from unknown would prompt for every `cat "$f"`, and 42% of logged calls had an
+unknown path.
+
+### Combining rules
+
+The strongest answer wins: deny over ask over allow, and an allow needs every execution of the
+call allowed. When no rule answers, the harness decides. There is no default rule, no order and no
+priority.
+
+### What goes
+
+`run`, `decision`, `if_any`, `unless_any`, `if_option`, `unless_args`, `effect`, the `inside` and
+`outside` fields, `[[path]]`, `match`, `not_match`, `[locations]`, `[repositories]`, and
+`let_harness_decide` as a rule answer. Each fails the load with a message naming its replacement.
+There is no compatibility layer. Examples, in rules and corpus files alike, take one shape:
+`{ command | tool | access + path, expect, cwd?, repo? }`.
+
+## Consequences
+
+- A new need becomes data in the call model, a typed name or a predicate, never new policy syntax.
+  Every name lists the programs that provide it, and `hellnah reference` prints them (#123).
+- Facts that repeat an option or hard-code one rule are retired (#131).
+- Every policy has to be rewritten once, including `policy/default.toml`, the corpus and the
+  user's own; the load says what replaces each old field.
+- The `cel` crate parses and evaluates but has no type checker, so hellnah walks the parsed
+  expression itself to check names, providers, types and patterns. Patterns compile once, at
+  load, rather than on every call as the crate's `matches` would.
+- Unknown travels as a CEL error, since the crate has no unknown value. The checks keep any other
+  error from reaching evaluation.
+- Rules about one program ask more often than today's rules, which leave every undecided call to
+  the harness; rules about every call never do.
+
+## References
+
+- #106, the rule language, and #89, undecided rules
+- #99, the decision records this one opens
+- <https://cel.dev>, <https://crates.io/crates/cel>
