@@ -67,7 +67,9 @@ run:
   differently, or that read more files, are left to the fallback;
 - redirections such as `> file` and `2>> log`, whatever the program;
 - shells and interpreters running a script named by a path, such as `bash ./build.sh` or
-  `python3 tool.py`;
+  `python3 tool.py`. The run is placed at the script only when that is a regular file: a shell
+  runs a missing script from `PATH`, Python runs a directory's `__main__.py`, and node tries
+  `tool.js` for a missing `tool`, so any other operand runs a file `hellnah` does not know;
 - wrappers that run another command, such as `timeout`, `nice`, `nohup`, `stdbuf`, `time` and
   `watch`, whose command gets its own rules. `sudo`, and `env` when it changes the environment, also
   keep the call from being allowed, since the command then runs as another user or with variables

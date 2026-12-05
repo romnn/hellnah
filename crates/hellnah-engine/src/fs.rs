@@ -407,6 +407,14 @@ impl FsView<'_> {
         }
     }
 
+    /// Returns whether a resolved path names a regular file for certain.
+    ///
+    /// A path a command may have written but that was absent is not one: the write may not
+    /// have happened, as `touch -c` leaves an absent path absent.
+    pub(crate) fn is_regular_file(&self, path: &AbsPath) -> bool {
+        matches!(self.entry_of(path), Some(Entry::File { .. }))
+    }
+
     fn spend(&self, amount: u32) -> Option<()> {
         let total = self.work.get().saturating_add(amount);
         self.work.set(total);

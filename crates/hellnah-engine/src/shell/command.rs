@@ -1059,6 +1059,23 @@ pub(super) fn physical_place(view: &FsView<'_>, cwd: &Cwd, text: &str, follow: b
         .map_or(Place::Unknown, Place::Exact)
 }
 
+/// Returns the file a program runs when it is given `text` to run, which is the file the
+/// path leads to only when that is a regular file for certain.
+///
+/// Otherwise the program may run another: a shell searches `PATH` for a script missing from
+/// the working directory, Python runs a directory's `__main__.py`, and node tries `x.js` for a
+/// missing `x` and a package's entry point for a directory. An interpreter such as node may
+/// also apply `..` to the path as written before it follows a link.
+fn executed_place(view: &FsView<'_>, cwd: &Cwd, text: &str) -> Place {
+    if text.split('/').any(|part| part == "..") {
+        return Place::Unknown;
+    }
+    match physical_place(view, cwd, text, true) {
+        Place::Exact(path) if view.is_regular_file(&path) => Place::Exact(path),
+        Place::Exact(_) | Place::Below(_) | Place::Unknown => Place::Unknown,
+    }
+}
+
 /// Returns whether an effect only uses a device that holds no file data, such as
 /// `/dev/null`, which the filesystem must show to be a device.
 ///
@@ -1088,14 +1105,11 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
             if text.is_empty() {
                 return None;
             }
-            // An interpreter such as node may apply `..` to the path as written before it
-            // follows a link, so the file it opens is not known.
-            let object =
-                if spec.kind == EffectKind::Execute && text.split('/').any(|part| part == "..") {
-                    Place::Unknown
-                } else {
-                    physical_place(view, cwd, text, spec.follow)
-                };
+            let object = if spec.kind == EffectKind::Execute {
+                executed_place(view, cwd, text)
+            } else {
+                physical_place(view, cwd, text, spec.follow)
+            };
             // Setting a device's times changes it, while a stream through it changes nothing.
             if spec.operation != Operation::Touch
                 && is_stream_device(view, spec.kind, text, &object)

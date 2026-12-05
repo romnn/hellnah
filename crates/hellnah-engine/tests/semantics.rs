@@ -954,6 +954,57 @@ fn tmp_holds_the_system_aliases() -> Result<()> {
     Ok(())
 }
 
+/// An interpreter runs the file its operand names only when that is a regular file: a shell
+/// runs a script missing from the working directory from `PATH`, Python runs a directory's
+/// `__main__.py`, and node tries `x.js` for a missing `x`.
+#[gtest]
+fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*", "~/tools/*"]
+
+        [fixture]
+        executables = [
+          "/usr/bin/python3", "/usr/bin/bash", "/usr/bin/sh", "/usr/bin/node", "/usr/bin/mkdir",
+          "/usr/bin/cat",
+        ]
+        paths = ["/h/tools/app/__main__.py", "/h/tools/run.py", "/w/run.sh", "/w/index.js"]
+
+        [[rule]]
+        decision = "allow"
+        run = ["python3", "bash", "sh", "node", "mkdir", "cat"]
+
+        [[path]]
+        decision = "ask_user"
+        effect = "execute"
+        outside = ["workspace", "programs"]
+    "#})?;
+    for (command, expected) in [
+        ("python3 ~/tools/run.py", Allow),
+        ("bash run.sh", Allow),
+        ("node index.js", Allow),
+        // `~/tools/*` holds the directory but not its `__main__.py`.
+        ("python3 ~/tools/app", Unknown),
+        ("bash deploy.sh", Unknown),
+        ("node tool", Unknown),
+        // A file the command may write may still be absent, and a directory it makes is not
+        // a file.
+        ("cat run.sh > new.sh; bash new.sh", Unknown),
+        ("cat run.sh > run.sh; bash run.sh", Allow),
+        ("mkdir app; python3 app", Unknown),
+        // dash reads `+s` as turning stdin mode off, so the operand is a script.
+        ("sh -s ~/x.sh <<< 'cat run.sh'", Allow),
+        ("sh +s ~/x.sh <<< 'cat run.sh'", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `find` matches its start point unless a test before the action can rule it out.
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {

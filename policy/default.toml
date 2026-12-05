@@ -45,6 +45,8 @@ paths = [
   "/w/build/out.o",
   "/w/.git/HEAD",
   "/w/src/main.rs",
+  "/w/build.sh",
+  "/tmp/i.sh",
   "/h/.ssh/id_ed25519",
   "/h/.ssh/config",
   "/h/.cache/",
