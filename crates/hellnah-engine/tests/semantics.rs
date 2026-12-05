@@ -2054,6 +2054,52 @@ fn a_rule_on_git_reads_its_own_options() -> Result<()> {
     Ok(())
 }
 
+/// An option may take `--` as its value, so a word after it may still be an option, which git
+/// subcommands read from their own parse.
+#[gtest]
+fn git_reads_an_option_after_a_dashdash_value() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+
+        [[rule]]
+        decision = "allow"
+        run = "git"
+
+        [[rule]]
+        decision = "always_deny"
+        run = ["git commit", "git clean", "git push", "git config"]
+        if_option = ["--amend", "--force", "--all", "--global", "--excl", "-ex"]
+    "#})?;
+    for (command, expected) in [
+        // `-m` takes `--` as the message, so `--amend` is an option.
+        ("git commit -m -- --amend", Deny),
+        ("git commit -m msg -- --amend", Allow),
+        ("git commit --amend", Deny),
+        // `-e` takes `--` as a pattern to keep.
+        ("git clean -e -- --force", Deny),
+        ("git clean -n -- --force", Allow),
+        // `--branches` is `--all`.
+        ("git push --branches origin", Deny),
+        // `git config`, whose table is partial, keeps the raw words.
+        ("git config --global --unset alias.co", Deny),
+        // A rule's abbreviation matches the word that spelled it, a value attached or not.
+        ("git clean -n --excl='*.tmp' -- f", Deny),
+        // A short option's attached value may hold `=`, as `-e` takes `x=y` here.
+        ("git clean -n -ex=y -- f", Allow),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// For `git add`, `git stash`, `git branch` and `grep`, `if_option` and the paths come from the
 /// model's own reading of the argv, so a value or path that looks like an option is neither.
 #[gtest]
