@@ -343,9 +343,21 @@ impl Changes {
             }
             return all;
         }
+        // A link `before` knew that this no longer has, as one removed or replaced, is a change
+        // too, though its path was already recorded.
+        let unlinked = before
+            .links
+            .iter()
+            .filter(|&(path, target)| self.links.get(path) != Some(target))
+            .map(|(path, _)| path);
         Self {
             everything: false,
-            paths: self.paths.difference(&before.paths).cloned().collect(),
+            paths: self
+                .paths
+                .difference(&before.paths)
+                .chain(unlinked)
+                .cloned()
+                .collect(),
             written: self.written.difference(&before.written).cloned().collect(),
             links: self
                 .links
@@ -761,6 +773,21 @@ mod tests {
     }
 
     /// Symlinks resolve component by component, with `..` applied after the link.
+    /// A link the earlier state knew that the later one no longer has is a change, though its
+    /// path was already recorded.
+    #[test]
+    fn a_removed_link_is_a_change_since() {
+        let path = AbsPath::parse("/w/k").unwrap();
+        let mut before = Changes::default();
+        before.record(&path);
+        before.link(path.clone(), "plain".to_owned());
+        let mut after = before.clone();
+        after.record(&path);
+        let made = after.since(&before);
+        assert!(made.path_changed(&path));
+        assert!(before.since(&before) == Changes::default());
+    }
+
     #[test]
     fn resolves_symlinks() {
         let fixture = fixture();
