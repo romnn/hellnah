@@ -861,17 +861,7 @@ impl Walker<'_, '_> {
         for child in children {
             self.run_child(&mut state, child);
         }
-        // A link is there only once the program succeeded; after a failure, what its path names
-        // is unknown, since the program may have removed what was there before.
-        let mut failed = state.clone();
-        for path in &made {
-            failed.changes.record(path);
-        }
-        ProgramRun {
-            succeeded: state,
-            failed,
-            stdout,
-        }
+        ProgramRun::new(state, stdout, &made)
     }
 
     /// Returns where a symlink a program is about to make lands, when nothing it would keep or
@@ -1174,6 +1164,21 @@ pub(super) struct ProgramRun {
 }
 
 impl ProgramRun {
+    /// Returns the run that ended in `state`, where the links at `made` are there only once
+    /// the program succeeded: after a failure what their paths name is unknown, since the
+    /// program may have removed what was there before.
+    fn new(state: State, stdout: Stream, made: &[AbsPath]) -> Self {
+        let mut failed = state.clone();
+        for path in made {
+            failed.changes.record(path);
+        }
+        Self {
+            succeeded: state,
+            failed,
+            stdout,
+        }
+    }
+
     /// Returns the outcomes of the run, which may have succeeded or failed, and its output.
     fn outcomes(self) -> (Outcomes, Stream) {
         let outcomes = Outcomes {
