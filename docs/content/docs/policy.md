@@ -148,13 +148,14 @@ not_match = ["rm -rf build", "find . -name '*.o' -delete"]
   `inside`. A path counts as outside only when it is not in the location for certain.
 
 A rule that asks before hand edits of a repository's internals would also ask before every cleanup
-of a scratch repository a test built with `mktemp -d`, since deleting it deletes its `.git`.
-`outside` leaves those alone:
+of a scratch repository a test built, since deleting it deletes its `.git`. `outside` leaves those
+alone when they live in a directory kept for them, such as one `mktemp -d /tmp/tmp.XXXXXXXXXX`
+makes. Plain `mktemp -d` may pick another directory, such as macOS's per-user one or `TMPDIR`:
 
 ```toml
 [locations]
 git_directories = ["**/.git/**"]
-# The directories `mktemp -d` makes; macOS also reaches /tmp as /private/tmp.
+# Directories `mktemp -d /tmp/tmp.XXXXXXXXXX` makes; macOS also reaches /tmp as /private/tmp.
 scratch = ["/tmp/tmp.*/**", "/private/tmp/tmp.*/**"]
 
 [fixture]
@@ -170,8 +171,8 @@ match = ["rm -rf .git", "rm .git/index.lock"]
 not_match = ["rm -rf /tmp/tmp.x1/repo"]
 ```
 
-The exempt location is narrower than `tmp`, which would also exempt a workspace checked out under
-`/tmp`.
+An exempt location must hold no repository the rule should protect: a workspace checked out there
+would lose the rule too. That is why the example names its own location rather than all of `tmp`.
 
 Path rules cover file-tool calls too: Claude Code's `Read` reads its file, `Write`, `Edit`,
 `MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory.
