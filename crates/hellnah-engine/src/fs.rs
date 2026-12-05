@@ -785,7 +785,7 @@ mod tests {
         after.record(&path);
         let made = after.since(&before);
         assert!(made.path_changed(&path));
-        assert!(before.since(&before) == Changes::default());
+        assert_eq!(before.since(&before), Changes::default());
     }
 
     #[test]
