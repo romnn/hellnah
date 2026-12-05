@@ -827,6 +827,15 @@ impl Walker<'_, '_> {
             .filter_map(|link| self.new_link(&state, link))
             .collect();
         record_changes(&mut state, &effects, vouched);
+        // A script the model says it runs is code the walk does not read, wherever the script
+        // is, and may change any file.
+        if behavior
+            .effects
+            .iter()
+            .any(|spec| spec.kind == EffectKind::Execute)
+        {
+            state.changes.record_everything();
+        }
         for (path, target) in links {
             state.changes.link(path, target);
         }
@@ -1079,7 +1088,14 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
             if text.is_empty() {
                 return None;
             }
-            let object = physical_place(view, cwd, text, spec.follow);
+            // An interpreter such as node may apply `..` to the path as written before it
+            // follows a link, so the file it opens is not known.
+            let object =
+                if spec.kind == EffectKind::Execute && text.split('/').any(|part| part == "..") {
+                    Place::Unknown
+                } else {
+                    physical_place(view, cwd, text, spec.follow)
+                };
             // Setting a device's times changes it, while a stream through it changes nothing.
             if spec.operation != Operation::Touch
                 && is_stream_device(view, spec.kind, text, &object)

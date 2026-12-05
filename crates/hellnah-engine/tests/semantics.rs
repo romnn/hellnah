@@ -656,6 +656,84 @@ fn identity_is_the_file_that_runs() -> Result<()> {
     Ok(())
 }
 
+/// `programs` trusts a script an interpreter runs by the file its path resolves to, as it
+/// trusts a program, so a skill reached through a link into it runs from there. A script may
+/// change any file, so after one the walk no longer knows where a path leads.
+#[gtest]
+fn a_script_runs_from_where_its_path_leads() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*", "~/skills/**"]
+        secrets = ["~/.ssh/**"]
+
+        [fixture]
+        executables = ["/usr/bin/python3", "/usr/bin/bash", "/usr/bin/cat"]
+        paths = [
+          "/h/skills/wait-ci/scripts/wait_ci.py",
+          "/h/Downloads/run.sh",
+          "/h/.ssh/id_ed25519",
+          "/w/a.py",
+          "/w/plain",
+        ]
+        links = { "/h/.agents/skills" = "/h/skills", "/usr/bin/run.sh" = "/h/Downloads/run.sh", "/w/k" = "/w/plain" }
+
+        [[rule]]
+        decision = "allow"
+        run = ["python3", "bash", "cat"]
+
+        [[path]]
+        decision = "ask_user"
+        effect = "execute"
+        outside = ["workspace", "programs"]
+
+        [[path]]
+        decision = "ask_user"
+        effect = "read"
+        inside = "secrets"
+    "#})?;
+    for (command, expected) in [
+        ("python3 ~/skills/wait-ci/scripts/wait_ci.py", Allow),
+        ("python3 ~/.agents/skills/wait-ci/scripts/wait_ci.py", Allow),
+        // Python runs a directory's `__main__.py`, which may lead anywhere, and node applies
+        // `..` before it follows a link.
+        ("python3 ~/.agents/skills/wait-ci", Ask),
+        (
+            "python3 ~/.agents/skills/wait-ci/scripts/../scripts/wait_ci.py",
+            Ask,
+        ),
+        // A link in `programs` to a file outside it runs that file.
+        ("bash /usr/bin/run.sh", Ask),
+        ("bash ~/Downloads/run.sh", Ask),
+        // The command may have replaced the link before the script runs.
+        (
+            "ln -sfn ~/Downloads ~/.agents/skills; python3 ~/.agents/skills/run.sh",
+            Ask,
+        ),
+        // A script may change any file, such as where a link leads, before the next step, so
+        // the link's name decides again.
+        ("python3 a.py", Allow),
+        (
+            "python3 a.py; python3 ~/.agents/skills/wait-ci/scripts/wait_ci.py",
+            Ask,
+        ),
+        ("cat k", Allow),
+        ("python3 a.py; cat k", Unknown),
+        ("bash ./a.py && cat k", Unknown),
+        // So may a script in `programs`, which the policy trusts to run but nobody read.
+        (
+            "python3 ~/skills/wait-ci/scripts/wait_ci.py; python3 ~/.agents/skills/wait-ci/scripts/wait_ci.py",
+            Ask,
+        ),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `find` matches its start point unless a test before the action can rule it out.
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {
