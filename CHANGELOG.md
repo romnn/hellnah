@@ -15,8 +15,6 @@
 - **`HELLNAH_POLICY` names the policy under a temporary `HOME`,** as an absolute path, so the
   hooks of a harness started with one find a policy. It is ignored while `HOME` is the
   account's own home, and on Windows.
-- **A script an interpreter runs is outside a location only by the file its path leads to,** as
-  a program is, so `python3 ~/.agents/skills/x/run.py` through a link into `~/skills/**` no
 - **`programs` trusts a script an interpreter runs by the file its path leads to,** as it
   trusts a program, so `python3 ~/.agents/skills/x/run.py` through a link into `~/skills/**` no
   longer matches a rule on executing outside `programs`.
