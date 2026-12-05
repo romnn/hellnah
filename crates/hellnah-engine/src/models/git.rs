@@ -469,11 +469,11 @@ const PUSH: &[Opt] = &[
 ///
 /// `unpinned_lease` is a `--force-with-lease` that lets the push overwrite what a name
 /// resolves to when it runs: the remote-tracking branch, which a background fetch can move
-/// onto commits nobody has seen, or a ref or abbreviated id given as the value; git sends an
-/// expected absence to each remote of a group as a bare lease.
-/// A lease that expects a full-length id, as `--force-with-lease=main:<40 hex digits>` does,
-/// is unknown: git reads it as an object id only at the repository's own hash width, which
-/// the walk cannot see, and otherwise as a ref name.
+/// onto commits nobody has seen, or a ref given as the value; git sends an expected absence
+/// to each remote of a group as a bare lease.
+/// A lease that expects a commit id, full or abbreviated, as `--force-with-lease=main:c9b2915`
+/// does, is unknown: git reads a full id as one only at the repository's own hash width, and
+/// an abbreviation only when no ref has its name, which the walk cannot see.
 /// git keeps every lease until `--no-force-with-lease` drops them all.
 fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     let Some(parsed) = git_options(args, PUSH) else {
@@ -518,24 +518,26 @@ fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
                 option, negated, ..
             } if option.is("force-with-lease") && *negated => Truth::No,
             Item::Flag { option, value, .. } if option.is("force-with-lease") => {
-                let full_id = value
+                let id = value
                     .as_ref()
                     .and_then(Arg::literal)
-                    .is_some_and(expects_full_id);
-                unpinned.max(if full_id { Truth::Unknown } else { Truth::Yes })
+                    .is_some_and(expects_id);
+                unpinned.max(if id { Truth::Unknown } else { Truth::Yes })
             }
             Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => unpinned,
         });
     vec![("force", force), ("unpinned_lease", unpinned)]
 }
 
-/// Returns whether a `--force-with-lease` value expects its ref at a full-length SHA-1 or
-/// SHA-256 id other than the all-zero one, as in `main:<40 hex digits>`.
-fn expects_full_id(value: &str) -> bool {
+/// Returns whether a `--force-with-lease` value expects its ref at what may be an object id:
+/// a SHA-1 or SHA-256 id or an abbreviation of one, at least as long as git's shortest, as in
+/// `main:c9b2915`, but not the full-length all-zero id, which expects the ref to be absent.
+fn expects_id(value: &str) -> bool {
     value.split_once(':').is_some_and(|(_, expected)| {
-        matches!(expected.len(), 40 | 64)
+        let absent = matches!(expected.len(), 40 | 64) && expected.bytes().all(|byte| byte == b'0');
+        (4..=64).contains(&expected.len())
             && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && expected.bytes().any(|byte| byte != b'0')
+            && !absent
     })
 }
 
