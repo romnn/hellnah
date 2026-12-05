@@ -21,6 +21,9 @@
 - **After a script runs, the walk no longer knows where a path leads,** since the script may
   have changed any file: in `python3 a.py; cat k`, a rule on reading secrets matches `cat k` as
   unknown, where the link `k` led elsewhere before.
+- **The policy docs say a path rule may name both `inside` and `outside`,** so `outside` exempts
+  locations from an `inside`, such as a scratch repository in `/tmp` from a rule on `.git`, and
+  the rule's label in messages names both.
 
 ## v0.3.0
 

@@ -143,7 +143,36 @@ not_match = ["rm -rf build", "find . -name '*.o' -delete"]
 
 - **`effect`** names what is done: `read`, `write`, `delete`, `execute`, `list`, or `unknown`, the
   effect of a program `hellnah` has no model for.
-- **`inside`** or **`outside`** names one or more locations. A rule needs one of them.
+- **`inside`** or **`outside`** names one or more locations. A rule needs one of them, and with both
+  it covers what is inside the one and outside the other, so `outside` exempts locations from an
+  `inside`. A path counts as outside only when it is not in the location for certain.
+
+A rule that asks before hand edits of a repository's internals would also ask before every cleanup
+of a scratch repository a test built, since deleting it deletes its `.git`. `outside` leaves those
+alone when they live in a directory kept for them, such as one `mktemp -d /tmp/tmp.XXXXXXXXXX`
+makes. Plain `mktemp -d` may pick another directory, such as macOS's per-user one or `TMPDIR`:
+
+```toml
+[locations]
+git_directories = ["**/.git/**"]
+# Directories `mktemp -d /tmp/tmp.XXXXXXXXXX` makes; macOS also reaches /tmp as /private/tmp.
+scratch = ["/tmp/tmp.*/**", "/private/tmp/tmp.*/**"]
+
+[fixture]
+paths = ["/w/.git/HEAD", "/tmp/tmp.x1/repo/.git/HEAD"]
+
+[[path]]
+decision = "ask_user"
+effect = ["write", "delete"]
+inside = "git_directories"
+outside = ["scratch"]
+reason = "This edits a repository's internals."
+match = ["rm -rf .git", "rm .git/index.lock"]
+not_match = ["rm -rf /tmp/tmp.x1/repo"]
+```
+
+An exempt location must hold no repository the rule should protect: a workspace checked out there
+would lose the rule too. That is why the example names its own location rather than all of `tmp`.
 
 Path rules cover file-tool calls too: Claude Code's `Read` reads its file, `Write`, `Edit`,
 `MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory.

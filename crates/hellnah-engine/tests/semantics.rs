@@ -734,6 +734,50 @@ fn a_script_runs_from_where_its_path_leads() -> Result<()> {
     Ok(())
 }
 
+/// A path rule with both `inside` and `outside` covers what is inside the one and outside the
+/// other, so `outside` exempts a scratch repository in `/tmp` from a rule on `.git`, but only
+/// where the whole effect is in `/tmp` for certain.
+#[gtest]
+fn outside_exempts_locations_from_inside() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+        git_directories = ["**/.git/**"]
+
+        [fixture]
+        executables = ["/usr/bin/rm"]
+        paths = ["/w/.git/HEAD", "/tmp/t.x/repo/.git/HEAD", "/w/sub/.git/HEAD"]
+        links = { "/tmp/t.x/out" = "/w" }
+
+        [[rule]]
+        decision = "allow"
+        run = "rm"
+
+        [[path]]
+        decision = "ask_user"
+        effect = ["write", "delete"]
+        inside = "git_directories"
+        outside = ["tmp"]
+        reason = "This edits a repository's internals."
+    "#})?;
+    for (command, expected) in [
+        ("rm -rf /tmp/t.x/repo", Allow),
+        ("rm -rf /tmp/t.x/repo/.git", Allow),
+        ("rm -rf .git", Ask),
+        ("rm -rf sub", Ask),
+        ("rm .git/HEAD", Ask),
+        // Through the link the files are the workspace's.
+        ("rm -rf /tmp/t.x/out/.git", Ask),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `find` matches its start point unless a test before the action can rule it out.
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {
