@@ -77,8 +77,9 @@ fn run_with_policy_variable(policy: &std::ffi::OsStr, args: &[&str]) -> Result<O
     Ok(child.wait_with_output()?)
 }
 
-/// `HELLNAH_POLICY` names the policy when `--policy` does not, so a harness started with a
-/// temporary `HOME` still finds it. It must be absolute, and an empty one names nothing.
+/// `HELLNAH_POLICY` names the policy when neither `--policy` nor a policy in `HOME` does, so a
+/// harness started with a temporary `HOME` still finds it. It must be absolute, and an empty
+/// one names nothing.
 #[gtest]
 fn reads_the_policy_named_by_the_environment() -> Result<()> {
     let policy = default_policy().canonicalize()?;
@@ -96,6 +97,30 @@ fn reads_the_policy_named_by_the_environment() -> Result<()> {
     let empty = run_with_policy_variable("".as_ref(), &flag)?;
     expect_that!(empty.status.code(), some(eq(0)));
     expect_that!(reason(&empty)?, contains_substring("Force pushes"));
+
+    // A home with a policy keeps it, whatever the variable says.
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policy-home");
+    std::fs::create_dir_all(home.join(".config/hellnah"))?;
+    std::fs::write(
+        home.join(".config/hellnah/policy.toml"),
+        "[[rule]]\ndecision = \"ask_user\"\nrun = \"git push\"\nreason = \"From home.\"\n",
+    )?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["hook", "claude"])
+        .env("HOME", &home)
+        .env("HELLNAH_POLICY", &policy)
+        .env("CLAUDE_PROJECT_DIR", "/w")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .or_fail()?
+        .write_all(bash_payload("git push --force").as_bytes())?;
+    let homed = child.wait_with_output()?;
+    expect_that!(reason(&homed)?, ends_with("From home."));
     Ok(())
 }
 

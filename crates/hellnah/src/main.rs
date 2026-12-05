@@ -48,7 +48,7 @@ use serde_json::json;
 #[command(version)]
 struct Cli {
     /// The policy: a file, or a directory whose `*.toml` files make up one policy
-    /// [default: `HELLNAH_POLICY`, or else ~/.config/hellnah]
+    /// [default: ~/.config/hellnah, or else `HELLNAH_POLICY`]
     #[arg(long, global = true)]
     policy: Option<PathBuf>,
     #[command(subcommand)]
@@ -123,13 +123,22 @@ fn main() -> ExitCode {
     }
 }
 
-/// Returns where the policy is: `--policy`, or else `HELLNAH_POLICY` unless it is empty, or
-/// else `~/.config/hellnah`.
+/// Returns where the policy is: `--policy`, or else `~/.config/hellnah` when it exists, or
+/// else `HELLNAH_POLICY` unless it is empty.
 ///
-/// `HELLNAH_POLICY` must be absolute, since a hook may run in a directory the agent writes to.
+/// `HELLNAH_POLICY` only stands in for a home without a policy, such as a temporary one: a
+/// harness may let a project set variables for its hooks, but not `HOME`. It must be absolute,
+/// since a hook may run in a directory the agent writes to.
 fn policy_path(flag: Option<PathBuf>, home: Option<&str>) -> Result<PathBuf, String> {
     if let Some(path) = flag {
         return Ok(path);
+    }
+    let in_home = home.map(|home| Path::new(home).join(".config/hellnah"));
+    if let Some(path) = in_home
+        .as_ref()
+        .filter(|path| path.symlink_metadata().is_ok())
+    {
+        return Ok(path.clone());
     }
     if let Some(named) = std::env::var_os("HELLNAH_POLICY").filter(|named| !named.is_empty()) {
         let path = PathBuf::from(named);
@@ -142,11 +151,10 @@ fn policy_path(flag: Option<PathBuf>, home: Option<&str>) -> Result<PathBuf, Str
             ))
         };
     }
-    home.map(|home| Path::new(home).join(".config/hellnah"))
-        .ok_or_else(|| {
-            "no policy path: HOME is not set, and neither --policy nor HELLNAH_POLICY names one"
-                .to_owned()
-        })
+    in_home.ok_or_else(|| {
+        "no policy path: HOME is not set, and neither --policy nor HELLNAH_POLICY names one"
+            .to_owned()
+    })
 }
 
 /// Loads the policy, or explains how to repair it.
