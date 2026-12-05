@@ -15,8 +15,9 @@ use super::locations::PROGRAMS;
 use super::{Condition, Locations, Named, Policy, Rule};
 use crate::decision::{Decision, Verdict};
 use crate::execution::{Arg, EffectKind, Execution, Identity, Program, Run, Subcommand};
-use crate::fs::FsView;
+use crate::fs::{Entry, FsView};
 use crate::models::{self, options, options::Reading};
+use crate::path::Place;
 use crate::truth::Truth;
 
 /// The decision for a call and how each rule matched it.
@@ -229,10 +230,15 @@ impl<'policy> Evaluator<'policy> {
                         .as_ref()
                         .map_or(Truth::Yes, |location| location.inside(effect, view));
                     // `programs` trusts a file a script's path leads to, as it trusts a program
-                    // reached through a link, whatever the path is named.
+                    // reached through a link, whatever the path is named. A directory is not
+                    // trusted, since the file in it that runs may lead anywhere.
                     let trusted_script = lifts_programs
                         && effect.kind == EffectKind::Execute
-                        && self.locations.trusts_program(&effect.target.object);
+                        && self.locations.trusts_program(&effect.target.object)
+                        && matches!(
+                            &effect.target.object,
+                            Place::Exact(path) if matches!(view.entry_of(path), Some(Entry::File { .. }))
+                        );
                     let out_location = match &outside {
                         Some(_) if trusted_script => Truth::No,
                         Some(location) => location.outside(effect, view),

@@ -694,6 +694,8 @@ fn a_script_runs_from_where_its_path_leads() -> Result<()> {
     for (command, expected) in [
         ("python3 ~/skills/wait-ci/scripts/wait_ci.py", Allow),
         ("python3 ~/.agents/skills/wait-ci/scripts/wait_ci.py", Allow),
+        // Python runs a directory's `__main__.py`, which may lead anywhere.
+        ("python3 ~/.agents/skills/wait-ci", Ask),
         // A link in `programs` to a file outside it runs that file.
         ("bash /usr/bin/run.sh", Ask),
         ("bash ~/Downloads/run.sh", Ask),
