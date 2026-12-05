@@ -491,12 +491,18 @@ fn supervise(harness: Harness, policy: Option<&Path>, log_only: Option<&Path>) -
         Ok(program) => program,
         Err(err) => return fail(harness, logging, &format!("cannot find itself: {err}")),
     });
+    // Each path goes in the word that names its option, so a path starting with `-` stays one.
+    let option = |name: &str, path: &Path| {
+        let mut word = std::ffi::OsString::from(name);
+        word.push(path);
+        word
+    };
     if let Some(policy) = policy {
-        command.arg("--policy").arg(policy);
+        command.arg(option("--policy=", policy));
     }
     command.arg("hook").arg(harness.name());
     if let Some(log) = log_only {
-        command.arg("--log-only").arg(log);
+        command.arg(option("--log-only=", log));
     }
     let spawned = command
         .arg("--decide")
@@ -552,15 +558,10 @@ fn supervise(harness: Harness, policy: Option<&Path>, log_only: Option<&Path>) -
         std::io::stderr().write_all(&stderr).ok();
     }
     match status.code() {
-        Some(0) => match std::str::from_utf8(&stdout) {
-            Ok(answer) if readable(harness, logging, answer) => {
-                if answer.is_empty() {
-                    ExitCode::SUCCESS
-                } else {
-                    write_answer(answer)
-                }
-            }
-            Ok(_) | Err(_) => fail(
+        Some(0) => match accepted(harness, logging, &stdout) {
+            Some("") => ExitCode::SUCCESS,
+            Some(answer) => write_answer(answer),
+            None => fail(
                 harness,
                 logging,
                 "answered something the harness cannot read",
@@ -598,32 +599,54 @@ fn drain(
     })
 }
 
-/// Returns whether the child's answer is one this harness reads as an answer it can give:
-/// nothing, where the harness takes silence as no opinion, or one of its own decisions.
-fn readable(harness: Harness, logging: bool, answer: &str) -> bool {
-    if answer.is_empty() {
-        return !matches!(harness, Harness::Opencode | Harness::Pi);
+/// Returns the child's answer when it is one this harness reads as the hook meant it: nothing,
+/// where the harness takes silence as no opinion, or one of its own decisions with a reason,
+/// no longer than any answer the hook gives. In log-only mode only the answer that lets the
+/// call go on is one.
+fn accepted(harness: Harness, logging: bool, answer: &[u8]) -> Option<&str> {
+    let answer = std::str::from_utf8(answer).ok()?;
+    if answer.len() > MAX_ANSWER_BYTES {
+        return None;
     }
-    let Ok(answer) = serde_json::from_str::<serde_json::Value>(answer) else {
-        return false;
-    };
-    let (pointer, decisions): (&str, &[&str]) = match harness {
-        Harness::Claude => (
-            "/hookSpecificOutput/permissionDecision",
-            &["deny", "ask", "allow"],
+    let shims = matches!(harness, Harness::Opencode | Harness::Pi);
+    if answer.is_empty() {
+        return (!shims).then_some(answer);
+    }
+    if logging {
+        return (shims && answer == bridge::DEFER).then_some(answer);
+    }
+    let value: serde_json::Value = serde_json::from_str(answer).ok()?;
+    let field = |pointer: &str| value.pointer(pointer).and_then(serde_json::Value::as_str);
+    let (decision, reason, decisions): (_, _, &[&str]) = match harness {
+        Harness::Claude | Harness::Codex => {
+            if field("/hookSpecificOutput/hookEventName") != Some("PreToolUse") {
+                return None;
+            }
+            let decisions: &[&str] = if harness == Harness::Codex {
+                &["deny"]
+            } else {
+                &["deny", "ask", "allow"]
+            };
+            (
+                field("/hookSpecificOutput/permissionDecision"),
+                field("/hookSpecificOutput/permissionDecisionReason"),
+                decisions,
+            )
+        }
+        Harness::Agy => (
+            field("/decision"),
+            field("/reason"),
+            &["deny", "force_ask", "auto_approve"],
         ),
-        Harness::Codex => ("/hookSpecificOutput/permissionDecision", &["deny"]),
-        Harness::Agy => ("/decision", &["deny", "force_ask", "auto_approve"]),
-        Harness::Opencode | Harness::Pi if logging => ("/decision", &["defer"]),
         Harness::Opencode | Harness::Pi => (
-            "/decision",
+            field("/decision"),
+            field("/reason"),
             &["always_deny", "ask_user", "allow", "let_harness_decide"],
         ),
     };
-    answer
-        .pointer(pointer)
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|decision| decisions.contains(&decision))
+    let known = decision.is_some_and(|decision| decisions.contains(&decision));
+    let reasoned = reason.is_some_and(|reason| !reason.trim().is_empty());
+    (known && reasoned).then_some(answer)
 }
 
 /// Answers a call whose decision failed: a deny with the reason, or in log-only mode the answer
@@ -955,7 +978,7 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, Decided, Harness, log_line, readable};
+    use super::{Call, Decided, Harness, MAX_ANSWER_BYTES, accepted, bridge, log_line};
 
     /// The log reads a call's ids from its raw payload, and records a non-string id as null.
     #[test]
@@ -972,34 +995,49 @@ mod tests {
         assert_eq!(line["error"], "broken");
     }
 
-    /// The hook passes on only an answer its harness reads: nothing where the harness takes
-    /// silence as no opinion, or one of the harness's own decisions.
+    /// The hook passes on only an answer its harness reads as the hook meant it: nothing where
+    /// the harness takes silence as no opinion, or one of the harness's own decisions with a
+    /// reason, within the longest answer the hook gives.
     #[test]
     fn passes_on_only_readable_answers() {
-        let claude = |decision: &str| {
-            format!(
-                "{{\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"{decision}\"}}}}"
-            )
+        let native = |decision: &str, reason: &str| {
+            serde_json::json!({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": decision,
+                "permissionDecisionReason": reason,
+            }})
+            .to_string()
         };
-        assert!(readable(Harness::Claude, false, ""));
-        assert!(readable(Harness::Claude, false, &claude("ask")));
-        assert!(!readable(Harness::Codex, false, &claude("ask")));
-        assert!(readable(Harness::Codex, false, &claude("deny")));
-        assert!(!readable(Harness::Codex, false, "{}"));
-        assert!(!readable(Harness::Codex, false, "{\"hookSpecificOutput\":"));
-        assert!(readable(
+        let passes = |harness, logging, answer: &str| {
+            accepted(harness, logging, answer.as_bytes()).is_some()
+        };
+        assert!(passes(Harness::Claude, false, ""));
+        assert!(passes(Harness::Claude, false, &native("ask", "why")));
+        assert!(!passes(Harness::Claude, true, &native("ask", "why")));
+        assert!(!passes(Harness::Codex, false, &native("ask", "why")));
+        assert!(passes(Harness::Codex, false, &native("deny", "why")));
+        assert!(!passes(Harness::Codex, false, &native("deny", " ")));
+        assert!(!passes(Harness::Codex, false, "{}"));
+        assert!(!passes(Harness::Codex, false, "{\"hookSpecificOutput\":"));
+        let long = native("deny", &"x".repeat(MAX_ANSWER_BYTES));
+        assert!(!passes(Harness::Codex, false, &long));
+        assert!(passes(
             Harness::Agy,
             false,
-            "{\"decision\":\"force_ask\"}"
+            r#"{"decision":"force_ask","reason":"why"}"#
         ));
-        assert!(!readable(Harness::Agy, false, "{\"decision\":\"ask\"}"));
-        assert!(!readable(Harness::Pi, false, ""));
-        assert!(readable(Harness::Pi, false, "{\"decision\":\"ask_user\"}"));
-        assert!(!readable(Harness::Pi, false, "{\"decision\":\"defer\"}"));
-        assert!(readable(
-            Harness::Opencode,
-            true,
-            "{\"decision\":\"defer\"}"
+        assert!(!passes(
+            Harness::Agy,
+            false,
+            r#"{"decision":"ask","reason":"why"}"#
         ));
+        assert!(!passes(Harness::Pi, false, ""));
+        assert!(passes(
+            Harness::Pi,
+            false,
+            r#"{"decision":"ask_user","reason":"why"}"#
+        ));
+        assert!(!passes(Harness::Pi, false, bridge::DEFER));
+        assert!(passes(Harness::Opencode, true, bridge::DEFER));
     }
 }

@@ -873,3 +873,27 @@ fn the_decision_takes_the_hooks_arguments() -> Result<()> {
     );
     Ok(())
 }
+
+/// A policy path that starts with `-` reaches the decision as the path it is.
+#[gtest]
+fn a_policy_path_may_start_with_a_dash() -> Result<()> {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("dash-policy");
+    std::fs::create_dir_all(&directory)?;
+    std::fs::copy(default_policy(), directory.join("-rules.toml"))?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["--policy=-rules.toml", "hook", "claude"])
+        .current_dir(&directory)
+        .env("HOME", "/h")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let call = bash_payload("git push --force");
+    child.stdin.take().or_fail()?.write_all(call.as_bytes())?;
+    let output = finish(child, std::time::Duration::from_secs(15))?;
+    expect_that!(
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        contains_substring("Force pushes")
+    );
+    Ok(())
+}
