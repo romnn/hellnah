@@ -345,7 +345,7 @@ fn seed(repository: &str) {
 fn predict(replay: &Replay) -> Vec<Execution> {
     let policy = Policy::parse(include_str!("../../../../policy/default.toml")).unwrap();
     let context = &replay.context;
-    let locations = Locations::new(&policy, context);
+    let locations = Locations::new(&policy, context, &RealFilesystem);
     let mut evaluator = Evaluator::new(&policy, &locations);
     let cwd = AbsPath::parse(&context.cwd).map_or(Place::Unknown, Place::Exact);
     shell::analyze(

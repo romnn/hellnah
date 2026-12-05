@@ -19,7 +19,7 @@ pub fn decide(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> Verdic
 
 /// Decides a request and reports which rules decided it.
 pub(crate) fn decide_outcome(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> Outcome {
-    let locations = Locations::new(policy, &request.context);
+    let locations = Locations::new(policy, &request.context, fs);
     let cwd = AbsPath::parse(&request.context.cwd).map_or(Place::Unknown, Place::Exact);
     let changes = Changes::default();
     let work = Cell::new(0);

@@ -36,6 +36,10 @@
   same files, as in `nl -b a a.rs; cat a.rs`, where the unknown effect the program used to get
   left it undecided. Any other `awk` program is opaque, since it may run commands. A policy's
   `[options]` entry for one of these programs now fails to load, as for every modeled program.
+- **`tmp` holds the names macOS's links give `/tmp` and `TMPDIR`,** `/private/tmp` and
+  `/private/var/…`, so a rule exempting `tmp` no longer asks about every scratch file there. Only
+  those two system links count, only on macOS and only for a directory, since any other link may
+  be one the agent made.
 
 ## v0.3.0
 

@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use super::Policy;
 use crate::execution::{Effect, Recursion};
-use crate::fs::FsView;
+use crate::fs::{Entry, Filesystem, FsView};
 use crate::path::{AbsPath, Place};
 use crate::pattern::PathPattern;
 use crate::request::Context;
@@ -40,7 +40,9 @@ pub(crate) struct Location {
 }
 
 impl Locations {
-    pub(crate) fn new(policy: &Policy, context: &Context) -> Self {
+    /// Builds the locations of a request, reading `fs` for the system's aliases of the
+    /// temporary directories.
+    pub(crate) fn new(policy: &Policy, context: &Context, fs: &dyn Filesystem) -> Self {
         let home = context.home().and_then(AbsPath::parse);
         // Reported roots are directories, taken literally whatever characters they hold.
         let trees = |roots: &[String]| {
@@ -55,7 +57,9 @@ impl Locations {
         };
         let mut by_name = BTreeMap::new();
         by_name.insert("workspace".to_owned(), trees(&context.workspace));
-        by_name.insert("tmp".to_owned(), trees(&context.tmp));
+        let mut tmp = context.tmp.clone();
+        tmp.extend(context.tmp.iter().filter_map(|root| system_alias(root, fs)));
+        by_name.insert("tmp".to_owned(), trees(&tmp));
         let home_roots: Vec<String> = home.iter().map(|home| home.as_str().to_owned()).collect();
         let mut home_location = trees(&home_roots);
         home_location.unresolved |= home.is_none();
@@ -89,6 +93,41 @@ impl Locations {
             Place::Below(_) | Place::Unknown => false,
         }
     }
+}
+
+/// The links macOS puts in `/`, which make `/private/tmp` and `/private/var` the names of the
+/// temporary directories under `/tmp` and `/var`; elsewhere such a link may be anyone's.
+const SYSTEM_ALIASES: &[(&str, &str)] = if cfg!(target_os = "macos") {
+    &[("/tmp", "/private/tmp"), ("/var", "/private/var")]
+} else {
+    &[]
+};
+
+/// Returns the name a temporary directory has under one of the system's aliases, such as
+/// `/private/tmp` for `/tmp`, or `None` when it has no other.
+///
+/// The alias counts only when the link leads where the system's does and the directory it
+/// names is a directory, so that no link the agent may make, and no `..` that a link changes
+/// the meaning of, widens `tmp`.
+fn system_alias(root: &str, fs: &dyn Filesystem) -> Option<String> {
+    if root
+        .split('/')
+        .any(|component| component == "." || component == "..")
+    {
+        return None;
+    }
+    let (link, target, rest) = SYSTEM_ALIASES.iter().find_map(|&(link, target)| {
+        let rest = root.strip_prefix(link)?;
+        (rest.is_empty() || rest.starts_with('/')).then_some((link, target, rest))
+    })?;
+    let Some(Entry::Symlink(written)) = fs.entry(&AbsPath::parse(link)?) else {
+        return None;
+    };
+    if written.trim_end_matches('/') != target && written != target.get(1..)? {
+        return None;
+    }
+    let alias = AbsPath::parse(&format!("{target}{rest}"))?;
+    (fs.entry(&alias) == Some(Entry::Directory)).then(|| alias.as_str().to_owned())
 }
 
 /// Returns the location that patterns as a policy writes them name, with `~` for `home`.
@@ -218,6 +257,44 @@ impl Location {
                 }
             }
             Place::Unknown => Truth::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fs::Fixture;
+    use crate::request::Environment;
+
+    /// `TMPDIR` takes the system's alias only on macOS, and only for a directory, named
+    /// without `..`, under a link that leads where the system's does.
+    #[test]
+    fn tmpdir_takes_only_the_system_alias() {
+        let mut fixture = Fixture::default();
+        fixture.add_link("/var", "private/var").unwrap();
+        fixture.add_link("/private/var/folders/x/L", "/h").unwrap();
+        fixture.add_path("/private/var/folders/x/F").unwrap();
+        fixture.add_directory(AbsPath::parse("/private/var/folders/x/T").unwrap());
+        fixture.add_link("/tmp", "/h").unwrap();
+        for (tmpdir, alias) in [
+            ("/var/folders/x/T/", Some("/private/var/folders/x/T")),
+            ("/var/folders/x/L", None),
+            ("/var/folders/x/F", None),
+            ("/var/folders/x/L/../T", None),
+            ("/tmp", None),
+        ] {
+            let environment = Environment {
+                tmpdir: Some(tmpdir.to_owned()),
+                ..Environment::default()
+            };
+            let context = Context::reported("/w".to_owned(), &environment);
+            let root = context.tmp.get(1).unwrap();
+            assert_eq!(
+                system_alias(root, &fixture).as_deref(),
+                alias.filter(|_| cfg!(target_os = "macos")),
+                "for {tmpdir:?}"
+            );
         }
     }
 }
