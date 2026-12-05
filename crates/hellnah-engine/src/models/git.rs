@@ -314,7 +314,8 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
             Takes::Nothing | Takes::Optional => None,
         };
         match (name, &value) {
-            ("-C", Some(directory)) => {
+            // git skips an empty directory.
+            ("-C", Some(directory)) if directory.literal() != Some("") => {
                 cwd = Some(match &cwd {
                     Some(outer) => join(outer, directory),
                     None => directory.clone(),
@@ -351,11 +352,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     if command == "push" && push_runs_programs(rest) {
         opaque = Some("git push may run a program from its command line or push submodules");
     }
-    if let Some(directory) = &cwd {
-        move_into(directory, &mut behavior, &mut repository_paths);
-    }
-    // The parse knows these values are paths, even one that starts with a dash.
-    let mut behavior = behavior.on_each(EffectKind::Unknown, &repository_paths, Recursion::No);
+    let mut behavior = place(behavior, &command, repository_paths, cwd.as_ref());
     if let Some(reason) = opaque {
         behavior.children.push(Child::Opaque(reason));
     }
@@ -364,13 +361,29 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     behavior
 }
 
-/// Moves the paths a subcommand acts on into the directory every `-C` leads to, where git also
-/// reads a relative `--git-dir` or `--work-tree`, wherever the options stand.
-fn move_into(directory: &Arg, behavior: &mut Behavior, repository_paths: &mut [Arg]) {
-    let effects = behavior.effects.iter_mut().map(|effect| &mut effect.path);
-    for path in effects.chain(repository_paths) {
-        *path = join(directory, path);
+/// Adds the effects on the paths `--git-dir` and `--work-tree` name, which the parse knows are
+/// paths even when one starts with a dash, and places every path in the directory each `-C`
+/// leads to, where git reads a relative one; `init` enters its own directory first.
+fn place(
+    behavior: Behavior,
+    command: &str,
+    mut repository_paths: Vec<Arg>,
+    directory: Option<&Arg>,
+) -> Behavior {
+    if command == "init" {
+        for path in &mut repository_paths {
+            if path.literal().is_none_or(|path| !path.starts_with('/')) {
+                *path = Arg::unknown();
+            }
+        }
     }
+    let mut behavior = behavior.on_each(EffectKind::Unknown, &repository_paths, Recursion::No);
+    if let Some(directory) = directory {
+        for effect in &mut behavior.effects {
+            effect.path = join(directory, &effect.path);
+        }
+    }
+    behavior
 }
 
 /// Returns what a subcommand does and its facts.

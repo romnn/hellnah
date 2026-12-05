@@ -804,6 +804,9 @@ fn repository_paths_follow_the_c_directory() -> Result<()> {
         ("git -C ../other --work-tree . status", Deny),
         ("git --git-dir=.git status", Allow),
         ("git --git-dir=/w/.git -C ../other log", Allow),
+        // git skips an empty `-C`, and `init` enters its directory before it reads the path.
+        ("git --git-dir=../other/.git -C '' status", Deny),
+        ("git --git-dir=.git init /tmp/x", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
