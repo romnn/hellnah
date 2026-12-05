@@ -55,6 +55,31 @@ fn decision(output: &Output) -> Result<String> {
     Ok(decision.to_owned())
 }
 
+/// `HELLNAH_POLICY` names the policy when `--policy` does not, so a harness started with a
+/// temporary `HOME` still finds it.
+#[gtest]
+fn reads_the_policy_named_by_the_environment() -> Result<()> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["hook", "claude"])
+        .env("HOME", "/nonexistent")
+        .env("HELLNAH_POLICY", default_policy())
+        .env("CLAUDE_PROJECT_DIR", "/w")
+        .env_remove("CDPATH")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .or_fail()?
+        .write_all(bash_payload("git push --force").as_bytes())?;
+    let output = child.wait_with_output()?;
+    expect_that!(output.status.code(), some(eq(0)));
+    expect_that!(decision(&output)?, eq("deny"));
+    Ok(())
+}
+
 /// Each decision maps to Claude Code's native answer, and no opinion prints nothing.
 ///
 /// An allow depends on where the host installed the program, so the adapter's unit tests

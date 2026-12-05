@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`HELLNAH_POLICY` names the policy** when `--policy` does not, before `~/.config/hellnah`, so
+  the hooks of a harness started with a temporary `HOME` can still find it.
+
 - **A lease that names an abbreviated commit id reads like a full one:** `unpinned_lease` is
   unknown for `git push --force-with-lease=main:c9b2915`, as for a full id, since git resolves
   an abbreviation to the commit unless a ref has its name. It is `yes` for a value shorter than

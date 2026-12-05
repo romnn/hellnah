@@ -18,6 +18,15 @@ or a single file:
 
 {{< command "hellnah --policy ./policy test" >}}
 
+`HELLNAH_POLICY` names it too, for every `hellnah` that runs with the variable in its environment,
+and `--policy` wins over it. The hooks find the policy through `HOME`, so a harness started with a
+temporary `HOME`, as tests of agent tooling do, finds none and every call is denied. Set the
+variable where you start such a run, to point its hooks at your own policy or at a test one:
+
+```bash
+HELLNAH_POLICY="$HOME/.config/hellnah" HOME="$(mktemp -d)" claude
+```
+
 Files have no order and no includes. Each file may define locations, rules and fixture entries, and
 every rule sees the locations of all of them, so you can keep git rules in `git.toml` and file rules
 in `files.toml`. A location defined in two files fails the load, naming both.

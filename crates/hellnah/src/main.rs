@@ -49,7 +49,7 @@ use serde_json::json;
 struct Cli {
     /// The policy: a file, or a directory whose `*.toml` files make up one policy
     /// [default: ~/.config/hellnah]
-    #[arg(long, global = true)]
+    #[arg(long, global = true, env = "HELLNAH_POLICY")]
     policy: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
@@ -133,7 +133,10 @@ fn main() -> ExitCode {
 /// Loads the policy, or explains how to repair it.
 fn load(path: Option<&Path>) -> Result<Policy, String> {
     let Some(path) = path else {
-        return Err("no policy path: HOME is not set and --policy was not given".to_owned());
+        return Err(
+            "no policy path: HOME is not set, and neither --policy nor HELLNAH_POLICY names one"
+                .to_owned(),
+        );
     };
     let files = read_policy(path)?;
     Policy::parse_files(
