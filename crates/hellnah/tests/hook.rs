@@ -661,8 +661,11 @@ fn a_hook_that_cannot_finish_denies_in_time() -> Result<()> {
     let mut child = start("claude")?;
     // The payload never ends while this end of the pipe stays open.
     let stdin = child.stdin.take().or_fail()?;
+    let started = std::time::Instant::now();
     let output = finish(child, std::time::Duration::from_secs(15))?;
     drop(stdin);
+    // The OpenCode and pi shims, the shortest to wait, give up after 10 seconds.
+    expect_that!(started.elapsed().as_secs(), lt(9));
     expect_that!(output.status.code(), some(eq(0)));
     expect_that!(decision(&output)?, eq("deny"));
     expect_that!(
@@ -742,7 +745,7 @@ fn shell_call(harness: &str, command: &str) -> serde_json::Value {
             "toolCall": {"name": "run_command", "id": "call", "args": {"CommandLine": command}},
         }),
         "opencode" | "pi" => serde_json::json!({
-            "tool": "bash",
+            "tool": if harness == "opencode" { "shell" } else { "bash" },
             "input": {"command": command},
             "cwd": "/w",
             "workspace": ["/w"],
@@ -775,6 +778,22 @@ fn answered(harness: &str, output: &Output) -> Result<Option<String>> {
 /// that is not a call a deny.
 #[gtest]
 fn every_payload_gets_an_answer_in_time() -> Result<()> {
+    for harness in ["claude", "codex", "agy", "opencode", "pi"] {
+        let mut child = start(harness)?;
+        let call = shell_call(harness, "git push --force").to_string();
+        child.stdin.take().or_fail()?.write_all(call.as_bytes())?;
+        let output = finish(child, std::time::Duration::from_secs(15))?;
+        let deny = if matches!(harness, "opencode" | "pi") {
+            "always_deny"
+        } else {
+            "deny"
+        };
+        expect_that!(
+            answered(harness, &output)?.as_deref(),
+            some(eq(deny)),
+            "for {harness}"
+        );
+    }
     let mut seeded = Seeded(0x9e37_79b9_7f4a_7c15);
     for case in 0..500 {
         let harness = seeded.pick(&["claude", "codex", "agy", "opencode", "pi"]);
@@ -828,5 +847,29 @@ fn every_payload_gets_an_answer_in_time() -> Result<()> {
             expect_that!(decision.as_deref(), some(eq(deny)), "{shown}");
         }
     }
+    Ok(())
+}
+
+/// The child the hook supervises is started with the hook's own arguments, however they were
+/// spelled.
+#[gtest]
+fn the_decision_takes_the_hooks_arguments() -> Result<()> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .arg("--policy")
+        .arg(default_policy())
+        .args(["hook", "--", "codex"])
+        .env("HOME", "/h")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let call = bash_payload("git push --force");
+    child.stdin.take().or_fail()?.write_all(call.as_bytes())?;
+    let output = finish(child, std::time::Duration::from_secs(15))?;
+    expect_that!(output.status.code(), some(eq(0)));
+    expect_that!(
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        contains_substring("Force pushes")
+    );
     Ok(())
 }

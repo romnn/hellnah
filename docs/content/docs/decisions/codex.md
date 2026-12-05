@@ -21,8 +21,8 @@ their reasons, and Codex's own execpolicy rules and sandbox stay the layer that 
 
 Codex runs a call without the hook's answer when:
 
-- **`hellnah` cannot run,** such as when the binary is missing, or the hook's `timeout` is below 5
-  seconds. A decision that fails is denied: an internal error, a crash, a payload over 16 MiB, or
+- **`hellnah` cannot run,** such as when the binary is missing, or the hook's `timeout` is 5 seconds
+  or less. A decision that fails is denied: an internal error, a crash, a payload over 16 MiB, or
   no answer within 5 seconds, since the hook decides in a child process of its own and answers for
   it. To deny when `hellnah` cannot run as well, point the hook's command at a wrapper:
 

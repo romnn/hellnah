@@ -16,9 +16,9 @@
 //! The answer is at most 512 bytes, POSIX's smallest `PIPE_BUF`, and goes to stdout in one
 //! `write`, which to a pipe writes all of it or fails, so the harness reads all of the answer
 //! or none of it; a write that reports fewer bytes exits with status 2.
-//! A binary that cannot run and a hook timeout below the deadline are the harness's to handle:
-//! Claude Code blocks the call only when the hook is registered with `onFailure: "block"`, and
-//! Codex lets it run.
+//! A binary that cannot run and a hook timeout no longer than the deadline are the harness's to
+//! handle: Claude Code blocks the call only when the hook is registered with
+//! `onFailure: "block"`, and Codex lets it run.
 //!
 //! In log-only mode every call goes on as if the hook were not there: it exits with status 0,
 //! an error included, which it logs instead, and prints nothing, except the `defer` answer the
@@ -92,6 +92,19 @@ pub(crate) enum Harness {
     Pi,
 }
 
+impl Harness {
+    /// Returns the name `hellnah hook` takes for the harness.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Agy => "agy",
+            Self::Opencode => "opencode",
+            Self::Pi => "pi",
+        }
+    }
+}
+
 /// Every harness reads exit status 2 as a block: Claude Code, Codex and agy show stderr to the
 /// agent, and the OpenCode and pi shims block on any status but 0.
 const BLOCKED: u8 = 2;
@@ -99,18 +112,19 @@ const BLOCKED: u8 = 2;
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let home = std::env::var("HOME").ok();
-    let policy_path = policy_path(cli.policy.clone(), home.as_deref());
-    let policy_path = policy_path.as_deref().map_err(String::as_str);
-    match cli.command {
-        Command::Test => test(policy_path),
+    // The supervising hook looks nothing up, so that no lookup can hold it past its deadline.
+    let policy = || policy_path(cli.policy.clone(), home.as_deref());
+    match &cli.command {
+        Command::Test => test(policy().as_deref().map_err(String::as_str)),
         Command::Hook {
             harness,
             log_only,
             decide: false,
-        } => supervise(harness, log_only.is_some()),
+        } => supervise(*harness, cli.policy.as_deref(), log_only.as_deref()),
         Command::Hook {
             harness, log_only, ..
         } => {
+            let harness = *harness;
             let project_dir = match harness {
                 Harness::Claude => std::env::var("CLAUDE_PROJECT_DIR").ok(),
                 // Codex starts its hooks in the session's directory, which the model cannot
@@ -121,8 +135,9 @@ fn main() -> ExitCode {
                 // Their payloads carry the workspace roots.
                 Harness::Agy | Harness::Opencode | Harness::Pi => None,
             };
+            let policy = policy();
             let environment = Environment {
-                home,
+                home: home.clone(),
                 path: std::env::var("PATH").ok(),
                 cdpath: std::env::var("CDPATH").ok(),
                 project_dir,
@@ -131,7 +146,12 @@ fn main() -> ExitCode {
                     .map(|(name, _)| name.to_string_lossy().into_owned())
                     .collect(),
             };
-            hook(harness, policy_path, &environment, log_only.as_deref())
+            hook(
+                harness,
+                policy.as_deref().map_err(String::as_str),
+                &environment,
+                log_only.as_deref(),
+            )
         }
     }
 }
@@ -465,31 +485,49 @@ const DEADLINE: Duration = Duration::from_secs(5);
 /// every way the decision can fail, a crash, an abort, running out of memory or time, or an
 /// answer the harness cannot read included, ends in an answer this process gives: a deny in
 /// the harness's own terms, or in log-only mode the answer that lets the call go on.
-fn supervise(harness: Harness, log_only: bool) -> ExitCode {
-    let mut args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    args.push("--decide".into());
-    let spawned = std::env::current_exe().and_then(|program| {
-        std::process::Command::new(program)
-            .args(args)
-            .stdin(std::process::Stdio::inherit())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
+fn supervise(harness: Harness, policy: Option<&Path>, log_only: Option<&Path>) -> ExitCode {
+    let logging = log_only.is_some();
+    let mut command = std::process::Command::new(match std::env::current_exe() {
+        Ok(program) => program,
+        Err(err) => return fail(harness, logging, &format!("cannot find itself: {err}")),
     });
+    if let Some(policy) = policy {
+        command.arg("--policy").arg(policy);
+    }
+    command.arg("hook").arg(harness.name());
+    if let Some(log) = log_only {
+        command.arg("--log-only").arg(log);
+    }
+    let spawned = command
+        .arg("--decide")
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn();
     let mut child = match spawned {
         Ok(child) => child,
         Err(err) => {
             return fail(
                 harness,
-                log_only,
+                logging,
                 &format!("cannot start the decision: {err}"),
             );
         }
     };
-    let readers = [
-        child.stdout.take().map(drain),
-        child.stderr.take().map(drain),
-    ];
+    let readers = (
+        child
+            .stdout
+            .take()
+            .map(|pipe| drain(pipe, MAX_ANSWER_BYTES + 1)),
+        child
+            .stderr
+            .take()
+            .map(|pipe| drain(pipe, MAX_REPORT_BYTES)),
+    );
+    let (Some(Ok(stdout)), Some(Ok(stderr))) = readers else {
+        child.kill().ok();
+        return fail(harness, logging, "cannot read the decision");
+    };
     let started = std::time::Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -497,71 +535,95 @@ fn supervise(harness: Harness, log_only: bool) -> ExitCode {
             Ok(None) if started.elapsed() < DEADLINE => {
                 std::thread::sleep(Duration::from_millis(5));
             }
+            // The answer goes out at once: a child stuck in the kernel may not end when killed.
             Ok(None) | Err(_) => {
                 child.kill().ok();
-                child.wait().ok();
                 let reason = format!("did not decide within {} seconds", DEADLINE.as_secs());
-                return fail(harness, log_only, &reason);
+                return fail(harness, logging, &reason);
             }
         }
     };
-    let [stdout, stderr] = readers.map(|reader| {
-        reader
-            .and_then(|reader| reader.join().ok())
-            .unwrap_or_default()
-    });
+    let (Ok(Ok(stdout)), Ok(Ok(stderr))) = (stdout.join(), stderr.join()) else {
+        return fail(harness, logging, "cannot read the decision");
+    };
     // What a decision reports beside its answer, such as a log it could not write, passes on
     // as far as stderr takes it.
     if status.success() {
         std::io::stderr().write_all(&stderr).ok();
     }
     match status.code() {
-        Some(0) if readable(harness, &stdout) => match std::str::from_utf8(&stdout) {
-            Ok("") => ExitCode::SUCCESS,
-            Ok(answer) => write_answer(answer),
-            Err(_) => fail(
+        Some(0) => match std::str::from_utf8(&stdout) {
+            Ok(answer) if readable(harness, logging, answer) => {
+                if answer.is_empty() {
+                    ExitCode::SUCCESS
+                } else {
+                    write_answer(answer)
+                }
+            }
+            Ok(_) | Err(_) => fail(
                 harness,
-                log_only,
+                logging,
                 "answered something the harness cannot read",
             ),
         },
-        Some(0) => fail(
-            harness,
-            log_only,
-            "answered something the harness cannot read",
-        ),
         Some(BLOCKED_CODE) => {
             let message = String::from_utf8_lossy(&stderr);
             let message = message.trim();
             let message = message.strip_prefix("hellnah: ").unwrap_or(message);
-            fail(harness, log_only, message)
+            fail(harness, logging, message)
         }
-        _ => fail(harness, log_only, &format!("failed: {status}")),
+        _ => fail(harness, logging, &format!("failed: {status}")),
     }
 }
 
 /// [`BLOCKED`] as a process's status code.
 const BLOCKED_CODE: i32 = BLOCKED as i32;
 
-/// Reads a pipe to its end on a thread of its own, so that a child writing more than the pipe
-/// holds still finishes.
-fn drain(mut pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        pipe.read_to_end(&mut bytes).ok();
-        bytes
+/// The most of the decision's stderr the hook keeps, enough for its reason.
+const MAX_REPORT_BYTES: usize = 4096;
+
+/// Reads a pipe to its end on a thread of its own, keeping its first `keep` bytes, so that a
+/// child writing more than the pipe holds still finishes.
+fn drain(
+    pipe: impl std::io::Read + Send + 'static,
+    keep: usize,
+) -> std::io::Result<std::thread::JoinHandle<std::io::Result<Vec<u8>>>> {
+    std::thread::Builder::new().spawn(move || {
+        let mut pipe = pipe;
+        let mut kept = Vec::new();
+        let limit = u64::try_from(keep).unwrap_or(u64::MAX);
+        (&mut pipe).take(limit).read_to_end(&mut kept)?;
+        std::io::copy(&mut pipe, &mut std::io::sink())?;
+        Ok(kept)
     })
 }
 
-/// Returns whether the child's answer is one the harness reads: nothing, where the harness
-/// takes silence as no opinion, or a JSON object.
-fn readable(harness: Harness, answer: &[u8]) -> bool {
-    match harness {
-        Harness::Claude | Harness::Codex | Harness::Agy if answer.is_empty() => true,
-        _ => {
-            serde_json::from_slice::<serde_json::Value>(answer).is_ok_and(|value| value.is_object())
-        }
+/// Returns whether the child's answer is one this harness reads as an answer it can give:
+/// nothing, where the harness takes silence as no opinion, or one of its own decisions.
+fn readable(harness: Harness, logging: bool, answer: &str) -> bool {
+    if answer.is_empty() {
+        return !matches!(harness, Harness::Opencode | Harness::Pi);
     }
+    let Ok(answer) = serde_json::from_str::<serde_json::Value>(answer) else {
+        return false;
+    };
+    let (pointer, decisions): (&str, &[&str]) = match harness {
+        Harness::Claude => (
+            "/hookSpecificOutput/permissionDecision",
+            &["deny", "ask", "allow"],
+        ),
+        Harness::Codex => ("/hookSpecificOutput/permissionDecision", &["deny"]),
+        Harness::Agy => ("/decision", &["deny", "force_ask", "auto_approve"]),
+        Harness::Opencode | Harness::Pi if logging => ("/decision", &["defer"]),
+        Harness::Opencode | Harness::Pi => (
+            "/decision",
+            &["always_deny", "ask_user", "allow", "let_harness_decide"],
+        ),
+    };
+    answer
+        .pointer(pointer)
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|decision| decisions.contains(&decision))
 }
 
 /// Answers a call whose decision failed: a deny with the reason, or in log-only mode the answer
@@ -893,7 +955,7 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, Decided, log_line};
+    use super::{Call, Decided, Harness, log_line, readable};
 
     /// The log reads a call's ids from its raw payload, and records a non-string id as null.
     #[test]
@@ -908,5 +970,36 @@ mod tests {
         assert_eq!(line["session_id"], "s");
         assert_eq!(line["tool_use_id"], serde_json::Value::Null);
         assert_eq!(line["error"], "broken");
+    }
+
+    /// The hook passes on only an answer its harness reads: nothing where the harness takes
+    /// silence as no opinion, or one of the harness's own decisions.
+    #[test]
+    fn passes_on_only_readable_answers() {
+        let claude = |decision: &str| {
+            format!(
+                "{{\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"{decision}\"}}}}"
+            )
+        };
+        assert!(readable(Harness::Claude, false, ""));
+        assert!(readable(Harness::Claude, false, &claude("ask")));
+        assert!(!readable(Harness::Codex, false, &claude("ask")));
+        assert!(readable(Harness::Codex, false, &claude("deny")));
+        assert!(!readable(Harness::Codex, false, "{}"));
+        assert!(!readable(Harness::Codex, false, "{\"hookSpecificOutput\":"));
+        assert!(readable(
+            Harness::Agy,
+            false,
+            "{\"decision\":\"force_ask\"}"
+        ));
+        assert!(!readable(Harness::Agy, false, "{\"decision\":\"ask\"}"));
+        assert!(!readable(Harness::Pi, false, ""));
+        assert!(readable(Harness::Pi, false, "{\"decision\":\"ask_user\"}"));
+        assert!(!readable(Harness::Pi, false, "{\"decision\":\"defer\"}"));
+        assert!(readable(
+            Harness::Opencode,
+            true,
+            "{\"decision\":\"defer\"}"
+        ));
     }
 }
