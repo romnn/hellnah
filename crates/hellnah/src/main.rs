@@ -48,7 +48,7 @@ use serde_json::json;
 #[command(version)]
 struct Cli {
     /// The policy: a file, or a directory whose `*.toml` files make up one policy
-    /// [default: ~/.config/hellnah, or else `HELLNAH_POLICY`]
+    /// [default: ~/.config/hellnah, or `HELLNAH_POLICY` under a temporary HOME]
     #[arg(long, global = true)]
     policy: Option<PathBuf>,
     #[command(subcommand)]
@@ -123,24 +123,21 @@ fn main() -> ExitCode {
     }
 }
 
-/// Returns where the policy is: `--policy`, or else `~/.config/hellnah` when it exists, or
-/// else `HELLNAH_POLICY` unless it is empty.
+/// Returns where the policy is: `--policy`, or else `HELLNAH_POLICY` unless it is empty, when
+/// `HOME` is not the account's own home, or else `~/.config/hellnah`.
 ///
-/// `HELLNAH_POLICY` only stands in for a home without a policy, such as a temporary one: a
-/// harness may let a project set variables for its hooks, but not `HOME`. It must be absolute,
-/// since a hook may run in a directory the agent writes to.
+/// The variable is for a run with a temporary `HOME`, which then never decides the policy, so
+/// an agent cannot plant one there. In a session with the account's own `HOME` it is ignored,
+/// since a harness may let a project set variables for its hooks, but not `HOME`. It must be
+/// absolute, since a hook may run in a directory the agent writes to.
 fn policy_path(flag: Option<PathBuf>, home: Option<&str>) -> Result<PathBuf, String> {
     if let Some(path) = flag {
         return Ok(path);
     }
-    let in_home = home.map(|home| Path::new(home).join(".config/hellnah"));
-    if let Some(path) = in_home
-        .as_ref()
-        .filter(|path| path.symlink_metadata().is_ok())
+    let named = std::env::var_os("HELLNAH_POLICY").filter(|named| !named.is_empty());
+    if let Some(named) = named
+        && home.is_none_or(|home| !is_account_home(Path::new(home)))
     {
-        return Ok(path.clone());
-    }
-    if let Some(named) = std::env::var_os("HELLNAH_POLICY").filter(|named| !named.is_empty()) {
         let path = PathBuf::from(named);
         return if path.is_absolute() {
             Ok(path)
@@ -151,10 +148,32 @@ fn policy_path(flag: Option<PathBuf>, home: Option<&str>) -> Result<PathBuf, Str
             ))
         };
     }
-    in_home.ok_or_else(|| {
-        "no policy path: HOME is not set, and neither --policy nor HELLNAH_POLICY names one"
-            .to_owned()
-    })
+    home.map(|home| Path::new(home).join(".config/hellnah"))
+        .ok_or_else(|| {
+            "no policy path: HOME is not set, and neither --policy nor HELLNAH_POLICY names one"
+                .to_owned()
+        })
+}
+
+/// Returns whether `home` is the home directory the user database gives the account, the
+/// same directory when either is reached through a link.
+#[cfg(unix)]
+fn is_account_home(home: &Path) -> bool {
+    let Ok(Some(user)) = nix::unistd::User::from_uid(nix::unistd::getuid()) else {
+        return false;
+    };
+    home == user.dir
+        || matches!(
+            (home.canonicalize(), user.dir.canonicalize()),
+            (Ok(home), Ok(account)) if home == account
+        )
+}
+
+/// Windows has no user database to tell a temporary home apart, so every home is the
+/// account's.
+#[cfg(not(unix))]
+fn is_account_home(_home: &Path) -> bool {
+    true
 }
 
 /// Loads the policy, or explains how to repair it.
