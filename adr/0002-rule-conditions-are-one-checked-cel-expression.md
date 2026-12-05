@@ -1,6 +1,6 @@
 # 2. Rule conditions are one checked CEL expression over one call model
 
-**Status:** proposed · **Date:** 2026-12-06
+**Status:** accepted · **Date:** 2026-12-06
 
 ## Context
 
