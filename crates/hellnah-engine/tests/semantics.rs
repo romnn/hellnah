@@ -1861,13 +1861,13 @@ fn a_rule_on_git_reads_its_own_options() -> Result<()> {
 
         [[rule]]
         decision = "always_deny"
-        run = ["git", "*", "* branch"]
+        run = "* branch"
         if_option = ["--git-dir"]
 
         [[rule]]
-        decision = "always_deny"
+        decision = "ask_user"
         run = "git"
-        if_option = ["--hard"]
+        if_option = ["--work-tree", "--hard"]
 
         [[rule]]
         decision = "ask_user"
@@ -1877,11 +1877,12 @@ fn a_rule_on_git_reads_its_own_options() -> Result<()> {
     for (command, expected) in [
         ("git --git-dir=.git branch --show-current", Deny),
         ("git --git-dir .git status --short", Deny),
+        ("git --work-tree . status --short", Ask),
         ("git -C ../other branch --show-current", Allow),
         ("git -C ../other status --short", Allow),
         ("git branch -C a b", Ask),
         // `-C` takes `--` as its directory, so `--hard` is an option.
-        ("git -C -- reset --hard", Deny),
+        ("git -C -- reset --hard", Ask),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
