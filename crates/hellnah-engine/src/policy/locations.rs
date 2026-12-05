@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use super::Policy;
 use crate::execution::{Effect, Recursion};
-use crate::fs::FsView;
+use crate::fs::{Entry, Filesystem, FsView, MAX_SYMLINK_HOPS};
 use crate::path::{AbsPath, Place};
 use crate::pattern::PathPattern;
 use crate::request::Context;
@@ -40,7 +40,9 @@ pub(crate) struct Location {
 }
 
 impl Locations {
-    pub(crate) fn new(policy: &Policy, context: &Context) -> Self {
+    /// Builds the locations of a request, reading `fs` for the system's links on the way to
+    /// the temporary directories.
+    pub(crate) fn new(policy: &Policy, context: &Context, fs: &dyn Filesystem) -> Self {
         let home = context.home().and_then(AbsPath::parse);
         // Reported roots are directories, taken literally whatever characters they hold.
         let trees = |roots: &[String]| {
@@ -55,7 +57,14 @@ impl Locations {
         };
         let mut by_name = BTreeMap::new();
         by_name.insert("workspace".to_owned(), trees(&context.workspace));
-        by_name.insert("tmp".to_owned(), trees(&context.tmp));
+        let mut tmp = context.tmp.clone();
+        tmp.extend(
+            context
+                .tmp
+                .iter()
+                .filter_map(|root| system_spelling(root, fs)),
+        );
+        by_name.insert("tmp".to_owned(), trees(&tmp));
         let home_roots: Vec<String> = home.iter().map(|home| home.as_str().to_owned()).collect();
         let mut home_location = trees(&home_roots);
         home_location.unresolved |= home.is_none();
@@ -89,6 +98,31 @@ impl Locations {
             Place::Below(_) | Place::Unknown => false,
         }
     }
+}
+
+/// Returns the spelling a directory has once the links in `/` on its path are followed, such
+/// as `/private/tmp` for macOS's `/tmp`, or `None` when it has no other.
+///
+/// Only the root's own links are followed, since only the system can make them: a link further
+/// down may be one the agent made, and following it could make any directory temporary.
+fn system_spelling(root: &str, fs: &dyn Filesystem) -> Option<String> {
+    let written = AbsPath::parse(root)?;
+    let mut path = written.clone();
+    for _ in 0..MAX_SYMLINK_HOPS {
+        let first = path.components().next()?;
+        let Some(Entry::Symlink(target)) = fs.entry(&AbsPath::root().child(first)) else {
+            return (path != written).then(|| path.as_str().to_owned());
+        };
+        // `..` after a link is not lexical, so a target holding one is left alone.
+        if target.split('/').any(|part| part == "..") {
+            return None;
+        }
+        let rest: Vec<&str> = path.components().skip(1).collect();
+        path = AbsPath::root()
+            .join_lexically(&target)
+            .join_lexically(&rest.join("/"));
+    }
+    None
 }
 
 /// Returns the location that patterns as a policy writes them name, with `~` for `home`.
@@ -218,6 +252,37 @@ impl Location {
                 }
             }
             Place::Unknown => Truth::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fs::Fixture;
+    use crate::request::Environment;
+
+    /// `TMPDIR` takes the spelling of the root's links on its path, but not of a link the
+    /// agent may have put at the directory itself.
+    #[test]
+    fn tmpdir_follows_only_the_root_links() {
+        let mut fixture = Fixture::default();
+        fixture.add_link("/var", "private/var").unwrap();
+        fixture.add_link("/private/var/folders/x/T", "/h").unwrap();
+        let environment = Environment {
+            tmpdir: Some("/var/folders/x/T/".to_owned()),
+            ..Environment::default()
+        };
+        let context = Context::reported("/w".to_owned(), &environment);
+        let policy = Policy::parse("").unwrap();
+        let tmp = Locations::new(&policy, &context, &fixture).union(&["tmp".to_owned()]);
+        for (path, expected) in [
+            ("/var/folders/x/T/a", Truth::Yes),
+            ("/private/var/folders/x/T/a", Truth::Yes),
+            ("/h/a", Truth::No),
+        ] {
+            let path = AbsPath::parse(path).unwrap();
+            assert_eq!(tmp.holds(&path, false), expected, "for {path:?}");
         }
     }
 }

@@ -912,6 +912,43 @@ fn readers_change_nothing() -> Result<()> {
     Ok(())
 }
 
+/// A temporary directory is temporary under the spelling the system's own links give it too,
+/// such as macOS's `/private/tmp` for `/tmp`, but a link below it may lead anywhere.
+#[gtest]
+fn tmp_holds_the_spelling_of_the_root_links() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/touch"]
+        paths = ["/private/tmp/t.x/a"]
+        links = { "/tmp" = "private/tmp", "/private/tmp/t.x/out" = "/h" }
+
+        [[rule]]
+        decision = "allow"
+        run = "touch"
+
+        [[path]]
+        decision = "ask_user"
+        effect = "write"
+        outside = ["workspace", "tmp"]
+    "#})?;
+    for (command, expected) in [
+        ("touch /tmp/t.x/a", Allow),
+        ("touch /private/tmp/b", Allow),
+        ("touch /private/b", Ask),
+        ("touch /tmp/t.x/out/b", Ask),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `find` matches its start point unless a test before the action can rule it out.
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {

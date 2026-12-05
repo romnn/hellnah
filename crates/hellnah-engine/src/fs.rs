@@ -245,7 +245,7 @@ impl Filesystem for Fixture {
 }
 
 /// How many symlinks one resolution may follow, as Linux allows.
-const MAX_SYMLINK_HOPS: u32 = 40;
+pub(crate) const MAX_SYMLINK_HOPS: u32 = 40;
 
 /// How many directory entries one decision may read, beyond which a search is unknown.
 const MAX_ENTRIES_READ: u32 = 4096;
