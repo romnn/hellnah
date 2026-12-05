@@ -16,7 +16,8 @@ Every claim is marked **probed** with its probe id, **docs** with a link, or **u
 - One hook script, [hook.sh](harness-contracts/hook.sh), serves Claude Code, Codex and agy. It logs its stdin and the
   names of its environment variables, then answers with the mode written to `mode.<harness>`. OpenCode and pi use an
   in-process [plugin](harness-contracts/opencode/probe.ts) and [extension](harness-contracts/pi/probe.ts) with the
-  same mode file. [run.sh](harness-contracts/run.sh) runs one headless probe; [pi/rpc.py](harness-contracts/pi/rpc.py)
+  same mode file. [run.sh](harness-contracts/run.sh) runs one headless probe;
+  [codex/app_server.py](harness-contracts/codex/app_server.py) runs one Codex app-server turn; [pi/rpc.py](harness-contracts/pi/rpc.py)
   drives pi's RPC mode. The per-harness settings are next to them.
 - State and logs live in `/mnt/ssd2/cargo-targets/harness-probes/`, outside the repository. No real harness config
   was edited: Claude used `--settings` with `--setting-sources project`, Codex a scratch `CODEX_HOME` whose
@@ -121,9 +122,27 @@ Headless and the reviewer:
 - With `approvals_reviewer = "auto_review"`, PermissionRequest fires in `codex exec` (probed X06b), the reviewer
   model approved the prompting `touch` (probed X06b), and a PermissionRequest `deny` won over the reviewer (probed
   X10).
-- Whether a PermissionRequest `allow` skips the reviewer is **unverified**: the reviewer leaves no trace in the
-  event stream. Docs say an allow "lets the request proceed without surfacing the approval prompt"
-  ([hooks](https://developers.openai.com/codex/hooks)).
+- Whether a PermissionRequest `allow` skips the reviewer in `codex exec` is **unverified**: its `--json` stream
+  has no reviewer event. With an allow the command ran 1.3 s after the hook, without one 2.7 s after, which fits a
+  skipped reviewer (probed X25, X26 on 0.174.0). Docs say an allow "lets the request proceed without surfacing the
+  approval prompt" ([hooks](https://developers.openai.com/codex/hooks)).
+
+App-server turns, as agent tools drive Codex, probed on Codex CLI 0.174.0 with
+[codex/app_server.py](harness-contracts/codex/app_server.py) under `approval_policy = "on-request"`, the
+workspace-write sandbox and the prompt rule. The app server reports the reviewer as
+`item/autoApprovalReview/started` and `completed`, and each hook as `hook/started` and `completed`:
+
+- **An escalation is routed, not refused.** With `approvals_reviewer = "user"`, PreToolUse and then
+  PermissionRequest fired, and the approval reached the client as `item/commandExecution/requestApproval`; the
+  probe declined it and the command did not run (probed X20).
+- **`auto_review`**: both hooks fired, then the reviewer ran and approved, and the command ran (probed X21).
+- **A PermissionRequest `allow` skips the reviewer**: both hooks fired, no reviewer event came, and the command ran
+  (probed X22). With `approvals_reviewer = "user"` it skips the client's approval the same way (probed X23).
+- **A PermissionRequest `deny` wins**: no reviewer event, and the command did not run (probed X24).
+- The app server has no flag to run untrusted hooks; `bypass_hook_trust` is reported as an unknown setting and the
+  hooks are skipped. The probe trusts them through `hooks/list` and `config/value/write` of
+  `hooks.state."<key>".trusted_hash`, as `/hooks` does, so the scratch `CODEX_HOME` holds a copy of
+  [codex/config.toml](harness-contracts/codex/config.toml) rather than a link.
 
 ### Failure behavior
 
