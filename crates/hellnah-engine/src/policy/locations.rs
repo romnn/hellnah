@@ -96,8 +96,12 @@ impl Locations {
 }
 
 /// The links macOS puts in `/`, which make `/private/tmp` and `/private/var` the names of the
-/// temporary directories under `/tmp` and `/var`.
-const SYSTEM_ALIASES: &[(&str, &str)] = &[("/tmp", "/private/tmp"), ("/var", "/private/var")];
+/// temporary directories under `/tmp` and `/var`; elsewhere such a link may be anyone's.
+const SYSTEM_ALIASES: &[(&str, &str)] = if cfg!(target_os = "macos") {
+    &[("/tmp", "/private/tmp"), ("/var", "/private/var")]
+} else {
+    &[]
+};
 
 /// Returns the name a temporary directory has under one of the system's aliases, such as
 /// `/private/tmp` for `/tmp`, or `None` when it has no other.
@@ -263,8 +267,8 @@ mod tests {
     use crate::fs::Fixture;
     use crate::request::Environment;
 
-    /// `TMPDIR` takes the system's alias only for a directory, named without `..`, under a
-    /// link that leads where the system's does.
+    /// `TMPDIR` takes the system's alias only on macOS, and only for a directory, named
+    /// without `..`, under a link that leads where the system's does.
     #[test]
     fn tmpdir_takes_only_the_system_alias() {
         let mut fixture = Fixture::default();
@@ -288,7 +292,7 @@ mod tests {
             let root = context.tmp.get(1).unwrap();
             assert_eq!(
                 system_alias(root, &fixture).as_deref(),
-                alias,
+                alias.filter(|_| cfg!(target_os = "macos")),
                 "for {tmpdir:?}"
             );
         }

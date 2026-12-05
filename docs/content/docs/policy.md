@@ -78,8 +78,8 @@ why Homebrew's programs are listed by their cellar. So does a script an interpre
 Four locations are built in and cannot be redefined:
 
 - `workspace`: the directories of the session's project.
-- `tmp`: the temporary directories, `/tmp` and `TMPDIR`, also under the names macOS's own links
-  give them, such as `/private/tmp`.
+- `tmp`: the temporary directories, `/tmp` and `TMPDIR`, and on macOS also under the names the
+  system's own links give them, such as `/private/tmp`.
 - `home`: everything under `HOME`.
 - `root`: everything under `/`.
 

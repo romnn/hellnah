@@ -912,10 +912,15 @@ fn readers_change_nothing() -> Result<()> {
     Ok(())
 }
 
-/// A temporary directory is temporary under the name macOS's own links give it too,
-/// such as macOS's `/private/tmp` for `/tmp`, but a link below it may lead anywhere.
+/// On macOS a temporary directory is temporary under the name the system's own links give it
+/// too, such as `/private/tmp` for `/tmp`, but a link below it may lead anywhere.
 #[gtest]
 fn tmp_holds_the_system_aliases() -> Result<()> {
+    const ON_MACOS: Expect = if cfg!(target_os = "macos") {
+        Allow
+    } else {
+        Ask
+    };
     let policy = Policy::parse(indoc! {r#"
         [locations]
         programs = ["/usr/bin/*"]
@@ -935,8 +940,8 @@ fn tmp_holds_the_system_aliases() -> Result<()> {
         outside = ["workspace", "tmp"]
     "#})?;
     for (command, expected) in [
-        ("touch /tmp/t.x/a", Allow),
-        ("touch /private/tmp/b", Allow),
+        ("touch /tmp/t.x/a", ON_MACOS),
+        ("touch /private/tmp/b", ON_MACOS),
         ("touch /private/b", Ask),
         ("touch /tmp/t.x/out/b", Ask),
     ] {

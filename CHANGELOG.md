@@ -41,8 +41,8 @@
   the links in `/` are followed, since a link further down may be one the agent made.
 - **`tmp` holds the names macOS's links give `/tmp` and `TMPDIR`,** `/private/tmp` and
   `/private/var/…`, so a rule exempting `tmp` no longer asks about every scratch file there. Only
-  those two system links count, and only for a directory, since any other link may be one the
-  agent made.
+  those two system links count, only on macOS and only for a directory, since any other link may
+  be one the agent made.
 
 ## v0.3.0
 
