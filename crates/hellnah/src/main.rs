@@ -8,11 +8,11 @@
 //! Every harness shares one driver: it reads the payload, decides each request the call makes,
 //! and answers for the strictest of them in the harness's own terms, which each harness's module
 //! owns.
-//! The hook decides in a child process of itself, and answers for it: an error, a panic, a
-//! crash, a payload longer than 16 MiB, an answer the harness cannot read, and no answer within
-//! 5 seconds are each a deny in the harness's own terms, or in log-only mode the answer that lets
-//! the call go on. A policy that fails to load is answered as `always_deny` with the error and
-//! how to repair it.
+//! The hook decides in a child process of itself, which prints only its verdict, and the hook
+//! alone writes the harness's answer. An error, a panic, a crash, a payload longer than 16 MiB,
+//! a verdict the hook cannot read, and no verdict within 5 seconds are each a deny in the
+//! harness's own terms, or in log-only mode the answer that lets the call go on. A policy that
+//! fails to load is answered as `always_deny` with the error and how to repair it.
 //! The answer is at most 512 bytes, POSIX's smallest `PIPE_BUF`, and goes to stdout in one
 //! `write`, which to a pipe writes all of it or fails, so the harness reads all of the answer
 //! or none of it; a write that reports fewer bytes exits with status 2.
@@ -450,30 +450,34 @@ fn hook(
         {
             report(&format!("hellnah: cannot log to {}: {err}", log.display()));
         }
-        return match harness {
-            // The shims block a call that gets no answer.
-            Harness::Opencode | Harness::Pi => write_answer(bridge::DEFER),
-            Harness::Claude | Harness::Codex | Harness::Agy => ExitCode::SUCCESS,
-        };
+        return ExitCode::SUCCESS;
     }
-    let verdict = match decided.outcome {
-        Ok(Some((_, verdict))) => verdict,
-        Ok(None) => Verdict {
-            decision: Decision::LetHarnessDecide,
-            reasons: Vec::new(),
-        },
+    match decided.outcome {
+        // The supervising hook answers the harness; the decision gives it only the verdict.
+        Ok(Some((_, verdict))) => {
+            let verdict = json!({"decision": verdict.decision.name(), "reasons": verdict.reasons});
+            if writeln!(std::io::stdout(), "{verdict}").is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(BLOCKED)
+            }
+        }
+        Ok(None) => ExitCode::SUCCESS,
         Err(message) => {
             report(&message);
-            return ExitCode::from(BLOCKED);
+            ExitCode::from(BLOCKED)
         }
-    };
-    let answer = match harness {
-        Harness::Claude => claude::answer(&verdict),
-        Harness::Codex => codex::answer(&verdict),
-        Harness::Agy => agy::answer(&verdict),
-        Harness::Opencode | Harness::Pi => Some(bridge::answer(&verdict)),
-    };
-    answer.map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
+    }
+}
+
+/// Returns the answer a harness reads for a verdict, or `None` where it reads silence.
+fn answer(harness: Harness, verdict: &Verdict) -> Option<String> {
+    match harness {
+        Harness::Claude => claude::answer(verdict),
+        Harness::Codex => codex::answer(verdict),
+        Harness::Agy => agy::answer(verdict),
+        Harness::Opencode | Harness::Pi => Some(bridge::answer(verdict)),
+    }
 }
 
 /// How long the hook takes at most before it blocks the call. The harnesses' default hook
@@ -524,7 +528,7 @@ fn supervise(harness: Harness, policy: Option<&Path>, log_only: Option<&Path>) -
         child
             .stdout
             .take()
-            .map(|pipe| drain(pipe, MAX_ANSWER_BYTES + 1)),
+            .map(|pipe| drain(pipe, MAX_VERDICT_BYTES + 1)),
         child
             .stderr
             .take()
@@ -558,14 +562,13 @@ fn supervise(harness: Harness, policy: Option<&Path>, log_only: Option<&Path>) -
         std::io::stderr().write_all(&stderr).ok();
     }
     match status.code() {
-        Some(0) => match accepted(harness, logging, &stdout) {
-            Some("") => ExitCode::SUCCESS,
-            Some(answer) => write_answer(answer),
-            None => fail(
-                harness,
-                logging,
-                "answered something the harness cannot read",
-            ),
+        // A call in log-only mode goes on, as if the hook were not there.
+        Some(0) if logging => let_go(harness),
+        Some(0) => match printed_verdict(&stdout) {
+            Some(verdict) => {
+                answer(harness, &verdict).map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
+            }
+            None => fail(harness, logging, "gave a verdict the hook cannot read"),
         },
         Some(BLOCKED_CODE) => {
             let message = String::from_utf8_lossy(&stderr);
@@ -599,64 +602,48 @@ fn drain(
     })
 }
 
-/// Returns the child's answer when it is one this harness reads as the hook meant it: nothing,
-/// where the harness takes silence as no opinion, or one of its own decisions with a reason,
-/// no longer than any answer the hook gives. In log-only mode only the answer that lets the
-/// call go on is one.
-fn accepted(harness: Harness, logging: bool, answer: &[u8]) -> Option<&str> {
-    let answer = std::str::from_utf8(answer).ok()?;
-    if answer.len() > MAX_ANSWER_BYTES {
+/// The longest verdict the hook reads from its decision.
+const MAX_VERDICT_BYTES: usize = 64 << 10;
+
+/// Returns the verdict the decision printed: none for no opinion, or one decision with its
+/// reasons, and `None` for anything else.
+fn printed_verdict(printed: &[u8]) -> Option<Verdict> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Printed {
+        decision: String,
+        reasons: Vec<String>,
+    }
+    if printed.len() > MAX_VERDICT_BYTES {
         return None;
     }
-    let shims = matches!(harness, Harness::Opencode | Harness::Pi);
-    if answer.is_empty() {
-        return (!shims).then_some(answer);
+    if printed.is_empty() {
+        return Some(Verdict {
+            decision: Decision::LetHarnessDecide,
+            reasons: Vec::new(),
+        });
     }
-    if logging {
-        return (shims && answer == bridge::DEFER).then_some(answer);
+    let printed: Printed = serde_json::from_slice(printed).ok()?;
+    Some(Verdict {
+        decision: Decision::from_name(&printed.decision)?,
+        reasons: printed.reasons,
+    })
+}
+
+/// Lets a call go on as if the hook were not there: nothing, or for the shims, which block a
+/// call that gets no answer, `defer`.
+fn let_go(harness: Harness) -> ExitCode {
+    match harness {
+        Harness::Opencode | Harness::Pi => write_answer(bridge::DEFER),
+        Harness::Claude | Harness::Codex | Harness::Agy => ExitCode::SUCCESS,
     }
-    let value: serde_json::Value = serde_json::from_str(answer).ok()?;
-    let field = |pointer: &str| value.pointer(pointer).and_then(serde_json::Value::as_str);
-    let (decision, reason, decisions): (_, _, &[&str]) = match harness {
-        Harness::Claude | Harness::Codex => {
-            if field("/hookSpecificOutput/hookEventName") != Some("PreToolUse") {
-                return None;
-            }
-            let decisions: &[&str] = if harness == Harness::Codex {
-                &["deny"]
-            } else {
-                &["deny", "ask", "allow"]
-            };
-            (
-                field("/hookSpecificOutput/permissionDecision"),
-                field("/hookSpecificOutput/permissionDecisionReason"),
-                decisions,
-            )
-        }
-        Harness::Agy => (
-            field("/decision"),
-            field("/reason"),
-            &["deny", "force_ask", "auto_approve"],
-        ),
-        Harness::Opencode | Harness::Pi => (
-            field("/decision"),
-            field("/reason"),
-            &["always_deny", "ask_user", "allow", "let_harness_decide"],
-        ),
-    };
-    let known = decision.is_some_and(|decision| decisions.contains(&decision));
-    let reasoned = reason.is_some_and(|reason| !reason.trim().is_empty());
-    (known && reasoned).then_some(answer)
 }
 
 /// Answers a call whose decision failed: a deny with the reason, or in log-only mode the answer
 /// that lets the call go on.
 fn fail(harness: Harness, log_only: bool, reason: &str) -> ExitCode {
     if log_only {
-        return match harness {
-            Harness::Opencode | Harness::Pi => write_answer(bridge::DEFER),
-            Harness::Claude | Harness::Codex | Harness::Agy => ExitCode::SUCCESS,
-        };
+        return let_go(harness);
     }
     let verdict = Verdict {
         decision: Decision::AlwaysDeny,
@@ -664,13 +651,7 @@ fn fail(harness: Harness, log_only: bool, reason: &str) -> ExitCode {
             "{reason}; the call is blocked. Report the command that caused this."
         )],
     };
-    let answer = match harness {
-        Harness::Claude => claude::answer(&verdict),
-        Harness::Codex => codex::answer(&verdict),
-        Harness::Agy => agy::answer(&verdict),
-        Harness::Opencode | Harness::Pi => Some(bridge::answer(&verdict)),
-    };
-    if let Some(answer) = answer {
+    if let Some(answer) = answer(harness, &verdict) {
         write_answer(&answer)
     } else {
         report(&format!("hellnah: {reason}; the call is blocked"));
@@ -832,9 +813,9 @@ pub(crate) fn bounded(mut reason: String, render: impl Fn(&str) -> serde_json::V
         if output.len() <= MAX_ANSWER_BYTES || reason.is_empty() {
             return output;
         }
-        // Escaping only lengthens the reason, so cutting the excess off it shortens the answer
-        // by at least as much.
-        let mut end = reason.len().saturating_sub(output.len() - MAX_ANSWER_BYTES);
+        // Escaping may lengthen a reason several times over, so the reason is cut in proportion
+        // to how far the answer is over, which keeps its start, and by at least one character.
+        let mut end = (reason.len() * MAX_ANSWER_BYTES / output.len()).min(reason.len() - 1);
         while !reason.is_char_boundary(end) {
             end -= 1;
         }
@@ -978,7 +959,7 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, Decided, Harness, MAX_ANSWER_BYTES, accepted, bridge, log_line};
+    use super::{Call, Decided, Decision, MAX_VERDICT_BYTES, bounded, log_line, printed_verdict};
 
     /// The log reads a call's ids from its raw payload, and records a non-string id as null.
     #[test]
@@ -995,49 +976,29 @@ mod tests {
         assert_eq!(line["error"], "broken");
     }
 
-    /// The hook passes on only an answer its harness reads as the hook meant it: nothing where
-    /// the harness takes silence as no opinion, or one of the harness's own decisions with a
-    /// reason, within the longest answer the hook gives.
+    /// The hook reads from its decision only a verdict in its own form, or nothing for no
+    /// opinion.
     #[test]
-    fn passes_on_only_readable_answers() {
-        let native = |decision: &str, reason: &str| {
-            serde_json::json!({"hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": decision,
-                "permissionDecisionReason": reason,
-            }})
-            .to_string()
-        };
-        let passes = |harness, logging, answer: &str| {
-            accepted(harness, logging, answer.as_bytes()).is_some()
-        };
-        assert!(passes(Harness::Claude, false, ""));
-        assert!(passes(Harness::Claude, false, &native("ask", "why")));
-        assert!(!passes(Harness::Claude, true, &native("ask", "why")));
-        assert!(!passes(Harness::Codex, false, &native("ask", "why")));
-        assert!(passes(Harness::Codex, false, &native("deny", "why")));
-        assert!(!passes(Harness::Codex, false, &native("deny", " ")));
-        assert!(!passes(Harness::Codex, false, "{}"));
-        assert!(!passes(Harness::Codex, false, "{\"hookSpecificOutput\":"));
-        let long = native("deny", &"x".repeat(MAX_ANSWER_BYTES));
-        assert!(!passes(Harness::Codex, false, &long));
-        assert!(passes(
-            Harness::Agy,
-            false,
-            r#"{"decision":"force_ask","reason":"why"}"#
-        ));
-        assert!(!passes(
-            Harness::Agy,
-            false,
-            r#"{"decision":"ask","reason":"why"}"#
-        ));
-        assert!(!passes(Harness::Pi, false, ""));
-        assert!(passes(
-            Harness::Pi,
-            false,
-            r#"{"decision":"ask_user","reason":"why"}"#
-        ));
-        assert!(!passes(Harness::Pi, false, bridge::DEFER));
-        assert!(passes(Harness::Opencode, true, bridge::DEFER));
+    fn reads_only_verdicts() {
+        let read =
+            |printed: &str| printed_verdict(printed.as_bytes()).map(|verdict| verdict.decision);
+        assert_eq!(read(""), Some(Decision::LetHarnessDecide));
+        assert_eq!(
+            read(r#"{"decision":"ask_user","reasons":["why"]}"#),
+            Some(Decision::AskUser)
+        );
+        assert_eq!(read(r#"{"decision":"ask","reasons":[]}"#), None);
+        assert_eq!(read(r#"{"decision":"allow","reasons":[],"extra":1}"#), None);
+        assert_eq!(read(r#"{"decision":"allow""#), None);
+        assert_eq!(read(&" ".repeat(MAX_VERDICT_BYTES + 1)), None);
+    }
+
+    /// An answer keeps the start of its reason however much escaping lengthens it.
+    #[test]
+    fn answers_keep_a_reason() {
+        let reason = format!("hellnah: {}", "\u{1}".repeat(400));
+        let answer = bounded(reason, |reason| serde_json::json!({ "reason": reason }));
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert!(answer["reason"].as_str().unwrap().starts_with("hellnah:"));
     }
 }
