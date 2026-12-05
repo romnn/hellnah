@@ -9,14 +9,15 @@
 //! and answers for the strictest of them in the harness's own terms, which each harness's module
 //! owns.
 //! A policy that fails to load is answered as `always_deny` with the error and how to repair
-//! it, and an internal error or panic exits with status 2 and a message on stderr, which every
-//! harness but Codex reads as a block, and Codex as a deny.
+//! it. An internal error, a panic, a payload longer than 16 MiB and a decision that has not
+//! finished after 5 seconds exit with status 2 and a message on stderr, which every harness reads
+//! as a deny or a block.
 //! The answer is at most 512 bytes, POSIX's smallest `PIPE_BUF`, and goes to stdout in one
 //! `write`, which to a pipe writes all of it or fails, so the harness reads all of the answer
 //! or none of it; a write that reports fewer bytes exits with status 2.
-//! A crash the process cannot catch, such as an abort or a timeout, is the harness's to handle:
-//! Claude Code blocks the call only when the hook is registered with `onFailure: "block"`, and
-//! Codex lets it run.
+//! A crash the process cannot catch, a missing binary and a hook timeout below that deadline are
+//! the harness's to handle: Claude Code blocks the call only when the hook is registered with
+//! `onFailure: "block"`, and Codex lets it run.
 //!
 //! In log-only mode every call goes on as if the hook were not there: it exits with status 0,
 //! an error included, which it logs instead, and prints nothing, except the `defer` answer the
@@ -36,6 +37,7 @@ use std::borrow::Cow;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use hellnah_engine::{
@@ -395,19 +397,11 @@ fn hook(
 ) -> ExitCode {
     // A panic is reported once, below, instead of by the default hook.
     std::panic::set_hook(Box::new(|_| {}));
-    let decided =
-        std::panic::catch_unwind(|| decide(harness, path, environment)).unwrap_or_else(|payload| {
-            let message = payload
-                .downcast_ref::<&str>()
-                .map(|message| (*message).to_owned())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown panic".to_owned());
-            Decided {
-                input: String::new(),
-                call: None,
-                outcome: Err(format!("hellnah panicked: {message}")),
-            }
-        });
+    let decided = decide_in_time(
+        harness,
+        path.map(Path::to_path_buf).map_err(str::to_owned),
+        environment.clone(),
+    );
     if let Some(log) = log_only {
         let time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -461,12 +455,77 @@ fn write_answer(answer: &str) -> ExitCode {
     }
 }
 
+/// How long the hook takes at most before it blocks the call: well inside every harness's hook
+/// timeout, of which the OpenCode and pi shims' 10 seconds is the shortest, since a harness may
+/// let a call through when its hook times out.
+const DEADLINE: Duration = Duration::from_secs(5);
+
+/// The stack the decision runs on, so that deeply nested input ends in an answer rather than in
+/// a crash.
+const STACK_BYTES: usize = 64 << 20;
+
+/// The longest payload the hook reads; a longer one blocks the call before it is parsed.
+const MAX_PAYLOAD_BYTES: u64 = 16 << 20;
+
+/// Decides one payload on stdin on a thread of its own, or fails once [`DEADLINE`] passes, a
+/// panic included, so that the hook always answers in time.
+///
+/// A decision still running at the deadline is left to end with the process.
+fn decide_in_time(
+    harness: Harness,
+    path: Result<PathBuf, String>,
+    environment: Environment,
+) -> Decided {
+    let failed = |message: String| Decided {
+        input: String::new(),
+        call: None,
+        outcome: Err(message),
+    };
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(move || {
+            let path = path.as_deref().map_err(String::as_str);
+            let decided = std::panic::catch_unwind(|| decide(harness, path, &environment))
+                .unwrap_or_else(|payload| {
+                    let message = payload
+                        .downcast_ref::<&str>()
+                        .map(|message| (*message).to_owned())
+                        .or_else(|| payload.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "unknown panic".to_owned());
+                    failed(format!("hellnah panicked: {message}"))
+                });
+            // The hook stopped waiting once the deadline passed.
+            sender.send(decided).ok();
+        });
+    if let Err(err) = spawned {
+        return failed(format!("hellnah: cannot start the decision: {err}"));
+    }
+    receiver.recv_timeout(DEADLINE).unwrap_or_else(|_| {
+        failed(format!(
+            "hellnah did not decide within {} seconds",
+            DEADLINE.as_secs()
+        ))
+    })
+}
+
 /// Decides one payload on stdin.
 fn decide(harness: Harness, path: Result<&Path, &str>, environment: &Environment) -> Decided {
     let mut input = String::new();
     let read = std::io::stdin()
+        .take(MAX_PAYLOAD_BYTES + 1)
         .read_to_string(&mut input)
         .map_err(|err| format!("hellnah: cannot read the hook payload: {err}"))
+        .and_then(|read| {
+            if u64::try_from(read).unwrap_or(u64::MAX) > MAX_PAYLOAD_BYTES {
+                Err(format!(
+                    "hellnah: the hook payload is longer than {} MiB",
+                    MAX_PAYLOAD_BYTES >> 20
+                ))
+            } else {
+                Ok(read)
+            }
+        })
         .and_then(|_| match harness {
             Harness::Claude => {
                 // Claude Code keeps its shell snapshots in its configuration directory.

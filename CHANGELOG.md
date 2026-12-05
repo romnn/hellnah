@@ -46,6 +46,11 @@
   where the run happens is unknown, as it is for a script the same command creates first.
 - **A failed `ln` leaves its link unknown:** after `ln -sfn a k; cat k/x` the link may not have
   been made, so `k` no longer reads as leading to `a` unless `ln` succeeded.
+- **The hook blocks a call it cannot decide in time:** a decision that has not finished after 5
+  seconds, well inside every harness's hook timeout, and a payload over 16 MiB exit with status 2,
+  which every harness reads as a deny or a block, instead of being left to a harness that may let
+  the call run. The decision runs on a thread with a 64 MiB stack. The Codex page shows a wrapper
+  that also denies when `hellnah` crashes or is missing.
 
 ## v0.3.0
 

@@ -627,3 +627,213 @@ fn answers_shims() -> Result<()> {
     }
     Ok(())
 }
+
+/// A hook whose payload never ends blocks the call before the harness's timeout, instead of
+/// leaving the call to a harness that may let it through.
+#[gtest]
+fn a_hook_that_cannot_finish_blocks_in_time() -> Result<()> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["hook", "claude", "--policy"])
+        .arg(default_policy())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    // The payload never ends while this end of the pipe stays open.
+    let _stdin = child.stdin.take().or_fail()?;
+    let started = std::time::Instant::now();
+    let output = child.wait_with_output()?;
+    expect_that!(started.elapsed().as_secs(), lt(9));
+    expect_that!(output.status.code(), some(eq(2)));
+    expect_that!(
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        contains_substring("did not decide within")
+    );
+    Ok(())
+}
+
+/// A payload too long to read safely blocks the call before it is parsed.
+#[gtest]
+fn an_oversized_payload_blocks() -> Result<()> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["hook", "claude", "--policy"])
+        .arg(default_policy())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().or_fail()?;
+    // The hook stops reading at its limit, so the rest of the write may fail.
+    let writer = std::thread::spawn(move || {
+        stdin
+            .write_all(&bash_payload(&"a".repeat(17 << 20)).into_bytes())
+            .ok();
+    });
+    let output = child.wait_with_output()?;
+    writer.join().ok();
+    expect_that!(output.status.code(), some(eq(2)));
+    expect_that!(output.stdout, is_empty());
+    expect_that!(
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        contains_substring("longer than")
+    );
+    Ok(())
+}
+
+/// A small generator of pseudo-random choices, seeded so that a failure repeats.
+struct Seeded(u64);
+
+impl Seeded {
+    fn next(&mut self) -> u64 {
+        // xorshift64
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        usize::try_from(self.next() % u64::try_from(bound).unwrap_or(1)).unwrap_or(0)
+    }
+
+    fn pick<'a>(&mut self, choices: &[&'a str]) -> &'a str {
+        choices
+            .get(self.below(choices.len()))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Returns shell text from words and operators agents and odd inputs use.
+    fn command(&mut self) -> String {
+        const WORDS: &[&str] = &[
+            "echo", "cat", "rm", "-rf", "git", "push", "--force", "ls", "cd", "..", "~", "/", "x",
+            "*", "$(", ")", "`", "'", "\"", "${", "}", "|", "||", "&&", ";", "&", "\n", "(", "{",
+            "[[", "]]", "$((", "))", ">", ">>", "<", "2>&1", "<<EOF\n", "EOF", "\\", "eval",
+            "bash", "-c", "sh", "sudo", "env", "for", "in", "do", "done", "if", "then", "fi",
+            "case", "esac", "<(", ">(", "$", "#", "!", "=", "x=1", "\u{0}", "é", "\t",
+        ];
+        let words = self.below(40);
+        (0..words)
+            .map(|_| self.pick(WORDS))
+            .collect::<Vec<_>>()
+            .join(if self.below(2) == 0 { " " } else { "" })
+    }
+
+    /// Returns a JSON value of any shape, down to `depth` levels.
+    fn value(&mut self, depth: usize) -> serde_json::Value {
+        match self.below(if depth == 0 { 4 } else { 6 }) {
+            0 => serde_json::Value::Null,
+            1 => serde_json::json!(self.next() % 1000),
+            2 => serde_json::json!(self.command()),
+            3 => serde_json::json!(self.below(2) == 0),
+            4 => (0..self.below(4)).map(|_| self.value(depth - 1)).collect(),
+            _ => {
+                const KEYS: &[&str] = &["command", "file_path", "path", "cwd", "workdir", "x"];
+                (0..self.below(4))
+                    .map(|_| (self.pick(KEYS).to_owned(), self.value(depth - 1)))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into()
+            }
+        }
+    }
+
+    /// Returns a payload for `harness`: often well formed with an odd command, sometimes odd
+    /// throughout, sometimes not JSON at all.
+    fn payload(&mut self, harness: &str) -> Vec<u8> {
+        const TOOLS: &[&str] = &[
+            "Bash",
+            "Read",
+            "Write",
+            "Edit",
+            "Grep",
+            "WebFetch",
+            "mcp__x__y",
+            "shell",
+            "bash",
+            "read",
+            "write",
+            "edit",
+            "apply_patch",
+            "run_command",
+        ];
+        let input = match self.below(3) {
+            0 => serde_json::json!({ "command": self.command() }),
+            1 => serde_json::json!({ "file_path": self.command(), "path": self.command() }),
+            _ => self.value(3),
+        };
+        let tool = self.pick(TOOLS);
+        let cwd = if self.below(4) == 0 {
+            self.command()
+        } else {
+            "/w".to_owned()
+        };
+        let json = if matches!(harness, "opencode" | "pi") {
+            serde_json::json!({ "tool": tool, "input": input, "cwd": cwd, "workspace": ["/w"] })
+        } else {
+            serde_json::json!({
+                "session_id": "fuzz",
+                "transcript_path": "/dev/null",
+                "cwd": cwd,
+                "hook_event_name": "PreToolUse",
+                "permission_mode": "default",
+                "tool_name": tool,
+                "tool_input": input,
+            })
+        };
+        match self.below(8) {
+            0 => (0..self.below(64))
+                .map(|_| (self.next() & 0xff) as u8)
+                .collect(),
+            1 => {
+                let text = json.to_string();
+                let cut = self.below(text.len().max(1));
+                text.as_bytes().get(..cut).unwrap_or_default().to_vec()
+            }
+            2 => self.value(4).to_string().into_bytes(),
+            _ => json.to_string().into_bytes(),
+        }
+    }
+}
+
+/// Every payload, well formed or not, gets an answer the harness reads within the deadline:
+/// nothing or a JSON answer with status 0, or a block with status 2 and a reason on stderr.
+#[gtest]
+fn every_payload_gets_an_answer_in_time() -> Result<()> {
+    let mut seeded = Seeded(0x9e37_79b9_7f4a_7c15);
+    for case in 0..500 {
+        let harness = seeded.pick(&["claude", "codex", "agy", "opencode", "pi"]);
+        let payload = seeded.payload(harness);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+            .args(["hook", harness, "--policy"])
+            .arg(default_policy())
+            .env("HOME", "/h")
+            .env("CLAUDE_PROJECT_DIR", "/w")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child.stdin.take().or_fail()?.write_all(&payload).ok();
+        let started = std::time::Instant::now();
+        let output = child.wait_with_output()?;
+        let shown = String::from_utf8_lossy(&payload).into_owned();
+        expect_that!(
+            started.elapsed().as_secs(),
+            lt(7),
+            "case {case} for {harness}: {shown:?}"
+        );
+        match output.status.code() {
+            Some(0) if output.stdout.is_empty() => {}
+            Some(0) => expect_that!(
+                serde_json::from_slice::<serde_json::Value>(&output.stdout).is_ok(),
+                eq(true),
+                "case {case} for {harness}: {shown:?}"
+            ),
+            Some(2) => {
+                expect_that!(output.stdout, is_empty(), "case {case} for {harness}");
+                expect_that!(output.stderr, not(is_empty()), "case {case} for {harness}");
+            }
+            code => expect_that!(code, some(eq(0)), "case {case} for {harness}: {shown:?}"),
+        }
+    }
+    Ok(())
+}

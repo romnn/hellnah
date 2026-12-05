@@ -23,5 +23,6 @@ An `allow` rule changes nothing in pi, since every call that `hellnah` does not 
 - **An ask without a human** is blocked. Print mode has no UI, so the dialog answers no at once. In
   RPC mode the dialog waits 60 seconds for the client, then answers no.
 - **When `hellnah` fails** to answer within 10 seconds, exits with an error or does not start, the
-  call is blocked with the error as its reason.
+  call is blocked with the error as its reason. `hellnah` blocks a call it cannot decide within 5
+  seconds itself.
 - **An extension that fails to load** stops pi from starting.

@@ -31,4 +31,5 @@ includes every shell command, and a file tool called from OpenCode's code mode.
   that the flag is on.
 - **A plugin that fails to load** is skipped, and OpenCode then runs every call without it.
 - **When `hellnah` fails** to answer within 10 seconds, exits with an error or does not start, the
-  call is blocked with the error as its reason.
+  call is blocked with the error as its reason. `hellnah` blocks a call it cannot decide within 5
+  seconds itself.
