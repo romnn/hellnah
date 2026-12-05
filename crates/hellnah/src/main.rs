@@ -477,14 +477,17 @@ fn shown(reasons: Vec<String>) -> Vec<String> {
     let mut shown = Vec::new();
     let mut left = MAX_REASONS_BYTES;
     for mut reason in reasons {
-        if left == 0 {
+        if reason.len() > left {
+            let mut end = left;
+            while !reason.is_char_boundary(end) {
+                end -= 1;
+            }
+            reason.truncate(end);
+            if !reason.is_empty() {
+                shown.push(reason);
+            }
             break;
         }
-        let mut end = reason.len().min(left);
-        while !reason.is_char_boundary(end) {
-            end -= 1;
-        }
-        reason.truncate(end);
         left -= reason.len();
         shown.push(reason);
     }
@@ -648,12 +651,12 @@ fn printed_verdict(printed: &[u8]) -> Option<Verdict> {
             reasons: Vec::new(),
         });
     }
-    // A struct also reads from an array, which no verdict is.
-    let printed: serde_json::Value = serde_json::from_slice(printed).ok()?;
-    if !printed.is_object() {
+    // A struct also reads from an array, which no verdict is, and reading the bytes directly
+    // rejects a field given twice.
+    if printed.trim_ascii_start().first() != Some(&b'{') {
         return None;
     }
-    let printed: Printed = serde_json::from_value(printed).ok()?;
+    let printed: Printed = serde_json::from_slice(printed).ok()?;
     Some(Verdict {
         decision: Decision::from_name(&printed.decision)?,
         reasons: printed.reasons,
@@ -1024,6 +1027,10 @@ mod tests {
         assert_eq!(read(r#"{"decision":"allow","reasons":[],"extra":1}"#), None);
         assert_eq!(read(r#"{"decision":"allow""#), None);
         assert_eq!(read(r#"["allow", []]"#), None);
+        assert_eq!(
+            read(r#"{"decision":"always_deny","decision":"allow","reasons":[]}"#),
+            None
+        );
         assert_eq!(read(&" ".repeat(MAX_VERDICT_BYTES + 1)), None);
     }
 
@@ -1033,6 +1040,8 @@ mod tests {
     fn prints_the_start_of_long_reasons() {
         let reasons = shown(vec!["é".repeat(MAX_REASONS_BYTES), "more".to_owned()]);
         assert_eq!(reasons.len(), 1);
+        let odd = "x".repeat(MAX_REASONS_BYTES - 1);
+        assert_eq!(shown(vec![odd, "é".to_owned(), "é".to_owned()]).len(), 1);
         assert!(reasons.iter().map(String::len).sum::<usize>() <= MAX_REASONS_BYTES);
         let printed = serde_json::json!({"decision": "ask_user", "reasons": reasons}).to_string();
         assert_eq!(
