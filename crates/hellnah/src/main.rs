@@ -48,7 +48,7 @@ use serde_json::json;
 #[command(version)]
 struct Cli {
     /// The policy: a file, or a directory whose `*.toml` files make up one policy
-    /// [default: ~/.config/hellnah, or `HELLNAH_POLICY` under a temporary HOME]
+    /// [default: ~/.config/hellnah, or on Unix `HELLNAH_POLICY` under a temporary HOME]
     #[arg(long, global = true)]
     policy: Option<PathBuf>,
     #[command(subcommand)]

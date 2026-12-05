@@ -57,7 +57,6 @@ fn decision(output: &Output) -> Result<String> {
 
 /// Runs `hellnah hook claude` on a force push without `--policy`, with `HOME` and
 /// `HELLNAH_POLICY` set.
-#[cfg(unix)]
 fn run_with_policy_variable(
     home: &std::path::Path,
     policy: &std::ffi::OsStr,
@@ -125,6 +124,19 @@ fn reads_the_policy_named_by_the_environment() -> Result<()> {
         String::from_utf8_lossy(&ignored.stdout).into_owned(),
         not(contains_substring("From the variable."))
     );
+    Ok(())
+}
+
+/// Windows has no user database to tell a temporary home apart, so it ignores
+/// `HELLNAH_POLICY`, with `HOME` set or not.
+#[cfg(windows)]
+#[gtest]
+fn windows_ignores_the_policy_variable() -> Result<()> {
+    let policy = default_policy().canonicalize()?;
+    let empty = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("empty-home");
+    std::fs::create_dir_all(&empty)?;
+    let output = run_with_policy_variable(&empty, policy.as_os_str(), &[])?;
+    expect_that!(reason(&output)?, not(contains_substring("Force pushes")));
     Ok(())
 }
 
