@@ -319,6 +319,62 @@ impl Changes {
         }
     }
 
+    /// Records every change `other` holds as one whose result is not known, as a step that may
+    /// run before or after this one leaves it.
+    pub(crate) fn unknown(&mut self, other: &Self) {
+        if other.everything {
+            self.record_everything();
+            return;
+        }
+        for path in other.paths.iter().chain(other.links.keys()) {
+            self.record(path);
+        }
+        for path in &other.written {
+            self.write(path);
+        }
+    }
+
+    /// Returns what this records beyond `before`, which it grew from.
+    pub(crate) fn since(&self, before: &Self) -> Self {
+        if self.everything {
+            let mut all = Self::default();
+            if !before.everything {
+                all.record_everything();
+            }
+            return all;
+        }
+        Self {
+            everything: false,
+            paths: self.paths.difference(&before.paths).cloned().collect(),
+            written: self.written.difference(&before.written).cloned().collect(),
+            links: self
+                .links
+                .iter()
+                .filter(|&(path, target)| before.links.get(path) != Some(target))
+                .map(|(path, target)| (path.clone(), target.clone()))
+                .collect(),
+        }
+    }
+
+    /// Returns whether this records a change to some path that `other` leaves alone.
+    pub(crate) fn reaches_beyond(&self, other: &Self) -> bool {
+        if other.everything {
+            return false;
+        }
+        let covered = |path: &AbsPath| {
+            other
+                .paths
+                .iter()
+                .any(|changed| path.is_at_or_below(changed))
+                || other.written.contains(path)
+                || other.links.contains_key(path)
+        };
+        self.everything
+            || self.paths.iter().any(|path| !covered(path))
+            || self.written.iter().any(|path| !covered(path))
+            || self.links.keys().any(|path| !covered(path))
+    }
+
     /// Returns whether `path` itself may have changed.
     fn path_changed(&self, path: &AbsPath) -> bool {
         self.everything

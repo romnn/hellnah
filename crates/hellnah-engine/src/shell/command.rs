@@ -629,21 +629,24 @@ impl Walker<'_, '_> {
                 return ran;
             }
             // A builtin that changes nothing the walk tracks, whose model gives its effects.
-            let (state, stdout) = self.run_program(state, &name, args, true, &[], stdin);
+            let run = self.run_program(state, &name, args, true, &[], stdin);
             return Ran {
-                outcomes: Outcomes::both(vec![state]),
-                stdout,
+                outcomes: run.outcomes(),
+                stdout: run.stdout,
             };
         }
-        let (state, stdout) = self.run_program(state, &name, args, false, assignments, stdin);
+        let run = self.run_program(state, &name, args, false, assignments, stdin);
         // The program replaces the shell, or the shell exits when it cannot start it, so
         // nothing after it runs.
         let outcomes = if replaces {
-            Outcomes::ended(Truth::Unknown, state.changes)
+            Outcomes::ended(Truth::Unknown, run.failed().changes)
         } else {
-            Outcomes::both(vec![state])
+            run.outcomes()
         };
-        Ran { outcomes, stdout }
+        Ran {
+            outcomes,
+            stdout: run.stdout,
+        }
     }
 
     /// Returns why the walk cannot follow how the shell looks `name` up under `lookup`, if it
@@ -758,7 +761,7 @@ impl Walker<'_, '_> {
         builtin: bool,
         assigned: &[(String, Value)],
         stdin: &Stream,
-    ) -> (State, Stream) {
+    ) -> ProgramRun {
         let name = word.rsplit('/').next().unwrap_or(word);
         let names: Vec<String> = assigned.iter().map(|(name, _)| name.clone()).collect();
         let behavior = models::behavior(&Invocation {
@@ -836,6 +839,7 @@ impl Walker<'_, '_> {
         {
             state.changes.record_everything();
         }
+        let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
             state.changes.link(path, target);
         }
@@ -859,7 +863,11 @@ impl Walker<'_, '_> {
         for child in children {
             self.run_child(&mut state, child);
         }
-        (state, stdout)
+        ProgramRun {
+            state,
+            stdout,
+            made,
+        }
     }
 
     /// Returns where a symlink a program is about to make lands, when nothing it would keep or
@@ -967,7 +975,9 @@ impl Walker<'_, '_> {
                 self.depth += 1;
                 let path_unknown = self.path_unknown;
                 self.path_unknown |= own_path;
-                let (after, _) = self.run_program(child_state, word, args, false, &[], &stdin);
+                let after = self
+                    .run_program(child_state, word, args, false, &[], &stdin)
+                    .state;
                 self.path_unknown = path_unknown;
                 self.depth -= 1;
                 state.changes.merge(&after.changes);
@@ -1149,6 +1159,35 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
         recursion: spec.recursion,
         operation: spec.operation,
     })
+}
+
+/// A program's run: the state after it, its output, and the symlinks it made, which only a
+/// run that succeeded made for certain.
+pub(super) struct ProgramRun {
+    pub(super) state: State,
+    pub(super) stdout: Stream,
+    made: Vec<AbsPath>,
+}
+
+impl ProgramRun {
+    /// Returns the outcomes of the run, which may have succeeded or failed.
+    fn outcomes(&self) -> Outcomes {
+        Outcomes {
+            ok: vec![self.state.clone()],
+            fail: vec![self.failed()],
+            ..Outcomes::default()
+        }
+    }
+
+    /// Returns the state after the run failed, where a symlink it was to make may be missing,
+    /// or replaced only in part.
+    fn failed(&self) -> State {
+        let mut state = self.state.clone();
+        for path in &self.made {
+            state.changes.record(path);
+        }
+        state
+    }
 }
 
 /// Records the paths effects may have changed.

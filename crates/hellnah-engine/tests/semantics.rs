@@ -1005,6 +1005,53 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
     Ok(())
 }
 
+/// A step that runs at the same time as another, or that may have failed, leaves the paths it
+/// changes unknown to the steps after it: a pipeline's stages run at once, and a link a failed
+/// `ln` was to make may not be there. A program without a model is trusted to change only what
+/// it names, since one that changes more runs code that could read the file itself.
+#[gtest]
+fn concurrent_and_failed_steps_leave_their_changes_unknown() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [locations]
+        programs = ["/usr/bin/*"]
+        secrets = ["~/.ssh/**"]
+
+        [fixture]
+        executables = ["/usr/bin/cat", "/usr/bin/ln", "/usr/bin/tee", "/usr/bin/helper"]
+        paths = ["/w/plain/hosts", "/h/.ssh/hosts"]
+        links = { "/w/k" = "/h/.ssh", "/w/p" = "/w/plain" }
+
+        [[rule]]
+        decision = "allow"
+        run = ["cat", "ln", "tee", "helper"]
+
+        [[path]]
+        decision = "ask_user"
+        effect = "read"
+        inside = "secrets"
+    "#})?;
+    for (command, expected) in [
+        ("cat p/hosts", Allow),
+        // `cat` may read through `p` before or after `ln` changes it.
+        ("cat p/hosts | ln -sfn ~/.ssh p", Unknown),
+        ("ln -sfn ~/.ssh p | cat p/hosts", Unknown),
+        ("ln -sfn ~/.ssh p & cat p/hosts", Unknown),
+        // A write keeps what the path names, so a pipeline into `tee` is decided.
+        ("cat p/hosts | tee out.txt", Allow),
+        // After a failed `ln`, `k` may still lead to `~/.ssh`.
+        ("ln -sfn plain k && cat k/hosts", Allow),
+        ("ln -sfn plain k; cat k/hosts", Unknown),
+        ("helper; cat p/hosts", Allow),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `find` matches its start point unless a test before the action can rule it out.
 #[gtest]
 fn find_matches_its_start_point() -> Result<()> {

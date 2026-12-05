@@ -94,3 +94,9 @@ command still decides. Examples:
 
 `hellnah` never allows what it cannot read. The worst a gap in its models causes is a call left to
 the harness.
+
+Later steps are decided on the files as the earlier ones leave them. A change `hellnah` cannot
+place is unknown to the steps after it: whatever a script may change, what the stages of a
+pipeline change, since they run at once, and a link a failed `ln` was to make. A program without a
+model is taken to change only the paths it names. One that changes more, such as a link a later
+step follows, runs code it was given, and that code could read the file itself.

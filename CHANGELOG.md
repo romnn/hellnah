@@ -44,6 +44,9 @@
   script from `PATH` when the working directory has none, `python3 app` runs a directory's
   `__main__.py`, and `node tool` may run `tool.js`, so for any operand other than a regular file
   where the run happens is unknown, as it is for a script the same command creates first.
+- **A pipeline's stages and a failed `ln` leave their changes unknown:** the stages run at once,
+  so `cat p/x | ln -sfn ~/.ssh p` no longer reads `p` as it was, and after `ln -sfn a k; cat k`
+  the link may not have been made.
 
 ## v0.3.0
 
