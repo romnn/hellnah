@@ -38,7 +38,8 @@ push:
 ## A project's settings
 
 `"disableAllHooks": true` in a project's `.claude/settings.json` or `.claude/settings.local.json`
-turns off every hook, `hellnah` included. The example policy asks before a write to either file.
+turns off the hooks in your own settings, `hellnah` included; a hook an administrator installs in
+managed settings keeps running. The example policy asks before a write to either file.
 
 ## Claude Code's shell snapshot
 

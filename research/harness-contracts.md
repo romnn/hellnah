@@ -320,7 +320,7 @@ The probes set `HOME`, `HELLNAH_POLICY` and a marker in a project's config, with
   `HOME`: `HELLNAH_POLICY` and the marker arrived, `HOME` stayed `/home/roman` (probed C30). hellnah reads
   `HELLNAH_POLICY` only when `HOME` is unset or is not the account's own home, so a project cannot redirect its
   policy. But `"disableAllHooks": true` in the project's `.claude/settings.json` or `.claude/settings.local.json`
-  turns off every hook, even those passed with `--settings`: the hook never ran (probed C31, and C34 with
+  turns off the user's hooks, even those passed with `--settings` (managed hooks were not probed): the hook never ran (probed C31, and C34 with
   `--setting-sources project,local`), where without it the hook ran (probed C32).
 - **Codex** (0.174.0, app-server turns) loads a trusted project's `.codex/config.toml`: `config/read` listed its
   layer, with `shell_environment_policy.set` in effect. Yet none of it reached the hook's environment, which kept
