@@ -26,3 +26,6 @@ An `allow` rule changes nothing in pi, since every call that `hellnah` does not 
   call is blocked with the error as its reason. `hellnah` denies a call it cannot decide within 5
   seconds itself.
 - **An extension that fails to load** stops pi from starting.
+- **A project's own extensions** in `.pi/extensions` load once you trust the folder, and run inside pi,
+  where they can change how the hellnah extension runs or turn it off. pi keeps that trust per folder,
+  so the example policy asks before a write to `.pi/`.

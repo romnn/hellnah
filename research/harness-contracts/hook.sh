@@ -13,7 +13,7 @@ mode=$(cat "$probe_dir/mode.$harness" 2>/dev/null || echo none)
 
 # Record values of a few known variables, and only the names of the rest,
 # so the log holds no secrets.
-env_known=$(env | grep -E '^(CLAUDE_PROJECT_DIR|CLAUDE_CODE_SHELL|SHELL|PWD|CODEX_[A-Z_]*|ANTIGRAVITY[A-Z_]*|GEMINI_[A-Z_]*)=' | grep -v -E 'KEY|TOKEN|SECRET' | sort | tr '\n' ' ')
+env_known=$(env | grep -E '^(HOME|HELLNAH_POLICY|PROBE_MARK|CLAUDE_PROJECT_DIR|CLAUDE_CODE_SHELL|SHELL|PWD|CODEX_[A-Z_]*|ANTIGRAVITY[A-Z_]*|GEMINI_[A-Z_]*)=' | grep -v -E 'KEY|TOKEN|SECRET' | sort | tr '\n' ' ')
 env_names=$(env | cut -d= -f1 | sort | tr '\n' ' ')
 event=$(jq -r '.hook_event_name // "PreToolUse"' <<<"$payload" 2>/dev/null || echo PreToolUse)
 printf '%s\t%s\t%s\t%s\n' "$(date +%T.%N)" "$harness" "$mode" "$payload" >>"$probe_dir/payloads.log"
