@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-- **`HELLNAH_POLICY` names the policy** as an absolute path when `--policy` does not, before
-  `~/.config/hellnah`, so the hooks of a harness started with a temporary `HOME` can still find
-  it.
-
 - **A lease that names an abbreviated commit id reads like a full one:** `unpinned_lease` is
   unknown for `git push --force-with-lease=main:c9b2915`, as for a full id, since git resolves
   an abbreviation to the commit unless a ref has its name. It is `yes` for a value shorter than
@@ -16,6 +12,9 @@
 - **`if_option` on a git subcommand reads only the options after it,** so git's own `-C` in
   `git -C ../other branch --show-current` no longer gives `git branch`'s `-C`, which copies a
   branch. A rule on `git` itself still reads both.
+- **`HELLNAH_POLICY` names the policy** as an absolute path when `--policy` does not, before
+  `~/.config/hellnah`, so the hooks of a harness started with a temporary `HOME` can still find
+  it.
 
 ## v0.3.0
 
