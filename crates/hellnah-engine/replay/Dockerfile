@@ -9,7 +9,7 @@
 
 FROM debian:trixie-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git jq python3-minimal ripgrep rsync strace zsh \
+ && apt-get install -y --no-install-recommends git jq python3-minimal ripgrep rsync strace tmux zsh \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir /usr/lib/hellnah \
  && mv /usr/bin/strace /usr/lib/hellnah/strace \

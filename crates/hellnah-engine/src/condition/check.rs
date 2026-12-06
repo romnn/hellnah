@@ -207,6 +207,9 @@ impl<'a> Walk<'a> {
         }
         let mut written = Vec::new();
         for argument in arguments {
+            if predicate == Predicate::Value && arguments.len() > 1 {
+                return Err(reject(node, "`value()` takes one option, such as \"-L\""));
+            }
             if let Expr::Ident(name) = &argument.expr
                 && self.locals.iter().any(|local| local == name)
             {
@@ -223,7 +226,16 @@ impl<'a> Walk<'a> {
                     check_spelling(text).map_err(|problem| reject(argument, problem))?;
                     written.push(Argument::Text(text.to_string()));
                 }
-                Expr::Ident(name) if self.lets.contains_key(name) => {
+                // The option alone, whose value the call returns.
+                Expr::Literal(LiteralValue::String(text))
+                    if predicate == Predicate::Value && !text.contains('=') =>
+                {
+                    check_spelling(text).map_err(|problem| reject(argument, problem))?;
+                    written.push(Argument::Text(text.to_string()));
+                }
+                Expr::Ident(name)
+                    if self.lets.contains_key(name) && predicate != Predicate::Value =>
+                {
                     if predicate == Predicate::Flag {
                         for spelling in self.lets.get(name).into_iter().flatten() {
                             check_spelling(spelling).map_err(|problem| {
@@ -254,6 +266,7 @@ impl<'a> Walk<'a> {
                 _ => {
                     let takes = match predicate {
                         Predicate::Flag => "options in quotes or `[let]` lists",
+                        Predicate::Value => "one option in quotes, without a value",
                         Predicate::Inside | Predicate::Outside => {
                             "locations: `[let]` lists or built-in locations"
                         }
@@ -270,7 +283,11 @@ impl<'a> Walk<'a> {
             predicate,
             arguments: written,
         });
-        Ok(Type::Bool)
+        Ok(if predicate == Predicate::Value {
+            Type::String
+        } else {
+            Type::Bool
+        })
     }
 
     /// Checks the comprehension the `all` and `exists` macros expand to, over a list.

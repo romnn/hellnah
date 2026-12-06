@@ -16,7 +16,7 @@
 //! - no `--jq` that reads the environment, which holds the token;
 //! - no endpoint that names another host, or that a placeholder could turn into one.
 
-use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse};
+use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse};
 use super::{Behavior, Child, fallback, leading_words, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
 use crate::truth::Truth;
@@ -65,12 +65,19 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
     let mut behavior = fallback(rest);
     let (Subcommand::Known(words) | Subcommand::Partial(words)) = &subcommand;
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    behavior.facts = match words.as_slice() {
-        ["pr", "merge", ..] => vec![("delete_branch", switch(args, PR_MERGE, "delete-branch"))],
-        ["pr", "checks", ..] => vec![("watch", switch(args, PR_CHECKS, "watch"))],
-        ["run", "watch", ..] => vec![("watch", Truth::Yes)],
-        _ => Vec::new(),
+    let read = |options, fact, name| {
+        let parsed = read_options(args, options);
+        let truth = switch(&parsed, name);
+        (Reading::Known(vec![parsed]), vec![(fact, truth)])
     };
+    let (options, facts) = match words.as_slice() {
+        ["pr", "merge", ..] => read(PR_MERGE, "delete_branch", "delete-branch"),
+        ["pr", "checks", ..] => read(PR_CHECKS, "watch", "watch"),
+        ["run", "watch", ..] => (Reading::Raw, vec![("watch", Truth::Yes)]),
+        _ => (Reading::Raw, Vec::new()),
+    };
+    behavior.options = options;
+    behavior.facts = facts;
     behavior.subcommand = subcommand;
     if !COMMANDS.split_whitespace().any(|known| known == command) {
         behavior
@@ -112,18 +119,22 @@ const PR_CHECKS: &[Opt] = &[
     long("help", Takes::Nothing),
 ];
 
-/// Returns whether a command's argv turns the switch `name` on, or unknown when an option is
-/// not in `options`.
-fn switch(args: &[Arg], options: &'static [Opt], name: &str) -> Truth {
-    let parsed = parse(
+/// Reads a command's argv with its options, as gh does.
+fn read_options(args: &[Arg], options: &'static [Opt]) -> Parsed {
+    parse(
         args,
         &Syntax {
             style: Style::Pflag,
             options,
             stop_at_operand: false,
         },
-    );
-    if parsed.uncertain {
+    )
+}
+
+/// Returns whether a command's argv turns the switch `name` on, or unknown when an option is
+/// not in its options.
+fn switch(parsed: &Parsed, name: &str) -> Truth {
+    if parsed.uncertain() {
         Truth::Unknown
     } else {
         Truth::from_bool(parsed.has(name))
@@ -161,7 +172,7 @@ fn api(args: &[Arg]) -> Behavior {
             stop_at_operand: false,
         },
     );
-    if parsed.uncertain {
+    if parsed.uncertain() {
         return Behavior::unknown(Subcommand::Known(Vec::new()), &["read_only"], args);
     }
     // `--cache` with a positive duration, or an `X-GH-CACHE-TTL` header, writes the response

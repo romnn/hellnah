@@ -28,7 +28,10 @@ use names::{Name, Predicate};
 use crate::execution::{Arg, Effect, EffectKind, Run};
 use crate::fs::Entry;
 use crate::fs::FsView;
-use crate::models::{self, options::Reading};
+use crate::models::{
+    self,
+    options::{Given, Occurrence, Reading},
+};
 use crate::path::Place;
 use crate::policy::{Locations, Named, Policy};
 use crate::truth::Truth;
@@ -196,13 +199,13 @@ impl Condition {
             else {
                 return self.read(result);
             };
-            // Only `flag()` reads its arguments as option spellings.
-            let spelled = if call.predicate == Predicate::Flag {
+            // Only `flag()` and `value()` read their arguments as option spellings.
+            let spelled = if matches!(call.predicate, Predicate::Flag | Predicate::Value) {
                 self.spelled(&call.arguments)
             } else {
                 Vec::new()
             };
-            if let Some(value) = known(answer(call, &spelled, &self.lets, view)) {
+            if let Some(value) = answer(call, &spelled, &self.lets, view) {
                 context.add_variable_from_value(variable(call.id), value);
             }
         }
@@ -401,20 +404,79 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
             }
             (words.len() + skip.len() == program.args.len()).then(|| strings(&words))
         }
+        // Every option of the call, git's globals included, since an allow that lists the
+        // options a call may give must see them all.
+        Name::Flags => {
+            let View::Run { policy, .. } = view else {
+                return None;
+            };
+            let flags = agreed(&occurrences(policy, run)?, |given| {
+                let mut flags: Vec<String> = Vec::new();
+                for occurrence in given {
+                    // The same name before the command and after it names two options.
+                    let twice = given.iter().any(|other| {
+                        other.name == occurrence.name && other.leading != occurrence.leading
+                    });
+                    if twice {
+                        return None;
+                    }
+                    if !flags.contains(&occurrence.name) {
+                        flags.push(occurrence.name.clone());
+                    }
+                }
+                Some(flags)
+            })?;
+            Some(strings(&flags))
+        }
     }
 }
 
-/// Returns a predicate call's answer for the view, given the strings its arguments stand for.
+/// Returns a predicate call's answer for the view, given the strings its arguments stand for,
+/// or `None` when hellnah cannot work it out.
 fn answer(
     call: &Call,
     spelled: &[String],
     lets: &BTreeMap<String, Vec<String>>,
     view: &View<'_>,
-) -> Truth {
+) -> Option<Value> {
     match (call.predicate, view) {
         (Predicate::Flag, View::Run { run, named, policy }) => {
             let whole_program = named.is_none_or(|named| named.subcommand.is_empty());
-            placed(policy, run, whole_program, spelled)
+            known(placed(policy, run, whole_program, spelled))
+        }
+        // Like `flags`, every option of the call, as tmux's `-L` comes before its command.
+        (Predicate::Value, View::Run { run, policy, .. }) => {
+            let spelling = spelled.first()?;
+            let value = agreed(&occurrences(policy, run)?, |given| {
+                // Every occurrence of the options the spelling names, however each is written.
+                let options: Vec<(&str, bool)> = given
+                    .iter()
+                    .filter(|occurrence| occurrence.spellings.contains(spelling))
+                    .map(|occurrence| (occurrence.key.as_str(), occurrence.leading))
+                    .collect();
+                let named: Vec<&Occurrence> = given
+                    .iter()
+                    .filter(|occurrence| {
+                        options.contains(&(occurrence.key.as_str(), occurrence.leading))
+                    })
+                    .collect();
+                let mut value: Option<&str> = None;
+                for occurrence in &named {
+                    // Before the command and after it, the spelling names two options.
+                    if occurrence.leading != named.first()?.leading {
+                        return None;
+                    }
+                    let Given::Text(text) = &occurrence.given else {
+                        return None;
+                    };
+                    if value.is_some_and(|value| value != text) {
+                        return None;
+                    }
+                    value = Some(text);
+                }
+                Some(value.unwrap_or_default().to_owned())
+            })?;
+            Some(Value::String(Arc::new(value)))
         }
         (
             predicate @ (Predicate::Inside | Predicate::Outside),
@@ -445,7 +507,7 @@ fn answer(
             };
             let location = locations.of(&names, &patterns);
             if predicate == Predicate::Inside {
-                return location.inside(effect, &own);
+                return known(location.inside(effect, &own));
             }
             // `programs` trusts a file a script's path leads to, as it trusts a program reached
             // through a link, whatever the path is named. A directory is not trusted, since the
@@ -458,14 +520,62 @@ fn answer(
                     Place::Exact(path) if matches!(own.entry_of(path), Some(Entry::File { .. }))
                 );
             if trusted_script {
-                Truth::No
+                known(Truth::No)
             } else {
-                location.outside(effect, &own)
+                known(location.outside(effect, &own))
             }
         }
-        (Predicate::Flag, View::Access { .. })
-        | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => Truth::Unknown,
+        (Predicate::Flag | Predicate::Value, View::Access { .. })
+        | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => None,
     }
+}
+
+/// Returns the options the run gives, those before its command and its own, once for each
+/// reading of its own, or `None` when a word may be an option no reading places.
+fn occurrences(policy: &Policy, run: &Run) -> Option<Vec<Vec<Occurrence>>> {
+    let Some(program) = &run.program else {
+        return Some(vec![Vec::new()]);
+    };
+    let leading = program.leading.options.occurrences(true)?;
+    let own = match &program.options {
+        Reading::Known(readings) => readings
+            .iter()
+            .map(|parsed| parsed.occurrences(false))
+            .collect::<Option<Vec<_>>>()?,
+        Reading::Unknown => return None,
+        Reading::Raw => {
+            let args = program.args.get(program.leading.words..)?;
+            let arities = policy.arities();
+            if arities.lists(&program.name) {
+                vec![arities.occurrences(&program.name, args)?]
+            } else if raw_absent(args) == Truth::No {
+                vec![Vec::new()]
+            } else {
+                return None;
+            }
+        }
+    };
+    Some(
+        own.into_iter()
+            .map(|own| leading.iter().cloned().chain(own).collect())
+            .collect(),
+    )
+}
+
+/// Answers a question about the options of each reading of a run, or `None` unless every
+/// reading gives the same answer.
+fn agreed<T: PartialEq>(
+    readings: &[Vec<Occurrence>],
+    question: impl Fn(&[Occurrence]) -> Option<T>,
+) -> Option<T> {
+    let mut answers = readings.iter().map(|given| question(given));
+    let first = answers.next()??;
+    for answer in answers {
+        if answer? != first {
+            return None;
+        }
+    }
+    Some(first)
 }
 
 /// Returns whether the run gives one of the options, as its program's parse places them: a

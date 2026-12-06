@@ -139,11 +139,28 @@ pub(crate) enum Item {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Parsed {
     pub(crate) items: Vec<Item>,
-    /// Whether some word's meaning is unknown, which makes every fact unknown.
-    pub(crate) uncertain: bool,
+    /// How many of `items` were placed before the first word whose meaning is unknown, if one
+    /// is: those after it, such as a `-p` after a `$f` that may be `--`, are guesses.
+    pub(crate) placed: Option<usize>,
 }
 
 impl Parsed {
+    /// Records that a word's meaning is unknown, after the items placed so far.
+    pub(crate) fn mark_uncertain(&mut self) {
+        self.placed.get_or_insert(self.items.len());
+    }
+
+    /// Returns whether some word's meaning is unknown, which makes every fact unknown.
+    pub(crate) const fn uncertain(&self) -> bool {
+        self.placed.is_some()
+    }
+
+    /// Returns the items placed for certain, before any word whose meaning is unknown.
+    fn confirmed(&self) -> &[Item] {
+        let placed = self.placed.unwrap_or(self.items.len());
+        self.items.get(..placed).unwrap_or_default()
+    }
+
     /// Returns the operands in order.
     pub(crate) fn operands(&self) -> Vec<&Arg> {
         self.items
@@ -239,7 +256,14 @@ impl Parsed {
     /// for `--excl=*.tmp`.
     /// A value or operand never gives an option, however it looks.
     pub(crate) fn gives(&self, spelling: &str) -> Truth {
-        Truth::any(self.items.iter().map(|item| {
+        // An option placed for certain stays given whatever follows; one the reading cannot rule
+        // out after an unknown word is unknown.
+        let unread = if self.uncertain() {
+            Truth::Unknown
+        } else {
+            Truth::No
+        };
+        unread.or(Truth::any(self.confirmed().iter().map(|item| {
             let Item::Flag {
                 option,
                 value,
@@ -275,8 +299,91 @@ impl Parsed {
                 (true, Some(_), Some(_)) => Truth::Unknown,
                 _ => Truth::No,
             }
-        }))
+        })))
     }
+
+    /// Returns the options the parse gives, as `value()` and `flags` read them, each tagged as
+    /// `leading` or not, or `None` when a word's meaning is unknown.
+    pub(crate) fn occurrences(&self, leading: bool) -> Option<Vec<Occurrence>> {
+        if self.uncertain() {
+            return None;
+        }
+        let mut occurrences = Vec::new();
+        for item in &self.items {
+            let Item::Flag {
+                option,
+                value,
+                negated,
+                word,
+            } = item
+            else {
+                continue;
+            };
+            // The word that gave it, before any value attached to it, also names it.
+            let written = word
+                .split_once('=')
+                .filter(|(name, _)| name.starts_with("--"))
+                .map_or(&**word, |(name, _)| name);
+            let mut spellings = vec![written.to_owned()];
+            spellings.extend(option.names().map(|long| format!("--{long}")));
+            spellings.extend(option.short.map(|short| format!("-{short}")));
+            let key = match (option.long, option.short) {
+                (Some(long), _) => format!("--{long}"),
+                (None, Some(short)) => format!("-{short}"),
+                (None, None) => continue,
+            };
+            let name = match option.long {
+                Some(long) if *negated => format!("--no-{long}"),
+                _ => key.clone(),
+            };
+            // The name `flags` gives it names it too.
+            if !spellings.contains(&name) {
+                spellings.push(name.clone());
+            }
+            let given = match (value, option.takes) {
+                _ if *negated => Given::Switch,
+                (Some(Arg::Literal(text)), _) => Given::Text(text.clone()),
+                (Some(_), _) => Given::Unknown,
+                // A switch such as pflag's `--watch=true` may have been given a value.
+                (None, Takes::Nothing) => Given::Switch,
+                (None, Takes::Value | Takes::Optional) => Given::Text(String::new()),
+            };
+            occurrences.push(Occurrence {
+                name,
+                key,
+                spellings,
+                given,
+                leading,
+            });
+        }
+        Some(occurrences)
+    }
+}
+
+/// One option a call gives, as `value()` and `flags` read it.
+#[derive(Clone, Debug)]
+pub(crate) struct Occurrence {
+    /// Its canonical name: its long name, `--no-` and its long name for a negation, or its
+    /// short name, as `-s`; for an `[options]` table, the spelling the table lists.
+    pub(crate) name: String,
+    /// The option it gives, the same for its negation: its canonical name without `--no-`.
+    pub(crate) key: String,
+    /// The spellings that name the option: its names, `name`, and the word as written.
+    pub(crate) spellings: Vec<String>,
+    pub(crate) given: Given,
+    /// Whether it comes before the program's command, as git's `-C` does.
+    pub(crate) leading: bool,
+}
+
+/// The value an option was given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Given {
+    /// None, since the option takes none, or it is a negation.
+    Switch,
+    /// This text, empty for an option whose value is optional and not given.
+    Text(String),
+    /// A word whose text is unknown.
+    Unknown,
 }
 
 /// How a model read the options of an invocation, which a rule's `if_option` asks about.
@@ -397,7 +504,7 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
                 index += short_options(syntax, text, args.get(index), &mut parsed);
             }
             Arg::Unknown { .. } => {
-                parsed.uncertain = true;
+                parsed.mark_uncertain();
                 parsed.items.push(Item::Operand(arg.clone()));
             }
             Arg::Literal(_) | Arg::Below { .. } | Arg::Pipe(_) => {
@@ -437,17 +544,19 @@ fn long_option(
         negated = option.is_some();
     }
     let Some(option) = option else {
-        parsed.uncertain = true;
+        parsed.mark_uncertain();
         return 0;
     };
     let (value, consumed) = match (option.takes, attached, negated) {
         (_, None, true) | (Takes::Nothing | Takes::Optional, None, false) => (None, 0),
         (Takes::Value, None, false) => {
             if let Some(next) = next {
-                parsed.uncertain |= !next.is_one_word();
+                if !next.is_one_word() {
+                    parsed.mark_uncertain();
+                }
                 (Some(next.clone()), 1)
             } else {
-                parsed.uncertain = true;
+                parsed.mark_uncertain();
                 (None, 0)
             }
         }
@@ -461,13 +570,13 @@ fn long_option(
                     (None, 0)
                 }
                 _ => {
-                    parsed.uncertain = true;
+                    parsed.mark_uncertain();
                     (None, 0)
                 }
             }
         }
         (Takes::Nothing, Some(_), _) | (_, Some(_), true) => {
-            parsed.uncertain = true;
+            parsed.mark_uncertain();
             (None, 0)
         }
     };
@@ -518,7 +627,7 @@ fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut P
             .iter()
             .find(|option| option.short == Some(character))
         else {
-            parsed.uncertain = true;
+            parsed.mark_uncertain();
             return 0;
         };
         let rest = cluster
@@ -546,10 +655,12 @@ fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut P
             }),
             Takes::Value => {
                 let Some(next) = next else {
-                    parsed.uncertain = true;
+                    parsed.mark_uncertain();
                     return 0;
                 };
-                parsed.uncertain |= !next.is_one_word();
+                if !next.is_one_word() {
+                    parsed.mark_uncertain();
+                }
                 parsed.items.push(Item::Flag {
                     option,
                     value: Some(next.clone()),
@@ -632,7 +743,7 @@ mod tests {
     #[test]
     fn reads_git_options() {
         let parsed = parse(&words("-fu origin --force-w=main --no-force"), &PUSH);
-        assert!(!parsed.uncertain);
+        assert!(!parsed.uncertain());
         assert!(!parsed.has("force"));
         assert!(parsed.has("set-upstream"));
         assert_eq!(
@@ -645,21 +756,21 @@ mod tests {
     /// An ambiguous abbreviation, an unknown option or a word that may be one is uncertain.
     #[test]
     fn uncertainty() {
-        assert!(parse(&words("--forc"), &PUSH).uncertain);
-        assert!(parse(&words("--frobnicate"), &PUSH).uncertain);
+        assert!(parse(&words("--forc"), &PUSH).uncertain());
+        assert!(parse(&words("--frobnicate"), &PUSH).uncertain());
         let mut unknown = words("--force");
         unknown.push(Arg::unknown());
-        assert!(parse(&unknown, &PUSH).uncertain);
+        assert!(parse(&unknown, &PUSH).uncertain());
         // An unknown word may be several, even with a known start, and so may a value.
         let mut prefixed = words("origin");
         prefixed.push(Arg::Unknown {
             prefix: "main".to_owned(),
             one_word: false,
         });
-        assert!(parse(&prefixed, &PUSH).uncertain);
+        assert!(parse(&prefixed, &PUSH).uncertain());
         let mut value = words("-o");
         value.push(Arg::unknown());
-        assert!(parse(&value, &PUSH).uncertain);
+        assert!(parse(&value, &PUSH).uncertain());
         // A value known to be one word takes only that word, so the next is an option.
         let mut one = words("-o");
         one.push(Arg::Unknown {
@@ -668,12 +779,12 @@ mod tests {
         });
         one.extend(words("--force"));
         let parsed = parse(&one, &PUSH);
-        assert!(!parsed.uncertain);
+        assert!(!parsed.uncertain());
         assert!(parsed.has("force"));
         // After `--`, an unknown word is an operand.
         let mut operand = words("--force --");
         operand.push(Arg::unknown());
-        assert!(!parse(&operand, &PUSH).uncertain);
+        assert!(!parse(&operand, &PUSH).uncertain());
         // `-o` takes the next word, so `--force` here is a push option.
         assert!(!parse(&words("-o --force"), &PUSH).has("force"));
     }

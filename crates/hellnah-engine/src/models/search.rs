@@ -80,9 +80,17 @@ fn grep(invocation: &Invocation<'_>) -> Behavior {
         stop_at_operand: assigned || invocation.exported.iter().any(posix),
     };
     let parsed = parse(args, &syntax);
-    if parsed.uncertain {
+    // The command may have set or unset `POSIXLY_CORRECT`, which the walk does not follow
+    // into the environment, and such a call is opaque past this run anyway.
+    let unknown_mode = invocation.environment_changed && !assigned;
+    if parsed.uncertain() {
+        // The options placed before the unknown word still count for `flag()`.
         return Behavior {
-            options: Reading::Unknown,
+            options: if unknown_mode {
+                Reading::Unknown
+            } else {
+                Reading::Known(vec![parsed])
+            },
             ..fallback_tree(args)
         };
     }
@@ -91,9 +99,7 @@ fn grep(invocation: &Invocation<'_>) -> Behavior {
     } else {
         grep_reads(&parsed)
     };
-    // The command may have set or unset `POSIXLY_CORRECT`, which the walk does not follow
-    // into the environment, and such a call is opaque past this run anyway.
-    let options = if invocation.environment_changed && !assigned {
+    let options = if unknown_mode {
         Reading::Unknown
     } else {
         Reading::Known(vec![parsed])

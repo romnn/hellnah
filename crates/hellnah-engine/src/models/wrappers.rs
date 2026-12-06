@@ -49,7 +49,7 @@ fn wrapper_options(args: &[Arg], options: &'static [Opt]) -> Option<Parsed> {
             stop_at_operand: true,
         },
     );
-    (!parsed.uncertain).then_some(parsed)
+    (!parsed.uncertain()).then_some(parsed)
 }
 
 /// Returns whether a reading only asks for help or the version, which runs nothing.
