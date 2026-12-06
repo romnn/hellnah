@@ -531,13 +531,18 @@ const fn harness_settings(
     }
 }
 
-/// Returns the log file, unless it is the policy file itself, which a record would break.
+/// Returns the log file, unless it is one of the policy's files, which a record would break.
 fn not_the_policy(log: PathBuf, policy: Result<&Path, &str>) -> Result<PathBuf, String> {
-    let same = policy.is_ok_and(|policy| {
-        policy == log
+    let files = match policy {
+        Ok(policy) if policy.is_dir() => toml_files(policy).unwrap_or_default(),
+        Ok(policy) => vec![policy.to_owned()],
+        Err(_) => Vec::new(),
+    };
+    let same = files.iter().any(|file| {
+        *file == log
             || matches!(
-                (policy.canonicalize(), log.canonicalize()),
-                (Ok(policy), Ok(log)) if policy == log
+                (file.canonicalize(), log.canonicalize()),
+                (Ok(file), Ok(log)) if file == log
             )
     });
     if same {

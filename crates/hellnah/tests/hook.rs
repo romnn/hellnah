@@ -1036,3 +1036,34 @@ fn the_policy_is_never_the_log() -> Result<()> {
     expect_that!(std::fs::read_to_string(&policy)?, eq(&text));
     Ok(())
 }
+
+/// A log that leads to a file of a policy directory gets no record either.
+#[cfg(unix)]
+#[gtest]
+fn a_policy_directory_file_is_never_the_log() -> Result<()> {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policies/self-logging-dir");
+    std::fs::create_dir_all(&directory)?;
+    let rules = directory.join("rules.toml");
+    let log = directory.join("decisions.jsonl");
+    if log.exists() {
+        std::fs::remove_file(&log)?;
+    }
+    std::os::unix::fs::symlink(&rules, &log)?;
+    let text = std::fs::read_to_string(default_policy())?.replacen(
+        "\n[settings]",
+        &format!("\n[settings]\nlog = {:?}", log.to_str().or_fail()?),
+        1,
+    );
+    std::fs::write(&rules, &text)?;
+    let output = run(
+        &["hook", "claude"],
+        &directory,
+        &bash_payload("git push --force"),
+    )?;
+    expect_that!(
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        contains_substring("it is the policy")
+    );
+    expect_that!(std::fs::read_to_string(&rules)?, eq(&text));
+    Ok(())
+}
