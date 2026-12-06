@@ -185,7 +185,11 @@ impl Walker<'_, '_> {
             outcomes.fail.clear();
         }
         if !redirects.is_empty() {
-            outcomes = after_redirects(outcomes, state, &redirects);
+            // A redirection that fails keeps the command from running, and fails it.
+            if outcomes.fail.is_empty() {
+                outcomes.fail.push(state.clone());
+            }
+            outcomes = self.after_redirects(outcomes, state);
         }
         let stdout = if redirected.stdout_moved {
             Stream::Unknown
@@ -411,6 +415,22 @@ impl Walker<'_, '_> {
         self.emit(&state, &Execution::Run(Box::new(run.clone())));
         record_changes(&mut state, &run.effects, true);
         state
+    }
+
+    /// Returns the outcomes of a command that ran after its redirections left `redirected`,
+    /// with a stopped path besides where the command ended one: a redirection that fails
+    /// keeps the command from running, and bash goes on even after `exec` or `exit`, while
+    /// dash exits.
+    pub(super) fn after_redirects(
+        &mut self,
+        mut outcomes: Outcomes,
+        redirected: State,
+    ) -> Outcomes {
+        if outcomes.ended.any() {
+            let reason = "a redirection that may fail and leave the shell running";
+            outcomes.add(self.stop(redirected, reason).outcomes);
+        }
+        outcomes
     }
 
     /// Resolves effect specs from the state's working directory, dropping those on no file.
@@ -694,7 +714,7 @@ impl Walker<'_, '_> {
                 let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
                 let entry = self.apply_redirects(state, &redirected);
                 let outcomes = self.compound(body, vec![entry.clone()], &input);
-                after_redirects(outcomes, entry, &redirects.0.iter().collect::<Vec<_>>())
+                self.after_redirects(outcomes, entry)
             }
             None => self.compound(body, vec![state], stdin),
         };
@@ -789,6 +809,9 @@ impl Walker<'_, '_> {
             specs.extend(fallback(&values).effects);
         }
         let effects = self.resolve_all(&state, &specs);
+        if !builtin {
+            state.changes.ran_program();
+        }
         let program = Program {
             name: name.to_owned(),
             subcommand: behavior.subcommand.clone(),
@@ -1283,30 +1306,6 @@ fn product<T: Clone>(items: Vec<Vec<Vec<T>>>) -> Option<Vec<Vec<T>>> {
         readings = next;
     }
     Some(readings)
-}
-
-/// Returns the outcomes of a command that ran after its `redirects` left `redirected`, with a
-/// failed path besides where one may fail: a redirection that fails keeps the command from
-/// running and fails it, and bash goes on even after `exec` or `exit`, while dash exits.
-///
-/// Only `/dev/null`, which every user may open, never fails.
-pub(super) fn after_redirects(
-    mut outcomes: Outcomes,
-    redirected: State,
-    redirects: &[&ast::IoRedirect],
-) -> Outcomes {
-    let null = |word: &ast::Word| word.value == "/dev/null";
-    let may_fail = redirects.iter().any(|redirect| match redirect {
-        ast::IoRedirect::File(_, _, ast::IoFileRedirectTarget::Filename(word))
-        | ast::IoRedirect::OutputAndError(word, _) => !null(word),
-        ast::IoRedirect::File(..)
-        | ast::IoRedirect::HereDocument(..)
-        | ast::IoRedirect::HereString(..) => true,
-    });
-    if may_fail {
-        outcomes.fail.push(redirected);
-    }
-    outcomes
 }
 
 #[cfg(test)]

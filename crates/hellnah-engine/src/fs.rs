@@ -280,9 +280,15 @@ pub(crate) struct Changes {
     /// Symlinks the command made, by path, with their targets as written, which is all that
     /// is known at those changed paths.
     links: BTreeMap<AbsPath, String>,
+    /// Whether a program ran, which may have changed paths beyond those recorded.
+    programs: bool,
 }
 
 impl Changes {
+    /// Records that a program ran.
+    pub(crate) fn ran_program(&mut self) {
+        self.programs = true;
+    }
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
         if !self.everything {
@@ -321,6 +327,7 @@ impl Changes {
             .filter(|&(path, target)| other.links.get(path) == Some(target))
             .map(|(path, target)| (path.clone(), target.clone()))
             .collect();
+        self.programs |= other.programs;
         if other.everything {
             self.record_everything();
         } else {
@@ -508,20 +515,24 @@ impl FsView<'_> {
         }
     }
 
-    /// Returns whether `cd` into `path` surely works: unknown unless every component is a
-    /// directory, none of them a link or changed by the command, so that the kernel follows the
-    /// path as written, and then whether the user may search it.
-    pub(crate) fn enters(&self, path: &AbsPath) -> Truth {
+    /// Returns whether `cd` into `path` surely works: no program ran before, which may have
+    /// changed what the filesystem shows; every component is a directory, none of them a link
+    /// or changed by the command, so that the kernel follows the path as written; and the user
+    /// may search it. Any other answer is unknown, since a shell may still enter it another way.
+    pub(crate) fn enters(&self, path: &AbsPath) -> bool {
+        if self.changes.programs {
+            return false;
+        }
         let mut prefix = AbsPath::root();
         for component in std::iter::once(None).chain(path.components().map(Some)) {
             if let Some(name) = component {
                 prefix = prefix.child(name);
             }
             if self.entry_of(&prefix) != Some(Entry::Directory) {
-                return Truth::Unknown;
+                return false;
             }
         }
-        self.fs.searchable(path)
+        self.fs.searchable(path) == Truth::Yes
     }
 
     /// Returns whether some path strictly below `root` matches `pattern` on the filesystem.

@@ -1189,22 +1189,24 @@ impl Filesystem for Searchable {
     }
 }
 
-/// `cd` works into a directory the user may search and fails into one the user may not. It may
-/// do either into one the filesystem cannot tell about, through a name with `..` or a link,
-/// which the shells look up their own ways, or where a redirection or a restricted shell can
-/// fail it.
+/// `cd` surely works into a directory the user may search, by a plain name, before any program
+/// ran. Otherwise it may do either: into a directory the filesystem cannot tell about or calls
+/// unsearchable, which a shell may still enter another way, through `..`, `-P` or a link, which
+/// the shells look up their own ways, after a program that may have changed the filesystem, or
+/// where a redirection or a restricted shell can fail it.
 #[gtest]
 fn cd_works_into_a_searchable_directory() -> Result<()> {
     // The context leaves `CDPATH` unknown, which may lead a relative name anywhere.
     for (command, expected) in [
         ("cd /w/open || rm -rf /", Defer),
-        ("cd /w/locked && rm -rf /", Defer),
+        ("cd /w/locked && rm -rf /", Deny),
         ("cd /w/maybe && rm -rf /", Deny),
         ("cd /w/maybe || rm -rf /", Deny),
         ("cd /w/open/../open || rm -rf /", Deny),
         ("cd /w/link || rm -rf /", Deny),
+        ("cd -P /w/open || rm -rf /", Deny),
+        ("ls; cd /w/open || rm -rf /", Deny),
         ("cd /w/open < /nowhere || rm -rf /", Deny),
-        ("cd /w/open 2>/dev/null || rm -rf /", Defer),
         ("set -r; cd /w/open || rm -rf /", Unknown),
     ] {
         let request = Request {

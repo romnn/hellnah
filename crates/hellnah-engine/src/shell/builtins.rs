@@ -267,10 +267,14 @@ impl Walker<'_, '_> {
     /// `cd`, which fails into a path that is no directory, surely works into a plain name, and
     /// otherwise forks into a path where it worked and one where it did not.
     ///
-    /// A plain name is written without `..`, from a directory whose name holds no link, and
-    /// leads through directories alone into one the user may search: bash and zsh then enter
-    /// it alike, as the kernel follows it. A name with `..`, `$HOME` and a link each bring in
-    /// the shells' own lookups and fallbacks, which the walk does not follow.
+    /// A plain name is written without `..` or `-P`, from a directory whose name holds no link,
+    /// and leads through directories alone into one the user may search, as [`FsView::enters`]
+    /// checks: bash and zsh then enter it alike, as the kernel follows it. A name with `..`,
+    /// `-P`, `$HOME` and a link each bring in the shells' own lookups and fallbacks, which the
+    /// walk does not follow. A redirection that may fail the `cd` gives the command a failed
+    /// path of its own.
+    ///
+    /// [`FsView::enters`]: crate::fs::FsView::enters
     ///
     /// Only the forms [`cd_target`] reads have a known target; any other, and `pushd`, `popd`
     /// and `chdir`, leave the directory unknown where they worked.
@@ -302,14 +306,15 @@ impl Walker<'_, '_> {
         };
         let plain = matches!(
             &target,
-            Some(CdTarget::Dir { text, .. }) if !text.split('/').any(|part| part == "..")
+            Some(CdTarget::Dir { text, physical: false })
+                if !text.split('/').any(|part| part == "..")
         ) && cwd.logical == cwd.physical;
         let enters = match &cwd.physical {
             Place::Exact(path) => {
                 let view = self.view(&state);
                 match view.is_directory(path) {
                     Truth::No => Truth::No,
-                    Truth::Yes if plain => view.enters(path),
+                    Truth::Yes if plain && view.enters(path) => Truth::Yes,
                     Truth::Yes | Truth::Unknown => Truth::Unknown,
                 }
             }
