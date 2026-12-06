@@ -264,11 +264,13 @@ impl Walker<'_, '_> {
         Ok(true)
     }
 
-    /// `cd`, which works into a directory the user may search, fails into a path that is no
-    /// directory, and otherwise forks into a path where it worked and one where it did not.
+    /// `cd`, which fails into a path that is no directory, surely works into a plain name, and
+    /// otherwise forks into a path where it worked and one where it did not.
     ///
-    /// A name with a `..` component always forks: the shells check the components before it,
-    /// which the resolved path no longer shows, and bash and zsh fall back differently.
+    /// A plain name is written without `..`, from a directory whose name holds no link, and
+    /// leads through directories alone into one the user may search: bash and zsh then enter
+    /// it alike, as the kernel follows it. A name with `..`, `$HOME` and a link each bring in
+    /// the shells' own lookups and fallbacks, which the walk does not follow.
     ///
     /// Only the forms [`cd_target`] reads have a known target; any other, and `pushd`, `popd`
     /// and `chdir`, leave the directory unknown where they worked.
@@ -298,13 +300,20 @@ impl Walker<'_, '_> {
             }
             None => Cwd::unknown(),
         };
-        let climbs = match &target {
-            Some(CdTarget::Dir { text, .. }) => text.split('/').any(|part| part == ".."),
-            Some(CdTarget::Home) | None => false,
-        };
+        let plain = matches!(
+            &target,
+            Some(CdTarget::Dir { text, .. }) if !text.split('/').any(|part| part == "..")
+        ) && cwd.logical == cwd.physical;
         let enters = match &cwd.physical {
-            Place::Exact(path) if !climbs => self.view(&state).enters(path),
-            Place::Exact(_) | Place::Below(_) | Place::Unknown => Truth::Unknown,
+            Place::Exact(path) => {
+                let view = self.view(&state);
+                match view.is_directory(path) {
+                    Truth::No => Truth::No,
+                    Truth::Yes if plain => view.enters(path),
+                    Truth::Yes | Truth::Unknown => Truth::Unknown,
+                }
+            }
+            Place::Below(_) | Place::Unknown => Truth::Unknown,
         };
         let mut moved = state.clone();
         match state.cwd.logical.exact() {

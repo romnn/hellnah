@@ -185,7 +185,7 @@ impl Walker<'_, '_> {
             outcomes.fail.clear();
         }
         if !redirects.is_empty() {
-            outcomes = after_redirects(outcomes, state);
+            outcomes = after_redirects(outcomes, state, &redirects);
         }
         let stdout = if redirected.stdout_moved {
             Stream::Unknown
@@ -694,7 +694,7 @@ impl Walker<'_, '_> {
                 let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
                 let entry = self.apply_redirects(state, &redirected);
                 let outcomes = self.compound(body, vec![entry.clone()], &input);
-                after_redirects(outcomes, entry)
+                after_redirects(outcomes, entry, &redirects.0.iter().collect::<Vec<_>>())
             }
             None => self.compound(body, vec![state], stdin),
         };
@@ -1285,11 +1285,27 @@ fn product<T: Clone>(items: Vec<Vec<Vec<T>>>) -> Option<Vec<Vec<T>>> {
     Some(readings)
 }
 
-/// Returns the outcomes of a command that ran after its redirections left `redirected`, with a
-/// failed path besides: a redirection that fails keeps the command from running and fails it,
-/// and bash goes on even after `exec` or `exit`, while dash exits.
-pub(super) fn after_redirects(mut outcomes: Outcomes, redirected: State) -> Outcomes {
-    outcomes.fail.push(redirected);
+/// Returns the outcomes of a command that ran after its `redirects` left `redirected`, with a
+/// failed path besides where one may fail: a redirection that fails keeps the command from
+/// running and fails it, and bash goes on even after `exec` or `exit`, while dash exits.
+///
+/// Only `/dev/null`, which every user may open, never fails.
+pub(super) fn after_redirects(
+    mut outcomes: Outcomes,
+    redirected: State,
+    redirects: &[&ast::IoRedirect],
+) -> Outcomes {
+    let null = |word: &ast::Word| word.value == "/dev/null";
+    let may_fail = redirects.iter().any(|redirect| match redirect {
+        ast::IoRedirect::File(_, _, ast::IoFileRedirectTarget::Filename(word))
+        | ast::IoRedirect::OutputAndError(word, _) => !null(word),
+        ast::IoRedirect::File(..)
+        | ast::IoRedirect::HereDocument(..)
+        | ast::IoRedirect::HereString(..) => true,
+    });
+    if may_fail {
+        outcomes.fail.push(redirected);
+    }
     outcomes
 }
 

@@ -508,12 +508,20 @@ impl FsView<'_> {
         }
     }
 
-    /// Returns whether `cd` into `path` works: it leads to a directory the user may search.
+    /// Returns whether `cd` into `path` surely works: unknown unless every component is a
+    /// directory, none of them a link or changed by the command, so that the kernel follows the
+    /// path as written, and then whether the user may search it.
     pub(crate) fn enters(&self, path: &AbsPath) -> Truth {
-        let searchable = self
-            .resolve(path.as_str(), true)
-            .map_or(Truth::Unknown, |physical| self.fs.searchable(&physical));
-        self.is_directory(path).and(searchable)
+        let mut prefix = AbsPath::root();
+        for component in std::iter::once(None).chain(path.components().map(Some)) {
+            if let Some(name) = component {
+                prefix = prefix.child(name);
+            }
+            if self.entry_of(&prefix) != Some(Entry::Directory) {
+                return Truth::Unknown;
+            }
+        }
+        self.fs.searchable(path)
     }
 
     /// Returns whether some path strictly below `root` matches `pattern` on the filesystem.

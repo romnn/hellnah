@@ -449,7 +449,8 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                     let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
                     let entry = self.apply_redirects(state, &redirected);
                     let ran = self.compound(compound, vec![entry.clone()], &input);
-                    outcomes.add(super::command::after_redirects(ran, entry));
+                    let redirects: Vec<_> = redirects.0.iter().collect();
+                    outcomes.add(super::command::after_redirects(ran, entry, &redirects));
                 }
                 Ran {
                     outcomes: self.limit_outcomes(outcomes),

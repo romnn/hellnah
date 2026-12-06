@@ -1162,13 +1162,16 @@ fn context() -> Context {
 }
 
 /// [`OneFile`] with three directories in `/w`: `open`, which the user may search, `locked`,
-/// which the user may not, and `maybe`, which the filesystem cannot tell about.
+/// which the user may not, and `maybe`, which the filesystem cannot tell about; and `link`, a
+/// link to `open`. `/dev/null` is a device.
 struct Searchable;
 
 impl Filesystem for Searchable {
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
         match path.as_str() {
-            "/w/open" | "/w/locked" | "/w/maybe" => Some(Entry::Directory),
+            "/w/open" | "/w/locked" | "/w/maybe" | "/dev" => Some(Entry::Directory),
+            "/w/link" => Some(Entry::Symlink("/w/open".to_owned())),
+            "/dev/null" => Some(Entry::Device),
             _ => OneFile.entry(path),
         }
     }
@@ -1187,8 +1190,8 @@ impl Filesystem for Searchable {
 }
 
 /// `cd` works into a directory the user may search and fails into one the user may not. It may
-/// do either into one the filesystem cannot tell about, through a name with `..`, whose
-/// earlier components the shell checks too, or where a redirection or a restricted shell can
+/// do either into one the filesystem cannot tell about, through a name with `..` or a link,
+/// which the shells look up their own ways, or where a redirection or a restricted shell can
 /// fail it.
 #[gtest]
 fn cd_works_into_a_searchable_directory() -> Result<()> {
@@ -1199,7 +1202,9 @@ fn cd_works_into_a_searchable_directory() -> Result<()> {
         ("cd /w/maybe && rm -rf /", Deny),
         ("cd /w/maybe || rm -rf /", Deny),
         ("cd /w/open/../open || rm -rf /", Deny),
+        ("cd /w/link || rm -rf /", Deny),
         ("cd /w/open < /nowhere || rm -rf /", Deny),
+        ("cd /w/open 2>/dev/null || rm -rf /", Defer),
         ("set -r; cd /w/open || rm -rf /", Unknown),
     ] {
         let request = Request {
