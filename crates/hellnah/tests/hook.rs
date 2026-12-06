@@ -14,9 +14,10 @@ fn default_policy() -> PathBuf {
 /// Writes the example policy with `log` set and a `mode` for one harness, as
 /// `<tmp>/policies/<name>.toml`, and returns its path.
 fn policy_with(name: &str, harness: &str, mode: &str, log: &std::path::Path) -> Result<PathBuf> {
+    // The header starts a line; a checkout on Windows may end lines with CRLF.
     let text = std::fs::read_to_string(default_policy())?.replacen(
-        "[settings]\n",
-        &format!("[settings]\nlog = {:?}\n", log.to_str().or_fail()?),
+        "\n[settings]",
+        &format!("\n[settings]\nlog = {:?}", log.to_str().or_fail()?),
         1,
     );
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("policies/{name}.toml"));
