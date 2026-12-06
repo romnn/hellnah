@@ -407,6 +407,25 @@ fn values_and_flags_are_read_from_the_parse() {
             "grep -q \"$p\" notes.txt",
             Truth::Yes,
         ),
+        // Two spellings or a negation of one option are that option given twice.
+        (
+            "value(\"--col\") == \"always\"",
+            "grep",
+            "grep --col=always --color=never x notes.txt",
+            Truth::Unknown,
+        ),
+        (
+            "value(\"--color\") == \"always\"",
+            "git branch",
+            "git branch --color=always --no-color --list",
+            Truth::Unknown,
+        ),
+        (
+            "value(\"-w\") == \"\"",
+            "gh pr checks",
+            "gh pr checks 12 --web=false",
+            Truth::Unknown,
+        ),
         ("flags == []", "ls", "ls -l", Truth::Unknown),
         ("flags == []", "ls", "ls src", Truth::Yes),
     ] {

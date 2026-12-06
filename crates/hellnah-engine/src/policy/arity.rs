@@ -130,6 +130,7 @@ impl Arities {
             .into_iter()
             .map(|(name, word, given)| Occurrence {
                 name: name.to_owned(),
+                key: name.to_owned(),
                 spellings: vec![name.to_owned(), word.to_owned()],
                 given,
                 leading: false,

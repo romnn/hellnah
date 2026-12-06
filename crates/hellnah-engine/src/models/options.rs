@@ -325,16 +325,16 @@ impl Parsed {
                 .filter(|(name, _)| name.starts_with("--"))
                 .map_or(&**word, |(name, _)| name);
             let mut spellings = vec![written.to_owned()];
-            let name = if *negated {
-                format!("--no-{}", option.long.unwrap_or_default())
-            } else {
-                spellings.extend(option.names().map(|long| format!("--{long}")));
-                spellings.extend(option.short.map(|short| format!("-{short}")));
-                match (option.long, option.short) {
-                    (Some(long), _) => format!("--{long}"),
-                    (None, Some(short)) => format!("-{short}"),
-                    (None, None) => continue,
-                }
+            spellings.extend(option.names().map(|long| format!("--{long}")));
+            spellings.extend(option.short.map(|short| format!("-{short}")));
+            let key = match (option.long, option.short) {
+                (Some(long), _) => format!("--{long}"),
+                (None, Some(short)) => format!("-{short}"),
+                (None, None) => continue,
+            };
+            let name = match option.long {
+                Some(long) if *negated => format!("--no-{long}"),
+                _ => key.clone(),
             };
             let given = match (value, option.takes) {
                 _ if *negated => Given::Switch,
@@ -346,6 +346,7 @@ impl Parsed {
             };
             occurrences.push(Occurrence {
                 name,
+                key,
                 spellings,
                 given,
                 leading,
@@ -361,7 +362,9 @@ pub(crate) struct Occurrence {
     /// Its canonical name: its long name, `--no-` and its long name for a negation, or its
     /// short name, as `-s`; for an `[options]` table, the spelling the table lists.
     pub(crate) name: String,
-    /// The spellings that name it, the canonical one included.
+    /// The option it gives, the same for its negation: its canonical name without `--no-`.
+    pub(crate) key: String,
+    /// The spellings that name the option, the canonical one and the word as written included.
     pub(crate) spellings: Vec<String>,
     pub(crate) given: Given,
     /// Whether it comes before the program's command, as git's `-C` does.

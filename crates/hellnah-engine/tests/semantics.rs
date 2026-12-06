@@ -2701,10 +2701,15 @@ fn options_give_values_and_lists() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/gh", "/usr/bin/git"]
+        executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/tmux"]
 
         [options]
         mytool = { "--output" = 1 }
+
+        # Allows every tmux call the deny below leaves alone.
+        [[rule]]
+        command = "tmux"
+        then = "allow"
 
         [[rule]]
         command = "tmux kill-server"
@@ -2739,12 +2744,13 @@ fn options_give_values_and_lists() -> Result<()> {
     for (command, decision) in [
         ("tmux kill-server", Decision::AlwaysDeny),
         ("tmux -L default kill-server", Decision::AlwaysDeny),
-        ("tmux -L agent-x kill-server", Decision::LetHarnessDecide),
-        ("tmux -S /tmp/s kill-server", Decision::LetHarnessDecide),
+        ("tmux -L agent-x kill-server", Decision::Allow),
+        ("tmux -S /tmp/s kill-server", Decision::Allow),
         ("tmux -L \"$l\" kill-server", Decision::AskUser),
-        // An unknown word may hold the label and the command, so the rule may apply, and no
-        // allow can.
+        // An unknown word may hold the label and the command, so the deny may apply, and the
+        // allow does not.
         ("tmux -L $words", Decision::LetHarnessDecide),
+        ("tmux -L agent-x list-sessions", Decision::Allow),
         ("gh pr merge 12 -s", Decision::Allow),
         // A value is not an option, so only `--body` is given.
         ("gh pr merge 12 --body --squash", Decision::Allow),

@@ -448,9 +448,17 @@ fn answer(
         (Predicate::Value, View::Run { run, policy, .. }) => {
             let spelling = spelled.first()?;
             let value = agreed(&occurrences(policy, run)?, |given| {
-                let named: Vec<&Occurrence> = given
+                // Every occurrence of the options the spelling names, however each is written.
+                let options: Vec<(&str, bool)> = given
                     .iter()
                     .filter(|occurrence| occurrence.spellings.contains(spelling))
+                    .map(|occurrence| (occurrence.key.as_str(), occurrence.leading))
+                    .collect();
+                let named: Vec<&Occurrence> = given
+                    .iter()
+                    .filter(|occurrence| {
+                        options.contains(&(occurrence.key.as_str(), occurrence.leading))
+                    })
                     .collect();
                 let mut value: Option<&str> = None;
                 for occurrence in &named {
