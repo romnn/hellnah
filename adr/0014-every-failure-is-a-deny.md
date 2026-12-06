@@ -23,7 +23,8 @@ Every failure hellnah itself can catch is answered as a deny in the harness's ow
   every harness reads as a block, the shims' `defer` in log-only mode included.
 
 A value hellnah cannot look up is unknown, not a failure, and goes through the rules as unknown
-(ADR 2). In log-only mode a failure lets the call go on, since that mode only records.
+(ADR 2). In log-only mode a failure lets the call go on, since that mode only records, once the
+decision has read that mode from the settings (ADR 15).
 
 ## Consequences
 

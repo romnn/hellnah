@@ -222,7 +222,7 @@ fn temporary_home_policy() -> Option<std::ffi::OsString> {
 
 /// Loads the policy, or explains how to repair it.
 fn load(path: Result<&Path, &str>) -> Result<Policy, String> {
-    parsed(path)?.compile().map_err(not_loaded)
+    parsed(path)?.compile().map_err(|err| not_loaded(&err))
 }
 
 /// Reads and parses the policy's files and checks their settings, or explains how to repair
@@ -234,10 +234,10 @@ fn parsed(path: Result<&Path, &str>) -> Result<PolicyFiles, String> {
             .iter()
             .map(|(name, text)| (name.as_str(), text.as_str())),
     )
-    .map_err(not_loaded)
+    .map_err(|err| not_loaded(&err))
 }
 
-fn not_loaded(err: hellnah_engine::PolicyError) -> String {
+fn not_loaded(err: &hellnah_engine::PolicyError) -> String {
     format!("the policy does not load: {err}")
 }
 
@@ -686,7 +686,7 @@ fn drain(
                 return Ok(kept);
             }
             let room = keep.saturating_sub(kept.len()).min(read);
-            kept.extend_from_slice(&chunk[..room]);
+            kept.extend(chunk.iter().take(room));
             // The mode is published as soon as its line is whole, for a decision that then
             // fails to finish.
             if let Some(mode) = &mode
@@ -711,7 +711,7 @@ fn printed_mode(printed: &[u8]) -> Option<Mode> {
     struct Printed {
         mode: Mode,
     }
-    let line = &printed[..printed.iter().position(|&byte| byte == b'\n')?];
+    let (line, _) = printed.split_at_checked(printed.iter().position(|&byte| byte == b'\n')?)?;
     // A struct also reads from an array, which no mode line is.
     if line.len() > MAX_MODE_BYTES || line.first() != Some(&b'{') {
         return None;
@@ -728,7 +728,8 @@ fn after_mode(printed: &[u8]) -> &[u8] {
         Some(_) => printed
             .iter()
             .position(|&byte| byte == b'\n')
-            .map_or(printed, |end| &printed[end + 1..]),
+            .and_then(|end| printed.get(end + 1..))
+            .unwrap_or(printed),
         None => printed,
     }
 }
@@ -901,7 +902,7 @@ fn decide(
 /// [`Decision`] orders its variants from the least strict to the most, so an allow needs every
 /// request allowed.
 fn verdict(files: Result<PolicyFiles, String>, requests: &[Request]) -> Verdict {
-    let policy = match files.and_then(|files| files.compile().map_err(not_loaded)) {
+    let policy = match files.and_then(|files| files.compile().map_err(|err| not_loaded(&err))) {
         Ok(policy) => policy,
         // A broken policy cannot tell a hard deny from anything else, so it denies everything.
         Err(message) => {
