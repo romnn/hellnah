@@ -111,7 +111,7 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{Payload, answer, request};
-    use hellnah_engine::{Action, Decision, Dialect, Environment, FileAccess, Verdict};
+    use hellnah_engine::{Action, Decision, Dialect, Environment, FileAccess, Reason, Verdict};
 
     fn payload(json: &serde_json::Value) -> Payload {
         serde_json::from_value(json.clone()).unwrap()
@@ -176,9 +176,8 @@ mod tests {
     #[test]
     fn answers_strictly() {
         let verdict = |decision| Verdict {
-            triggers: Vec::new(),
             decision,
-            reasons: vec!["Because.".to_owned()],
+            reasons: vec![Reason::plain("Because.")],
         };
         assert_eq!(answer(&verdict(Decision::LetHarnessDecide)), None);
         for (decision, native) in [

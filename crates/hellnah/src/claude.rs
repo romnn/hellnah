@@ -298,7 +298,7 @@ fn ends_quoted(line: &str, mut quoted: bool) -> bool {
 mod tests {
     use super::{Environment, Payload, answer, defined_names, request};
     use crate::MAX_ANSWER_BYTES;
-    use hellnah_engine::{Action, Decision, Dialect, FileAccess, Verdict};
+    use hellnah_engine::{Action, Decision, Dialect, FileAccess, Reason, Verdict};
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {
         Payload {
@@ -394,15 +394,13 @@ mod tests {
     #[test]
     fn answers_natively() {
         let silent = Verdict {
-            triggers: Vec::new(),
             decision: Decision::LetHarnessDecide,
             reasons: Vec::new(),
         };
         assert_eq!(answer(&silent), None);
         let deny = Verdict {
-            triggers: Vec::new(),
             decision: Decision::AlwaysDeny,
-            reasons: vec!["No.".to_owned()],
+            reasons: vec![Reason::plain("No.")],
         };
         let text = answer(&deny).unwrap();
         assert!(text.ends_with('\n'));
@@ -415,9 +413,8 @@ mod tests {
         // A long reason is cut, and one that escaping lengthens past the bound is replaced.
         for reason in ["x".repeat(2000), "\"quoted\" ".repeat(200)] {
             let long = Verdict {
-                triggers: Vec::new(),
                 decision: Decision::AskUser,
-                reasons: vec![reason],
+                reasons: vec![Reason::plain(reason)],
             };
             let text = answer(&long).unwrap();
             assert!(text.len() <= MAX_ANSWER_BYTES);

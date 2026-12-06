@@ -34,7 +34,12 @@ fn corpus_decides_exactly() -> Result<()> {
                     case.line,
                     case.expect,
                     verdict.decision,
-                    verdict.reasons.join(" ")
+                    verdict
+                        .reasons
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(" ")
                 ));
             }
         }

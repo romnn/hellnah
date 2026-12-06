@@ -136,7 +136,7 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{Payload, answer, patch_actions, requests};
-    use hellnah_engine::{Action, Decision, Dialect, Environment, FileAccess, Verdict};
+    use hellnah_engine::{Action, Decision, Dialect, Environment, FileAccess, Reason, Verdict};
     use indoc::indoc;
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {
@@ -241,9 +241,8 @@ mod tests {
     #[test]
     fn answers_natively() {
         let verdict = |decision| Verdict {
-            triggers: Vec::new(),
             decision,
-            reasons: vec!["Because.".to_owned()],
+            reasons: vec![Reason::plain("Because.")],
         };
         assert_eq!(answer(&verdict(Decision::Allow)), None);
         assert_eq!(answer(&verdict(Decision::LetHarnessDecide)), None);

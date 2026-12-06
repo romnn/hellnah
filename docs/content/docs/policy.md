@@ -72,7 +72,7 @@ an edit to the policy, with nothing to change or trust again in the harness.
 A rule answers one of three ways:
 
 - `deny`: the call does not run, and the agent reads what the rule matched and its `reason`, as
-  `[git push --force] - Force pushes rewrite shared history.`
+  `[git push] - Force pushes rewrite shared history.`
 - `ask`: the harness asks you before the call runs, or denies it where it cannot ask.
 - `allow`: the call runs without asking.
 

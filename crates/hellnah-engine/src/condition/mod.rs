@@ -68,8 +68,6 @@ pub(crate) struct ConditionError {
 /// A checked condition.
 #[derive(Clone, Debug)]
 pub(crate) struct Condition {
-    /// The expression as the policy writes it.
-    pub(crate) source: String,
     /// The checked expression, each predicate call replaced by the variable of its answer.
     expression: IdedExpr,
     /// The names it reads, by spelling.
@@ -144,7 +142,6 @@ impl Condition {
         let mut expression = program.expression().clone();
         answered(&mut expression, &found.calls);
         Ok(Self {
-            source: source.to_owned(),
             expression,
             names: found.names,
             calls: found.calls,

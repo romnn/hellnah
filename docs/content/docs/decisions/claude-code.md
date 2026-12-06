@@ -21,7 +21,7 @@ rule matched, in brackets, then the first rule's reason. The answer `hellnah` pr
 force push:
 
 ```json
-{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hellnah: [git push --force origin main] - Force pushes rewrite shared history."}}
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hellnah: [git push] - Force pushes rewrite shared history."}}
 ```
 
 ## When hellnah fails

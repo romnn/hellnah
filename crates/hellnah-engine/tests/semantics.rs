@@ -99,8 +99,10 @@ fn outcome(verdict: &hellnah_engine::Verdict) -> Expect {
         // A reason says why every call is not allowed; only these say hellnah could not tell.
         Decision::LetHarnessDecide
             if verdict.reasons.iter().any(|reason| {
-                reason.starts_with("could not rule out: ")
-                    || reason.starts_with("part of the command cannot be analyzed: ")
+                reason.text.starts_with("could not rule out: ")
+                    || reason
+                        .text
+                        .starts_with("part of the command cannot be analyzed: ")
             }) =>
         {
             Unknown
@@ -2218,7 +2220,7 @@ fn kubectl_named_kubeconfig() -> Result<()> {
             verdict
                 .reasons
                 .iter()
-                .any(|reason| reason.contains(credentials)),
+                .any(|reason| reason.text.contains(credentials)),
             eq(names),
             "for {command:?}: {:?}",
             verdict.reasons
@@ -2685,8 +2687,8 @@ fn reasons_come_from_the_deciding_rules() -> Result<()> {
         then = "allow"
     "#})?;
     expect_that!(
-        policy.decide_example("git push --force").reasons,
-        elements_are![eq("Force pushes rewrite shared history.")]
+        written(&policy.decide_example("git push --force")),
+        elements_are![eq("[git push] Force pushes rewrite shared history.")]
     );
     for (command, reason) in [
         ("ls | tail -3", "no rule allows `tail -3`"),
@@ -2706,18 +2708,26 @@ fn reasons_come_from_the_deciding_rules() -> Result<()> {
             eq(Decision::LetHarnessDecide),
             "{command}"
         );
-        expect_that!(verdict.reasons, contains(eq(reason)), "{command}");
+        expect_that!(written(&verdict), contains(eq(reason)), "{command}");
     }
     Ok(())
 }
 
-/// Each rule that denies or asks says what it matched: the command line that runs, or the
-/// access and the path, with the rule's condition when it is short.
+/// Returns a verdict's reasons as the log writes them, each after its trigger.
+fn written(verdict: &hellnah_engine::Verdict) -> Vec<String> {
+    verdict.reasons.iter().map(ToString::to_string).collect()
+}
+
+/// Each rule that denies or asks says what its subject matched: the program and the command
+/// words it names, the program for `"*"`, or the access and the path, with where it leads.
 #[gtest]
 fn triggers_say_what_matched() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
+
+        [fixture]
+        links = { "/w/hosts" = "/etc/hosts" }
 
         [[rule]]
         command = "git push"
@@ -2734,22 +2744,22 @@ fn triggers_say_what_matched() -> Result<()> {
         then = "ask"
     "#})?;
     for (command, triggers) in [
-        ("git -C /w push", vec!["git -C /w push"]),
-        ("eval \"$x\"", vec!["eval <unknown>"]),
-        (
-            "echo hi > /etc/hosts",
-            vec!["write /etc/hosts, outside(workspace)"],
-        ),
+        ("git -C /w push --force", vec!["git push"]),
+        ("eval \"$x\"", vec!["eval"]),
+        ("echo hi > /etc/hosts", vec!["write /etc/hosts"]),
+        ("echo hi > /w/hosts", vec!["write /w/hosts -> /etc/hosts"]),
         (
             "git push; echo hi > /etc/hosts",
-            vec!["git push", "write /etc/hosts, outside(workspace)"],
+            vec!["git push", "write /etc/hosts"],
         ),
     ] {
-        expect_that!(
-            policy.decide_example(command).triggers,
-            eq(&triggers),
-            "{command}"
-        );
+        let verdict = policy.decide_example(command);
+        let found: Vec<&str> = verdict
+            .reasons
+            .iter()
+            .filter_map(|reason| reason.trigger.as_deref())
+            .collect();
+        expect_that!(found, eq(&triggers), "{command}");
     }
     Ok(())
 }
@@ -2772,8 +2782,8 @@ fn reasons_are_never_blank() -> Result<()> {
         then = "allow"
     "#})?;
     expect_that!(
-        policy.decide_example("git push").reasons,
-        elements_are![eq("rule at line 4 (git push) matched")]
+        written(&policy.decide_example("git push")),
+        elements_are![eq("[git push] rule at line 4 (git push) matched")]
     );
     let read = Request {
         action: Action::File {
@@ -2785,7 +2795,7 @@ fn reasons_are_never_blank() -> Result<()> {
     let verdict = hellnah_engine::decide(&policy, &read, &OneFile);
     expect_that!(verdict.decision, eq(Decision::LetHarnessDecide));
     expect_that!(
-        verdict.reasons,
+        written(&verdict),
         elements_are![eq("an allow covers commands, never a file tool")]
     );
     Ok(())

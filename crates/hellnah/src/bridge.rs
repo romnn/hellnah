@@ -269,7 +269,6 @@ mod tests {
             Decision::LetHarnessDecide,
         ] {
             let verdict = Verdict {
-                triggers: Vec::new(),
                 decision,
                 reasons: Vec::new(),
             };

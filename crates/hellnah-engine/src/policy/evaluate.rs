@@ -13,7 +13,7 @@
 
 use super::{Locations, Named, Policy, Rule};
 use crate::condition::{Subject, View};
-use crate::decision::{Decision, Verdict};
+use crate::decision::{Decision, Reason, Verdict};
 use crate::execution::{EffectKind, Execution, Identity, Program, Run, Subcommand};
 use crate::fs::FsView;
 use crate::models;
@@ -73,21 +73,23 @@ impl Reached {
     }
 }
 
-/// The reasons of the rules that gave one answer, and what each matched.
+/// The reasons of the rules that gave one answer, each with what its rule matched.
 #[derive(Default)]
-struct Answered {
-    reasons: Vec<String>,
-    triggers: Vec<String>,
-}
+struct Answered(Vec<Reason>);
 
 impl Answered {
-    fn add(&mut self, trigger: String, reason: String) {
-        add(&mut self.triggers, trigger);
-        add(&mut self.reasons, reason);
+    fn add(&mut self, trigger: String, text: String) {
+        add(
+            &mut self.0,
+            Reason {
+                trigger: Some(trigger),
+                text,
+            },
+        );
     }
 
     fn is_empty(&self) -> bool {
-        self.reasons.is_empty()
+        self.0.is_empty()
     }
 }
 
@@ -285,7 +287,7 @@ impl<'policy> Evaluator<'policy> {
                 // denies like every other failure.
                 Err(error) => {
                     self.denials.add(
-                        rule.label.clone(),
+                        trigger(view),
                         format!("{} failed to evaluate: {error}", rule.label),
                     );
                     return Reached::NEITHER;
@@ -306,10 +308,10 @@ impl<'policy> Evaluator<'policy> {
         ] {
             match (answer, truth) {
                 (Some(Decision::AlwaysDeny), Truth::Yes) => {
-                    self.denials.add(trigger(rule, view), reason.clone());
+                    self.denials.add(trigger(view), reason.clone());
                 }
                 (Some(Decision::AskUser), Truth::Yes) => {
-                    self.asks.add(trigger(rule, view), reason.clone());
+                    self.asks.add(trigger(view), reason.clone());
                 }
                 // A command the rule names, about which hellnah cannot tell whether the
                 // restriction applies, needs a person (#89).
@@ -317,7 +319,7 @@ impl<'policy> Evaluator<'policy> {
                     if named && subject == Truth::Yes =>
                 {
                     self.asks
-                        .add(trigger(rule, view), format!("could not rule out: {reason}"));
+                        .add(trigger(view), format!("could not rule out: {reason}"));
                 }
                 (Some(Decision::AlwaysDeny | Decision::AskUser), Truth::Unknown) => {
                     self.all_allowed = false;
@@ -357,42 +359,40 @@ impl<'policy> Evaluator<'policy> {
         } else {
             Decision::LetHarnessDecide
         };
-        let (reasons, triggers) = match decision {
-            Decision::AlwaysDeny => (self.denials.reasons, self.denials.triggers),
-            Decision::AskUser => (self.asks.reasons, self.asks.triggers),
+        let reasons = match decision {
+            Decision::AlwaysDeny => self.denials.0,
+            Decision::AskUser => self.asks.0,
             // Every answer but an allow says why; an allow needs a program of the call's own,
             // which wrappers and the shell's own steps are not.
-            Decision::LetHarnessDecide if self.undecided.is_empty() => (
-                vec!["the call runs no program but wrappers and the shell's own steps".to_owned()],
-                Vec::new(),
-            ),
-            Decision::LetHarnessDecide => (self.undecided, Vec::new()),
-            Decision::Allow => (Vec::new(), Vec::new()),
+            Decision::LetHarnessDecide if self.undecided.is_empty() => vec![Reason::plain(
+                "the call runs no program but wrappers and the shell's own steps",
+            )],
+            Decision::LetHarnessDecide => self.undecided.into_iter().map(Reason::plain).collect(),
+            Decision::Allow => Vec::new(),
         };
         Outcome {
-            verdict: Verdict {
-                decision,
-                reasons,
-                triggers,
-            },
+            verdict: Verdict { decision, reasons },
             reached: self.reached,
             trace: self.trace,
         }
     }
 }
 
-/// Returns what a rule matched, for the start of its reason: the command line of the program
-/// that runs, such as `git reset --hard`, or the access and the path, where the path leads when
-/// that is elsewhere, and the rule's condition when it is short.
-fn trigger(rule: &Rule, view: &View<'_>) -> String {
-    const LONGEST: usize = 60;
-    let cut = |text: String| match text.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", text.get(..end).unwrap_or_default()),
-        None => text,
-    };
+/// Returns what a rule's subject matched, for the start of its reason: the program and the
+/// command words a command rule names, such as `git push`, the program for `"*"`, or the access
+/// and the path, with where it leads when that is elsewhere.
+fn trigger(view: &View<'_>) -> String {
     match view {
-        View::Run { run, .. } => match &run.program {
-            Some(program) => cut(program.command_line()),
+        View::Run {
+            named: Some(named), ..
+        } => std::iter::once(named.program.as_str())
+            .chain(named.subcommand.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" "),
+        View::Run {
+            run, named: None, ..
+        } => match &run.program {
+            Some(program) => program.name.clone(),
             // A run without a program in a shell is the shell's own redirection.
             None if run.transparent => "a redirection".to_owned(),
             None => "a file tool".to_owned(),
@@ -404,11 +404,7 @@ fn trigger(rule: &Rule, view: &View<'_>) -> String {
                 trigger.push_str(" -> ");
                 trigger.push_str(&object.described());
             }
-            if let Some(condition) = rule.when.as_ref().filter(|when| when.source.len() <= 40) {
-                trigger.push_str(", ");
-                trigger.push_str(condition.source.trim());
-            }
-            cut(trigger)
+            trigger
         }
     }
 }
@@ -419,7 +415,7 @@ fn file_name(file: &str) -> &str {
 }
 
 /// Adds a reason once.
-fn add(reasons: &mut Vec<String>, reason: String) {
+fn add<T: PartialEq>(reasons: &mut Vec<T>, reason: T) {
     if !reasons.contains(&reason) {
         reasons.push(reason);
     }
@@ -447,7 +443,6 @@ pub(crate) fn combine(outcomes: Vec<Outcome>) -> Outcome {
         verdict: Verdict {
             decision,
             reasons: Vec::new(),
-            triggers: Vec::new(),
         },
         reached: Reached::NEITHER,
         trace: None,
@@ -460,9 +455,6 @@ pub(crate) fn combine(outcomes: Vec<Outcome>) -> Outcome {
         if outcome.verdict.decision == decision {
             for reason in outcome.verdict.reasons {
                 add(&mut combined.verdict.reasons, reason);
-            }
-            for trigger in outcome.verdict.triggers {
-                add(&mut combined.verdict.triggers, trigger);
             }
         }
     }

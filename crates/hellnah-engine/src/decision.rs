@@ -77,9 +77,36 @@ impl fmt::Display for Decision {
 pub struct Verdict {
     /// The decision for the whole call.
     pub decision: Decision,
-    /// Why, one line per rule or analysis gap that led to the decision.
-    pub reasons: Vec<String>,
-    /// What each rule that denied or asked matched, such as `git push` or `write /etc/hosts`,
-    /// once each; empty for any other decision.
-    pub triggers: Vec<String>,
+    /// Why, one per rule or analysis gap that led to the decision.
+    pub reasons: Vec<Reason>,
+}
+
+/// Why a call got its decision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reason {
+    /// What the rule that denied or asked matched, such as `git push` or `write /etc/hosts`;
+    /// `None` for any other reason.
+    pub trigger: Option<String>,
+    /// Why, in words.
+    pub text: String,
+}
+
+impl Reason {
+    /// Returns a reason that no rule's match gave, such as what kept a call from being allowed.
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self {
+            trigger: None,
+            text: text.into(),
+        }
+    }
+}
+
+impl fmt::Display for Reason {
+    /// Writes the reason after its trigger in brackets, as `[git push] A push publishes commits.`
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(trigger) = &self.trigger {
+            write!(formatter, "[{trigger}] ")?;
+        }
+        formatter.write_str(&self.text)
+    }
 }
