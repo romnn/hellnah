@@ -208,17 +208,30 @@ impl EffectKind {
         }
     }
 
-    /// Parses the name the policy file uses.
-    pub(crate) fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "read" => Some(Self::Read),
-            "write" => Some(Self::Write),
-            "delete" => Some(Self::Delete),
-            "execute" => Some(Self::Execute),
-            "list" => Some(Self::List),
-            "unknown" => Some(Self::Unknown),
-            _ => None,
+    /// Returns the name the policy uses.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Delete => "delete",
+            Self::Execute => "execute",
+            Self::List => "list",
+            Self::Unknown => "unknown",
         }
+    }
+
+    /// Parses the name the policy uses.
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        [
+            Self::Read,
+            Self::Write,
+            Self::Delete,
+            Self::Execute,
+            Self::List,
+            Self::Unknown,
+        ]
+        .into_iter()
+        .find(|kind| kind.name() == name)
     }
 }
 

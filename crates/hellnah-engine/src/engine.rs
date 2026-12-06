@@ -53,7 +53,11 @@ pub(crate) fn decide_outcome(
                     let context = &request.context;
                     shell::analyze(command, dialect, &cwd, context, fs, &mut evaluator);
                 }
-                outcomes.push(evaluator.finish());
+                let mut outcome = evaluator.finish();
+                for traced in &mut outcome.trace {
+                    traced.reading = Some(dialect.clone());
+                }
+                outcomes.push(outcome);
             }
             combine(outcomes)
         }

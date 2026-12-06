@@ -96,8 +96,16 @@ fn outcome(verdict: &hellnah_engine::Verdict) -> Expect {
         Decision::AlwaysDeny => Deny,
         Decision::AskUser => Ask,
         Decision::Allow => Allow,
-        Decision::LetHarnessDecide if verdict.reasons.is_empty() => Defer,
-        Decision::LetHarnessDecide => Unknown,
+        // A reason says why every call is not allowed; only these say hellnah could not tell.
+        Decision::LetHarnessDecide
+            if verdict.reasons.iter().any(|reason| {
+                reason.starts_with("could not rule out: ")
+                    || reason.starts_with("part of the command cannot be analyzed: ")
+            }) =>
+        {
+            Unknown
+        }
+        Decision::LetHarnessDecide => Defer,
     }
 }
 
@@ -2589,6 +2597,85 @@ fn models_read_their_own_options() -> Result<()> {
             eq(expected),
             "for {command:?}"
         );
+    }
+    Ok(())
+}
+
+/// `explain` gives the decision and its reasons, then what each reading runs and how far it
+/// reached each rule; a call that is not allowed says what kept the allow from holding.
+#[gtest]
+fn explain_says_why() -> Result<()> {
+    let explain = |command: &str| -> Result<String> {
+        let request = Request {
+            action: shell(command, &[Dialect::Bash, Dialect::Zsh]),
+            context: context(),
+        };
+        Ok(hellnah_engine::explain(&policy()?, &request, &OneFile))
+    };
+    let allowed = explain("ls; ls /w")?;
+    expect_that!(
+        allowed,
+        starts_with("allow\n\nbash and zsh:\n  ls\n    runs /usr/bin/ls\n")
+    );
+    expect_that!(
+        allowed,
+        contains_substring("rule at line 34 (ls): then yes")
+    );
+    expect_that!(
+        explain("ls | tail -3")?,
+        starts_with("harness\n  no rule allows `tail`\n")
+    );
+    let asked = explain("cat .env")?;
+    expect_that!(asked, starts_with("ask\n"));
+    expect_that!(asked, contains_substring("(read access): then yes"));
+    let denied = explain("git push --force")?;
+    expect_that!(denied, starts_with("deny\n"));
+    expect_that!(denied, contains_substring("facts: git.force yes"));
+    Ok(())
+}
+
+/// A deny's reasons are those of the rules that denied, not of the weaker ones that also
+/// applied, and every call left to the harness says why.
+#[gtest]
+fn reasons_come_from_the_deciding_rules() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/ls", "/usr/bin/tail"]
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "deny"
+        reason = "Force pushes rewrite shared history."
+
+        [[rule]]
+        command = "git push"
+        then = "ask"
+        reason = "A push publishes commits."
+
+        [[rule]]
+        command = "ls"
+        then = "allow"
+    "#})?;
+    expect_that!(
+        policy.decide_example("git push --force").reasons,
+        elements_are![eq("Force pushes rewrite shared history.")]
+    );
+    for (command, reason) in [
+        ("ls | tail -3", "no rule allows `tail`"),
+        ("FOO=1 ls", "`ls` may run a file outside `programs`"),
+        ("cd /w", "no rule allows `cd`"),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            verdict.decision,
+            eq(Decision::LetHarnessDecide),
+            "{command}"
+        );
+        expect_that!(verdict.reasons, contains(eq(reason)), "{command}");
     }
     Ok(())
 }

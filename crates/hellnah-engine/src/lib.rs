@@ -23,6 +23,7 @@ mod condition;
 mod decision;
 mod engine;
 mod execution;
+mod explain;
 mod fs;
 mod models;
 mod path;
@@ -36,6 +37,7 @@ mod truth;
 
 pub use decision::{Decision, Verdict};
 pub use engine::decide;
+pub use explain::explain;
 pub use fs::{Entry, Filesystem, RealFilesystem};
 pub use path::AbsPath;
 pub use policy::{

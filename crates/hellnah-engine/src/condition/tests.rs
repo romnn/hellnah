@@ -73,9 +73,9 @@ fn runs_in(policy: &Policy, command: &str) -> Vec<Run> {
         &mut evaluator,
     );
     evaluator
-        .observed
+        .trace
         .into_iter()
-        .filter_map(|execution| match execution {
+        .filter_map(|traced| match traced.execution {
             Execution::Run(run) => Some(*run),
             Execution::Opaque { .. } => None,
         })

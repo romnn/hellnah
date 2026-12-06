@@ -356,5 +356,9 @@ fn predict(replay: &Replay) -> Vec<Execution> {
         &RealFilesystem,
         &mut evaluator,
     );
-    evaluator.observed
+    evaluator
+        .trace
+        .into_iter()
+        .map(|traced| traced.execution)
+        .collect()
 }

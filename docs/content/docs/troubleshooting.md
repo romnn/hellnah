@@ -1,10 +1,31 @@
 ---
 title: Troubleshooting
-description: A policy that does not load, a test that fails, and a call that is not decided the way you expect.
+description: hellnah explain, a policy that does not load, a test that fails, and a call that is not decided the way you expect.
 weight: 7
 ---
 
 # Troubleshooting
+
+Start with `hellnah explain`, which prints what the policy answers for a command and why: each
+program the command runs, with its facts and the files it touches, and how far it reached each
+rule.
+
+{{< command "hellnah explain 'ls | tail -3'" >}}
+
+```text
+harness
+  no rule allows `tail`
+
+bash and zsh:
+  ls
+    runs /usr/bin/ls
+    list /home/me/dev/app
+    default.toml: rule at line 34 (ls): then yes
+  tail -3
+    runs /usr/bin/tail
+```
+
+`--cwd` and `--workspace` set where the command runs, and `--harness` which shells read it.
 
 ## Every call is denied with "the policy does not load"
 
@@ -44,14 +65,13 @@ it names then asks, and no rule can allow the call. If that is what you want, ch
 
 ## A call is left to the harness when you expected a decision
 
-Run it through log-only mode, or a one-case corpus file, and read its `reasons`:
+`hellnah explain`, the log, and a one-case corpus file all give the call's reasons:
 
-- `could not rule out: rule "…" matched`: that rule's fact or option is unknown for this call.
+- `` no rule allows `…` ``: no allow covers that program. Add one, or leave it to the harness.
+- `` `…` may run a file outside `programs` ``: the program is not one of the files in `programs`,
+  or something such as `FOO=1` before it can change which file runs. Add the program's directory
+  to `programs`, and remember that a symlink counts by the file it leads to.
+- `could not rule out: …`: that rule's fact or option is unknown for this call.
   [Commands `hellnah` reads]({{< ref "commands.md" >}}) says when each fact is unknown.
 - `part of the command cannot be analyzed: …`: part of the command is opaque, such as a variable as
   a command name or code made while it runs. `hellnah` leaves such calls to the harness on purpose.
-- An empty list: no rule applies to the call. Add one, or leave it to the harness.
-
-A call an `allow` rule matches is still left to the harness when one of its programs is not in the
-`programs` location. Add the program's directory there, and remember that a symlink counts by the
-file it leads to.

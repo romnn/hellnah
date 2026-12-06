@@ -46,8 +46,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use hellnah_engine::{
-    Action, CorpusFile, Decision, Environment, Mode, Policy, PolicyFiles, RealFilesystem, Request,
-    Settings, Verdict,
+    Action, Context, CorpusFile, Decision, Dialect, Environment, Mode, Policy, PolicyFiles,
+    RealFilesystem, Request, Settings, Verdict,
 };
 use serde_json::json;
 
@@ -68,6 +68,21 @@ enum Command {
     /// Runs every example in the policy, and every case in the `corpus/` directory beside
     /// it, and reports those that fail.
     Test,
+    /// Prints what the policy answers for a shell command and why: each program the command
+    /// runs, with its facts and the files it touches, and how far it reached each rule.
+    Explain {
+        /// The shell command, as the agent would write it
+        command: String,
+        /// The harness whose shells read the command
+        #[arg(long, value_enum, default_value = "claude")]
+        harness: Harness,
+        /// The working directory [default: the current one]
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        /// The workspace root [default: the working directory]
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
     /// Answers a harness's permission hook: a JSON payload on stdin, the answer on stdout.
     Hook {
         /// The harness that runs the hook
@@ -121,6 +136,19 @@ fn main() -> ExitCode {
     let policy = || policy_path(cli.policy.clone(), home.as_deref());
     match &cli.command {
         Command::Test => test(policy().as_deref().map_err(String::as_str)),
+        Command::Explain {
+            command,
+            harness,
+            cwd,
+            workspace,
+        } => explain(
+            policy().as_deref().map_err(String::as_str),
+            command,
+            *harness,
+            cwd.as_deref(),
+            workspace.as_deref(),
+            home,
+        ),
         Command::Hook {
             harness,
             log_only,
@@ -329,6 +357,63 @@ fn read_corpus(path: &Path) -> Result<Vec<CorpusFile>, String> {
                 .map_err(|err| format!("the corpus does not load: {err}"))
         })
         .collect()
+}
+
+/// Prints the explanation of a shell command's decision in the current environment.
+fn explain(
+    path: Result<&Path, &str>,
+    command: &str,
+    harness: Harness,
+    cwd: Option<&Path>,
+    workspace: Option<&Path>,
+    home: Option<String>,
+) -> ExitCode {
+    let loaded = load(path).and_then(|policy| {
+        policy
+            .check_branches()
+            .map_err(|err| format!("the policy does not load: {err}"))?;
+        Ok(policy)
+    });
+    let policy = match loaded {
+        Ok(policy) => policy,
+        Err(message) => {
+            eprintln!("hellnah: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let cwd = match cwd.map_or_else(std::env::current_dir, |cwd| Ok(cwd.to_path_buf())) {
+        Ok(cwd) => cwd.display().to_string(),
+        Err(err) => {
+            eprintln!("hellnah: cannot tell the working directory: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let environment = Environment {
+        home,
+        path: std::env::var("PATH").ok(),
+        cdpath: std::env::var("CDPATH").ok(),
+        project_dir: Some(workspace.map_or_else(|| cwd.clone(), |root| root.display().to_string())),
+        tmpdir: std::env::var("TMPDIR").ok(),
+        names: std::env::vars_os()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect(),
+    };
+    let shells = match harness {
+        Harness::Claude | Harness::Codex => vec![Dialect::Bash, Dialect::Zsh],
+        Harness::Agy | Harness::Opencode | Harness::Pi => vec![Dialect::Bash],
+    };
+    let request = Request {
+        action: Action::Shell {
+            command: command.to_owned(),
+            shells,
+        },
+        context: Context::reported(cwd, &environment),
+    };
+    print!(
+        "{}",
+        hellnah_engine::explain(&policy, &request, &RealFilesystem)
+    );
+    ExitCode::SUCCESS
 }
 
 fn test(path: Result<&Path, &str>) -> ExitCode {
