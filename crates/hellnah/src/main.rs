@@ -692,27 +692,57 @@ fn log_path(log: &str, home: Option<&str>) -> Result<PathBuf, String> {
     }
 }
 
-/// Returns the start of a verdict's reasons: whole triggers for at most [`MAX_REASONS_BYTES`],
-/// and the texts, in order, for as many again. Each budget is more than any answer shows, so the
-/// length of neither can change the answer.
+/// Returns what an answer reads of a verdict's reasons, as [`Told::of`] reads them, for the
+/// decision to print: the first reason, its text cut to [`MAX_REASONS_BYTES`], and each later
+/// distinct trigger, without a text, while the triggers, each charged for the JSON around it
+/// too, take at most as much again; without a trigger, the texts joined into one. Both are far
+/// more than an answer shows, so the cut never changes the answer, and the printed verdict stays
+/// bounded however many rules decided.
 fn shown(reasons: Vec<Reason>) -> Vec<Reason> {
-    let mut triggers = MAX_REASONS_BYTES;
-    let mut texts = MAX_REASONS_BYTES;
-    let mut kept = Vec::new();
-    for mut reason in reasons {
-        let trigger = reason.trigger.as_ref().map_or(0, String::len);
-        if trigger > triggers {
-            break;
-        }
-        triggers -= trigger;
-        let mut end = texts.min(reason.text.len());
-        while !reason.text.is_char_boundary(end) {
+    /// What the JSON of one reason without a text adds to its trigger.
+    const OVERHEAD: usize = 32;
+    let cut = |mut text: String| {
+        let mut end = MAX_REASONS_BYTES.min(text.len());
+        while !text.is_char_boundary(end) {
             end -= 1;
         }
-        reason.text.truncate(end);
-        texts -= end;
-        if !reason.text.is_empty() || reason.trigger.is_some() {
-            kept.push(reason);
+        text.truncate(end);
+        text
+    };
+    if reasons.iter().all(|reason| reason.trigger.is_none()) {
+        let texts: Vec<&str> = reasons.iter().map(|reason| reason.text.as_str()).collect();
+        let text = cut(texts.join(" "));
+        return if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![Reason::plain(text)]
+        };
+    }
+    let mut left = MAX_REASONS_BYTES;
+    let mut kept: Vec<Reason> = Vec::new();
+    for (index, reason) in reasons.into_iter().enumerate() {
+        let text = if index == 0 {
+            cut(reason.text)
+        } else {
+            String::new()
+        };
+        let new = reason.trigger.filter(|trigger| {
+            kept.iter()
+                .all(|kept| kept.trigger.as_ref() != Some(trigger))
+        });
+        let fits = new
+            .as_ref()
+            .is_some_and(|trigger| trigger.len() + OVERHEAD <= left);
+        if fits {
+            left -= new.as_ref().map_or(0, |trigger| trigger.len() + OVERHEAD);
+        }
+        match (index, fits) {
+            (0, _) => kept.push(Reason {
+                trigger: new.filter(|_| fits),
+                text,
+            }),
+            (_, true) => kept.push(Reason { trigger: new, text }),
+            (_, false) => {}
         }
     }
     kept
@@ -1393,50 +1423,45 @@ mod tests {
     #[test]
     fn prints_the_start_of_long_reasons() {
         let plain = |text: &str| Reason::plain(text);
-        let reasons = shown(vec![plain(&"é".repeat(MAX_REASONS_BYTES)), plain("more")]);
-        assert_eq!(reasons.len(), 1);
-        let odd = "x".repeat(MAX_REASONS_BYTES - 1);
-        assert_eq!(shown(vec![plain(&odd), plain("é"), plain("é")]).len(), 1);
-        assert!(
-            reasons
-                .iter()
-                .map(|reason| reason.text.len())
-                .sum::<usize>()
-                <= MAX_REASONS_BYTES
-        );
-        // A long first reason leaves room for a later rule's trigger.
-        let pushed = Reason {
-            trigger: Some("git push".to_owned()),
-            text: "x".repeat(2 * MAX_REASONS_BYTES),
+        let triggered = |trigger: &str, text: &str| Reason {
+            trigger: Some(trigger.to_owned()),
+            text: text.to_owned(),
         };
-        let reset = Reason {
-            trigger: Some("git reset".to_owned()),
-            text: "Discards work.".to_owned(),
+        // Reasons without a trigger are joined, as an answer joins them, and cut.
+        let joined = shown(vec![plain(&"é".repeat(MAX_REASONS_BYTES)), plain("more")]);
+        assert_eq!(joined.len(), 1);
+        assert!(joined[0].text.len() <= MAX_REASONS_BYTES);
+        // The first reason and each distinct trigger, as an answer reads them.
+        let reasons = vec![
+            triggered("git push", &"x".repeat(2 * MAX_REASONS_BYTES)),
+            triggered("git push", "Again."),
+            triggered("git reset", "Discards work."),
+        ];
+        let kept = shown(reasons.clone());
+        assert_eq!(kept.len(), 2);
+        let verdict = |reasons| Verdict {
+            decision: Decision::AskUser,
+            reasons,
         };
-        let both = shown(vec![pushed, reset]);
-        assert_eq!(both.len(), 2);
-        assert_eq!(both[1].trigger.as_deref(), Some("git reset"));
-        // Triggers never take the room of the first reason.
-        let many: Vec<Reason> = (0..16)
-            .map(|_| Reason {
-                trigger: Some("t".repeat(256)),
-                text: "The full reason.".to_owned(),
-            })
-            .collect();
-        assert_eq!(shown(many)[0].text, "The full reason.");
-        // A trigger that does not fit is left out with its reason, never cut.
-        let trigger = Reason {
-            trigger: Some("t".repeat(MAX_REASONS_BYTES + 1)),
-            text: "why".to_owned(),
-        };
-        assert_eq!(shown(vec![plain("first"), trigger]).len(), 1);
+        let full = Told::of(&verdict(reasons), "");
+        let sent = Told::of(&verdict(kept), "");
+        assert_eq!(full.triggers, sent.triggers);
+        assert!(full.reason.starts_with(&sent.reason));
+        // However many rules decide, the triggers sent stay within their budget.
+        let many: Vec<Reason> = (0..5000).map(|n| triggered(&format!("[{n}"), "")).collect();
+        let many = shown(many);
+        assert!(many.len() * 32 <= MAX_REASONS_BYTES + 32);
         // Reasons and triggers at their longest, escaped as far as JSON can, still fit.
-        let longest = shown(vec![Reason {
-            trigger: Some("\u{1}".repeat(MAX_REASONS_BYTES)),
-            text: "\u{1}".repeat(MAX_REASONS_BYTES),
-        }]);
-        let reasons: Vec<serde_json::Value> = longest
+        let mut longest = vec![triggered(
+            &"\u{1}".repeat(MAX_REASONS_BYTES - 32),
+            &"\u{1}".repeat(MAX_REASONS_BYTES),
+        )];
+        longest.extend((0..200).map(|n| triggered(&format!("\u{1}{n}"), "")));
+        let reasons: Vec<serde_json::Value> = shown(longest)
             .into_iter()
+            .chain(shown(
+                (0..5000).map(|n| triggered(&format!("{n}"), "")).collect(),
+            ))
             .map(|reason| serde_json::json!({"trigger": reason.trigger, "text": reason.text}))
             .collect();
         let printed = serde_json::json!({"decision": "ask_user", "reasons": reasons}).to_string();
