@@ -45,7 +45,11 @@ fn run(args: &[&str], policy: &PathBuf, stdin: &str) -> Result<Output> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    child.stdin.take().or_fail()?.write_all(stdin.as_bytes())?;
+    // A hook may answer without reading its payload, as one that denies `--log-only` does.
+    match child.stdin.take().or_fail()?.write_all(stdin.as_bytes()) {
+        Err(err) if err.kind() != std::io::ErrorKind::BrokenPipe => return Err(err.into()),
+        Ok(()) | Err(_) => {}
+    }
     Ok(child.wait_with_output()?)
 }
 
