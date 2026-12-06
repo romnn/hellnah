@@ -207,6 +207,17 @@ impl<'a> Walk<'a> {
         }
         let mut written = Vec::new();
         for argument in arguments {
+            if let Expr::Ident(name) = &argument.expr
+                && self.locals.iter().any(|local| local == name)
+            {
+                return Err(reject(
+                    argument,
+                    format!(
+                        "`{name}` changes with the list; `{}()` takes values fixed when the policy loads",
+                        predicate.name()
+                    ),
+                ));
+            }
             match &argument.expr {
                 Expr::Literal(LiteralValue::String(text)) if predicate == Predicate::Flag => {
                     written.push(Argument::Text(text.to_string()));

@@ -22,7 +22,7 @@ use names::{Name, Predicate};
 
 use crate::execution::{Effect, Run};
 use crate::fs::FsView;
-use crate::models;
+use crate::models::{self, options, options::Reading};
 use crate::policy::{Locations, Named, Policy};
 use crate::truth::Truth;
 
@@ -101,7 +101,7 @@ impl Condition {
             let (line, column) = first.map_or((1, 1), |error| {
                 (
                     usize::try_from(error.pos.0).unwrap_or(1).max(1),
-                    usize::try_from(error.pos.1).unwrap_or(0) + 1,
+                    usize::try_from(error.pos.1).unwrap_or(1).max(1),
                 )
             });
             ConditionError {
@@ -155,10 +155,9 @@ impl Condition {
                     );
                 }
             }
-            answers.insert(
-                (call.predicate, self.spelled(&call.arguments)),
-                answer(call, view),
-            );
+            let spelled = self.spelled(&call.arguments);
+            let answer = answer(call, &spelled, &self.lets, view);
+            answers.insert((call.predicate, spelled), answer);
         }
         let answers = Arc::new(answers);
         for predicate in [Predicate::Flag, Predicate::Inside] {
@@ -167,9 +166,14 @@ impl Condition {
                 match answers.get(&(predicate, flatten(&arguments))) {
                     Some(Truth::Yes) => Ok(Value::Bool(true)),
                     Some(Truth::No) => Ok(Value::Bool(false)),
-                    Some(Truth::Unknown) | None => {
+                    Some(Truth::Unknown) => {
                         Err(ExecutionError::function_error(predicate.name(), UNKNOWN))
                     }
+                    // The checks admit only arguments fixed when the policy loads.
+                    None => Err(ExecutionError::function_error(
+                        predicate.name(),
+                        "an unchecked call",
+                    )),
                 }
             };
             context
@@ -222,7 +226,7 @@ impl Condition {
 
 /// Returns a name's value for the view, or `None` when hellnah cannot work it out.
 fn value(name: Name, view: &View<'_>) -> Option<Value> {
-    let View::Run { run, named, policy } = view else {
+    let View::Run { run, named, .. } = view else {
         return None;
     };
     match name {
@@ -231,13 +235,8 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
             Some(truth) => known(truth),
             None => Some(Value::Bool(false)),
         },
-        Name::Fact(wanted) => match fact(run, wanted) {
-            Some(truth) => known(truth),
-            // A fact of a subcommand the walk could not establish is unknown.
-            None => named
-                .is_some_and(|named| crate::policy::names_run(policy, named, run) == Truth::Yes)
-                .then_some(Value::Bool(false)),
-        },
+        // A fact the model does not report is unknown: knowing the program says nothing of it.
+        Name::Fact(wanted) => fact(run, wanted).and_then(known),
         Name::Args => {
             let program = run.program.as_ref()?;
             let skip = named.map_or(&[][..], |named| named.subcommand.as_slice());
@@ -255,24 +254,17 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
     }
 }
 
-/// Returns a predicate call's answer for the view.
-fn answer(call: &Call, view: &View<'_>) -> Truth {
+/// Returns a predicate call's answer for the view, given the strings its arguments stand for.
+fn answer(
+    call: &Call,
+    spelled: &[String],
+    lets: &BTreeMap<String, Vec<String>>,
+    view: &View<'_>,
+) -> Truth {
     match (call.predicate, view) {
         (Predicate::Flag, View::Run { run, named, policy }) => {
-            let every = Named {
-                program: "*".to_owned(),
-                subcommand: Vec::new(),
-            };
-            let spellings: Vec<String> = call
-                .arguments
-                .iter()
-                .filter_map(|argument| match argument {
-                    Argument::Text(text) => Some(vec![text.clone()]),
-                    Argument::Let(_) | Argument::Location(_) => None,
-                })
-                .flatten()
-                .collect();
-            crate::policy::gives(policy, named.unwrap_or(&every), run, &spellings)
+            let whole_program = named.is_none_or(|named| named.subcommand.is_empty());
+            placed(policy, run, whole_program, spelled)
         }
         (
             Predicate::Inside,
@@ -282,21 +274,63 @@ fn answer(call: &Call, view: &View<'_>) -> Truth {
                 fs,
             },
         ) => {
-            let names: Vec<String> = call
-                .arguments
-                .iter()
-                .map(|argument| match argument {
-                    Argument::Text(name) | Argument::Let(name) | Argument::Location(name) => {
-                        name.clone()
+            let mut names = Vec::new();
+            let mut patterns = Vec::new();
+            for argument in &call.arguments {
+                match argument {
+                    Argument::Location(name) => names.push(name.clone()),
+                    Argument::Let(name) => {
+                        patterns.extend(lets.get(name).cloned().unwrap_or_default())
                     }
-                })
-                .collect();
-            locations.union(&names).inside(effect, fs)
+                    Argument::Text(_) => {}
+                }
+            }
+            // Each call walks with a budget of its own, so a call that CEL then skips cannot use
+            // up the budget of one that decides.
+            let work = std::cell::Cell::new(fs.work.get());
+            let own = FsView {
+                fs: fs.fs,
+                changes: fs.changes,
+                work: &work,
+            };
+            locations.of(&names, &patterns).inside(effect, &own)
         }
         (Predicate::Flag, View::Access { .. }) | (Predicate::Inside, View::Run { .. }) => {
             Truth::Unknown
         }
     }
+}
+
+/// Returns whether the run gives one of the options, as its program's parse places them: a
+/// model's reading, or the policy's option table. A word a raw scan finds may be another
+/// option's value, so it leaves the answer unknown.
+fn placed(policy: &Policy, run: &Run, whole_program: bool, spellings: &[String]) -> Truth {
+    let Some(program) = &run.program else {
+        return Truth::No;
+    };
+    let leading = if whole_program {
+        let options = &program.leading.options;
+        Truth::any(spellings.iter().map(|spelling| options.gives(spelling)))
+    } else {
+        Truth::No
+    };
+    let own = match &program.options {
+        Reading::Known(parsed) => {
+            Truth::any(spellings.iter().map(|spelling| parsed.gives(spelling)))
+        }
+        Reading::Unknown => Truth::Unknown,
+        Reading::Raw => match program.args.get(program.leading.words..) {
+            Some(args) => policy
+                .arities()
+                .option(&program.name, args, spellings)
+                .unwrap_or_else(|| match options::given(args, spellings) {
+                    Truth::Yes => Truth::Unknown,
+                    other => other,
+                }),
+            None => Truth::Unknown,
+        },
+    };
+    leading.or(own)
 }
 
 /// Returns the truth of a fact the run reports, or `None` when it reports none of that name.

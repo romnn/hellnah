@@ -15,9 +15,6 @@ use crate::request::Dialect;
 use crate::truth::Truth;
 
 const POLICY: &str = indoc! {r#"
-    [locations]
-    secrets = ["**/.env"]
-
     [fixture]
     paths = ["/w/.env", "/w/README.md"]
 "#};
@@ -182,6 +179,7 @@ fn conditions_outside_the_subset_do_not_load() {
             &push,
             "`git` is a string, which has no fields",
         ),
+        ("args.exists(a, flag(a))", &push, "changes with the list"),
     ] {
         expect_that!(
             refused(source, subject).message,
@@ -201,6 +199,8 @@ fn conditions_outside_the_subset_do_not_load() {
 fn errors_point_at_the_part_at_fault() {
     let error = refused("flag(\"--squash\")\n  && git.nope", &command("git push"));
     expect_that!((error.line, error.column), eq((2, 6)));
+    let error = refused("git.force )", &command("git push"));
+    expect_that!((error.line, error.column), eq((1, 11)));
 }
 
 /// A fact reads yes, no or unknown from the model, and `&&`, `||` and `!` treat unknown as
@@ -233,9 +233,20 @@ fn facts_read_yes_no_and_unknown() {
             "git push -f origin main",
             Truth::Yes,
         ),
+        // The model leaves out a fact it cannot establish, which stays unknown.
+        ("!git.sets_identity", "git $options commit", Truth::Unknown),
     ] {
         expect_that!(
-            truth(source, "git push", &none, shell),
+            truth(
+                source,
+                if source.contains("sets_identity") {
+                    "git"
+                } else {
+                    "git push"
+                },
+                &none,
+                shell
+            ),
             ok(eq(&expected)),
             "{source} on {shell}"
         );
@@ -249,10 +260,12 @@ fn options_and_words_are_read_from_the_parse() {
     let repos = lets(&[("numbers", &["12", "13"])]);
     let merge = "gh pr merge";
     for (source, shell, expected) in [
+        // gh's reading keeps no parse, so a word that looks like the option may be another
+        // option's value.
         (
-            "flag(\"--squash\", \"-s\")",
-            "gh pr merge 12 --squash",
-            Truth::Yes,
+            "flag(\"--squash\")",
+            "gh pr merge 12 --body --squash",
+            Truth::Unknown,
         ),
         ("flag(\"--squash\")", "gh pr merge 12 --merge", Truth::No),
         (
@@ -281,6 +294,27 @@ fn options_and_words_are_read_from_the_parse() {
     ] {
         expect_that!(
             truth(source, merge, &repos, shell),
+            ok(eq(&expected)),
+            "{source} on {shell}"
+        );
+    }
+}
+
+/// `flag()` reads the options a model places, written in quotes or as `[let]` lists.
+#[gtest]
+fn flag_reads_the_options_a_model_places() {
+    let force = lets(&[("forcing", &["--force"])]);
+    for (source, shell, expected) in [
+        (
+            "flag(\"--force\", \"-f\")",
+            "git push -f origin main",
+            Truth::Yes,
+        ),
+        ("flag(forcing)", "git push --force origin main", Truth::Yes),
+        ("flag(forcing)", "git push --dry-run origin main", Truth::No),
+    ] {
+        expect_that!(
+            truth(source, "git push", &force, shell),
             ok(eq(&expected)),
             "{source} on {shell}"
         );
