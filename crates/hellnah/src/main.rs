@@ -692,30 +692,29 @@ fn log_path(log: &str, home: Option<&str>) -> Result<PathBuf, String> {
     }
 }
 
-/// Returns the start of a verdict's reasons, at most [`MAX_REASONS_BYTES`] of them with their
-/// triggers, which is more than any answer shows, so that their length cannot change the answer.
-/// Whole triggers get room first, so a long reason never crowds out a later rule's trigger, and
-/// the texts share what is left, in order.
+/// Returns the start of a verdict's reasons: whole triggers for at most [`MAX_REASONS_BYTES`],
+/// and the texts, in order, for as many again. Each budget is more than any answer shows, so the
+/// length of neither can change the answer.
 fn shown(reasons: Vec<Reason>) -> Vec<Reason> {
-    let mut left = MAX_REASONS_BYTES;
+    let mut triggers = MAX_REASONS_BYTES;
+    let mut texts = MAX_REASONS_BYTES;
     let mut kept = Vec::new();
-    for reason in reasons {
+    for mut reason in reasons {
         let trigger = reason.trigger.as_ref().map_or(0, String::len);
-        if trigger > left {
+        if trigger > triggers {
             break;
         }
-        left -= trigger;
-        kept.push(reason);
-    }
-    for reason in &mut kept {
-        let mut end = left.min(reason.text.len());
+        triggers -= trigger;
+        let mut end = texts.min(reason.text.len());
         while !reason.text.is_char_boundary(end) {
             end -= 1;
         }
         reason.text.truncate(end);
-        left -= end;
+        texts -= end;
+        if !reason.text.is_empty() || reason.trigger.is_some() {
+            kept.push(reason);
+        }
     }
-    kept.retain(|reason| !reason.text.is_empty() || reason.trigger.is_some());
     kept
 }
 
@@ -1417,6 +1416,14 @@ mod tests {
         let both = shown(vec![pushed, reset]);
         assert_eq!(both.len(), 2);
         assert_eq!(both[1].trigger.as_deref(), Some("git reset"));
+        // Triggers never take the room of the first reason.
+        let many: Vec<Reason> = (0..16)
+            .map(|_| Reason {
+                trigger: Some("t".repeat(256)),
+                text: "The full reason.".to_owned(),
+            })
+            .collect();
+        assert_eq!(shown(many)[0].text, "The full reason.");
         // A trigger that does not fit is left out with its reason, never cut.
         let trigger = Reason {
             trigger: Some("t".repeat(MAX_REASONS_BYTES)),
@@ -1425,7 +1432,7 @@ mod tests {
         assert_eq!(shown(vec![plain("first"), trigger]).len(), 1);
         // Reasons and triggers at their longest, escaped as far as JSON can, still fit.
         let longest = shown(vec![Reason {
-            trigger: Some("\u{1}".repeat(MAX_REASONS_BYTES / 2)),
+            trigger: Some("\u{1}".repeat(MAX_REASONS_BYTES)),
             text: "\u{1}".repeat(MAX_REASONS_BYTES),
         }]);
         let reasons: Vec<serde_json::Value> = longest
