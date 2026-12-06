@@ -62,7 +62,7 @@ fn runs(command: &str) -> Vec<Run> {
 fn runs_in(policy: &Policy, command: &str) -> Vec<Run> {
     let world = World::example(policy);
     let locations = Locations::new(policy, &world.context, &world.filesystem);
-    let mut evaluator = Evaluator::new(policy, &locations, None);
+    let mut evaluator = Evaluator::new(policy, &locations, None).traced();
     let cwd = AbsPath::parse("/w").map_or(Place::Unknown, Place::Exact);
     crate::shell::analyze(
         command,
@@ -73,9 +73,10 @@ fn runs_in(policy: &Policy, command: &str) -> Vec<Run> {
         &mut evaluator,
     );
     evaluator
-        .observed
+        .trace
         .into_iter()
-        .filter_map(|execution| match execution {
+        .flatten()
+        .filter_map(|traced| match traced.execution {
             Execution::Run(run) => Some(*run),
             Execution::Opaque { .. } => None,
         })

@@ -346,7 +346,7 @@ fn predict(replay: &Replay) -> Vec<Execution> {
     let policy = Policy::parse(include_str!("../../../../policy/default.toml")).unwrap();
     let context = &replay.context;
     let locations = Locations::new(&policy, context, &RealFilesystem);
-    let mut evaluator = Evaluator::new(&policy, &locations, None);
+    let mut evaluator = Evaluator::new(&policy, &locations, None).traced();
     let cwd = AbsPath::parse(&context.cwd).map_or(Place::Unknown, Place::Exact);
     shell::analyze(
         &replay.command,
@@ -356,5 +356,10 @@ fn predict(replay: &Replay) -> Vec<Execution> {
         &RealFilesystem,
         &mut evaluator,
     );
-    evaluator.observed
+    evaluator
+        .trace
+        .into_iter()
+        .flatten()
+        .map(|traced| traced.execution)
+        .collect()
 }

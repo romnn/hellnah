@@ -29,7 +29,7 @@ use crate::request::Action;
 #[cfg(test)]
 pub(crate) use corpus::World;
 pub use corpus::{Case, CorpusFile};
-pub(crate) use evaluate::{Evaluator, Outcome, combine};
+pub(crate) use evaluate::{Evaluator, Outcome, Traced, combine};
 pub use examples::ExampleFailure;
 pub(crate) use locations::{Locations, PROGRAMS};
 pub use settings::{HarnessSettings, Mode, Settings};
@@ -662,7 +662,8 @@ fn rule(
         when,
         then,
         otherwise,
-        reason: written.reason,
+        // A blank reason says nothing, so the rule's label stands in for it.
+        reason: written.reason.filter(|reason| !reason.trim().is_empty()),
         examples,
         label,
         file: file.to_owned(),
