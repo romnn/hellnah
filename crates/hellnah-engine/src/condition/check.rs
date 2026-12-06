@@ -349,10 +349,11 @@ fn macro_body(comprehension: &ComprehensionExpr) -> Option<&IdedExpr> {
 }
 
 /// Returns why a word is not an option spelling `flag()` can find, such as `-f`, `--force` or
-/// `--chmod=+x`, if it is not.
+/// `--chmod=+x`, if it is not. A value after `=` may hold anything.
 fn check_spelling(spelling: &str) -> Result<(), String> {
-    let option = spelling.starts_with('-') && spelling != "-" && spelling != "--";
-    if option && !spelling.contains(char::is_whitespace) {
+    let name = spelling.split_once('=').map_or(spelling, |(name, _)| name);
+    let option = name.starts_with('-') && name != "-" && name != "--";
+    if option && !name.contains(char::is_whitespace) {
         Ok(())
     } else {
         Err(format!(

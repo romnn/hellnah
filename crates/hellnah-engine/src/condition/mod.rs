@@ -279,19 +279,56 @@ impl VariableResolver for Demand {
     }
 }
 
-/// Returns the byte offset of the first `-` outside a string literal, if any.
+/// Returns the byte offset of the first `-` outside string literals and comments, if any.
+///
+/// It reads them as CEL's lexer does: a comment runs from `//` to the end of the line, and a
+/// string is quoted with `'`, `"` or three of either, where a backslash escapes the next
+/// character unless an `r` or `R` prefix makes the string raw.
 fn minus_outside_strings(source: &str) -> Option<usize> {
-    let mut quote = None;
-    let mut escaped = false;
-    for (offset, character) in source.char_indices() {
-        match quote {
-            Some(_) if escaped => escaped = false,
-            Some(_) if character == '\\' => escaped = true,
-            Some(open) if character == open => quote = None,
-            None if character == '"' || character == '\'' => quote = Some(character),
-            None if character == '-' => return Some(offset),
-            Some(_) | None => {}
+    let bytes = source.as_bytes();
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        match byte {
+            b'/' if bytes.get(index + 1) == Some(&b'/') => {
+                while bytes.get(index).is_some_and(|&byte| byte != b'\n') {
+                    index += 1;
+                }
+            }
+            b'"' | b'\'' => {
+                // A prefix of `r`, `b` or both, in either order.
+                let prefix = bytes
+                    .get(index.saturating_sub(2)..index)
+                    .unwrap_or_default();
+                let raw = prefix
+                    .iter()
+                    .rev()
+                    .take_while(|byte| b"rRbB".contains(byte))
+                    .any(|byte| b"rR".contains(byte));
+                let triple = bytes.get(index..index + 3) == Some(&[byte; 3][..]);
+                let quote = if triple { 3 } else { 1 };
+                index += quote;
+                loop {
+                    match bytes.get(index) {
+                        None => return None,
+                        Some(b'\\') if !raw => index += 2,
+                        Some(&next)
+                            if next == byte
+                                && bytes.get(index..index + quote).is_some_and(|run| {
+                                    run.iter().all(|&quoted| quoted == byte)
+                                }) =>
+                        {
+                            index += quote;
+                            break;
+                        }
+                        Some(_) => index += 1,
+                    }
+                }
+                continue;
+            }
+            b'-' => return Some(index),
+            _ => {}
         }
+        index += 1;
     }
     None
 }

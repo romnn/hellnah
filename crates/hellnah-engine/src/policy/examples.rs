@@ -61,10 +61,8 @@ impl Policy {
             let (mut then, mut otherwise) = (false, false);
             for example in &rule.examples {
                 let outcome = self.run(index, example);
-                if let Some(reached) = outcome.reached.get(&index) {
-                    then |= reached.then == Truth::Yes;
-                    otherwise |= reached.otherwise == Truth::Yes;
-                }
+                then |= outcome.reached.then == Truth::Yes;
+                otherwise |= outcome.reached.otherwise == Truth::Yes;
                 let decision = outcome.verdict.decision;
                 if decision != example.expect {
                     let reasons = if outcome.verdict.reasons.is_empty() {
@@ -104,10 +102,9 @@ impl Policy {
                 if then && otherwise {
                     break;
                 }
-                if let Some(reached) = self.run(index, example).reached.get(&index) {
-                    then |= reached.then == Truth::Yes;
-                    otherwise |= reached.otherwise == Truth::Yes;
-                }
+                let reached = self.run(index, example).reached;
+                then |= reached.then == Truth::Yes;
+                otherwise |= reached.otherwise == Truth::Yes;
             }
             if let Some(problem) = uncovered(rule, then, otherwise).next() {
                 return Err(PolicyError::Invalid {

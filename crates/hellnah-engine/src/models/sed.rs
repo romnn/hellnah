@@ -9,7 +9,7 @@
 //! a file, or any other command, may run anything with `e`, so the run is opaque.
 
 use super::files::{HELP, VERSION, gnu, informational};
-use super::options::{Opt, Reading, Takes, both, long, short};
+use super::options::{Opt, Parsed, Reading, Takes, both, long, short};
 use super::{Behavior, Child, Invocation, literal};
 use crate::execution::{Arg, EffectKind, Recursion};
 
@@ -52,23 +52,26 @@ const BSD: &[Opt] = &[
 
 /// `sed` with its argv read the GNU way and the BSD way.
 fn sed(args: &[Arg]) -> Behavior {
-    let mut behavior = reading(args, GNU, false);
-    let bsd = reading(args, BSD, true);
+    let gnu_parse = gnu(args, GNU);
+    let bsd_parse = gnu(args, BSD);
+    let mut behavior = reading(gnu_parse.as_ref(), false);
+    let bsd = reading(bsd_parse.as_ref(), true);
     behavior.effects.extend(bsd.effects);
     behavior.children.extend(bsd.children);
-    behavior.options = match (gnu(args, GNU), gnu(args, BSD)) {
+    behavior.options = match (gnu_parse, bsd_parse) {
         (Some(gnu), Some(bsd)) => Reading::Known(vec![gnu, bsd]),
         _ => Reading::Unknown,
     };
     behavior
 }
 
-/// What `sed` does under one reading of its options, BSD's when `bsd` is set.
-fn reading(args: &[Arg], options: &'static [Opt], bsd: bool) -> Behavior {
-    let Some(parsed) = gnu(args, options) else {
+/// What `sed` does under one parse of its options, BSD's when `bsd` is set, where `None` is a
+/// parse that failed.
+fn reading(parsed: Option<&Parsed>, bsd: bool) -> Behavior {
+    let Some(parsed) = parsed else {
         return opaque();
     };
-    if informational(&parsed) {
+    if informational(parsed) {
         return Behavior::nothing();
     }
     let mut operands: Vec<Arg> = parsed.operands().into_iter().cloned().collect();

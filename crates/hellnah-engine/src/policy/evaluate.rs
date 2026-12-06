@@ -11,8 +11,6 @@
 //! is a builtin or a file in the `programs` location, and no restriction is left undecided;
 //! otherwise it is left to the harness.
 
-use std::collections::BTreeMap;
-
 use super::{Locations, Named, Policy, Rule};
 use crate::condition::{Subject, View};
 use crate::decision::{Decision, Verdict};
@@ -25,9 +23,9 @@ use crate::truth::Truth;
 #[derive(Clone, Debug)]
 pub(crate) struct Outcome {
     pub(crate) verdict: Verdict,
-    /// Every rule whose subject matched some execution, by index, with how surely each of its
-    /// branches was reached, before answers and the trust in programs apply.
-    pub(crate) reached: BTreeMap<usize, Reached>,
+    /// How surely the call reached the branches of the rules it was decided under, before
+    /// answers and the trust in programs apply, which a rule's examples read when it is alone.
+    pub(crate) reached: Reached,
 }
 
 /// How surely a call reached a rule's `then` and its `else`, the strongest over its executions.
@@ -38,6 +36,11 @@ pub(crate) struct Reached {
 }
 
 impl Reached {
+    const NEITHER: Self = Self {
+        then: Truth::No,
+        otherwise: Truth::No,
+    };
+
     fn max(self, other: Self) -> Self {
         Self {
             then: self.then.max(other.then),
@@ -50,14 +53,14 @@ impl Reached {
 pub(crate) struct Evaluator<'policy> {
     policy: &'policy Policy,
     locations: &'policy Locations,
-    /// The one rule that applies, by index, when the others do not, as for a rule's examples.
-    only: Option<usize>,
+    /// The rules that apply: the policy's, or the one whose examples run.
+    rules: &'policy [Rule],
     denied: bool,
     asked: bool,
     runs: usize,
     /// Whether an allow rule matched every execution and no rule matched as unknown.
     all_allowed: bool,
-    reached: BTreeMap<usize, Reached>,
+    reached: Reached,
     /// The reasons of the rules that answered.
     reasons: Vec<String>,
     /// Why the call is left to the harness: the rules that matched as unknown, and the code
@@ -75,15 +78,19 @@ impl<'policy> Evaluator<'policy> {
         locations: &'policy Locations,
         only: Option<usize>,
     ) -> Self {
+        let rules = match only {
+            Some(index) => policy.rules().get(index..=index).unwrap_or_default(),
+            None => policy.rules(),
+        };
         Self {
             policy,
             locations,
-            only,
+            rules,
             denied: false,
             asked: false,
             runs: 0,
             all_allowed: true,
-            reached: BTreeMap::new(),
+            reached: Reached::NEITHER,
             reasons: Vec::new(),
             undecided: Vec::new(),
             #[cfg(test)]
@@ -92,9 +99,8 @@ impl<'policy> Evaluator<'policy> {
     }
 
     /// Records how surely an execution reached a rule's branches, keeping the strongest.
-    fn record(&mut self, rule: usize, reached: Reached) {
-        let entry = self.reached.entry(rule).or_insert(reached);
-        *entry = entry.max(reached);
+    fn record(&mut self, reached: Reached) {
+        self.reached = self.reached.max(reached);
     }
 
     /// Takes one execution into account.
@@ -116,9 +122,7 @@ impl<'policy> Evaluator<'policy> {
     fn observe_run(&mut self, run: &Run, view: &FsView<'_>) {
         let mut allowed = false;
         let policy = self.policy;
-        let only = self.only;
-        let rules = policy.rules().iter().enumerate();
-        for (index, rule) in rules.filter(|&(index, _)| only.is_none_or(|only| only == index)) {
+        for rule in self.rules {
             match &rule.subject {
                 // Each entry the run matches reads the condition with its own subcommand.
                 Subject::Commands(entries) => {
@@ -130,7 +134,7 @@ impl<'policy> Evaluator<'policy> {
                                 named: Some(named),
                                 policy,
                             };
-                            allowed |= self.apply(index, rule, words, true, &view, run);
+                            allowed |= self.apply(rule, words, true, &view, run);
                         }
                     }
                 }
@@ -140,7 +144,7 @@ impl<'policy> Evaluator<'policy> {
                         named: None,
                         policy,
                     };
-                    allowed |= self.apply(index, rule, Truth::Yes, false, &view, run);
+                    allowed |= self.apply(rule, Truth::Yes, false, &view, run);
                 }
                 Subject::Access(kinds) => {
                     for effect in &run.effects {
@@ -157,7 +161,7 @@ impl<'policy> Evaluator<'policy> {
                                 locations: self.locations,
                                 fs: view,
                             };
-                            self.apply(index, rule, kind, false, &view, run);
+                            self.apply(rule, kind, false, &view, run);
                         }
                     }
                 }
@@ -189,7 +193,6 @@ impl<'policy> Evaluator<'policy> {
     /// when `named`, and returns whether its allow applies to the run.
     fn apply(
         &mut self,
-        index: usize,
         rule: &Rule,
         subject: Truth,
         named: bool,
@@ -216,7 +219,7 @@ impl<'policy> Evaluator<'policy> {
             then: subject.and(when),
             otherwise: subject.and(when.not()),
         };
-        self.record(index, reached);
+        self.record(reached);
         let reason = rule
             .reason
             .clone()
@@ -328,13 +331,10 @@ pub(crate) fn combine(outcomes: Vec<Outcome>) -> Outcome {
             decision,
             reasons: Vec::new(),
         },
-        reached: BTreeMap::new(),
+        reached: Reached::NEITHER,
     };
     for outcome in outcomes {
-        for (rule, reached) in outcome.reached {
-            let entry = combined.reached.entry(rule).or_insert(reached);
-            *entry = entry.max(reached);
-        }
+        combined.reached = combined.reached.max(outcome.reached);
         if outcome.verdict.decision == decision {
             for reason in outcome.verdict.reasons {
                 if !combined.verdict.reasons.contains(&reason) {

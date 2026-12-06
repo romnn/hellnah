@@ -775,6 +775,26 @@ mod tests {
                 rule("command = \"git reset\"\nwhen = \"--git.hard\"\nthen = \"deny\""),
                 "arithmetic is not part of a condition",
             ),
+            // Neither a comment nor a raw string hides it, as CEL reads them.
+            (
+                rule(
+                    "command = \"git reset\"\nwhen = '''\ngit.hard || // \"\n--git.hard\n'''\nthen = \"deny\"",
+                ),
+                "arithmetic is not part of a condition",
+            ),
+            (
+                rule(
+                    "command = \"git reset\"\nwhen = '''args == [r\"\\\"] || --git.hard'''\nthen = \"deny\"",
+                ),
+                "arithmetic is not part of a condition",
+            ),
+            // A value after `=` may hold anything, as `flag()` matches the literal value.
+            (
+                rule(
+                    "command = \"git\"\nwhen = 'flag(\"--git-dir=/tmp/repo one\")'\nthen = \"deny\"",
+                ),
+                "loaded",
+            ),
             (
                 format!(
                     "[let]\nbad = [\"relative/**\"]\n{}",
