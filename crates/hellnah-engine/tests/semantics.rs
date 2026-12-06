@@ -2711,88 +2711,8 @@ fn reasons_come_from_the_deciding_rules() -> Result<()> {
     Ok(())
 }
 
-/// `value()` and `flags` read the options as `flag()` does: from a model's parse, the policy's
-/// option table, or words that cannot be options, and are unknown wherever a word may be one.
-#[gtest]
-fn options_give_values_and_lists() -> Result<()> {
-    let policy = Policy::parse(indoc! {r#"
-        [settings]
-        programs = ["/usr/bin/*"]
-
-        [fixture]
-        executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/tmux"]
-
-        [options]
-        mytool = { "--output" = 1 }
-
-        # Allows every tmux call the deny below leaves alone.
-        [[rule]]
-        command = "tmux"
-        then = "allow"
-
-        [[rule]]
-        command = "tmux kill-server"
-        when = '!value("-L").startsWith("agent-") && value("-S") == ""'
-        then = "deny"
-
-        [[rule]]
-        command = "gh pr merge"
-        when = 'flags.all(f, f in ["--squash", "--subject", "--body"])'
-        then = "allow"
-
-        [[rule]]
-        command = "git branch"
-        when = 'flags.all(f, f in ["--list"])'
-        then = "allow"
-
-        [[rule]]
-        command = "git add"
-        when = 'flag("--patch")'
-        then = "deny"
-
-        [[rule]]
-        command = "mytool"
-        when = 'value("--output") == "/etc/x"'
-        then = "deny"
-
-        [[rule]]
-        command = "docker run"
-        when = 'flag("--privileged")'
-        then = "deny"
-    "#})?;
-    for (command, decision) in [
-        ("tmux kill-server", Decision::AlwaysDeny),
-        ("tmux -L default kill-server", Decision::AlwaysDeny),
-        ("tmux -L agent-x kill-server", Decision::Allow),
-        ("tmux -S /tmp/s kill-server", Decision::Allow),
-        ("tmux -L \"$l\" kill-server", Decision::AskUser),
-        // An unknown word may hold the label and the command, so the deny may apply, and the
-        // allow does not.
-        ("tmux -L $words", Decision::LetHarnessDecide),
-        ("tmux -L agent-x list-sessions", Decision::Allow),
-        ("gh pr merge 12 -s", Decision::Allow),
-        // A value is not an option, so only `--body` is given.
-        ("gh pr merge 12 --body --squash", Decision::Allow),
-        ("gh pr merge 12 --admin -s", Decision::LetHarnessDecide),
-        ("git branch --list", Decision::Allow),
-        // git's global options are part of the call.
-        ("git -C . branch --list", Decision::LetHarnessDecide),
-        // An option placed before a word that may be `--` stays given.
-        ("git add -p \"$f\"", Decision::AlwaysDeny),
-        ("git add \"$f\" -p", Decision::AskUser),
-        ("mytool --output /etc/x", Decision::AlwaysDeny),
-        ("mytool --output /tmp/x", Decision::LetHarnessDecide),
-        ("mytool --mystery --output /etc/x", Decision::AskUser),
-        // Without a model or a table, an option word is never ruled out.
-        ("docker run --privileged x", Decision::AskUser),
-    ] {
-        expect_that!(
-            policy.decide_example(command).decision,
-            eq(decision),
-||||||| parent of c39b24f (feat(hook): start each deny and ask with what matched, in brackets)
-
-/// Each rule that denies or asks says what it matched: the command words it names, the
-/// program for `"*"`, or the access and the path.
+/// Each rule that denies or asks says what it matched: the command line that runs, or the
+/// access and the path, with the rule's condition when it is short.
 #[gtest]
 fn triggers_say_what_matched() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -2814,12 +2734,15 @@ fn triggers_say_what_matched() -> Result<()> {
         then = "ask"
     "#})?;
     for (command, triggers) in [
-        ("git -C /w push", vec!["git push"]),
-        ("eval \"$x\"", vec!["eval"]),
-        ("echo hi > /etc/hosts", vec!["write /etc/hosts"]),
+        ("git -C /w push", vec!["git -C /w push"]),
+        ("eval \"$x\"", vec!["eval <unknown>"]),
+        (
+            "echo hi > /etc/hosts",
+            vec!["write /etc/hosts, outside(workspace)"],
+        ),
         (
             "git push; echo hi > /etc/hosts",
-            vec!["git push", "write /etc/hosts"],
+            vec!["git push", "write /etc/hosts, outside(workspace)"],
         ),
     ] {
         expect_that!(

@@ -132,7 +132,7 @@ fn requests(
 /// Returns the answer to print for a verdict, with its final newline.
 pub(crate) fn answer(verdict: &Verdict) -> String {
     crate::bounded(
-        format!("hellnah: {}", crate::reasons(verdict)),
+        crate::Told::of(verdict, ""),
         |reason| json!({ "decision": verdict.decision.name(), "reason": reason }),
     )
 }

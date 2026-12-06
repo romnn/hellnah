@@ -125,7 +125,7 @@ fn reads_the_policy_named_by_the_environment() -> Result<()> {
     expect_that!(named.status.code(), some(eq(0)));
     expect_that!(
         reason(&named)?,
-        eq("hellnah: [git push] - Force pushes rewrite shared history.")
+        eq("hellnah: [git push --force] - Force pushes rewrite shared history.")
     );
 
     let relative = run_with_policy_variable(&temporary, "policy/default.toml".as_ref(), &[])?;

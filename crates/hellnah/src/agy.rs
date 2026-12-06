@@ -103,7 +103,7 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
         Decision::LetHarnessDecide => return None,
     };
     Some(crate::bounded(
-        format!("hellnah: {}", crate::reasons(verdict)),
+        crate::Told::of(verdict, ""),
         |reason| json!({ "decision": decision, "reason": reason }),
     ))
 }

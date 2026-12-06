@@ -306,10 +306,10 @@ impl<'policy> Evaluator<'policy> {
         ] {
             match (answer, truth) {
                 (Some(Decision::AlwaysDeny), Truth::Yes) => {
-                    self.denials.add(trigger(view), reason.clone());
+                    self.denials.add(trigger(rule, view), reason.clone());
                 }
                 (Some(Decision::AskUser), Truth::Yes) => {
-                    self.asks.add(trigger(view), reason.clone());
+                    self.asks.add(trigger(rule, view), reason.clone());
                 }
                 // A command the rule names, about which hellnah cannot tell whether the
                 // restriction applies, needs a person (#89).
@@ -317,7 +317,7 @@ impl<'policy> Evaluator<'policy> {
                     if named && subject == Truth::Yes =>
                 {
                     self.asks
-                        .add(trigger(view), format!("could not rule out: {reason}"));
+                        .add(trigger(rule, view), format!("could not rule out: {reason}"));
                 }
                 (Some(Decision::AlwaysDeny | Decision::AskUser), Truth::Unknown) => {
                     self.all_allowed = false;
@@ -381,24 +381,34 @@ impl<'policy> Evaluator<'policy> {
     }
 }
 
-/// Returns what a rule matched, for the start of its reason: the command words a command rule
-/// names, such as `git push`, the program for `"*"`, or the access and the path.
-fn trigger(view: &View<'_>) -> String {
+/// Returns what a rule matched, for the start of its reason: the command line of the program
+/// that runs, such as `git reset --hard`, or the access and the path, where the path leads when
+/// that is elsewhere, and the rule's condition when it is short.
+fn trigger(rule: &Rule, view: &View<'_>) -> String {
+    const LONGEST: usize = 60;
+    let cut = |text: String| match text.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", text.get(..end).unwrap_or_default()),
+        None => text,
+    };
     match view {
-        View::Run {
-            named: Some(named), ..
-        } => std::iter::once(named.program.as_str())
-            .chain(named.subcommand.iter().map(String::as_str))
-            .collect::<Vec<_>>()
-            .join(" "),
-        View::Run {
-            run, named: None, ..
-        } => run
-            .program
-            .as_ref()
-            .map_or_else(|| "a file tool".to_owned(), |program| program.name.clone()),
+        View::Run { run, .. } => match &run.program {
+            Some(program) => cut(program.command_line()),
+            // A run without a program in a shell is the shell's own redirection.
+            None if run.transparent => "a redirection".to_owned(),
+            None => "a file tool".to_owned(),
+        },
         View::Access { effect, .. } => {
-            format!("{} {}", effect.kind.name(), effect.target.name.described())
+            let (name, object) = (&effect.target.name, &effect.target.object);
+            let mut trigger = format!("{} {}", effect.kind.name(), name.described());
+            if name != object {
+                trigger.push_str(" -> ");
+                trigger.push_str(&object.described());
+            }
+            if let Some(condition) = rule.when.as_ref().filter(|when| when.source.len() <= 40) {
+                trigger.push_str(", ");
+                trigger.push_str(condition.source.trim());
+            }
+            cut(trigger)
         }
     }
 }

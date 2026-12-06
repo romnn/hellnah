@@ -1107,35 +1107,61 @@ fn verdict(files: Result<PolicyFiles, String>, requests: &[Request]) -> Verdict 
 /// hook's stdout pipe is atomic and the harness never reads part of it.
 pub(crate) const MAX_ANSWER_BYTES: usize = 512;
 
-/// Returns what a verdict tells the agent: what the deciding rules matched, each in brackets,
-/// then the first of their reasons, since the triggers already say what the call does; other
-/// reasons as they are, or the decision when there are none.
-pub(crate) fn reasons(verdict: &Verdict) -> String {
-    match verdict.reasons.first() {
-        Some(first) if !verdict.triggers.is_empty() => {
-            let mut answer = String::new();
-            for trigger in &verdict.triggers {
-                answer.push('[');
-                answer.push_str(trigger);
-                answer.push(']');
-            }
-            answer.push_str(" - ");
-            answer.push_str(first);
-            answer
+/// What a verdict tells the agent: what the deciding rules matched, each in brackets, then a
+/// reason, which the answer's bound cuts first.
+pub(crate) struct Told {
+    triggers: Vec<String>,
+    reason: String,
+}
+
+impl Told {
+    /// Returns what a verdict tells the agent, with `preamble` before its reason: the first
+    /// reason of the deciding rules, since their triggers already say what the call does; other
+    /// reasons as they are, or the decision when there are none.
+    pub(crate) fn of(verdict: &Verdict, preamble: &str) -> Self {
+        let reason = match verdict.reasons.first() {
+            Some(first) if !verdict.triggers.is_empty() => first.clone(),
+            Some(_) => verdict.reasons.join(" "),
+            None => verdict.decision.to_string(),
+        };
+        Self {
+            triggers: verdict.triggers.clone(),
+            reason: format!("{preamble}{reason}"),
         }
-        Some(_) => verdict.reasons.join(" "),
-        None => verdict.decision.to_string(),
+    }
+
+    /// Returns the text, such as `hellnah: [git push] - A push publishes commits.`
+    fn text(&self) -> String {
+        let mut text = String::from("hellnah: ");
+        for trigger in &self.triggers {
+            text.push('[');
+            text.push_str(trigger);
+            text.push(']');
+        }
+        if !self.triggers.is_empty() {
+            text.push_str(" - ");
+        }
+        text.push_str(&self.reason);
+        text
     }
 }
 
-/// Returns the JSON that `render` makes of a reason, with its final newline, in at most
-/// [`MAX_ANSWER_BYTES`], cutting the end off the reason until it fits.
-pub(crate) fn bounded(mut reason: String, render: impl Fn(&str) -> serde_json::Value) -> String {
+/// Returns the JSON that `render` makes of what a verdict tells the agent, with its final
+/// newline, in at most [`MAX_ANSWER_BYTES`]: cutting the end off the reason until it fits, and
+/// only then dropping triggers from the end, whole.
+pub(crate) fn bounded(mut told: Told, render: impl Fn(&str) -> serde_json::Value) -> String {
     loop {
-        let mut output = render(&reason).to_string();
+        let mut output = render(&told.text()).to_string();
         output.push('\n');
-        if output.len() <= MAX_ANSWER_BYTES || reason.is_empty() {
+        if output.len() <= MAX_ANSWER_BYTES {
             return output;
+        }
+        let reason = &mut told.reason;
+        if reason.is_empty() {
+            if told.triggers.pop().is_none() {
+                return output;
+            }
+            continue;
         }
         // Escaping may lengthen a reason several times over, so the reason is cut in proportion
         // to how far the answer is over, which keeps its start, and by at least one character.
@@ -1287,8 +1313,8 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Call, Decided, Decision, MAX_REASONS_BYTES, MAX_VERDICT_BYTES, Mode, Verdict, after_mode,
-        bounded, log_line, printed_mode, printed_verdict, reasons, shown,
+        Call, Decided, Decision, MAX_REASONS_BYTES, MAX_VERDICT_BYTES, Mode, Told, Verdict,
+        after_mode, bounded, log_line, printed_mode, printed_verdict, shown,
     };
 
     /// The log reads a call's ids from its raw payload, and records a non-string id as null.
@@ -1369,7 +1395,8 @@ mod tests {
         assert_eq!(after_mode(verdict), None);
     }
 
-    /// An answer starts with what the deciding rules matched, then the first of their reasons.
+    /// An answer starts with what the deciding rules matched, then the first of their reasons,
+    /// and a long reason is cut before any trigger is.
     #[test]
     fn answers_start_with_the_triggers() {
         let verdict = |triggers: &[&str], reasons: &[&str]| Verdict {
@@ -1380,20 +1407,31 @@ mod tests {
                 .map(|trigger| (*trigger).to_owned())
                 .collect(),
         };
+        let text = |verdict: &Verdict| Told::of(verdict, "").text();
         assert_eq!(
-            reasons(&verdict(&["git push"], &["A push publishes commits."])),
-            "[git push] - A push publishes commits."
+            text(&verdict(&["git push"], &["A push publishes commits."])),
+            "hellnah: [git push] - A push publishes commits."
         );
         assert_eq!(
-            reasons(&verdict(
+            text(&verdict(
                 &["git push", "git reset"],
                 &["A push publishes commits.", "A hard reset discards work."]
             )),
-            "[git push][git reset] - A push publishes commits."
+            "hellnah: [git push][git reset] - A push publishes commits."
         );
         assert_eq!(
-            reasons(&verdict(&[], &["no rule allows `tail`"])),
-            "no rule allows `tail`"
+            text(&verdict(&[], &["no rule allows `tail`"])),
+            "hellnah: no rule allows `tail`"
+        );
+        let long = verdict(&["write /etc/a", "write /etc/b"], &[&"\"".repeat(1700)]);
+        let answer = bounded(
+            Told::of(&long, ""),
+            |reason| serde_json::json!({ "reason": reason }),
+        );
+        assert!(answer.len() <= super::MAX_ANSWER_BYTES);
+        assert!(
+            answer.contains("[write /etc/a][write /etc/b] - "),
+            "{answer}"
         );
     }
 
@@ -1401,7 +1439,11 @@ mod tests {
     #[test]
     fn answers_keep_a_reason() {
         let reason = format!("hellnah: {}", "\u{1}".repeat(400));
-        let answer = bounded(reason, |reason| serde_json::json!({ "reason": reason }));
+        let told = Told {
+            triggers: Vec::new(),
+            reason,
+        };
+        let answer = bounded(told, |reason| serde_json::json!({ "reason": reason }));
         let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
         assert!(answer["reason"].as_str().unwrap().starts_with("hellnah:"));
     }

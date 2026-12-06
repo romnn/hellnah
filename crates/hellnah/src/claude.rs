@@ -125,16 +125,13 @@ pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
         Decision::Allow => "allow",
         Decision::LetHarnessDecide => return None,
     };
-    Some(pre_tool_use(
-        decision,
-        format!("hellnah: {}", crate::reasons(verdict)),
-    ))
+    Some(pre_tool_use(decision, crate::Told::of(verdict, "")))
 }
 
 /// Returns a `PreToolUse` answer with a permission decision and its reason, which Codex reads
 /// as well.
-pub(crate) fn pre_tool_use(decision: &str, reason: String) -> String {
-    crate::bounded(reason, |reason| {
+pub(crate) fn pre_tool_use(decision: &str, told: crate::Told) -> String {
+    crate::bounded(told, |reason| {
         json!({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",

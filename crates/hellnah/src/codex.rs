@@ -121,15 +121,16 @@ pub(crate) fn patch_actions(patch: &str) -> Result<Vec<Action>, String> {
 /// Returns the answer to print for a verdict, with its final newline, or `None` to stay
 /// silent.
 pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
-    let reasons = crate::reasons(verdict);
-    let reason = match verdict.decision {
-        Decision::AlwaysDeny => format!("hellnah: {reasons}"),
-        Decision::AskUser => format!(
-            "hellnah: a human must run this, since Codex cannot ask for approval: {reasons}"
-        ),
+    // What matched comes first, as for every harness, then why Codex denies an ask.
+    let preamble = match verdict.decision {
+        Decision::AlwaysDeny => "",
+        Decision::AskUser => "a human must run this, since Codex cannot ask for approval: ",
         Decision::Allow | Decision::LetHarnessDecide => return None,
     };
-    Some(crate::claude::pre_tool_use("deny", reason))
+    Some(crate::claude::pre_tool_use(
+        "deny",
+        crate::Told::of(verdict, preamble),
+    ))
 }
 
 #[cfg(test)]
