@@ -43,7 +43,7 @@ fn lets(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 
 /// Returns why a condition does not load for a subject.
 fn refused(source: &str, subject: &Subject) -> ConditionError {
-    match Condition::compile(source, subject, &BTreeMap::new()) {
+    match Condition::compile(source, subject, &lets(&[("near", &["workspace"])])) {
         Ok(_) => ConditionError {
             line: 0,
             column: 0,
@@ -180,6 +180,11 @@ fn conditions_outside_the_subset_do_not_load() {
             "`git` is a string, which has no fields",
         ),
         ("args.exists(a, flag(a))", &push, "changes with the list"),
+        (
+            "inside(near)",
+            &Subject::Access,
+            "must start with `/`, `~` or `**`",
+        ),
     ] {
         expect_that!(
             refused(source, subject).message,
@@ -267,7 +272,9 @@ fn options_and_words_are_read_from_the_parse() {
             "gh pr merge 12 --body --squash",
             Truth::Unknown,
         ),
-        ("flag(\"--squash\")", "gh pr merge 12 --merge", Truth::No),
+        // An alias nobody listed may be the option, so only words that cannot be one rule it out.
+        ("flag(\"--squash\")", "gh pr merge 12 -s", Truth::Unknown),
+        ("flag(\"--squash\")", "gh pr merge 12", Truth::No),
         (
             "args == [\"12\", \"--squash\"]",
             "gh pr merge 12 --squash",
@@ -352,6 +359,20 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         changes: &changes,
         work: &work,
     };
+    let both = Condition::compile(
+        "inside(secrets) && inside(workspace)",
+        &Subject::Access,
+        &lets(&[("secrets", &["/elsewhere/**"])]),
+    )
+    .map_err(|err| err.message)
+    .or_fail()?;
+    let run = runs("cat README.md").into_iter().next().or_fail()?;
+    let answer = both.evaluate(&View::Access {
+        effect: run.effects.first().or_fail()?,
+        locations: &locations,
+        fs: &fs,
+    });
+    expect_that!(answer, ok(eq(&Truth::No)), "each call keeps its own answer");
     for (shell, expected) in [("cat .env", Truth::Yes), ("cat README.md", Truth::No)] {
         let run = runs(shell).into_iter().next().or_fail()?;
         let effect = run.effects.first().or_fail()?;

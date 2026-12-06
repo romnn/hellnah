@@ -223,6 +223,13 @@ impl<'a> Walk<'a> {
                     written.push(Argument::Text(text.to_string()));
                 }
                 Expr::Ident(name) if self.lets.contains_key(name) => {
+                    if predicate == Predicate::Inside {
+                        for pattern in self.lets.get(name).into_iter().flatten() {
+                            crate::policy::check_pattern(pattern).map_err(|problem| {
+                                reject(argument, format!("`{name}` is a location here: {problem}"))
+                            })?;
+                        }
+                    }
                     self.ident(argument, name)?;
                     written.push(Argument::Let(name.clone()));
                 }
@@ -245,6 +252,7 @@ impl<'a> Walk<'a> {
             }
         }
         self.found.calls.push(Call {
+            id: node.id,
             predicate,
             arguments: written,
         });

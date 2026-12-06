@@ -456,21 +456,22 @@ fn check_location(name: &str, patterns: &[String]) -> Result<(), Problem> {
         ));
     }
     for pattern in patterns {
-        if !(pattern.starts_with('/') || pattern.starts_with('~') || pattern.starts_with("**")) {
-            return Err(invalid(
-                location,
-                format!("pattern {pattern:?} must start with `/`, `~` or `**`"),
-            ));
-        }
-        if PathPattern::parse(pattern.trim_start_matches('~')).is_none() {
-            return Err(invalid(
-                location,
-                format!(
-                    "pattern {pattern:?} holds a bracket expression other than characters and \
-                     ranges"
-                ),
-            ));
-        }
+        check_pattern(pattern).map_err(|problem| invalid(location.clone(), problem))?;
+    }
+    Ok(())
+}
+
+/// Returns why a location's path pattern is not one the engine can match, if it is not.
+pub(crate) fn check_pattern(pattern: &str) -> Result<(), String> {
+    if !(pattern.starts_with('/') || pattern.starts_with('~') || pattern.starts_with("**")) {
+        return Err(format!(
+            "pattern {pattern:?} must start with `/`, `~` or `**`"
+        ));
+    }
+    if PathPattern::parse(pattern.trim_start_matches('~')).is_none() {
+        return Err(format!(
+            "pattern {pattern:?} holds a bracket expression other than characters and ranges"
+        ));
     }
     Ok(())
 }

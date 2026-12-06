@@ -2,27 +2,29 @@
 //! names the rule's subject provides, and evaluated to yes, no or unknown for one execution or
 //! access (#106).
 //!
-//! A value hellnah cannot work out is left unbound, and a predicate it cannot settle fails, so
-//! either is a CEL error, which `&&` and `||` absorb as the specification says and the result
-//! reads as unknown. The checks make sure that no other name can be unbound.
+//! Each predicate call becomes a variable of its own, `@p<id>`, which holds the call's answer.
+//! A value hellnah cannot work out, a name or an answer, is left unbound, so it is a CEL error,
+//! which `&&` and `||` absorb as the specification says and the result reads as unknown. The
+//! checks make sure that no other name can be unbound.
 
 mod check;
 mod names;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use cel::extractors::{Arguments, This};
-use cel::{Context, ExecutionError, Program, Value};
+use cel::common::ast::Expr;
+use cel::extractors::This;
+use cel::{Context, ExecutionError, IdedExpr, Program, Value};
 
 use check::{Argument, Walk};
 use names::{Name, Predicate};
 
-use crate::execution::{Effect, Run};
+use crate::execution::{Arg, Effect, Run};
 use crate::fs::FsView;
-use crate::models::{self, options, options::Reading};
+use crate::models::{self, options::Reading};
 use crate::policy::{Locations, Named, Policy};
 use crate::truth::Truth;
 
@@ -38,6 +40,8 @@ pub(crate) enum Subject {
 
 /// A predicate call, whose arguments are fixed when the policy loads.
 pub(crate) struct Call {
+    /// The call's node, which names the variable that holds its answer.
+    id: u64,
     predicate: Predicate,
     arguments: Vec<Argument>,
 }
@@ -53,7 +57,8 @@ pub(crate) struct ConditionError {
 
 /// A checked condition.
 pub(crate) struct Condition {
-    program: Program,
+    /// The checked expression, each predicate call replaced by the variable of its answer.
+    expression: IdedExpr,
     /// The names it reads, by spelling.
     names: BTreeMap<String, Name>,
     calls: Vec<Call>,
@@ -78,9 +83,6 @@ pub(crate) enum View<'a> {
         fs: &'a FsView<'a>,
     },
 }
-
-/// The error a predicate gives for an answer hellnah cannot work out.
-const UNKNOWN: &str = "hellnah cannot tell";
 
 impl Condition {
     /// Parses and checks a condition for a subject, with the policy's `[let]` lists.
@@ -123,8 +125,10 @@ impl Condition {
             }
         })?;
         let found = walk.found;
+        let mut expression = program.expression().clone();
+        answered(&mut expression, &found.calls);
         Ok(Self {
-            program,
+            expression,
             names: found.names,
             calls: found.calls,
             lets: found.lets,
@@ -134,6 +138,9 @@ impl Condition {
 
     /// Evaluates the condition, or reports how evaluating it failed, which only a defect of
     /// hellnah can cause.
+    ///
+    /// The predicates are answered only when the condition depends on them: with none of them
+    /// bound, an answer that is already definite stands.
     pub(crate) fn evaluate(&self, view: &View<'_>) -> Result<Truth, String> {
         let mut context = Context::default();
         for (name, values) in &self.lets {
@@ -143,42 +150,6 @@ impl Condition {
             if let Some(value) = value(*name, view) {
                 context.add_variable_from_value(spelling.clone(), value);
             }
-        }
-        let mut answers: HashMap<(Predicate, Vec<String>), Truth> = HashMap::new();
-        for call in &self.calls {
-            for argument in &call.arguments {
-                // A built-in location a predicate names stands for itself.
-                if let Argument::Location(name) = argument {
-                    context.add_variable_from_value(
-                        name.clone(),
-                        Value::String(Arc::new(name.clone())),
-                    );
-                }
-            }
-            let spelled = self.spelled(&call.arguments);
-            let answer = answer(call, &spelled, &self.lets, view);
-            answers.insert((call.predicate, spelled), answer);
-        }
-        let answers = Arc::new(answers);
-        for predicate in [Predicate::Flag, Predicate::Inside] {
-            let answers = Arc::clone(&answers);
-            let function = move |Arguments(arguments): Arguments| -> Result<Value, ExecutionError> {
-                match answers.get(&(predicate, flatten(&arguments))) {
-                    Some(Truth::Yes) => Ok(Value::Bool(true)),
-                    Some(Truth::No) => Ok(Value::Bool(false)),
-                    Some(Truth::Unknown) => {
-                        Err(ExecutionError::function_error(predicate.name(), UNKNOWN))
-                    }
-                    // The checks admit only arguments fixed when the policy loads.
-                    None => Err(ExecutionError::function_error(
-                        predicate.name(),
-                        "an unchecked call",
-                    )),
-                }
-            };
-            context
-                .add_function(predicate.name(), function)
-                .map_err(|err| err.to_string())?;
         }
         let patterns = Arc::clone(&self.patterns);
         let matches = move |This(text): This<Arc<String>>,
@@ -192,27 +163,45 @@ impl Condition {
         context
             .add_function("matches", matches)
             .map_err(|err| err.to_string())?;
-        match self.program.execute(&context) {
+        let first = self.read(context.resolve(&self.expression))?;
+        if first != Truth::Unknown || self.calls.is_empty() {
+            return Ok(first);
+        }
+        for call in &self.calls {
+            if let Some(value) = known(answer(
+                call,
+                &self.spelled(&call.arguments),
+                &self.lets,
+                view,
+            )) {
+                context.add_variable_from_value(variable(call.id), value);
+            }
+        }
+        self.read(context.resolve(&self.expression))
+    }
+
+    /// Reads CEL's result: a boolean, or the error of something hellnah could not work out,
+    /// and reports any other error.
+    fn read(&self, result: Result<Value, ExecutionError>) -> Result<Truth, String> {
+        match result {
             Ok(Value::Bool(true)) => Ok(Truth::Yes),
             Ok(Value::Bool(false)) => Ok(Truth::No),
             Ok(other) => Err(format!("the condition gave {other:?}")),
             // CEL names the first part of a dotted name it finds unbound.
             Err(ExecutionError::UndeclaredReference(name))
-                if self
-                    .names
-                    .keys()
-                    .any(|spelling| spelling.split('.').next() == Some(name.as_str())) =>
+                if name.starts_with("@p")
+                    || self
+                        .names
+                        .keys()
+                        .any(|spelling| spelling.split('.').next() == Some(name.as_str())) =>
             {
-                Ok(Truth::Unknown)
-            }
-            Err(ExecutionError::FunctionError { message, .. }) if message == UNKNOWN => {
                 Ok(Truth::Unknown)
             }
             Err(err) => Err(err.to_string()),
         }
     }
 
-    /// Returns the strings a predicate's arguments stand for, as the predicate receives them.
+    /// Returns the strings a `flag()` call's arguments stand for.
     fn spelled(&self, arguments: &[Argument]) -> Vec<String> {
         arguments
             .iter()
@@ -221,6 +210,47 @@ impl Condition {
                 Argument::Let(name) => self.lets.get(name).cloned().unwrap_or_default(),
             })
             .collect()
+    }
+}
+
+/// Returns the variable that holds a predicate call's answer.
+fn variable(id: u64) -> String {
+    format!("@p{id}")
+}
+
+/// Replaces each predicate call in the expression by the variable of its answer.
+fn answered(node: &mut IdedExpr, calls: &[Call]) {
+    if calls.iter().any(|call| call.id == node.id) {
+        node.expr = Expr::Ident(variable(node.id));
+        return;
+    }
+    match &mut node.expr {
+        Expr::Call(call) => {
+            if let Some(target) = &mut call.target {
+                answered(target, calls);
+            }
+            for argument in &mut call.args {
+                answered(argument, calls);
+            }
+        }
+        Expr::Comprehension(comprehension) => {
+            for part in [
+                &mut comprehension.iter_range,
+                &mut comprehension.accu_init,
+                &mut comprehension.loop_cond,
+                &mut comprehension.loop_step,
+                &mut comprehension.result,
+            ] {
+                answered(part, calls);
+            }
+        }
+        Expr::List(list) => {
+            for element in &mut list.elements {
+                answered(element, calls);
+            }
+        }
+        Expr::Select(select) => answered(&mut select.operand, calls),
+        Expr::Ident(_) | Expr::Literal(_) | Expr::Map(_) | Expr::Struct(_) | Expr::Unspecified => {}
     }
 }
 
@@ -285,15 +315,7 @@ fn answer(
                     Argument::Text(_) => {}
                 }
             }
-            // Each call walks with a budget of its own, so a call that CEL then skips cannot use
-            // up the budget of one that decides.
-            let work = std::cell::Cell::new(fs.work.get());
-            let own = FsView {
-                fs: fs.fs,
-                changes: fs.changes,
-                work: &work,
-            };
-            locations.of(&names, &patterns).inside(effect, &own)
+            locations.of(&names, &patterns).inside(effect, fs)
         }
         (Predicate::Flag, View::Access { .. }) | (Predicate::Inside, View::Run { .. }) => {
             Truth::Unknown
@@ -323,14 +345,26 @@ fn placed(policy: &Policy, run: &Run, whole_program: bool, spellings: &[String])
             Some(args) => policy
                 .arities()
                 .option(&program.name, args, spellings)
-                .unwrap_or_else(|| match options::given(args, spellings) {
-                    Truth::Yes => Truth::Unknown,
-                    other => other,
-                }),
+                .unwrap_or_else(|| raw_absent(args)),
             None => Truth::Unknown,
         },
     };
     leading.or(own)
+}
+
+/// Returns whether options are absent from words no parse placed: only when none of them can be
+/// an option, since a word may be another option's value or an alias nobody listed.
+fn raw_absent(args: &[Arg]) -> Truth {
+    let could_be_one = args.iter().any(|arg| match arg {
+        Arg::Literal(word) => word.starts_with('-'),
+        Arg::Pipe(_) => false,
+        Arg::Unknown { .. } | Arg::Below { .. } => true,
+    });
+    if could_be_one {
+        Truth::Unknown
+    } else {
+        Truth::No
+    }
 }
 
 /// Returns the truth of a fact the run reports, or `None` when it reports none of that name.
@@ -357,18 +391,6 @@ fn strings(values: &[String]) -> Value {
             .map(|value| Value::String(Arc::new(value.clone())))
             .collect(),
     ))
-}
-
-/// Returns the strings among values, and those in lists of them, in order.
-fn flatten(values: &[Value]) -> Vec<String> {
-    values
-        .iter()
-        .flat_map(|value| match value {
-            Value::String(text) => vec![text.to_string()],
-            Value::List(items) => flatten(items),
-            _ => Vec::new(),
-        })
-        .collect()
 }
 
 /// Returns the line and column, counted from 1, of a character offset into the source.
