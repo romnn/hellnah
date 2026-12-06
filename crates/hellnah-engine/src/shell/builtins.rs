@@ -329,10 +329,7 @@ impl Walker<'_, '_> {
         moved.forget_var("PWD");
         match enters {
             Truth::No => Outcomes::fail_only(vec![state]),
-            Truth::Yes => Outcomes {
-                ok: vec![moved],
-                ..Outcomes::default()
-            },
+            Truth::Yes => Outcomes::ok_only(vec![moved]),
             Truth::Unknown => Outcomes {
                 ok: vec![moved],
                 fail: vec![state],

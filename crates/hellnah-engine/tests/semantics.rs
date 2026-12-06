@@ -1207,6 +1207,8 @@ fn cd_works_into_a_searchable_directory() -> Result<()> {
         ("cd -P /w/open || rm -rf /", Deny),
         ("ls; cd /w/open || rm -rf /", Deny),
         ("cd /w/open < /nowhere || rm -rf /", Deny),
+        ("{ cd /w/open; } < /nowhere || rm -rf /", Deny),
+        ("f() { cd /w/open; } < /nowhere; f || rm -rf /", Deny),
         ("set -r; cd /w/open || rm -rf /", Unknown),
     ] {
         let request = Request {
