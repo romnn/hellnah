@@ -1,6 +1,6 @@
 //! Conditions checked, and evaluated against what the walk makes of real commands.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use googletest::prelude::*;
@@ -8,7 +8,7 @@ use indoc::indoc;
 
 use super::{Condition, ConditionError, Subject, View};
 use crate::execution::{Execution, Run};
-use crate::fs::{Changes, FsView};
+use crate::fs::{Changes, Entry, Filesystem, FsView};
 use crate::path::{AbsPath, Place};
 use crate::policy::{Evaluator, Locations, Named, Policy, World};
 use crate::request::Dialect;
@@ -60,10 +60,9 @@ fn runs(command: &str) -> Vec<Run> {
 
 /// Returns every run the walk makes of a bash command in the examples' world of a policy.
 fn runs_in(policy: &Policy, command: &str) -> Vec<Run> {
-    let policy = policy.clone();
-    let world = World::example(&policy);
-    let locations = Locations::new(&policy, &world.context, &world.filesystem);
-    let mut evaluator = Evaluator::new(&policy, &locations);
+    let world = World::example(policy);
+    let locations = Locations::new(policy, &world.context, &world.filesystem);
+    let mut evaluator = Evaluator::new(policy, &locations);
     let cwd = AbsPath::parse("/w").map_or(Place::Unknown, Place::Exact);
     crate::shell::analyze(
         command,
@@ -391,8 +390,25 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
     Ok(())
 }
 
-/// A predicate in a branch CEL skips does no work, and each query has a budget of its own, so
-/// a walk over a large tree cannot leave a later query unknown, in whichever order they come.
+/// A filesystem that records the directories read from it.
+struct Counting<'a> {
+    inner: &'a dyn Filesystem,
+    listed: RefCell<Vec<String>>,
+}
+
+impl Filesystem for Counting<'_> {
+    fn entry(&self, path: &AbsPath) -> Option<Entry> {
+        self.inner.entry(path)
+    }
+
+    fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>> {
+        self.listed.borrow_mut().push(path.as_str().to_owned());
+        self.inner.list(path, limit)
+    }
+}
+
+/// A predicate in a branch CEL skips lists nothing, and each query has a budget of its own, so
+/// a walk over a large tree cannot leave a later query unknown.
 #[gtest]
 fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
     let files: Vec<String> = (0..5000)
@@ -409,19 +425,24 @@ fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
         .next()
         .or_fail()?;
     let effect = run.effects.first().or_fail()?;
-    let changes = Changes::default();
-    let work = Cell::new(0);
-    let fs = FsView {
-        fs: &world.filesystem,
-        changes: &changes,
-        work: &work,
-    };
-    let lists = lets(&[("broad", &["/nowhere/**"]), ("secrets", &["**/.env"])]);
-    for source in [
-        "(false && inside(broad)) || inside(secrets)",
-        "inside(broad) || inside(secrets)",
-        "inside(secrets) || inside(broad)",
+    // A pattern that may match anywhere below, so a query on it lists the large directory.
+    let lists = lets(&[("broad", &["**/never-there"]), ("secrets", &["**/.env"])]);
+    for (source, lists_big) in [
+        ("(false && inside(broad)) || inside(secrets)", false),
+        ("inside(workspace) || inside(broad)", false),
+        ("inside(broad) || inside(secrets)", true),
     ] {
+        let counting = Counting {
+            inner: &world.filesystem,
+            listed: RefCell::new(Vec::new()),
+        };
+        let changes = Changes::default();
+        let work = Cell::new(0);
+        let fs = FsView {
+            fs: &counting,
+            changes: &changes,
+            work: &work,
+        };
         let condition = Condition::compile(source, &Subject::Access, &lists)
             .map_err(|err| err.message)
             .or_fail()?;
@@ -431,8 +452,10 @@ fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
             fs: &fs,
         });
         expect_that!(answer, ok(eq(&Truth::Yes)), "{source}");
+        let listed = counting.listed.borrow().iter().any(|path| path == "/w/big");
+        expect_that!(listed, eq(lists_big), "{source} lists /w/big");
+        expect_that!(work.get(), eq(0), "{source} leaves the walk's budget alone");
     }
-    expect_that!(work.get(), eq(0), "the walk's own budget is untouched");
     Ok(())
 }
 

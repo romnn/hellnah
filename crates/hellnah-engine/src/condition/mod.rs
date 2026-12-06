@@ -13,9 +13,11 @@ mod names;
 mod tests;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use cel::common::ast::{CallExpr, Expr};
+use cel::common::ast::Expr;
+use cel::common::value::CowVal;
+use cel::context::VariableResolver;
 use cel::extractors::This;
 use cel::{Context, ExecutionError, IdedExpr, Program, Value};
 
@@ -59,8 +61,8 @@ pub(crate) struct ConditionError {
 pub(crate) struct Condition {
     /// The checked expression, each predicate call replaced by the variable of its answer.
     expression: IdedExpr,
-    /// The names it reads, by spelling, with the nodes that read each.
-    names: BTreeMap<String, (Name, Vec<u64>)>,
+    /// The names it reads, by spelling.
+    names: BTreeMap<String, Name>,
     calls: Vec<Call>,
     /// The `[let]` lists it reads.
     lets: BTreeMap<String, Vec<String>>,
@@ -126,8 +128,7 @@ impl Condition {
         })?;
         let found = walk.found;
         let mut expression = program.expression().clone();
-        let calls: Vec<u64> = found.calls.iter().map(|call| call.id).collect();
-        substitute(&mut expression, &calls, &|id| Expr::Ident(variable(id)));
+        answered(&mut expression, &found.calls);
         Ok(Self {
             expression,
             names: found.names,
@@ -140,21 +141,23 @@ impl Condition {
     /// Evaluates the condition, or reports how evaluating it failed, which only a defect of
     /// hellnah can cause.
     ///
-    /// A predicate is answered only when CEL reads its variable, so a call in a branch CEL
-    /// skips does no work. A name or answer hellnah cannot work out becomes a call to
-    /// `@unknown()`, which always fails, so that CEL keeps reporting the calls it has yet to
-    /// read. CEL can still hide one behind an error it met first, so when the result stays
-    /// unknown, the calls left are answered in order until none is.
+    /// A predicate is answered only once CEL looks its variable up, so a call in a branch CEL
+    /// skips does no work: each pass records the first unanswered call CEL reads, which is
+    /// then answered for the next pass. A name or answer hellnah cannot work out stays
+    /// unbound.
     pub(crate) fn evaluate(&self, view: &View<'_>) -> Result<Truth, String> {
+        let demand = Demand {
+            pending: Mutex::new(self.calls.iter().map(|call| variable(call.id)).collect()),
+            first: Mutex::new(None),
+        };
         let mut context = Context::default();
+        context.set_variable_resolver(&demand);
         for (name, values) in &self.lets {
             context.add_variable_from_value(name.clone(), strings(values));
         }
-        let mut expression = self.expression.clone();
-        for (spelling, (name, nodes)) in &self.names {
-            match value(*name, view) {
-                Some(value) => context.add_variable_from_value(spelling.clone(), value),
-                None => substitute(&mut expression, nodes, &unknown),
+        for (spelling, name) in &self.names {
+            if let Some(value) = value(*name, view) {
+                context.add_variable_from_value(spelling.clone(), value);
             }
         }
         let patterns = Arc::clone(&self.patterns);
@@ -169,34 +172,43 @@ impl Condition {
         context
             .add_function("matches", matches)
             .map_err(|err| err.to_string())?;
-        let fails = || -> Result<Value, ExecutionError> {
-            Err(ExecutionError::function_error(
-                UNKNOWN,
-                "hellnah cannot tell",
-            ))
-        };
-        context
-            .add_function(UNKNOWN, fails)
-            .map_err(|err| err.to_string())?;
-        let mut unanswered: Vec<&Call> = self.calls.iter().collect();
         loop {
-            let result = context.resolve(&expression);
-            let next = match &result {
-                Ok(_) => None,
-                Err(ExecutionError::UndeclaredReference(name)) => unanswered
-                    .iter()
-                    .position(|call| variable(call.id) == name.as_str()),
-                Err(_) => (!unanswered.is_empty()).then_some(0),
+            let result = context.resolve(&self.expression);
+            let read_first = demand.take_first();
+            let Some(call) = read_first
+                .and_then(|name| self.calls.iter().find(|call| variable(call.id) == name))
+            else {
+                return self.read(result);
             };
-            let Some(index) = next else {
-                return read(result);
-            };
-            let call = unanswered.remove(index);
-            let spelled = self.spelled(&call.arguments);
-            match known(answer(call, &spelled, &self.lets, view)) {
-                Some(value) => context.add_variable_from_value(variable(call.id), value),
-                None => substitute(&mut expression, &[call.id], &unknown),
+            if let Some(value) = known(answer(
+                call,
+                &self.spelled(&call.arguments),
+                &self.lets,
+                view,
+            )) {
+                context.add_variable_from_value(variable(call.id), value);
             }
+        }
+    }
+
+    /// Reads CEL's result: a boolean, or the error of something hellnah could not work out,
+    /// and reports any other error.
+    fn read(&self, result: Result<Value, ExecutionError>) -> Result<Truth, String> {
+        match result {
+            Ok(Value::Bool(true)) => Ok(Truth::Yes),
+            Ok(Value::Bool(false)) => Ok(Truth::No),
+            Ok(other) => Err(format!("the condition gave {other:?}")),
+            // CEL names the first part of a dotted name it finds unbound.
+            Err(ExecutionError::UndeclaredReference(name))
+                if name.starts_with("@p")
+                    || self
+                        .names
+                        .keys()
+                        .any(|spelling| spelling.split('.').next() == Some(name.as_str())) =>
+            {
+                Ok(Truth::Unknown)
+            }
+            Err(err) => Err(err.to_string()),
         }
     }
 
@@ -212,30 +224,36 @@ impl Condition {
     }
 }
 
-/// The function a name or answer hellnah cannot work out becomes, which always fails.
-const UNKNOWN: &str = "@unknown";
+/// The predicates of one evaluation that CEL has yet to read, and the first one it looked up in
+/// a pass.
+struct Demand {
+    pending: Mutex<Vec<String>>,
+    first: Mutex<Option<String>>,
+}
 
-/// Reads CEL's result: a boolean, or the error of something hellnah could not work out, and
-/// reports any other error.
-fn read(result: Result<Value, ExecutionError>) -> Result<Truth, String> {
-    match result {
-        Ok(Value::Bool(true)) => Ok(Truth::Yes),
-        Ok(Value::Bool(false)) => Ok(Truth::No),
-        Ok(other) => Err(format!("the condition gave {other:?}")),
-        Err(ExecutionError::FunctionError { function, .. }) if function == UNKNOWN => {
-            Ok(Truth::Unknown)
+impl Demand {
+    /// Takes the first unanswered predicate the last pass looked up, which is no longer
+    /// pending.
+    fn take_first(&self) -> Option<String> {
+        let first = self.first.lock().ok()?.take()?;
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.retain(|name| *name != first);
         }
-        Err(err) => Err(err.to_string()),
+        Some(first)
     }
 }
 
-/// Returns the call to `@unknown()`.
-fn unknown(_: u64) -> Expr {
-    Expr::Call(CallExpr {
-        func_name: UNKNOWN.to_owned(),
-        target: None,
-        args: Vec::new(),
-    })
+impl VariableResolver for Demand {
+    fn resolve<'b>(&'b self, variable: &str) -> Option<CowVal<'b, 'b>> {
+        let pending = self.pending.lock().ok()?;
+        if pending.iter().any(|name| name == variable)
+            && let Ok(mut first) = self.first.lock()
+        {
+            first.get_or_insert_with(|| variable.to_owned());
+        }
+        // The variables bound in the context answer every other name.
+        None
+    }
 }
 
 /// Returns the variable that holds a predicate call's answer.
@@ -243,19 +261,19 @@ fn variable(id: u64) -> String {
     format!("@p{id}")
 }
 
-/// Replaces each node of the expression that `ids` names by what `make` builds for its id.
-fn substitute(node: &mut IdedExpr, ids: &[u64], make: &dyn Fn(u64) -> Expr) {
-    if ids.contains(&node.id) {
-        node.expr = make(node.id);
+/// Replaces each predicate call in the expression by the variable of its answer.
+fn answered(node: &mut IdedExpr, calls: &[Call]) {
+    if calls.iter().any(|call| call.id == node.id) {
+        node.expr = Expr::Ident(variable(node.id));
         return;
     }
     match &mut node.expr {
         Expr::Call(call) => {
             if let Some(target) = &mut call.target {
-                substitute(target, ids, make);
+                answered(target, calls);
             }
             for argument in &mut call.args {
-                substitute(argument, ids, make);
+                answered(argument, calls);
             }
         }
         Expr::Comprehension(comprehension) => {
@@ -266,15 +284,15 @@ fn substitute(node: &mut IdedExpr, ids: &[u64], make: &dyn Fn(u64) -> Expr) {
                 &mut comprehension.loop_step,
                 &mut comprehension.result,
             ] {
-                substitute(part, ids, make);
+                answered(part, calls);
             }
         }
         Expr::List(list) => {
             for element in &mut list.elements {
-                substitute(element, ids, make);
+                answered(element, calls);
             }
         }
-        Expr::Select(select) => substitute(&mut select.operand, ids, make),
+        Expr::Select(select) => answered(&mut select.operand, calls),
         Expr::Ident(_) | Expr::Literal(_) | Expr::Map(_) | Expr::Struct(_) | Expr::Unspecified => {}
     }
 }

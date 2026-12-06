@@ -12,11 +12,11 @@ use super::{Call, Subject};
 /// The accumulator the `all` and `exists` macros expand to.
 const ACCUMULATOR: &str = "@result";
 
-/// What the walk collects: the names the condition reads, by spelling, with the nodes that
-/// read each, the predicate calls, the `[let]` lists and the patterns of `matches`.
+/// What the walk collects: the names the condition reads, by spelling, the predicate calls,
+/// the `[let]` lists and the patterns of `matches`.
 #[derive(Default)]
 pub(super) struct Found {
-    pub(super) names: BTreeMap<String, (Name, Vec<u64>)>,
+    pub(super) names: BTreeMap<String, Name>,
     pub(super) calls: Vec<Call>,
     pub(super) lets: BTreeMap<String, Vec<String>>,
     pub(super) patterns: BTreeMap<String, regex::Regex>,
@@ -95,19 +95,13 @@ impl<'a> Walk<'a> {
             self.found.lets.insert(name.to_owned(), values.clone());
             return Ok(Type::Strings);
         }
-        self.name(node, node.id, name)
+        self.name(node, name)
     }
 
-    /// Checks a name, which `at` points messages at, read by the node `id`.
-    fn name(&mut self, at: &IdedExpr, id: u64, spelling: &str) -> Result<Type, Rejected> {
+    fn name(&mut self, node: &IdedExpr, spelling: &str) -> Result<Type, Rejected> {
         let (name, ty) =
-            names::resolve(spelling, self.subject).map_err(|message| reject(at, message))?;
-        self.found
-            .names
-            .entry(spelling.to_owned())
-            .or_insert_with(|| (name, Vec::new()))
-            .1
-            .push(id);
+            names::resolve(spelling, self.subject).map_err(|message| reject(node, message))?;
+        self.found.names.insert(spelling.to_owned(), name);
         Ok(ty)
     }
 
@@ -146,7 +140,7 @@ impl<'a> Walk<'a> {
         }
         segments.reverse();
         // A message points at where the name starts.
-        self.name(operand, node.id, &segments.join("."))
+        self.name(operand, &segments.join("."))
     }
 
     fn call(&mut self, node: &IdedExpr, call: &CallExpr) -> Result<Type, Rejected> {
