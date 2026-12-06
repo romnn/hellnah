@@ -280,7 +280,7 @@ fn answer(
                 match argument {
                     Argument::Location(name) => names.push(name.clone()),
                     Argument::Let(name) => {
-                        patterns.extend(lets.get(name).cloned().unwrap_or_default())
+                        patterns.extend(lets.get(name).cloned().unwrap_or_default());
                     }
                     Argument::Text(_) => {}
                 }
