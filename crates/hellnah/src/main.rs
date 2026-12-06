@@ -694,31 +694,29 @@ fn log_path(log: &str, home: Option<&str>) -> Result<PathBuf, String> {
 
 /// Returns the start of a verdict's reasons, at most [`MAX_REASONS_BYTES`] of them with their
 /// triggers, which is more than any answer shows, so that their length cannot change the answer.
-/// A trigger is kept whole or left out with its reason.
+/// Whole triggers get room first, so a long reason never crowds out a later rule's trigger, and
+/// the texts share what is left, in order.
 fn shown(reasons: Vec<Reason>) -> Vec<Reason> {
-    let mut shown = Vec::new();
     let mut left = MAX_REASONS_BYTES;
-    for mut reason in reasons {
+    let mut kept = Vec::new();
+    for reason in reasons {
         let trigger = reason.trigger.as_ref().map_or(0, String::len);
         if trigger > left {
             break;
         }
         left -= trigger;
-        if reason.text.len() > left {
-            let mut end = left;
-            while !reason.text.is_char_boundary(end) {
-                end -= 1;
-            }
-            reason.text.truncate(end);
-            if !reason.text.is_empty() || reason.trigger.is_some() {
-                shown.push(reason);
-            }
-            break;
-        }
-        left -= reason.text.len();
-        shown.push(reason);
+        kept.push(reason);
     }
-    shown
+    for reason in &mut kept {
+        let mut end = left.min(reason.text.len());
+        while !reason.text.is_char_boundary(end) {
+            end -= 1;
+        }
+        reason.text.truncate(end);
+        left -= end;
+    }
+    kept.retain(|reason| !reason.text.is_empty() || reason.trigger.is_some());
+    kept
 }
 
 /// Returns a verdict's reasons as the log writes them, each after its trigger in brackets.
@@ -1176,21 +1174,27 @@ impl Told {
 }
 
 /// Returns the JSON that `render` makes of what a verdict tells the agent, with its final
-/// newline, in at most [`MAX_ANSWER_BYTES`]: cutting the end off the reason until it fits, and
-/// only then dropping triggers from the end, whole.
+/// newline, in at most [`MAX_ANSWER_BYTES`]: as many whole triggers as fit, or `[…]` when none
+/// does, then as much of the reason as fits after them.
 pub(crate) fn bounded(mut told: Told, render: impl Fn(&str) -> serde_json::Value) -> String {
-    loop {
+    let answer = |told: &Told| {
         let mut output = render(&told.text()).to_string();
         output.push('\n');
-        if output.len() <= MAX_ANSWER_BYTES {
-            return output;
+        output
+    };
+    let reason = std::mem::take(&mut told.reason);
+    if !told.triggers.is_empty() {
+        while answer(&told).len() > MAX_ANSWER_BYTES && told.triggers.pop().is_some() {}
+        if told.triggers.is_empty() {
+            told.triggers.push("…".to_owned());
         }
+    }
+    told.reason = reason;
+    loop {
+        let output = answer(&told);
         let reason = &mut told.reason;
-        if reason.is_empty() {
-            if told.triggers.pop().is_none() {
-                return output;
-            }
-            continue;
+        if output.len() <= MAX_ANSWER_BYTES || reason.is_empty() {
+            return output;
         }
         // Escaping may lengthen a reason several times over, so the reason is cut in proportion
         // to how far the answer is over, which keeps its start, and by at least one character.
@@ -1401,6 +1405,18 @@ mod tests {
                 .sum::<usize>()
                 <= MAX_REASONS_BYTES
         );
+        // A long first reason leaves room for a later rule's trigger.
+        let pushed = Reason {
+            trigger: Some("git push".to_owned()),
+            text: "x".repeat(2 * MAX_REASONS_BYTES),
+        };
+        let reset = Reason {
+            trigger: Some("git reset".to_owned()),
+            text: "Discards work.".to_owned(),
+        };
+        let both = shown(vec![pushed, reset]);
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[1].trigger.as_deref(), Some("git reset"));
         // A trigger that does not fit is left out with its reason, never cut.
         let trigger = Reason {
             trigger: Some("t".repeat(MAX_REASONS_BYTES)),
@@ -1494,6 +1510,18 @@ mod tests {
         );
         assert!(!shown.ends_with(" - "), "{shown}");
         assert!(shown.ends_with(']') || shown.contains("] - \""), "{shown}");
+        // A trigger too long for any answer gives way to a mark, and the reason still shows.
+        let path = format!("write /{}", "d/".repeat(400));
+        let huge = verdict(&[(
+            Some(path.as_str()),
+            "This changes files outside the workspace.",
+        )]);
+        let answer = bounded(
+            Told::of(&huge, ""),
+            |reason| serde_json::json!({ "reason": reason }),
+        );
+        assert!(answer.len() <= super::MAX_ANSWER_BYTES);
+        assert!(answer.contains("[…] - This changes files"), "{answer}");
     }
 
     /// An answer keeps the start of its reason however much escaping lengthens it.
