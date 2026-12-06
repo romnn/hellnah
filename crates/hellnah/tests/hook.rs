@@ -1049,7 +1049,8 @@ fn a_policy_directory_file_is_never_the_log() -> Result<()> {
     std::fs::create_dir_all(&directory)?;
     let rules = directory.join("rules.toml");
     let log = directory.join("decisions.jsonl");
-    if log.exists() {
+    // A link left by an earlier run may lead nowhere, which `exists` reads as absent.
+    if std::fs::symlink_metadata(&log).is_ok() {
         std::fs::remove_file(&log)?;
     }
     std::os::unix::fs::symlink(&rules, &log)?;
