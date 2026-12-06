@@ -246,3 +246,62 @@ pub(crate) struct Target {
     /// The object the kernel will resolve it to.
     pub(crate) object: Place,
 }
+
+impl Program {
+    /// Returns the program's name and arguments as a shell would take them back, with the
+    /// words the walk could not read marked.
+    pub(crate) fn command_line(&self) -> String {
+        let words = self.args.iter().map(|arg| match arg {
+            Arg::Literal(text) => quoted(text),
+            Arg::Unknown { prefix, .. } => format!("{}<unknown>", quoted(prefix)),
+            Arg::Below { root } => format!("{}/<path>", quoted(root)),
+            Arg::Pipe(_) => "<pipe>".to_owned(),
+        });
+        std::iter::once(quoted(&self.name))
+            .chain(words)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// Returns a word as the shell reads it back: as it is when it holds only letters, digits and
+/// `-_./=:+,@%^`, else in single quotes, or as `$'…'` with escapes when it holds a line break.
+pub(crate) fn quoted(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|character| character.is_alphanumeric() || "-_./=:+,@%^".contains(character));
+    if plain {
+        return word.to_owned();
+    }
+    if !word.contains(['\n', '\r']) {
+        return format!("'{}'", word.replace('\'', "'\\''"));
+    }
+    let mut escaped = String::from("$'");
+    for character in word.chars() {
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            '\'' => escaped.push_str("\\'"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            other => escaped.push(other),
+        }
+    }
+    escaped.push('\'');
+    escaped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quoted;
+
+    /// A word prints so that the shell reads it back as it was, line breaks and all.
+    #[test]
+    fn words_quote_as_the_shell_reads_them() {
+        assert_eq!(quoted("ls"), "ls");
+        assert_eq!(quoted(""), "''");
+        assert_eq!(quoted("a b"), "'a b'");
+        assert_eq!(quoted("it's"), "'it'\\''s'");
+        assert_eq!(quoted("café\nit's"), "$'café\\nit\\'s'");
+    }
+}

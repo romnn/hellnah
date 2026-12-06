@@ -307,7 +307,7 @@ pub(crate) fn declared_facts(program: &str, subcommand: &[String]) -> &'static [
 }
 
 /// Returns whether a program's model reads its subcommands itself.
-pub(crate) fn reads_own_options(program: &str) -> bool {
+fn reads_own_options(program: &str) -> bool {
     matches!(program, "git" | "gh" | "kubectl")
 }
 

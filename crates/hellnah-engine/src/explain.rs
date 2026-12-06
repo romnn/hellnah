@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::engine::decide_outcome;
-use crate::execution::{Arg, Execution, Identity, Run};
+use crate::execution::{Execution, Identity, Run, quoted};
 use crate::fs::Filesystem;
 use crate::path::Place;
 use crate::policy::{Policy, Traced};
@@ -106,44 +106,14 @@ fn execution(text: &mut String, step: &Traced) {
     }
 }
 
-/// Returns a run's command words as a shell would take them back, with the words the walk
-/// could not read marked. A run without a program is the shell's own step, such as a
+/// Returns a run's command line. A run without a program is the shell's own step, such as a
 /// redirection, or a file tool's call.
 fn command(run: &Run, in_shell: bool) -> String {
-    let Some(program) = &run.program else {
-        return if in_shell {
-            "the shell itself"
-        } else {
-            "a file tool"
-        }
-        .to_owned();
-    };
-    let words = program.args.iter().map(|arg| match arg {
-        Arg::Literal(text) => quoted(text),
-        Arg::Unknown { prefix, .. } => format!("{}<unknown>", quoted(prefix)),
-        Arg::Below { root } => format!("{}/<path>", quoted(root)),
-        Arg::Pipe(_) => "<pipe>".to_owned(),
-    });
-    std::iter::once(quoted(&program.name))
-        .chain(words)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Returns a word as the shell reads it back: in single quotes when it is empty or holds
-/// anything but letters, digits and `-_./=:+,@%^`, with line breaks escaped.
-fn quoted(word: &str) -> String {
-    let plain = !word.is_empty()
-        && word
-            .chars()
-            .all(|character| character.is_alphanumeric() || "-_./=:+,@%^".contains(character));
-    if plain {
-        return word.to_owned();
+    match &run.program {
+        Some(program) => program.command_line(),
+        None if in_shell => "the shell itself".to_owned(),
+        None => "a file tool".to_owned(),
     }
-    if word.contains(['\n', '\r']) {
-        return format!("$'{}'", word.escape_default());
-    }
-    format!("'{}'", word.replace('\'', "'\\''"))
 }
 
 /// Returns a fact's name as a condition writes it, such as `git.force`.

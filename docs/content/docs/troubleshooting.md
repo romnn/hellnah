@@ -16,7 +16,7 @@ With the [example policy](https://github.com/romnn/hellnah/blob/main/policy/defa
 
 ```text
 harness
-  no rule allows `head`
+  no rule allows `head -3`
 
 bash and zsh:
   gh api repos/o/r/pulls

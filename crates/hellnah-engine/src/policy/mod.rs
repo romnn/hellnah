@@ -616,17 +616,6 @@ fn rule(
             ));
         }
     };
-    // An empty reason would leave the agent a blank answer.
-    if written
-        .reason
-        .as_deref()
-        .is_some_and(|reason| reason.trim().is_empty())
-    {
-        return Err(invalid(
-            label,
-            "`reason` is empty; say why, or leave it out",
-        ));
-    }
     let then = answer(&label, "then", &written.then)?;
     let otherwise = written
         .otherwise
@@ -673,7 +662,8 @@ fn rule(
         when,
         then,
         otherwise,
-        reason: written.reason,
+        // A blank reason says nothing, so the rule's label stands in for it.
+        reason: written.reason.filter(|reason| !reason.trim().is_empty()),
         examples,
         label,
         file: file.to_owned(),
@@ -894,10 +884,6 @@ mod tests {
                     "command = \"rm\"\nthen = \"deny\"\nexamples = [{ command = \"rm x\", expect = \"always_deny\" }]",
                 ),
                 "must be deny, ask, allow or harness",
-            ),
-            (
-                rule("command = \"rm\"\nthen = \"deny\"\nreason = \" \""),
-                "`reason` is empty",
             ),
             (
                 rule("command = \"ls\"\nthen = \"allow\""),

@@ -220,11 +220,15 @@ impl<'policy> Evaluator<'policy> {
         if !run.transparent {
             self.runs += 1;
             self.all_allowed &= allowed && run.program.is_some();
-            if !allowed {
-                let reason = match &run.program {
-                    Some(program) => format!("no rule allows `{}`", invocation(program)),
-                    None => "no rule allows a file tool".to_owned(),
-                };
+            let reason = match &run.program {
+                Some(program) if !allowed => Some(format!(
+                    "no rule allows `{}`",
+                    shortened(&program.command_line())
+                )),
+                Some(_) => None,
+                None => Some("an allow covers commands, never a file tool".to_owned()),
+            };
+            if let Some(reason) = reason {
                 add(&mut self.undecided, reason);
             }
         }
@@ -350,17 +354,13 @@ impl<'policy> Evaluator<'policy> {
     }
 }
 
-/// Returns a program with the subcommand its model read, such as `git diff`; the words of a
-/// program whose model reads no subcommand are its arguments.
-fn invocation(program: &Program) -> String {
-    let words = match &program.subcommand {
-        _ if !models::reads_own_options(&program.name) => &[][..],
-        Subcommand::Known(words) | Subcommand::Partial(words) => words.as_slice(),
-    };
-    std::iter::once(program.name.as_str())
-        .chain(words.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join(" ")
+/// Returns a command line cut to a length a reason can carry.
+fn shortened(line: &str) -> String {
+    const LIMIT: usize = 80;
+    match line.char_indices().nth(LIMIT) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_owned(),
+    }
 }
 
 /// Returns the last component of a policy file's name, which is enough to find it.

@@ -2623,7 +2623,7 @@ fn explain_says_why() -> Result<()> {
     );
     expect_that!(
         explain("ls | tail -3")?,
-        starts_with("harness\n  no rule allows `tail`\n")
+        starts_with("harness\n  no rule allows `tail -3`\n")
     );
     let asked = explain("cat .env")?;
     expect_that!(asked, starts_with("ask\n"));
@@ -2670,11 +2670,11 @@ fn reasons_come_from_the_deciding_rules() -> Result<()> {
         elements_are![eq("Force pushes rewrite shared history.")]
     );
     for (command, reason) in [
-        ("ls | tail -3", "no rule allows `tail`"),
+        ("ls | tail -3", "no rule allows `tail -3`"),
         ("FOO=1 ls", "`ls` may run a file outside `programs`"),
-        ("cd /w", "no rule allows `cd`"),
-        // git's model reads the subcommand, so the reason names it.
-        ("git diff", "no rule allows `git diff`"),
+        ("cd /w", "no rule allows `cd /w`"),
+        // The reason names the command no allow covers.
+        ("git diff --stat", "no rule allows `git diff --stat`"),
         // A redirection alone runs no program an allow could cover.
         (
             "> /w/out",
@@ -2689,6 +2689,43 @@ fn reasons_come_from_the_deciding_rules() -> Result<()> {
         );
         expect_that!(verdict.reasons, contains(eq(reason)), "{command}");
     }
+    Ok(())
+}
+
+/// A blank reason says nothing, so the rule's label stands in for it, and a command allow
+/// never covers a file tool, which says so.
+#[gtest]
+fn reasons_are_never_blank() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [[rule]]
+        command = "git push"
+        then = "deny"
+        reason = " "
+
+        [[rule]]
+        command = "*"
+        then = "allow"
+    "#})?;
+    expect_that!(
+        policy.decide_example("git push").reasons,
+        elements_are![eq("rule at line 4 (git push) matched")]
+    );
+    let read = Request {
+        action: Action::File {
+            access: FileAccess::Read,
+            path: "/w/.env".to_owned(),
+        },
+        context: context(),
+    };
+    let verdict = hellnah_engine::decide(&policy, &read, &OneFile);
+    expect_that!(verdict.decision, eq(Decision::LetHarnessDecide));
+    expect_that!(
+        verdict.reasons,
+        elements_are![eq("an allow covers commands, never a file tool")]
+    );
     Ok(())
 }
 

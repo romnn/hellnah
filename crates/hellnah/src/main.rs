@@ -425,14 +425,12 @@ fn explain(
         });
         let snapshots = claude_snapshots(&environment);
         let read = claude::read(&payload.to_string(), &environment, snapshots.as_deref());
-        let first = read
-            .and_then(|read| read.requests)
-            .and_then(|requests| {
-                requests
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| "hellnah: Claude Code's bridge read no command".to_owned())
-            });
+        let first = read.and_then(|read| read.requests).and_then(|requests| {
+            requests
+                .into_iter()
+                .next()
+                .ok_or_else(|| "hellnah: Claude Code's bridge read no command".to_owned())
+        });
         match first {
             Ok(request) => request,
             Err(message) => {
