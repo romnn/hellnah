@@ -91,6 +91,7 @@ impl Behavior {
                 options: Parsed {
                     items: Vec::new(),
                     uncertain: false,
+                    placed: None,
                 },
                 words: 0,
             },
@@ -308,7 +309,7 @@ pub(crate) fn declared_facts(program: &str, subcommand: &[String]) -> &'static [
 
 /// Returns whether a program's model reads its subcommands itself.
 fn reads_own_options(program: &str) -> bool {
-    matches!(program, "git" | "gh" | "kubectl")
+    matches!(program, "git" | "gh" | "kubectl" | "tmux")
 }
 
 /// What a program without a model does: an unknown effect on every path its words may name,

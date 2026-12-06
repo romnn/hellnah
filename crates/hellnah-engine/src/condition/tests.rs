@@ -265,15 +265,13 @@ fn options_and_words_are_read_from_the_parse() {
     let repos = lets(&[("numbers", &["12", "13"])]);
     let merge = "gh pr merge";
     for (source, shell, expected) in [
-        // gh's reading keeps no parse, so a word that looks like the option may be another
-        // option's value.
+        // gh's parse places the options: a value is not an option, and a short name is.
         (
             "flag(\"--squash\")",
             "gh pr merge 12 --body --squash",
-            Truth::Unknown,
+            Truth::No,
         ),
-        // An alias nobody listed may be the option, so only words that cannot be one rule it out.
-        ("flag(\"--squash\")", "gh pr merge 12 -s", Truth::Unknown),
+        ("flag(\"--squash\")", "gh pr merge 12 -s", Truth::Yes),
         ("flag(\"--squash\")", "gh pr merge 12", Truth::No),
         (
             "args == [\"12\", \"--squash\"]",
@@ -301,6 +299,86 @@ fn options_and_words_are_read_from_the_parse() {
     ] {
         expect_that!(
             truth(source, merge, &repos, shell),
+            ok(eq(&expected)),
+            "{source} on {shell}"
+        );
+    }
+}
+
+/// `value()` and `flags` read the options as `flag()` does, and are unknown wherever a word may
+/// be an option the parse cannot place.
+#[gtest]
+fn values_and_flags_are_read_from_the_parse() {
+    let none = lets(&[]);
+    for (source, subject, shell, expected) in [
+        (
+            "value(\"-L\") == \"agent-x\"",
+            "tmux kill-server",
+            "tmux -L agent-x kill-server",
+            Truth::Yes,
+        ),
+        (
+            "value(\"-L\") == \"\"",
+            "tmux kill-server",
+            "tmux kill-server",
+            Truth::Yes,
+        ),
+        (
+            "value(\"-L\") == \"\"",
+            "tmux kill-server",
+            "tmux -L \"$l\" kill-server",
+            Truth::Unknown,
+        ),
+        (
+            "flags == [\"--squash\"]",
+            "gh pr merge",
+            "gh pr merge 12 -s",
+            Truth::Yes,
+        ),
+        (
+            "flags.all(f, f in [\"--body\"])",
+            "gh pr merge",
+            "gh pr merge 12 --body x --bogus",
+            Truth::Unknown,
+        ),
+        // A negation is its own option, which an allow names itself.
+        (
+            "flags == [\"--no-patch\"]",
+            "git add",
+            "git add --no-patch x",
+            Truth::Yes,
+        ),
+        (
+            "\"-C\" in flags",
+            "git branch",
+            "git -C . branch",
+            Truth::Yes,
+        ),
+        // An option placed before a word that may be `--` stays given.
+        (
+            "flag(\"--patch\")",
+            "git add",
+            "git add -p \"$f\"",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--patch\")",
+            "git add",
+            "git add \"$f\" -p",
+            Truth::Unknown,
+        ),
+        // Without a model or a table, `--help` may be another option's value.
+        (
+            "flag(\"--help\")",
+            "claude",
+            "claude -p x --append-system-prompt --help",
+            Truth::Unknown,
+        ),
+        ("flags == []", "ls", "ls -l", Truth::Unknown),
+        ("flags == []", "ls", "ls src", Truth::Yes),
+    ] {
+        expect_that!(
+            truth(source, subject, &none, shell),
             ok(eq(&expected)),
             "{source} on {shell}"
         );

@@ -133,7 +133,7 @@ fn stash(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         },
     );
     if parsed.uncertain {
-        return (unread_pathspecs(), unknown(&["interactive"]));
+        return (unread(parsed), unknown(&["interactive"]));
     }
     let interactive = vec![("interactive", Truth::from_bool(parsed.has("patch")))];
     if args.first().and_then(Arg::literal) == Some("save") {
@@ -173,6 +173,15 @@ fn on_pathspecs(parsed: Parsed, mut paths: Vec<Arg>) -> Behavior {
     Behavior {
         options: Reading::Known(vec![parsed]),
         ..Behavior::nothing().on_each(EffectKind::Unknown, &paths, Recursion::No)
+    }
+}
+
+/// What a call whose options git cannot all place does, keeping those it placed before the
+/// first unknown word, which still count for `flag()`.
+fn unread(parsed: Parsed) -> Behavior {
+    Behavior {
+        options: Reading::Known(vec![parsed]),
+        ..unread_pathspecs()
     }
 }
 
@@ -345,7 +354,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     behavior.leading = Leading {
         options: Parsed {
             items: globals,
-            uncertain: false,
+            ..Parsed::default()
         },
         words: index,
     };
@@ -414,12 +423,11 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
     }
 }
 
-/// The fallback's effects, with the options read as git reads them with `options`, which a
-/// rule's `if_option` asks about, or as raw words when that reading is uncertain.
+/// The fallback's effects, with the options read as git reads them with `options`, as far as
+/// it can place them.
 fn read_with(args: &[Arg], options: &'static [Opt]) -> Behavior {
     Behavior {
-        options: git_options(args, options)
-            .map_or(Reading::Raw, |parsed| Reading::Known(vec![parsed])),
+        options: Reading::Known(vec![git_parse(args, options)]),
         ..fallback(args)
     }
 }
@@ -443,16 +451,21 @@ fn pushes_no_submodule(mode: &Arg) -> bool {
     matches!(mode.literal(), Some("check" | "no" | "false" | "off" | "0"))
 }
 
-/// Reads a subcommand's argv, or returns `None` when the reading is uncertain.
-fn git_options(args: &[Arg], options: &'static [Opt]) -> Option<Parsed> {
-    let parsed = parse(
+/// Reads a subcommand's argv as git does, as far as it can place the words.
+fn git_parse(args: &[Arg], options: &'static [Opt]) -> Parsed {
+    parse(
         args,
         &Syntax {
             style: Style::Git,
             options,
             stop_at_operand: false,
         },
-    );
+    )
+}
+
+/// Reads a subcommand's argv, or returns `None` when the reading is uncertain.
+fn git_options(args: &[Arg], options: &'static [Opt]) -> Option<Parsed> {
+    let parsed = git_parse(args, options);
     (!parsed.uncertain).then_some(parsed)
 }
 
@@ -956,9 +969,10 @@ fn add(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         long("pathspec-file-nul", Takes::Nothing),
         long("warn-embedded-repo", Takes::Nothing),
     ];
-    let Some(parsed) = git_options(args, OPTIONS) else {
-        return (unread_pathspecs(), unknown(&["interactive"]));
-    };
+    let parsed = git_parse(args, OPTIONS);
+    if parsed.uncertain {
+        return (unread(parsed), unknown(&["interactive"]));
+    }
     let interactive = ["interactive", "patch", "edit"]
         .iter()
         .any(|name| parsed.has(name));
@@ -1012,10 +1026,14 @@ const BRANCH: &[Opt] = &[
 
 /// `git branch`, whose operands get the fallback's effects.
 fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
-    let parsed = git_options(args, BRANCH);
-    let changes = parsed.as_ref().map_or(Truth::Unknown, branch_changes);
+    let parsed = git_parse(args, BRANCH);
+    let changes = if parsed.uncertain {
+        Truth::Unknown
+    } else {
+        branch_changes(&parsed)
+    };
     let behavior = Behavior {
-        options: parsed.map_or(Reading::Unknown, |parsed| Reading::Known(vec![parsed])),
+        options: Reading::Known(vec![parsed]),
         ..fallback(args)
     };
     (behavior, vec![("changes_branches", changes)])

@@ -33,8 +33,26 @@ struct Reading<'a> {
     words: Vec<&'a str>,
     /// The listed options it gives, an attached value's option both with and without it.
     flags: Vec<&'a str>,
+    /// Each listed option it gives, by its name in the table, with its value.
+    given: Vec<(&'a str, Given)>,
     /// The arguments from the first one the table could not read, empty when it read them all.
     rest: &'a [Arg],
+}
+
+/// The value a listed option was given.
+enum Given {
+    /// None, since the option takes none.
+    Switch,
+    Text(String),
+    /// A word whose text is unknown.
+    Unknown,
+}
+
+/// Returns whether unread words can give no option: none starts with a dash, and every one is
+/// known.
+fn clean(rest: &[Arg]) -> bool {
+    rest.iter()
+        .all(|arg| arg.literal().is_some_and(|word| !word.starts_with('-')))
 }
 
 impl Arities {
@@ -116,8 +134,49 @@ impl Arities {
         })
     }
 
+    /// Returns the value `args` of `program` give the listed option `spelling`: `Some("")` when
+    /// it is not given or takes none, and `None` when it is unknown, as it is where an unread word
+    /// may give it again, or where it is given twice with different values.
+    pub(crate) fn value(&self, program: &str, args: &[Arg], spelling: &str) -> Option<String> {
+        let reading = self.read(program, args);
+        if !clean(reading.rest) {
+            return None;
+        }
+        let mut found: Option<String> = None;
+        for (name, value) in &reading.given {
+            if *name == spelling {
+                let value = match value {
+                    Given::Switch => String::new(),
+                    Given::Text(text) => text.clone(),
+                    Given::Unknown => return None,
+                };
+                if found.as_ref().is_some_and(|found| *found != value) {
+                    return None;
+                }
+                found = Some(value);
+            }
+        }
+        Some(found.unwrap_or_default())
+    }
+
+    /// Returns the listed options `args` of `program` give, each once by its name in the table,
+    /// or `None` when an unread word may give another.
+    pub(crate) fn flags(&self, program: &str, args: &[Arg]) -> Option<Vec<String>> {
+        let reading = self.read(program, args);
+        if !clean(reading.rest) {
+            return None;
+        }
+        let mut flags: Vec<String> = Vec::new();
+        for (name, _) in &reading.given {
+            if !flags.iter().any(|flag| flag == name) {
+                flags.push((*name).to_owned());
+            }
+        }
+        Some(flags)
+    }
+
     /// Returns whether the table lists options at some prefix of `program`.
-    fn lists(&self, program: &str) -> bool {
+    pub(crate) fn lists(&self, program: &str) -> bool {
         self.by_prefix
             .keys()
             .any(|prefix| prefix.first().is_some_and(|first| first == program))
@@ -133,6 +192,7 @@ impl Arities {
         let mut reading = Reading {
             words: Vec::new(),
             flags: Vec::new(),
+            given: Vec::new(),
             rest: &[],
         };
         let mut index = 0;
@@ -157,13 +217,24 @@ impl Arities {
                 .map(str::to_owned)
                 .collect();
             match self.arity(&prefix, text) {
-                Some(0) => index += 1,
+                Some(0) => {
+                    reading.given.push((text, Given::Switch));
+                    index += 1;
+                }
                 // A value whose text is unknown may be no word or several, unless it is one.
-                Some(_) if args.get(index + 1).is_some_and(Arg::is_one_word) => index += 2,
+                Some(_) if args.get(index + 1).is_some_and(Arg::is_one_word) => {
+                    let value = match args.get(index + 1) {
+                        Some(Arg::Literal(value)) => Given::Text(value.clone()),
+                        _ => Given::Unknown,
+                    };
+                    reading.given.push((text, value));
+                    index += 2;
+                }
                 Some(_) => return stop(reading),
                 None => match text.split_once('=') {
-                    Some((name, _)) if self.arity(&prefix, name) == Some(1) => {
+                    Some((name, value)) if self.arity(&prefix, name) == Some(1) => {
                         reading.flags.extend([name, text.as_str()]);
+                        reading.given.push((name, Given::Text(value.to_owned())));
                         index += 1;
                         continue;
                     }

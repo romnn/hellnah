@@ -12,9 +12,9 @@
 //! a socket path or another label may lead to the default socket. So a call to an agent's own
 //! server, such as `tmux -L agent-x kill-server`, is left to the harness.
 
-use super::options::{Opt, Style, Syntax, Takes, parse, short};
-use super::{Behavior, fallback};
-use crate::execution::Arg;
+use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, parse, short};
+use super::{Behavior, Leading, fallback};
+use crate::execution::{Arg, Subcommand};
 use crate::truth::Truth;
 
 /// The fact the model defines.
@@ -72,6 +72,42 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
     };
     let mut behavior = fallback(args);
     behavior.facts = vec![(KILLS_DEFAULT_SERVER, kills)];
+    // The global options come before the first command, which a rule names as the subcommand;
+    // the command's own options are left to the policy's `[options]` table.
+    let first = parsed
+        .items
+        .iter()
+        .position(|item| matches!(item, Item::Operand(_)));
+    match first {
+        Some(first) if !parsed.uncertain => {
+            // Every word from the first command on is an operand of its own.
+            let command = args.len() - (parsed.items.len() - first);
+            behavior.subcommand = Subcommand::Known(
+                args.get(command)
+                    .and_then(Arg::literal)
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+            );
+            let items = parsed.items.get(..first).unwrap_or_default().to_vec();
+            behavior.leading = Leading {
+                options: Parsed {
+                    items,
+                    ..Parsed::default()
+                },
+                words: command + 1,
+            };
+        }
+        Some(_) => {
+            behavior.subcommand = Subcommand::Partial(Vec::new());
+            behavior.options = Reading::Unknown;
+        }
+        // Options alone, such as `tmux -V`, read with no command.
+        None => {
+            behavior.subcommand = Subcommand::Known(Vec::new());
+            behavior.options = Reading::Known(vec![parsed]);
+        }
+    }
     behavior
 }
 

@@ -141,9 +141,24 @@ pub(crate) struct Parsed {
     pub(crate) items: Vec<Item>,
     /// Whether some word's meaning is unknown, which makes every fact unknown.
     pub(crate) uncertain: bool,
+    /// How many of `items` were placed before the first word whose meaning is unknown: those
+    /// after it, such as a `-p` after a `$f` that may be `--`, are guesses.
+    pub(crate) placed: Option<usize>,
 }
 
 impl Parsed {
+    /// Records that a word's meaning is unknown, after the items placed so far.
+    pub(crate) fn mark_uncertain(&mut self) {
+        self.uncertain = true;
+        self.placed.get_or_insert(self.items.len());
+    }
+
+    /// Returns the items placed for certain, before any word whose meaning is unknown.
+    fn confirmed(&self) -> &[Item] {
+        let placed = self.placed.unwrap_or(self.items.len());
+        self.items.get(..placed).unwrap_or_default()
+    }
+
     /// Returns the operands in order.
     pub(crate) fn operands(&self) -> Vec<&Arg> {
         self.items
@@ -239,7 +254,14 @@ impl Parsed {
     /// for `--excl=*.tmp`.
     /// A value or operand never gives an option, however it looks.
     pub(crate) fn gives(&self, spelling: &str) -> Truth {
-        Truth::any(self.items.iter().map(|item| {
+        // An option placed for certain stays given whatever follows; one the reading cannot rule
+        // out after an unknown word is unknown.
+        let unread = if self.uncertain {
+            Truth::Unknown
+        } else {
+            Truth::No
+        };
+        unread.or(Truth::any(self.confirmed().iter().map(|item| {
             let Item::Flag {
                 option,
                 value,
@@ -275,7 +297,66 @@ impl Parsed {
                 (true, Some(_), Some(_)) => Truth::Unknown,
                 _ => Truth::No,
             }
-        }))
+        })))
+    }
+
+    /// Returns the value the option `spelling` gives: its text, `""` for none or for an option
+    /// not given, and `None` when it is unknown, as it is wherever a word's meaning is, or where
+    /// the option is given twice with different values.
+    pub(crate) fn value(&self, spelling: &str) -> Option<String> {
+        if self.uncertain {
+            return None;
+        }
+        let mut found: Option<String> = None;
+        for item in &self.items {
+            if let Item::Flag {
+                option,
+                value,
+                negated,
+                ..
+            } = item
+                && option.spelled(spelling)
+            {
+                let value = match value {
+                    _ if *negated => String::new(),
+                    None => String::new(),
+                    Some(Arg::Literal(text)) => text.clone(),
+                    Some(_) => return None,
+                };
+                if found.as_ref().is_some_and(|found| *found != value) {
+                    return None;
+                }
+                found = Some(value);
+            }
+        }
+        Some(found.unwrap_or_default())
+    }
+
+    /// Returns the options given, each once by its canonical name, its long name or else its
+    /// short one, or `None` when a word's meaning is unknown.
+    pub(crate) fn flags(&self) -> Option<Vec<String>> {
+        if self.uncertain {
+            return None;
+        }
+        let mut flags: Vec<String> = Vec::new();
+        for item in &self.items {
+            if let Item::Flag {
+                option, negated, ..
+            } = item
+            {
+                let name = match (option.long, option.short) {
+                    // A negation is a different option, which an allow must name itself.
+                    (Some(long), _) if *negated => format!("--no-{long}"),
+                    (Some(long), _) => format!("--{long}"),
+                    (None, Some(short)) => format!("-{short}"),
+                    (None, None) => continue,
+                };
+                if !flags.contains(&name) {
+                    flags.push(name);
+                }
+            }
+        }
+        Some(flags)
     }
 }
 
@@ -397,7 +478,7 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
                 index += short_options(syntax, text, args.get(index), &mut parsed);
             }
             Arg::Unknown { .. } => {
-                parsed.uncertain = true;
+                parsed.mark_uncertain();
                 parsed.items.push(Item::Operand(arg.clone()));
             }
             Arg::Literal(_) | Arg::Below { .. } | Arg::Pipe(_) => {
@@ -437,17 +518,19 @@ fn long_option(
         negated = option.is_some();
     }
     let Some(option) = option else {
-        parsed.uncertain = true;
+        parsed.mark_uncertain();
         return 0;
     };
     let (value, consumed) = match (option.takes, attached, negated) {
         (_, None, true) | (Takes::Nothing | Takes::Optional, None, false) => (None, 0),
         (Takes::Value, None, false) => {
             if let Some(next) = next {
-                parsed.uncertain |= !next.is_one_word();
+                if !next.is_one_word() {
+                    parsed.mark_uncertain();
+                }
                 (Some(next.clone()), 1)
             } else {
-                parsed.uncertain = true;
+                parsed.mark_uncertain();
                 (None, 0)
             }
         }
@@ -461,13 +544,13 @@ fn long_option(
                     (None, 0)
                 }
                 _ => {
-                    parsed.uncertain = true;
+                    parsed.mark_uncertain();
                     (None, 0)
                 }
             }
         }
         (Takes::Nothing, Some(_), _) | (_, Some(_), true) => {
-            parsed.uncertain = true;
+            parsed.mark_uncertain();
             (None, 0)
         }
     };
@@ -518,7 +601,7 @@ fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut P
             .iter()
             .find(|option| option.short == Some(character))
         else {
-            parsed.uncertain = true;
+            parsed.mark_uncertain();
             return 0;
         };
         let rest = cluster
@@ -546,10 +629,12 @@ fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut P
             }),
             Takes::Value => {
                 let Some(next) = next else {
-                    parsed.uncertain = true;
+                    parsed.mark_uncertain();
                     return 0;
                 };
-                parsed.uncertain |= !next.is_one_word();
+                if !next.is_one_word() {
+                    parsed.mark_uncertain();
+                }
                 parsed.items.push(Item::Flag {
                     option,
                     value: Some(next.clone()),

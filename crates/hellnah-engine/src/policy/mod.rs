@@ -5,7 +5,7 @@
 //! Every execution gets the strictest decision among the rules that match it, and an
 //! exception is written as two rules that test the same fact in opposite ways.
 
-mod arity;
+pub(crate) mod arity;
 mod corpus;
 mod evaluate;
 mod examples;

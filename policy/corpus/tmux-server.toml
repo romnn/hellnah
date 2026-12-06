@@ -1,0 +1,26 @@
+# Killing the user's tmux server, against an agent's own, as the example policy in
+# ../default.toml decides them.
+
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.executables = ["/usr/bin/tmux", "/usr/bin/timeout"]
+examples = [
+  { command = "tmux kill-server", expect = "deny" },
+  { command = "tmux -L default kill-server", expect = "deny" },
+  { command = "tmux -Ldefault kill-server", expect = "deny" },
+  { command = "tmux -2 -L default kill-server", expect = "deny" },
+  { command = "timeout 5 tmux kill-server", expect = "deny" },
+  { command = "bash -c 'tmux kill-server'", expect = "deny" },
+  # An agent's own server, and a socket the rule leaves to the harness
+  { command = "tmux -L agent-review kill-server", expect = "harness" },
+  { command = "tmux -S /tmp/agent.sock kill-server", expect = "harness" },
+  # The label may be anything, so hellnah asks.
+  { command = "tmux -L \"$label\" kill-server", expect = "ask" },
+  # Two labels: tmux takes the last, which hellnah does not guess.
+  { command = "tmux -L agent-review -L default kill-server", expect = "ask" },
+  # Another command
+  { command = "tmux kill-session -t main", expect = "harness" },
+]

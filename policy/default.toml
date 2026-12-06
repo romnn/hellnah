@@ -108,6 +108,19 @@ examples = [
   { command = "git reset --hard --soft", expect = "harness" },
 ]
 
+# An agent runs tmux on a server of its own, `tmux -L agent-<name>`, so that killing it leaves
+# yours alone.
+[[rule]]
+command = "tmux kill-server"
+when = '!value("-L").startsWith("agent-") && value("-S") == ""'
+then = "deny"
+reason = "This stops every session on your tmux server."
+examples = [
+  { command = "tmux kill-server", expect = "deny" },
+  { command = "tmux -L default kill-server", expect = "deny" },
+  { command = "tmux -L agent-review kill-server", expect = "harness" },
+]
+
 [[rule]]
 command = "git checkout"
 when = "git.discards_changes"

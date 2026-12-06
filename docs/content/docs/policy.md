@@ -145,8 +145,9 @@ examples = [
 For a program it has no model for, `hellnah` reads the words after the name front to back, so
 `command = "docker volume rm"` works without one. `hellnah` cannot know whether an option takes a
 value, so an option among the command's words can leave it unknown whether the rule covers the
-call, and `flag()` is unknown for any word with a dash it cannot place. An `[options]` table says which options take a value, so the reading goes past them and
-`flag()` finds the options listed:
+call, and `flag()`, `value()` and `flags` are unknown for any word with a dash it cannot place. An
+`[options]` table says which options take a value, so the reading goes past them and finds the
+options listed, which `flags` names as the table spells them:
 
 ```toml
 [options]
@@ -194,7 +195,16 @@ Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Wr
 - `flag()`, true when the call gives any of the options it names, as the program's model or an
   `[options]` table places them, such as `flag("-f", "--force")`, and unknown where it cannot
   place them. It takes strings or `[let]` lists, and `flag("--git-dir=/tmp")` asks for that
-  option with that value;
+  option with that value. An option placed before a word `hellnah` cannot read stays given, as
+  `-p` does in `git add -p "$f"`;
+- `value()`, the value the call gives one option, such as `value("-L")` for `tmux -L agent-x`,
+  `""` when it gives the option none or does not give it, and unknown when any word of the call
+  may give it, or when it is given twice with different values;
+- `flags`, every option the call gives, global options such as git's `-C` included, each once by
+  its long name where the program has one, so `-s` is `--squash`, and a negation such as
+  `--no-verify` as written. It is unknown when any word may be an option `hellnah` cannot place,
+  so an allow can list what a call may give:
+  `flags.all(f, f in ["--squash", "--subject", "--body"])`;
 - `inside()` and `outside()` for an access rule, which take `[let]` lists or the built-in
   locations, never a path itself. `outside()` holds when the path is in none of them for certain,
   so a link in the workspace to a file elsewhere is both inside and outside it;
@@ -207,7 +217,8 @@ Arithmetic, `?:`, `has()`, indexing such as `args[0]` and building strings fail 
 name the subject does not provide, a value of the wrong type and a pattern that does not compile.
 A misspelled or misplaced name therefore never leaves a rule silently unable to answer.
 
-On a file-tool call, a `"*"` rule's `flag()` and `dynamic_code` are false and its `args` unknown.
+On a file-tool call, a `"*"` rule's `flag()` and `dynamic_code` are false, `flags` is empty,
+`value()` is `""` and `args` is unknown.
 
 When `hellnah` cannot work out a value, such as whether `git push "$branch"` forces, the value is
 unknown, and so is the condition unless the rest settles it: `false && unknown` is false. A deny or

@@ -34,6 +34,8 @@ pub(crate) enum Name {
     DynamicCode,
     /// The words after the program and its subcommand, which every execution of a program has.
     Args,
+    /// The options the execution gives, each once by its canonical name.
+    Flags,
     /// A fact a program's model reports, written `read_only` or `<program>.<fact>`.
     Fact(&'static str),
 }
@@ -43,6 +45,8 @@ pub(crate) enum Name {
 pub(crate) enum Predicate {
     /// Whether the execution gives one of these options.
     Flag,
+    /// The value the execution gives an option, `""` when it gives none.
+    Value,
     /// Whether the access reaches a path in one of these locations.
     Inside,
     /// Whether the access reaches a path in none of these locations.
@@ -54,6 +58,7 @@ impl Predicate {
     pub(crate) fn named(name: &str) -> Option<Self> {
         match name {
             "flag" => Some(Self::Flag),
+            "value" => Some(Self::Value),
             "inside" => Some(Self::Inside),
             "outside" => Some(Self::Outside),
             _ => None,
@@ -64,6 +69,7 @@ impl Predicate {
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Flag => "flag",
+            Self::Value => "value",
             Self::Inside => "inside",
             Self::Outside => "outside",
         }
@@ -78,11 +84,12 @@ impl Predicate {
     /// Returns why the subject cannot use the predicate, if it cannot.
     pub(crate) fn unavailable(self, subject: &Subject) -> Option<String> {
         match (self, subject) {
-            (Self::Flag, Subject::Commands(_) | Subject::Every)
+            (Self::Flag | Self::Value, Subject::Commands(_) | Subject::Every)
             | (Self::Inside | Self::Outside, Subject::Access(_)) => None,
-            (Self::Flag, Subject::Access(_)) => Some(
-                "`flag()` reads a command's options; an `access` rule is about a path".to_owned(),
-            ),
+            (Self::Flag | Self::Value, Subject::Access(_)) => Some(format!(
+                "`{}()` reads a command's options; an `access` rule is about a path",
+                self.name()
+            )),
             (Self::Inside | Self::Outside, Subject::Commands(_) | Subject::Every) => Some(format!(
                 "`{}()` reads an access's path; use it in an `access` rule",
                 self.name()
@@ -106,8 +113,10 @@ pub(crate) fn is_location(name: &str) -> bool {
 
 /// The names built into hellnah, which no `[let]` list may take.
 pub(crate) fn is_built_in(name: &str) -> bool {
-    matches!(name, "dynamic_code" | "args" | "read_only" | WRITABLE)
-        || NAMESPACES.contains(&name)
+    matches!(
+        name,
+        "dynamic_code" | "args" | "flags" | "read_only" | WRITABLE
+    ) || NAMESPACES.contains(&name)
         || is_location(name)
         || Predicate::named(name).is_some()
 }
@@ -116,16 +125,16 @@ pub(crate) fn is_built_in(name: &str) -> bool {
 /// cannot use it, with the fix.
 pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type), String> {
     match spelling {
-        "dynamic_code" | "args" => {
+        "dynamic_code" | "args" | "flags" => {
             if matches!(subject, Subject::Access(_)) {
                 return Err(format!(
                     "`{spelling}` is about the program that runs; an `access` rule is about a path"
                 ));
             }
-            Ok(if spelling == "args" {
-                (Name::Args, Type::Strings)
-            } else {
-                (Name::DynamicCode, Type::Bool)
+            Ok(match spelling {
+                "args" => (Name::Args, Type::Strings),
+                "flags" => (Name::Flags, Type::Strings),
+                _ => (Name::DynamicCode, Type::Bool),
             })
         }
         "read_only" => fact(subject, None, "read_only").map(|fact| (Name::Fact(fact), Type::Bool)),
