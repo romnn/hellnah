@@ -10,19 +10,23 @@ Start with `hellnah explain`, which prints what the policy answers for a command
 program the command runs, with its facts and the files it touches, and how far it reached each
 rule.
 
-{{< command "hellnah explain 'ls | tail -3'" >}}
+{{< command "hellnah explain 'gh api repos/o/r/pulls | head -3'" >}}
+
+With the [example policy](https://github.com/romnn/hellnah/blob/main/policy/default.toml):
 
 ```text
 harness
-  no rule allows `tail`
+  no rule allows `head`
 
 bash and zsh:
-  ls
-    runs /usr/bin/ls
-    list /home/me/dev/app
-    default.toml: rule at line 34 (ls): then yes
-  tail -3
-    runs /usr/bin/tail
+  gh api repos/o/r/pulls
+    runs /usr/bin/gh
+    facts: read_only yes
+    default.toml: rule at line 191 (gh api): then yes, else no
+    default.toml: rule at line 209 (*): then no
+  head -3
+    runs /usr/bin/head
+    default.toml: rule at line 209 (*): then no
 ```
 
 `--cwd` and `--workspace` set where the command runs, and `--harness` which shells read it.

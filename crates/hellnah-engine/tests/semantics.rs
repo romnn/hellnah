@@ -2628,6 +2628,11 @@ fn explain_says_why() -> Result<()> {
     let asked = explain("cat .env")?;
     expect_that!(asked, starts_with("ask\n"));
     expect_that!(asked, contains_substring("(read access): then yes"));
+    // Words print as the shell would take them back.
+    expect_that!(
+        explain("ls '/w/a b' ''")?,
+        contains_substring("\n  ls '/w/a b' ''\n")
+    );
     let denied = explain("git push --force")?;
     expect_that!(denied, starts_with("deny\n"));
     expect_that!(denied, contains_substring("facts: git.force yes"));
@@ -2668,6 +2673,13 @@ fn reasons_come_from_the_deciding_rules() -> Result<()> {
         ("ls | tail -3", "no rule allows `tail`"),
         ("FOO=1 ls", "`ls` may run a file outside `programs`"),
         ("cd /w", "no rule allows `cd`"),
+        // git's model reads the subcommand, so the reason names it.
+        ("git diff", "no rule allows `git diff`"),
+        // A redirection alone runs no program an allow could cover.
+        (
+            "> /w/out",
+            "the call runs no program but wrappers and the shell's own steps",
+        ),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(

@@ -359,6 +359,20 @@ fn read_corpus(path: &Path) -> Result<Vec<CorpusFile>, String> {
         .collect()
 }
 
+/// Returns the directory where Claude Code keeps its shell snapshots, in its configuration
+/// directory.
+fn claude_snapshots(environment: &Environment) -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            environment
+                .home
+                .as_ref()
+                .map(|home| Path::new(home).join(".claude"))
+        })
+        .map(|directory| directory.join("shell-snapshots"))
+}
+
 /// Prints the explanation of a shell command's decision in the current environment.
 fn explain(
     path: Result<&Path, &str>,
@@ -381,7 +395,7 @@ fn explain(
             return ExitCode::FAILURE;
         }
     };
-    let cwd = match cwd.map_or_else(std::env::current_dir, |cwd| Ok(cwd.to_path_buf())) {
+    let cwd = match cwd.map_or_else(std::env::current_dir, std::path::absolute) {
         Ok(cwd) => cwd.display().to_string(),
         Err(err) => {
             eprintln!("hellnah: cannot tell the working directory: {err}");
@@ -392,22 +406,52 @@ fn explain(
         home,
         path: std::env::var("PATH").ok(),
         cdpath: std::env::var("CDPATH").ok(),
-        project_dir: Some(workspace.map_or_else(|| cwd.clone(), |root| root.display().to_string())),
+        project_dir: Some(match workspace.map(std::path::absolute) {
+            Some(Ok(root)) => root.display().to_string(),
+            Some(Err(_)) | None => cwd.clone(),
+        }),
         tmpdir: std::env::var("TMPDIR").ok(),
         names: std::env::vars_os()
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect(),
     };
-    let shells = match harness {
-        Harness::Claude | Harness::Codex => vec![Dialect::Bash, Dialect::Zsh],
-        Harness::Agy | Harness::Opencode | Harness::Pi => vec![Dialect::Bash],
-    };
-    let request = Request {
-        action: Action::Shell {
-            command: command.to_owned(),
-            shells,
-        },
-        context: Context::reported(cwd, &environment),
+    // Claude Code's shell starts from its snapshot, which its bridge reads as the hook does;
+    // the other harnesses' shells start with nothing of their own.
+    let request = if harness == Harness::Claude {
+        let payload = json!({
+            "tool_name": "Bash",
+            "tool_input": { "command": command },
+            "cwd": cwd,
+        });
+        let snapshots = claude_snapshots(&environment);
+        let read = claude::read(&payload.to_string(), &environment, snapshots.as_deref());
+        let first = read
+            .and_then(|read| read.requests)
+            .and_then(|requests| {
+                requests
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| "hellnah: Claude Code's bridge read no command".to_owned())
+            });
+        match first {
+            Ok(request) => request,
+            Err(message) => {
+                eprintln!("{message}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        let shells = match harness {
+            Harness::Claude | Harness::Codex => vec![Dialect::Bash, Dialect::Zsh],
+            Harness::Agy | Harness::Opencode | Harness::Pi => vec![Dialect::Bash],
+        };
+        Request {
+            action: Action::Shell {
+                command: command.to_owned(),
+                shells,
+            },
+            context: Context::reported(cwd, &environment),
+        }
     };
     print!(
         "{}",
@@ -970,19 +1014,11 @@ fn decide(
         }
     };
     let read = match harness {
-        Harness::Claude => {
-            // Claude Code keeps its shell snapshots in its configuration directory.
-            let snapshots = std::env::var_os("CLAUDE_CONFIG_DIR")
-                .map(PathBuf::from)
-                .or_else(|| {
-                    environment
-                        .home
-                        .as_ref()
-                        .map(|home| Path::new(home).join(".claude"))
-                })
-                .map(|directory| directory.join("shell-snapshots"));
-            claude::read(&input, environment, snapshots.as_deref())
-        }
+        Harness::Claude => claude::read(
+            &input,
+            environment,
+            claude_snapshots(environment).as_deref(),
+        ),
         Harness::Codex => codex::read(&input, environment),
         Harness::Agy => agy::read(&input, environment),
         Harness::Opencode | Harness::Pi => bridge::read(harness, &input, environment),

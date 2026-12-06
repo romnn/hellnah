@@ -14,14 +14,15 @@ use crate::shell;
 /// Decides a request under a policy, reading paths from `fs`.
 #[must_use]
 pub fn decide(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> Verdict {
-    decide_outcome(policy, None, request, fs).verdict
+    decide_outcome(policy, None, false, request, fs).verdict
 }
 
 /// Decides a request, under the policy's rule `only` when given, and reports how far it reached
-/// each rule.
+/// each rule, with every execution when `traced`.
 pub(crate) fn decide_outcome(
     policy: &Policy,
     only: Option<usize>,
+    traced: bool,
     request: &Request,
     fs: &dyn Filesystem,
 ) -> Outcome {
@@ -45,6 +46,12 @@ pub(crate) fn decide_outcome(
             let mut outcomes = Vec::new();
             for dialect in &dialects {
                 let mut evaluator = Evaluator::new(policy, &locations, only);
+                if traced {
+                    evaluator = evaluator.traced();
+                }
+                if traced {
+                    evaluator = evaluator.traced();
+                }
                 if let Dialect::Unmodeled(name) = dialect {
                     let reason =
                         format!("the command runs in {name}, which the engine does not model");
@@ -54,8 +61,8 @@ pub(crate) fn decide_outcome(
                     shell::analyze(command, dialect, &cwd, context, fs, &mut evaluator);
                 }
                 let mut outcome = evaluator.finish();
-                for traced in &mut outcome.trace {
-                    traced.reading = Some(dialect.clone());
+                for step in outcome.trace.iter_mut().flatten() {
+                    step.reading = Some(dialect.clone());
                 }
                 outcomes.push(outcome);
             }

@@ -27,8 +27,8 @@ pub(crate) struct Outcome {
     /// How surely the call reached the branches of the rules it was decided under, before
     /// answers and the trust in programs apply, which a rule's examples read when it is alone.
     pub(crate) reached: Reached,
-    /// Every execution taken into account, in order, with the rules it reached.
-    pub(crate) trace: Vec<Traced>,
+    /// Every execution taken into account, in order, with the rules it reached, when traced.
+    pub(crate) trace: Option<Vec<Traced>>,
 }
 
 /// One execution the evaluator took into account, and how far it reached each rule whose
@@ -73,14 +73,6 @@ impl Reached {
     }
 }
 
-/// Whether an allow applied to one execution: some rule's allow covered it, and its program is
-/// one the policy trusts.
-#[derive(Default)]
-struct Allow {
-    matched: bool,
-    trusted: bool,
-}
-
 /// Collects the decisions of every execution in one reading of a call.
 pub(crate) struct Evaluator<'policy> {
     policy: &'policy Policy,
@@ -97,7 +89,9 @@ pub(crate) struct Evaluator<'policy> {
     /// Why the call is not allowed: the rules hellnah could not settle, the code the walk
     /// could not analyze, and each execution no allow covered.
     undecided: Vec<String>,
-    pub(crate) trace: Vec<Traced>,
+    /// Every execution taken into account, with the rules it reached, when something reads
+    /// them, as `explain` does.
+    pub(crate) trace: Option<Vec<Traced>>,
 }
 
 impl<'policy> Evaluator<'policy> {
@@ -120,8 +114,15 @@ impl<'policy> Evaluator<'policy> {
             denials: Vec::new(),
             asks: Vec::new(),
             undecided: Vec::new(),
-            trace: Vec::new(),
+            trace: None,
         }
+    }
+
+    /// Keeps every execution and the rules it reached, for `explain` and the tests.
+    #[must_use]
+    pub(crate) fn traced(mut self) -> Self {
+        self.trace = Some(Vec::new());
+        self
     }
 
     /// Records how surely an execution reached a rule's branches, keeping the strongest.
@@ -131,11 +132,13 @@ impl<'policy> Evaluator<'policy> {
 
     /// Takes one execution into account.
     pub(crate) fn observe(&mut self, execution: &Execution, view: FsView<'_>) {
-        self.trace.push(Traced {
-            reading: None,
-            execution: execution.clone(),
-            rules: Vec::new(),
-        });
+        if let Some(trace) = &mut self.trace {
+            trace.push(Traced {
+                reading: None,
+                execution: execution.clone(),
+                rules: Vec::new(),
+            });
+        }
         match execution {
             Execution::Opaque { reason } => {
                 self.all_allowed = false;
@@ -149,7 +152,7 @@ impl<'policy> Evaluator<'policy> {
     }
 
     fn observe_run(&mut self, run: &Run, view: &FsView<'_>) {
-        let mut allow = Allow::default();
+        let mut allowed = false;
         let policy = self.policy;
         for rule in self.rules {
             let mut reached = Reached::NEITHER;
@@ -165,7 +168,7 @@ impl<'policy> Evaluator<'policy> {
                                 policy,
                             };
                             reached =
-                                reached.max(self.apply(rule, words, true, &view, run, &mut allow));
+                                reached.max(self.apply(rule, words, true, &view, &mut allowed));
                         }
                     }
                 }
@@ -175,8 +178,7 @@ impl<'policy> Evaluator<'policy> {
                         named: None,
                         policy,
                     };
-                    reached =
-                        reached.max(self.apply(rule, Truth::Yes, false, &view, run, &mut allow));
+                    reached = reached.max(self.apply(rule, Truth::Yes, false, &view, &mut allowed));
                 }
                 Subject::Access(kinds) => {
                     for effect in &run.effects {
@@ -194,14 +196,14 @@ impl<'policy> Evaluator<'policy> {
                                 fs: view,
                             };
                             reached =
-                                reached.max(self.apply(rule, kind, false, &view, run, &mut allow));
+                                reached.max(self.apply(rule, kind, false, &view, &mut allowed));
                         }
                     }
                 }
             }
             if reached != Reached::NEITHER {
                 self.record(reached);
-                if let Some(traced) = self.trace.last_mut() {
+                if let Some(traced) = self.trace.as_mut().and_then(|trace| trace.last_mut()) {
                     traced.rules.push(RuleTrace {
                         rule: format!("{}: {}", file_name(&rule.file), rule.label),
                         then: reached.then,
@@ -210,24 +212,23 @@ impl<'policy> Evaluator<'policy> {
                 }
             }
         }
-        let name = run.program.as_ref().map(|program| program.name.as_str());
+        // Even a wrapper that needs no allow of its own must be the program it claims to be.
+        let trusted = run
+            .program
+            .as_ref()
+            .is_none_or(|program| self.trusted(program));
         if !run.transparent {
             self.runs += 1;
-            self.all_allowed &= allow.trusted;
-            if !allow.matched {
-                let reason = match name {
-                    Some(name) => format!("no rule allows `{name}`"),
+            self.all_allowed &= allowed && run.program.is_some();
+            if !allowed {
+                let reason = match &run.program {
+                    Some(program) => format!("no rule allows `{}`", invocation(program)),
                     None => "no rule allows a file tool".to_owned(),
                 };
                 add(&mut self.undecided, reason);
             }
         }
-        // Even a wrapper that needs no allow of its own must be the program it claims to be.
-        if let Some(program) = run
-            .program
-            .as_ref()
-            .filter(|program| !self.trusted(program))
-        {
+        if let Some(program) = run.program.as_ref().filter(|_| !trusted) {
             self.all_allowed = false;
             add(
                 &mut self.undecided,
@@ -253,8 +254,7 @@ impl<'policy> Evaluator<'policy> {
         subject: Truth,
         named: bool,
         view: &View<'_>,
-        run: &Run,
-        allow: &mut Allow,
+        allowed: &mut bool,
     ) -> Reached {
         let when = match &rule.when {
             None => Truth::Yes,
@@ -298,13 +298,7 @@ impl<'policy> Evaluator<'policy> {
                     add(&mut self.undecided, format!("could not rule out: {reason}"));
                 }
                 // An allow needs the real program, not a file that happens to share its name.
-                (Some(Decision::Allow), Truth::Yes) => {
-                    allow.matched = true;
-                    allow.trusted |= run
-                        .program
-                        .as_ref()
-                        .is_some_and(|program| self.trusted(program));
-                }
+                (Some(Decision::Allow), Truth::Yes) => *allowed = true,
                 (Some(_) | None, _) => {}
             }
         }
@@ -327,7 +321,7 @@ impl<'policy> Evaluator<'policy> {
     }
 
     /// Returns the decision for this reading and how each rule matched it.
-    pub(crate) fn finish(mut self) -> Outcome {
+    pub(crate) fn finish(self) -> Outcome {
         let decision = if !self.denials.is_empty() {
             Decision::AlwaysDeny
         } else if !self.asks.is_empty() {
@@ -337,14 +331,14 @@ impl<'policy> Evaluator<'policy> {
         } else {
             Decision::LetHarnessDecide
         };
-        // Every answer but an allow says why, so a call left to the harness does too.
-        if self.undecided.is_empty() {
-            self.undecided
-                .push("the call runs no program a rule allows".to_owned());
-        }
         let reasons = match decision {
             Decision::AlwaysDeny => self.denials,
             Decision::AskUser => self.asks,
+            // Every answer but an allow says why; an allow needs a program of the call's own,
+            // which wrappers and the shell's own steps are not.
+            Decision::LetHarnessDecide if self.undecided.is_empty() => {
+                vec!["the call runs no program but wrappers and the shell's own steps".to_owned()]
+            }
             Decision::LetHarnessDecide => self.undecided,
             Decision::Allow => Vec::new(),
         };
@@ -354,6 +348,19 @@ impl<'policy> Evaluator<'policy> {
             trace: self.trace,
         }
     }
+}
+
+/// Returns a program with the subcommand its model read, such as `git diff`; the words of a
+/// program whose model reads no subcommand are its arguments.
+fn invocation(program: &Program) -> String {
+    let words = match &program.subcommand {
+        _ if !models::reads_own_options(&program.name) => &[][..],
+        Subcommand::Known(words) | Subcommand::Partial(words) => words.as_slice(),
+    };
+    std::iter::once(program.name.as_str())
+        .chain(words.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Returns the last component of a policy file's name, which is enough to find it.
@@ -392,11 +399,13 @@ pub(crate) fn combine(outcomes: Vec<Outcome>) -> Outcome {
             reasons: Vec::new(),
         },
         reached: Reached::NEITHER,
-        trace: Vec::new(),
+        trace: None,
     };
     for outcome in outcomes {
         combined.reached = combined.reached.max(outcome.reached);
-        combined.trace.extend(outcome.trace);
+        if let Some(trace) = outcome.trace {
+            combined.trace.get_or_insert_default().extend(trace);
+        }
         if outcome.verdict.decision == decision {
             for reason in outcome.verdict.reasons {
                 if !combined.verdict.reasons.contains(&reason) {

@@ -117,7 +117,7 @@ impl World {
             action: action.clone(),
             context: self.context.clone(),
         };
-        engine::decide_outcome(policy, only, &request, &self.filesystem)
+        engine::decide_outcome(policy, only, false, &request, &self.filesystem)
     }
 }
 
