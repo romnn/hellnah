@@ -1208,6 +1208,8 @@ fn cd_works_into_a_searchable_directory() -> Result<()> {
         ("ls; cd /w/open || rm -rf /", Deny),
         ("cd /w/open < /nowhere || rm -rf /", Deny),
         ("{ cd /w/open; } < /nowhere || rm -rf /", Deny),
+        // From /w, `../x` is outside the workspace.
+        ("{ cd /w/open; false; } < /nowhere || rm -rf ../x", Ask),
         ("f() { cd /w/open; } < /nowhere; f || rm -rf /", Deny),
         ("set -r; cd /w/open || rm -rf /", Unknown),
     ] {

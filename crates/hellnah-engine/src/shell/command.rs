@@ -414,15 +414,15 @@ impl Walker<'_, '_> {
     }
 
     /// Returns the outcomes of a command that ran after its redirections left `redirected`: a
-    /// redirection that fails keeps the command from running and fails it, so a command that
-    /// could not fail gets a failed path, and one that ended gets a stopped path besides, since
+    /// redirection that fails keeps the command from running and fails it, so the command gets
+    /// a failed path in `redirected`, and one that ended gets a stopped path besides, since
     /// bash goes on even after `exec` or `exit`, while dash exits.
     pub(super) fn after_redirects(
         &mut self,
         mut outcomes: Outcomes,
         redirected: State,
     ) -> Outcomes {
-        if outcomes.fail.is_empty() {
+        if !outcomes.fail.contains(&redirected) {
             outcomes.fail.push(redirected.clone());
         }
         if outcomes.ended.any() {
