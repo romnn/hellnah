@@ -137,16 +137,15 @@ examples = [
   the program does not report fails the load. Without `when`, the rule covers every call of its
   `command`.
 - **`then`** and **`else`** are `deny`, `ask` or `allow`: `then` where `when` holds, and `else`, if
-  given, where it does not. Write an allow's `when` as what the call does, such as the options it
-  may give, rather than what it must not do, so that a form nobody thought of falls to `else`.
+  given, where it does not. Write an allow's `when` as what the call does rather than what it must
+  not do, since a form nobody thought of is then less likely to pass.
 
 ### Programs hellnah has no model for
 
 For a program it has no model for, `hellnah` reads the words after the name front to back, so
 `command = "docker volume rm"` works without one. `hellnah` cannot know whether an option takes a
-value, so where an option stands among the words that decide whether the command matches, whether
-the rule covers the call is unknown, and `flag()` is unknown for any word with a dash it cannot
-place. An `[options]` table says which options take a value, so the reading goes past them and
+value, so an option among the command's words can leave it unknown whether the rule covers the
+call, and `flag()` is unknown for any word with a dash it cannot place. An `[options]` table says which options take a value, so the reading goes past them and
 `flag()` finds the options listed:
 
 ```toml
