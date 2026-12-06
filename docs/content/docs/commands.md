@@ -12,10 +12,11 @@ For each program the command starts, a model says which files it touches and whi
 
 ## Facts
 
-A fact is a yes-or-no question about a call that a rule's `when` reads, as `git.force` for the
-`force` fact of `git push`, or `read_only` and `dynamic_code`, which need no program name. Each
-answer is `yes`, `no` or unknown, and a rule hellnah cannot settle asks when it restricts a
-command it names, and otherwise gives no answer and keeps the call from being allowed.
+A fact is a yes-or-no question about a call that a rule's `when` reads by name. A program's own
+facts carry its name, as `git.force` for the `force` of `git push`; `read_only` and
+`dynamic_code` need none. Each answer is `yes`, `no` or unknown, and a rule `hellnah` cannot settle
+asks when it restricts a command it names, and otherwise gives no answer and keeps the call from
+being allowed. A rule may read only the facts every command it names reports, or the load fails.
 
 Every program has one fact:
 
@@ -24,35 +25,35 @@ Every program has one fact:
 
 These programs have their own:
 
-| Program and subcommand                               | Facts                                   |
-| ---------------------------------------------------- | --------------------------------------- |
-| `git push`                                           | `force`, `unpinned_lease`               |
-| `git reset`                                          | `hard`, `interactive`                   |
-| `git checkout`, `git restore`                        | `discards_changes`, `interactive`       |
-| `git switch`, `git checkout-index`                   | `discards_changes`                      |
-| `git clean`                                          | `force`, `interactive`                  |
-| `git add`, `git commit`, `git stash`                 | `interactive`                           |
-| `git rebase`, `merge`, `cherry-pick`, `revert`, `am` | `abort`                                 |
-| `git branch`                                         | `changes_branches`                      |
-| every `git` subcommand                               | `sets_identity`                         |
-| `gh api`                                             | `read_only`                             |
-| `gh pr merge`                                        | `delete_branch`                         |
-| `gh pr checks`, `gh run watch`                       | `watch`                                 |
-| `kubectl`                                            | `read_only`, `reads_secrets`            |
-| `tmux`                                               | `kills_default_server`                  |
+| Program and subcommand                               | Facts                                     |
+| ---------------------------------------------------- | ----------------------------------------- |
+| `git push`                                           | `git.force`, `git.unpinned_lease`         |
+| `git reset`                                          | `git.hard`, `git.interactive`             |
+| `git checkout`, `git restore`                        | `git.discards_changes`, `git.interactive` |
+| `git switch`, `git checkout-index`                   | `git.discards_changes`                    |
+| `git clean`                                          | `git.force`, `git.interactive`            |
+| `git add`, `git commit`, `git stash`                 | `git.interactive`                         |
+| `git rebase`, `merge`, `cherry-pick`, `revert`, `am` | `git.abort`                               |
+| `git branch`                                         | `git.changes_branches`                    |
+| every `git` subcommand                               | `git.sets_identity`                       |
+| `gh api`                                             | `read_only`                               |
+| `gh pr merge`                                        | `gh.delete_branch`                        |
+| `gh pr checks`, `gh run watch`                       | `gh.watch`                                |
+| `kubectl`                                            | `read_only`, `kubectl.reads_secrets`      |
+| `tmux`                                               | `tmux.kills_default_server`               |
 
 A fact is `no` only where the command itself settles it, whatever the program's configuration says.
 Where configuration can decide it, the fact is unknown. Two examples from git:
 
-- `git push origin main` has an unknown `force`, since the remote's push mapping can force it.
+- `git push origin main` has an unknown `git.force`, since the remote's push mapping can force it.
   `git push origin main:main` names its destination, but `push.recurseSubmodules` can push
   submodules through their own mappings, so it is unknown too; with `--recurse-submodules=no` it is
   `no`.
-- `unpinned_lease` is `yes` for a `--force-with-lease` whose expected value can move, as the
+- `git.unpinned_lease` is `yes` for a `--force-with-lease` whose expected value can move, as the
   remote-tracking branch does when a background fetch updates it. A lease that names a commit id,
   in full or abbreviated as `--force-with-lease=main:c9b2915` does after a rebase, is unknown, since
-  a ref with an abbreviation's name would win, so a policy that denies force pushes leaves it to its
-  other rules.
+  a ref with an abbreviation's name would win and a full id's length depends on the repository's
+  hash, so a rule that denies it asks instead.
 
 ## Files
 
@@ -76,14 +77,13 @@ run:
   keep the call from being allowed, since the command then runs as another user or with variables
   `hellnah` does not see.
 
-Every other program gets an `unknown` effect on each word that may be a path, which a path rule
-with `effect = ["unknown"]` can match.
+Every other program gets an `unknown` effect on each word that may be a path, which an access rule
+with `access = ["unknown"]` covers.
 
 ## What hellnah cannot read
 
-A command, or part of one, that `hellnah` cannot read is opaque: every rule matches it as unknown, so
-nothing allows it and the call goes to the harness, while a definite deny or ask elsewhere in the
-command still decides. Examples:
+A command, or part of one, that `hellnah` cannot read is opaque: nothing allows it, so the call
+goes to the harness, while a definite deny or ask elsewhere in the command still decides. Examples:
 
 - code that only exists while the command runs, such as `sh -c "$script"`, which also has
   `dynamic_code`;
