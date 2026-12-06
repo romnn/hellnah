@@ -59,7 +59,7 @@ const SKIPPED: &[(&str, usize, &str)] = &[
     ),
     (
         "hard-reset.toml",
-        17,
+        19,
         "git stash names its commits by the current time, so the objects it writes, which the \
          engine does not predict (#53), differ on every run",
     ),
@@ -130,17 +130,17 @@ const fn git(file: &'static str, line: usize, events: &'static [&'static str]) -
 /// leaves its entry to be removed by hand.
 const KNOWN: &[Known] = &[
     git("hard-reset.toml", 11, RESET),
-    git("hard-reset.toml", 12, RESET_MOVING),
-    git("hard-reset.toml", 13, RESET_MOVING),
-    git("hard-reset.toml", 15, RESET),
-    git("hard-reset.toml", 16, RESET),
-    git("hard-reset.toml", 18, RESTORE),
-    git("hard-reset.toml", 19, RESTORE),
-    git("hard-reset.toml", 20, &[r#"Write("/w/tracked")"#]),
-    git("hard-reset.toml", 21, &[r#"Delete("/w/untracked")"#]),
+    git("hard-reset.toml", 14, RESET_MOVING),
+    git("hard-reset.toml", 15, RESET_MOVING),
+    git("hard-reset.toml", 17, RESET),
+    git("hard-reset.toml", 18, RESET),
+    git("hard-reset.toml", 20, RESTORE),
+    git("hard-reset.toml", 21, RESTORE),
+    git("hard-reset.toml", 22, &[r#"Write("/w/tracked")"#]),
+    git("hard-reset.toml", 23, &[r#"Delete("/w/untracked")"#]),
     git(
         "hard-reset.toml",
-        23,
+        25,
         &[
             r#"Write("/w/.git/ORIG_HEAD")"#,
             r#"Write("/w/.git/logs/HEAD")"#,
@@ -150,7 +150,7 @@ const KNOWN: &[Known] = &[
     ),
     git(
         "hard-reset.toml",
-        26,
+        28,
         &[
             r#"Write("/w/.git/HEAD")"#,
             r#"Write("/w/.git/logs/HEAD")"#,
@@ -160,7 +160,7 @@ const KNOWN: &[Known] = &[
     ),
     Known {
         may: &[r#"Write("/w/.git/index")"#],
-        ..git("hard-reset.toml", 27, &[])
+        ..git("hard-reset.toml", 29, &[])
     },
     git("transformed.toml", 14, RESET_MOVING),
     git("transformed.toml", 17, RESET_MOVING),

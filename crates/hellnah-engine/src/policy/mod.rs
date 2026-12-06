@@ -18,24 +18,26 @@ use serde::Deserialize;
 
 use arity::Arities;
 
+use crate::condition::{self, Condition, Subject};
 use crate::decision::Decision;
 use crate::execution::EffectKind;
 use crate::fs::Fixture;
 use crate::models;
 use crate::pattern::PathPattern;
+use crate::request::Action;
 
 #[cfg(test)]
 pub(crate) use corpus::World;
 pub use corpus::{Case, CorpusFile};
 pub(crate) use evaluate::{Evaluator, Outcome, combine};
 pub use examples::ExampleFailure;
-pub(crate) use locations::Locations;
+pub(crate) use locations::{Locations, PROGRAMS};
 pub use settings::{HarnessSettings, Mode, Settings};
 
 /// A loaded and validated policy.
 #[derive(Clone, Debug)]
 pub struct Policy {
-    /// Location patterns by name, as written.
+    /// The patterns of `programs`, the one location the settings name, as written.
     locations: BTreeMap<String, Vec<String>>,
     /// The filesystem the examples run against.
     fixture: Fixture,
@@ -83,37 +85,22 @@ impl Problem {
     }
 }
 
-/// One rule, command or path.
+/// One rule: what it is about, when it applies, and its answers.
 #[derive(Clone, Debug)]
 pub(crate) struct Rule {
-    pub(crate) decision: Decision,
+    pub(crate) subject: Subject,
+    /// The condition, `None` for a rule that always applies.
+    pub(crate) when: Option<Condition>,
+    /// The answer where the condition holds.
+    pub(crate) then: Decision,
+    /// The answer where it does not, if the rule gives one.
+    pub(crate) otherwise: Option<Decision>,
     pub(crate) reason: Option<String>,
-    pub(crate) condition: Condition,
     pub(crate) examples: Vec<Example>,
-    /// How messages name the rule, such as `rule "git push"`.
+    /// How messages name the rule, such as `rule at line 12 (git push)`.
     pub(crate) label: String,
     /// The file that holds the rule.
     pub(crate) file: String,
-}
-
-/// What a rule tests.
-#[derive(Clone, Debug)]
-pub(crate) enum Condition {
-    /// Any of several programs, with facts of their models and options given in the argv.
-    Command {
-        commands: Vec<Named>,
-        if_any: Vec<String>,
-        unless_any: Vec<String>,
-        if_option: Vec<String>,
-        /// Exact argument lists after the named words, each of which excuses the call.
-        unless_args: Vec<Vec<String>>,
-    },
-    /// Effects on paths in or out of locations.
-    Path {
-        effects: Vec<EffectKind>,
-        inside: Vec<String>,
-        outside: Vec<String>,
-    },
 }
 
 /// A program a rule names, with the subcommand its model reads or, for a program whose model
@@ -124,14 +111,13 @@ pub(crate) struct Named {
     pub(crate) subcommand: Vec<String>,
 }
 
-/// An example command a rule must, or must not, decide.
+/// An example call and the answer the rule alone gives it.
 #[derive(Clone, Debug)]
 pub(crate) struct Example {
-    pub(crate) command: String,
-    /// Whether the rule must decide it, from `match`, rather than not, from `not_match`.
-    pub(crate) matches: bool,
-    /// Whether the rule is expected to match it as unknown, which leaves it to the harness.
-    pub(crate) expects_unknown: bool,
+    pub(crate) action: Action,
+    pub(crate) expect: Decision,
+    /// The working directory, when it is not the examples' `/w`.
+    pub(crate) cwd: Option<String>,
 }
 
 /// The built-in location names.
@@ -143,16 +129,20 @@ struct PolicyFile {
     /// Read on its own, before the rest, by [`PolicyFiles::parse`].
     #[serde(rename = "settings")]
     _settings: Option<toml::Value>,
-    #[serde(default)]
-    locations: BTreeMap<String, Vec<String>>,
+    #[serde(default, rename = "let")]
+    lets: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     fixture: FixtureFile,
     #[serde(default)]
     options: BTreeMap<String, BTreeMap<String, u8>>,
+    /// Each rule as a table, so that a field of the old format gets a message naming its
+    /// replacement before the rule is read.
     #[serde(default)]
-    rule: Vec<CommandRuleFile>,
-    #[serde(default)]
-    path: Vec<PathRuleFile>,
+    rule: Vec<toml::Spanned<toml::Table>>,
+    /// The tables of the old format, which fail the load with their replacement.
+    locations: Option<toml::Value>,
+    repositories: Option<toml::Value>,
+    path: Option<toml::Value>,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -174,36 +164,17 @@ struct FixtureFile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CommandRuleFile {
-    decision: String,
-    run: OneOrMany,
-    #[serde(default)]
-    if_any: Vec<String>,
-    #[serde(default)]
-    unless_any: Vec<String>,
-    #[serde(default)]
-    if_option: Vec<String>,
-    #[serde(default)]
-    unless_args: Vec<String>,
+struct RuleFile {
+    command: Option<OneOrMany>,
+    access: Option<OneOrMany>,
+    tool: Option<toml::Value>,
+    when: Option<String>,
+    then: String,
+    #[serde(rename = "else")]
+    otherwise: Option<String>,
     reason: Option<String>,
-    #[serde(default, rename = "match")]
-    matches: Vec<ExampleFile>,
     #[serde(default)]
-    not_match: Vec<ExampleFile>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PathRuleFile {
-    decision: String,
-    effect: OneOrMany,
-    inside: Option<OneOrMany>,
-    outside: Option<OneOrMany>,
-    reason: Option<String>,
-    #[serde(default, rename = "match")]
-    matches: Vec<ExampleFile>,
-    #[serde(default)]
-    not_match: Vec<ExampleFile>,
+    examples: Vec<toml::Table>,
 }
 
 #[derive(Deserialize)]
@@ -222,19 +193,48 @@ impl OneOrMany {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ExampleFile {
-    Command(String),
-    Detailed(DetailedExample),
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DetailedExample {
-    command: String,
-    expect: String,
-}
+/// The fields of the old format, each with what replaces it.
+const REPLACED_FIELDS: &[(&str, &str)] = &[
+    ("run", "`run` is `command` now"),
+    (
+        "decision",
+        "`decision` is `then` now, one of deny, ask and allow",
+    ),
+    (
+        "if_any",
+        "a rule's conditions are one `when` expression now: `if_any = [\"a\", \"b\"]` is \
+         `when = \"a || b\"`",
+    ),
+    (
+        "unless_any",
+        "a rule's conditions are one `when` expression now: `unless_any = [\"a\"]` is \
+         `&& !a` in it",
+    ),
+    (
+        "if_option",
+        "a rule's conditions are one `when` expression now: `if_option = [\"-f\"]` is \
+         `flag(\"-f\")` in it",
+    ),
+    (
+        "unless_args",
+        "a rule's conditions are one `when` expression now: `unless_args = [\"--help\"]` is \
+         `args != [\"--help\"]` in it",
+    ),
+    ("effect", "`effect` is `access` now"),
+    ("inside", "`inside = \"x\"` is `when = \"inside(x)\"` now"),
+    (
+        "outside",
+        "`outside = \"x\"` is `when = \"outside(x)\"` now",
+    ),
+    (
+        "match",
+        "`match` and `not_match` are `examples = [{ command = \"…\", expect = \"deny\" }]` now",
+    ),
+    (
+        "not_match",
+        "`match` and `not_match` are `examples = [{ command = \"…\", expect = \"harness\" }]` now",
+    ),
+];
 
 impl Policy {
     /// Parses and validates a policy from one file's text.
@@ -374,13 +374,17 @@ impl PolicyFiles {
     /// expression the engine cannot match, or an allow rule without `programs` settings.
     pub fn compile(self) -> Result<Policy, PolicyError> {
         let mut locations = BTreeMap::new();
+        let mut lets: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut defined_in: BTreeMap<String, String> = BTreeMap::new();
         let mut fixture = Fixture::default();
         let mut arities = Arities::default();
         let mut parsed = Vec::new();
         if let (Some(name), Some(patterns)) = (&self.settings_file, self.settings.programs) {
-            check_location(locations::PROGRAMS, &patterns)
-                .map_err(|problem| problem.in_file(name))?;
+            for pattern in &patterns {
+                check_pattern(pattern).map_err(|problem| {
+                    invalid("setting \"programs\"".to_owned(), problem).in_file(name)
+                })?;
+            }
             locations.insert(locations::PROGRAMS.to_owned(), patterns);
         }
         for (name, text) in self.files {
@@ -388,23 +392,41 @@ impl PolicyFiles {
                 file: name.clone(),
                 error,
             })?;
-            for (location, patterns) in file.locations {
-                if location == locations::PROGRAMS {
-                    return Err(invalid(
-                        "location \"programs\"".to_owned(),
-                        "is a setting now: move it to `programs` under [settings]",
-                    )
-                    .in_file(&name));
+            for (table, replacement) in [
+                (
+                    &file.locations,
+                    if file
+                        .locations
+                        .as_ref()
+                        .and_then(|table| table.get(locations::PROGRAMS))
+                        .is_some()
+                    {
+                        "location \"programs\" is a setting now: move it to `programs` under [settings]"
+                    } else {
+                        "[locations] is [let] now, and `inside(name)` reads its lists"
+                    },
+                ),
+                (&file.repositories, "[repositories] is [let] now"),
+                (
+                    &file.path,
+                    "[[path]] is [[rule]] with `access` and `when` now",
+                ),
+            ] {
+                if table.is_some() {
+                    return Err(invalid("policy".to_owned(), replacement).in_file(&name));
                 }
-                check_location(&location, &patterns).map_err(|problem| problem.in_file(&name))?;
-                if let Some(first) = defined_in.insert(location.clone(), name.clone()) {
-                    return Err(invalid(
-                        format!("location {location:?}"),
-                        format!("is defined in {first} too"),
-                    )
-                    .in_file(&name));
+            }
+            for (list, values) in file.lets {
+                let label = format!("[let] list {list:?}");
+                if condition::is_built_in(&list) {
+                    return Err(
+                        invalid(label, "is a built-in name; give the list another").in_file(&name)
+                    );
                 }
-                locations.insert(location, patterns);
+                if let Some(first) = defined_in.insert(list.clone(), name.clone()) {
+                    return Err(invalid(label, format!("is defined in {first} too")).in_file(&name));
+                }
+                lets.insert(list, values);
             }
             add_fixture(&mut fixture, &file.fixture).map_err(|problem| problem.in_file(&name))?;
             for (prefix, options) in file.options {
@@ -415,21 +437,20 @@ impl PolicyFiles {
                     return Err(invalid(label, "is listed in another file too").in_file(&name));
                 }
             }
-            parsed.push((name, file.rule, file.path));
+            parsed.push((name, text, file.rule));
         }
-        let known_location =
-            |name: &str| BUILT_IN_LOCATIONS.contains(&name) || locations.contains_key(name);
         let mut rules = Vec::new();
-        for (name, command_rules, path_rules) in parsed {
-            for rule in command_rules {
-                rules.push(command_rule(&name, rule).map_err(|problem| problem.in_file(&name))?);
-            }
-            for rule in path_rules {
-                let rule = path_rule(&name, rule, &known_location);
-                rules.push(rule.map_err(|problem| problem.in_file(&name))?);
+        for (name, text, tables) in parsed {
+            for table in tables {
+                let line = line_of(&text, table.span().start);
+                let rule = rule(&name, line, table.into_inner(), &lets)
+                    .map_err(|problem| problem.in_file(&name))?;
+                rules.push(rule);
             }
         }
-        if let Some(rule) = rules.iter().find(|rule| rule.decision == Decision::Allow)
+        if let Some(rule) = rules
+            .iter()
+            .find(|rule| rule.then == Decision::Allow || rule.otherwise == Some(Decision::Allow))
             && !locations.contains_key(locations::PROGRAMS)
         {
             return Err(invalid(
@@ -447,18 +468,11 @@ impl PolicyFiles {
     }
 }
 
-fn check_location(name: &str, patterns: &[String]) -> Result<(), Problem> {
-    let location = format!("location {name:?}");
-    if BUILT_IN_LOCATIONS.contains(&name) {
-        return Err(invalid(
-            location,
-            "is a built-in location and cannot be redefined",
-        ));
-    }
-    for pattern in patterns {
-        check_pattern(pattern).map_err(|problem| invalid(location.clone(), problem))?;
-    }
-    Ok(())
+/// Returns the line, counted from 1, of a byte offset in a text.
+pub(crate) fn line_of(text: &str, offset: usize) -> usize {
+    text.get(..offset)
+        .map_or(0, |before| before.matches('\n').count())
+        + 1
 }
 
 /// Returns why a location's path pattern is not one the engine can match, if it is not.
@@ -536,212 +550,325 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
     Ok(())
 }
 
-fn decision(location: &str, name: &str) -> Result<Decision, Problem> {
-    match Decision::from_name(name) {
-        Some(Decision::LetHarnessDecide) | None => Err(invalid(
-            location.to_owned(),
-            format!("decision {name:?} must be always_deny, ask_user or allow"),
+/// Reads a rule's answer: deny, ask or allow.
+fn answer(label: &str, field: &str, name: &str) -> Result<Decision, Problem> {
+    let old = match name {
+        "always_deny" => Some("deny"),
+        "ask_user" => Some("ask"),
+        _ => None,
+    };
+    if let Some(new) = old {
+        return Err(invalid(
+            label.to_owned(),
+            format!("`{field} = {name:?}` is `{field} = {new:?}` now"),
+        ));
+    }
+    match Decision::from_policy_name(name) {
+        Some(Decision::LetHarnessDecide) | None if name.contains("harness") => Err(invalid(
+            label.to_owned(),
+            format!(
+                "`{field} = {name:?}` is not an answer: a call no rule answers is left to the \
+                 harness"
+            ),
         )),
         Some(decision) => Ok(decision),
+        None => Err(invalid(
+            label.to_owned(),
+            format!("`{field}` is {name:?}; a rule answers deny, ask or allow"),
+        )),
     }
 }
 
-fn examples(
-    location: &str,
-    matches: Vec<ExampleFile>,
-    not_match: Vec<ExampleFile>,
-) -> Result<Vec<Example>, Problem> {
-    let mut examples = Vec::new();
-    for (example, positive) in matches
-        .into_iter()
-        .map(|example| (example, true))
-        .chain(not_match.into_iter().map(|example| (example, false)))
+/// Reads one `[[rule]]` table, which starts on `line` of `file`.
+fn rule(
+    file: &str,
+    line: usize,
+    table: toml::Table,
+    lets: &BTreeMap<String, Vec<String>>,
+) -> Result<Rule, Problem> {
+    let at = format!("rule at line {line}");
+    if let Some((_, replacement)) = REPLACED_FIELDS
+        .iter()
+        .find(|(field, _)| table.contains_key(*field))
     {
-        let (command, expects_unknown) = match example {
-            ExampleFile::Command(command) => (command, false),
-            ExampleFile::Detailed(DetailedExample { command, expect }) => match expect.as_str() {
-                "unknown" if positive => (command, true),
-                _ => {
-                    return Err(invalid(
-                        location.to_owned(),
-                        format!(
-                            "example {command:?} may only expect \"unknown\", and only under match"
-                        ),
-                    ));
-                }
-            },
-        };
+        return Err(invalid(at, *replacement));
+    }
+    let written = RuleFile::deserialize(toml::Value::Table(table))
+        .map_err(|error| invalid(at.clone(), error.message().to_owned()))?;
+    let (subject, label) = match (written.command, written.access, written.tool) {
+        (Some(commands), None, None) => {
+            let commands = commands.into_vec();
+            let label = format!("{at} ({})", commands.join(", "));
+            (command_subject(&label, &commands)?, label)
+        }
+        (None, Some(kinds), None) => {
+            let kinds = kinds.into_vec();
+            let label = format!("{at} ({} access)", kinds.join("/"));
+            (access_subject(&label, &kinds)?, label)
+        }
+        (None, None, Some(_)) => {
+            return Err(invalid(at, "`tool` rules are not built yet (#94)"));
+        }
+        _ => {
+            return Err(invalid(
+                at,
+                "a rule needs exactly one of `command`, `access` and `tool`",
+            ));
+        }
+    };
+    let then = answer(&label, "then", &written.then)?;
+    let otherwise = written
+        .otherwise
+        .as_deref()
+        .map(|name| answer(&label, "else", name))
+        .transpose()?;
+    // An access rule can only restrict: allowing a call takes evidence about its whole command.
+    if matches!(subject, Subject::Access(_))
+        && (then == Decision::Allow || otherwise == Some(Decision::Allow))
+    {
+        return Err(invalid(
+            label,
+            "an access rule answers deny or ask; an allow needs a `command` rule",
+        ));
+    }
+    let when = written
+        .when
+        .as_deref()
+        .map(|source| {
+            Condition::compile(source, &subject, lets).map_err(|error| {
+                invalid(
+                    label.clone(),
+                    format!(
+                        "`when`, line {} column {}: {}",
+                        error.line, error.column, error.message
+                    ),
+                )
+            })
+        })
+        .transpose()?;
+    let mut examples = Vec::new();
+    for (index, example) in written.examples.into_iter().enumerate() {
+        let (action, expect, cwd) = corpus::example(example).map_err(|problem| {
+            invalid(label.clone(), format!("example {}: {problem}", index + 1))
+        })?;
         examples.push(Example {
-            command,
-            matches: positive,
-            expects_unknown,
+            action,
+            expect,
+            cwd,
         });
     }
-    Ok(examples)
+    Ok(Rule {
+        subject,
+        when,
+        then,
+        otherwise,
+        reason: written.reason,
+        examples,
+        label,
+        file: file.to_owned(),
+    })
 }
 
-fn command_rule(file: &str, rule: CommandRuleFile) -> Result<Rule, Problem> {
-    let runs = rule.run.into_vec();
-    let label = format!("rule {:?}", runs.join(", "));
-    let decision = decision(&label, &rule.decision)?;
-    if runs.is_empty() {
-        return Err(invalid(label, "run must name a program"));
+/// Reads a rule's `command`: `"*"` alone, or programs with their subcommand words.
+fn command_subject(label: &str, commands: &[String]) -> Result<Subject, Problem> {
+    if commands
+        .iter()
+        .any(|command| command.split_whitespace().next() == Some("*"))
+    {
+        return if matches!(commands, [only] if only == "*") {
+            Ok(Subject::Every)
+        } else {
+            Err(invalid(
+                label.to_owned(),
+                "`\"*\"` names every command, so it stands alone",
+            ))
+        };
     }
-    let mut commands = Vec::new();
-    for run in &runs {
-        let mut words = run.split_whitespace().map(str::to_owned);
+    if commands.is_empty() {
+        return Err(invalid(label.to_owned(), "`command` must name a program"));
+    }
+    let mut named = Vec::new();
+    for command in commands {
+        let mut words = command.split_whitespace().map(str::to_owned);
         let program = words
             .next()
-            .ok_or_else(|| invalid(label.clone(), "run must name a program"))?;
+            .ok_or_else(|| invalid(label.to_owned(), "`command` must name a program"))?;
         let subcommand: Vec<String> = words.collect();
         // Leading words end at the first option, so a rule naming one would never match.
         if let Some(option) = subcommand.iter().find(|word| word.starts_with('-')) {
             return Err(invalid(
-                label,
-                format!("{run:?} names the option {option:?}; use if_option"),
+                label.to_owned(),
+                format!("{command:?} names the option {option:?}; test it with `flag()` in `when`"),
             ));
         }
-        let mut defined = models::declared_facts(&program, &subcommand).to_vec();
-        defined.push(models::DYNAMIC_CODE);
-        for fact in rule.if_any.iter().chain(&rule.unless_any) {
-            if !defined.contains(&fact.as_str()) {
-                return Err(invalid(
-                    label,
-                    format!(
-                        "the model of {run:?} defines no fact {fact:?}; it defines {defined:?}"
-                    ),
-                ));
-            }
-        }
-        commands.push(Named {
+        named.push(Named {
             program,
             subcommand,
         });
     }
-    if let Some(option) = rule
-        .if_option
-        .iter()
-        .find(|option| !option.starts_with('-'))
-    {
-        return Err(invalid(
-            label,
-            format!("if_option names {option:?}, which is not an option"),
-        ));
-    }
-    let unless_args: Vec<Vec<String>> = rule
-        .unless_args
-        .iter()
-        .map(|args| args.split_whitespace().map(str::to_owned).collect())
-        .collect();
-    if unless_args.iter().any(Vec::is_empty) {
-        return Err(invalid(
-            label,
-            "unless_args holds an empty entry, which would excuse a call without arguments",
-        ));
-    }
-    Ok(Rule {
-        decision,
-        reason: rule.reason,
-        examples: examples(&label, rule.matches, rule.not_match)?,
-        condition: Condition::Command {
-            commands,
-            if_any: rule.if_any,
-            unless_any: rule.unless_any,
-            if_option: rule.if_option,
-            unless_args,
-        },
-        label,
-        file: file.to_owned(),
-    })
+    Ok(Subject::Commands(named))
 }
 
-fn path_rule(
-    file: &str,
-    rule: PathRuleFile,
-    known_location: &dyn Fn(&str) -> bool,
-) -> Result<Rule, Problem> {
-    let effects_text = rule.effect.into_vec();
-    let inside = rule.inside.map(OneOrMany::into_vec).unwrap_or_default();
-    let outside = rule.outside.map(OneOrMany::into_vec).unwrap_or_default();
-    let places: Vec<String> = [("inside", &inside), ("outside", &outside)]
-        .into_iter()
-        .filter(|(_, names)| !names.is_empty())
-        .map(|(word, names)| format!("{word} {}", names.join(", ")))
-        .collect();
-    let label = format!(
-        "path rule ({} {})",
-        effects_text.join("/"),
-        places.join("; ")
-    );
-    let decision = decision(&label, &rule.decision)?;
-    // A path rule can only restrict: allowing a call takes evidence about its whole command.
-    if decision == Decision::Allow {
-        return Err(invalid(
-            label,
-            "a path rule's decision must be always_deny or ask_user",
-        ));
+/// Reads a rule's `access` kinds.
+fn access_subject(label: &str, kinds: &[String]) -> Result<Subject, Problem> {
+    if kinds.is_empty() {
+        return Err(invalid(label.to_owned(), "`access` must name a kind"));
     }
-    let mut effects = Vec::new();
-    for name in &effects_text {
-        effects.push(EffectKind::from_name(name).ok_or_else(|| {
+    let mut parsed = Vec::new();
+    for name in kinds {
+        parsed.push(EffectKind::from_name(name).ok_or_else(|| {
             invalid(
-                label.clone(),
-                format!("effect {name:?} must be read, write, delete, execute, list or unknown"),
+                label.to_owned(),
+                format!("access {name:?} must be read, write, delete, execute, list or unknown"),
             )
         })?);
     }
-    if inside.is_empty() && outside.is_empty() {
-        return Err(invalid(label, "a path rule needs inside or outside"));
-    }
-    for name in inside.iter().chain(&outside) {
-        if !known_location(name) {
-            return Err(invalid(label, format!("location {name:?} is not defined")));
-        }
-    }
-    Ok(Rule {
-        decision,
-        reason: rule.reason,
-        examples: examples(&label, rule.matches, rule.not_match)?,
-        condition: Condition::Path {
-            effects,
-            inside,
-            outside,
-        },
-        label,
-        file: file.to_owned(),
-    })
+    Ok(Subject::Access(parsed))
 }
 
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
 
-    use super::{Policy, PolicyError};
+    use super::Policy;
 
-    /// A fact the model does not define fails the load, naming the rule.
+    /// Each load check fails the whole load, naming the file, the rule's line, and the fix.
     #[test]
-    fn unknown_facts_fail_the_load() {
-        let error = Policy::parse(
-            "[[rule]]\ndecision = \"always_deny\"\nrun = \"git push\"\nif_any = [\"forced\"]\n",
-        )
-        .unwrap_err();
-        let location = match &error {
-            PolicyError::Invalid { location, .. } => location.as_str(),
-            PolicyError::Syntax { .. } => "syntax",
+    fn rules_are_checked_as_the_policy_loads() {
+        let refused = |text: &str| match Policy::parse_files([("p.toml", text)]) {
+            Ok(_) => "loaded".to_owned(),
+            Err(error) => error.to_string(),
         };
-        assert_eq!(location, "rule \"git push\"");
+        let rule = |body: &str| format!("\n\n[[rule]]\n{body}\n");
+        for (text, problem) in [
+            (
+                rule("command = \"git push\"\nwhen = \"git.forced\"\nthen = \"deny\""),
+                "p.toml: rule at line 3 (git push): `when`, line 1 column 1",
+            ),
+            // Every command a rule names must provide every name it reads.
+            (
+                rule(
+                    "command = [\"git push\", \"git status\"]\nwhen = \"git.force\"\nthen = \"deny\"",
+                ),
+                "git status",
+            ),
+            (
+                "[let]\nworkspace = [\"/w/**\"]\n".to_owned(),
+                "is a built-in name",
+            ),
+            (
+                format!(
+                    "[let]\nbad = [\"relative/**\"]\n{}",
+                    rule("access = \"write\"\nwhen = \"outside(bad)\"\nthen = \"ask\"")
+                ),
+                "must start with `/`, `~` or `**`",
+            ),
+            (
+                rule("then = \"deny\""),
+                "exactly one of `command`, `access` and `tool`",
+            ),
+            (
+                rule("command = \"rm\"\naccess = \"delete\"\nthen = \"deny\""),
+                "exactly one of `command`, `access` and `tool`",
+            ),
+            (rule("tool = \"WebFetch\"\nthen = \"ask\""), "#94"),
+            (
+                rule("command = [\"*\", \"git\"]\nthen = \"ask\""),
+                "stands alone",
+            ),
+            (
+                rule("command = \"* branch\"\nthen = \"ask\""),
+                "stands alone",
+            ),
+            (rule("command = \"git push -f\"\nthen = \"deny\""), "flag()"),
+            (
+                rule("access = \"read\"\nthen = \"ask\"\nelse = \"allow\""),
+                "an allow needs a `command` rule",
+            ),
+            (
+                rule("access = \"chmod\"\nthen = \"ask\""),
+                "must be read, write",
+            ),
+            (
+                rule("command = \"rm\"\nthen = \"harness\""),
+                "left to the harness",
+            ),
+            (
+                rule("command = \"rm\"\nthen = \"always_deny\""),
+                "`then = \"deny\"` now",
+            ),
+            (
+                rule("command = \"rm\"\nthen = \"deny\"\nunless = \"x\""),
+                "unknown field `unless`",
+            ),
+            (
+                rule("run = \"rm\"\ndecision = \"ask_user\""),
+                "`run` is `command` now",
+            ),
+            (
+                rule("command = \"git push\"\nif_any = [\"force\"]\nthen = \"deny\""),
+                "`when = \"a || b\"`",
+            ),
+            (
+                rule("command = \"rm\"\nthen = \"deny\"\nmatch = [\"rm x\"]"),
+                "examples = [",
+            ),
+            (
+                rule("access = \"read\"\ninside = \"secrets\"\nthen = \"ask\""),
+                "inside(x)",
+            ),
+            (
+                rule("effect = \"read\"\nthen = \"ask\""),
+                "`effect` is `access` now",
+            ),
+            (
+                "[locations]\nsecrets = [\"~/.ssh/**\"]\n".to_owned(),
+                "[locations] is [let] now",
+            ),
+            (
+                "[repositories]\nsquash = [\"me/x\"]\n".to_owned(),
+                "[repositories] is [let] now",
+            ),
+            (
+                "[[path]]\ndecision = \"ask_user\"\n".to_owned(),
+                "[[path]] is [[rule]]",
+            ),
+            (
+                rule(
+                    "command = \"rm\"\nthen = \"deny\"\nexamples = [{ read = \"/x\", expect = \"deny\" }]",
+                ),
+                "`access = \"read\", path = \"…\"` now",
+            ),
+            (
+                rule(
+                    "command = \"rm\"\nthen = \"deny\"\nexamples = [{ command = \"rm x\", expect = \"always_deny\" }]",
+                ),
+                "must be deny, ask, allow or harness",
+            ),
+            (
+                rule("command = \"ls\"\nthen = \"allow\""),
+                "an allow needs `programs`",
+            ),
+        ] {
+            let error = refused(&text);
+            assert!(error.contains(problem), "{text}\n{error}");
+        }
     }
 
-    /// Unknown keys, such as a misspelled field, fail the load rather than being ignored.
+    /// A `[let]` list defined in two files fails the load, naming both.
     #[test]
-    fn unknown_keys_fail_the_load() {
-        let typo = indoc! {r#"
-            [[rule]]
-            decision = "ask_user"
-            run = "rm"
-            unless_facts = []
+    fn lists_are_defined_once() {
+        let file = indoc! {r#"
+            [let]
+            secrets = ["~/.ssh/**"]
         "#};
-        assert!(Policy::parse(typo).is_err());
+        let error = Policy::parse_files([("a.toml", file), ("b.toml", file)])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("a.toml") && error.contains("b.toml"),
+            "{error}"
+        );
     }
 
     /// An `[options]` entry names a program without its own model, dash spellings and arities
@@ -761,30 +888,5 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("b.toml") && error.contains("another file"));
-    }
-
-    /// A location defined in two files fails the load, naming both.
-    #[test]
-    fn locations_are_defined_once() {
-        let file = indoc! {r#"
-            [locations]
-            secrets = ["~/.ssh/**"]
-        "#};
-        let error = Policy::parse_files([("a.toml", file), ("b.toml", file)])
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("a.toml") && error.contains("b.toml"),
-            "{error}"
-        );
-    }
-
-    /// Path rules need a defined location.
-    #[test]
-    fn locations_must_exist() {
-        let text = "[[path]]\ndecision = \"ask_user\"\neffect = \"read\"\ninside = \"secrets\"\n";
-        assert!(Policy::parse(text).is_err());
-        let defined = format!("[locations]\nsecrets = [\"~/.ssh/**\"]\n{text}");
-        assert!(Policy::parse(&defined).is_ok());
     }
 }

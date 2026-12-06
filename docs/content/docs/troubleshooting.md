@@ -29,18 +29,18 @@ with `--policy`.
 
 - **The policy is right and the case is wrong:** change `expect`.
 - **The case is right:** find the rule from the reasons in the message, and change it. Add the call
-  to the rule's `match` or `not_match` too, so the rule keeps proving it.
+  to the rule's `examples` too, so the rule keeps proving it.
 
-## "Matched it as unknown"
+## "Could not rule out"
 
 ```text
-k8s.toml: rule "kubectl": "kubectl apply -f deploy.yaml": expected this rule not to match it, but it matched it as unknown
+k8s.toml: rule at line 12 (kubectl): "kubectl apply -f deploy.yaml": expected harness, got ask (could not rule out: …)
 ```
 
-`hellnah` cannot rule the call out for this rule, often because part of it is something `hellnah` does
-not read, such as a config file the program loads. The call is then not decided by that rule, and
-cannot be allowed by any rule. If that is what you want, remove the example from `not_match`; if
-the call should be allowed, it needs to be written in a form `hellnah` can read.
+`hellnah` cannot tell whether the rule applies to the call, often because part of it is something
+`hellnah` does not read, such as a config file the program loads. A deny or ask rule on a command
+it names then asks, and no rule can allow the call. If that is what you want, change the example's
+`expect`; if the call should be allowed, it needs to be written in a form `hellnah` can read.
 
 ## A call is left to the harness when you expected a decision
 

@@ -223,7 +223,7 @@ impl<'a> Walk<'a> {
                     written.push(Argument::Text(text.to_string()));
                 }
                 Expr::Ident(name) if self.lets.contains_key(name) => {
-                    if predicate == Predicate::Inside {
+                    if predicate.takes_locations() {
                         for pattern in self.lets.get(name).into_iter().flatten() {
                             crate::policy::check_pattern(pattern).map_err(|problem| {
                                 reject(argument, format!("`{name}` is a location here: {problem}"))
@@ -233,16 +233,22 @@ impl<'a> Walk<'a> {
                     self.ident(argument, name)?;
                     written.push(Argument::Let(name.clone()));
                 }
-                Expr::Ident(name)
-                    if predicate == Predicate::Inside
-                        && crate::policy::BUILT_IN_LOCATIONS.contains(&name.as_str()) =>
-                {
+                Expr::Ident(name) if predicate.takes_locations() && names::is_location(name) => {
                     written.push(Argument::Location(name.clone()));
+                }
+                Expr::Ident(name) if predicate.takes_locations() && name == names::WRITABLE => {
+                    return Err(reject(
+                        argument,
+                        "`writable` is not built in yet, since hellnah reads no harness settings; \
+                         name your writable roots in a `[let]` list",
+                    ));
                 }
                 _ => {
                     let takes = match predicate {
                         Predicate::Flag => "options in quotes or `[let]` lists",
-                        Predicate::Inside => "locations: `[let]` lists or built-in locations",
+                        Predicate::Inside | Predicate::Outside => {
+                            "locations: `[let]` lists or built-in locations"
+                        }
                     };
                     return Err(reject(
                         argument,

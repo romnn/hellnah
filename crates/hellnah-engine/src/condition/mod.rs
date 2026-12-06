@@ -22,25 +22,30 @@ use cel::extractors::This;
 use cel::{Context, ExecutionError, IdedExpr, Program, Value};
 
 use check::{Argument, Walk};
+pub(crate) use names::is_built_in;
 use names::{Name, Predicate};
 
-use crate::execution::{Arg, Effect, Run};
+use crate::execution::{Arg, Effect, EffectKind, Run};
+use crate::fs::Entry;
 use crate::fs::FsView;
 use crate::models::{self, options::Reading};
+use crate::path::Place;
 use crate::policy::{Locations, Named, Policy};
 use crate::truth::Truth;
 
 /// What a rule is about, which decides the names its condition may read.
+#[derive(Clone, Debug)]
 pub(crate) enum Subject {
     /// These programs, each with the subcommand words it names.
     Commands(Vec<Named>),
     /// Every execution: `command = "*"`.
     Every,
-    /// One path an execution or a file tool acts on.
-    Access,
+    /// One path an execution or a file tool acts on, in one of these ways.
+    Access(Vec<EffectKind>),
 }
 
 /// A predicate call, whose arguments are fixed when the policy loads.
+#[derive(Clone, Debug)]
 pub(crate) struct Call {
     /// The call's node, which names the variable that holds its answer.
     id: u64,
@@ -58,6 +63,7 @@ pub(crate) struct ConditionError {
 }
 
 /// A checked condition.
+#[derive(Clone, Debug)]
 pub(crate) struct Condition {
     /// The checked expression, each predicate call replaced by the variable of its answer.
     expression: IdedExpr,
@@ -353,7 +359,7 @@ fn answer(
             placed(policy, run, whole_program, spelled)
         }
         (
-            Predicate::Inside,
+            predicate @ (Predicate::Inside | Predicate::Outside),
             View::Access {
                 effect,
                 locations,
@@ -379,11 +385,28 @@ fn answer(
                 changes: fs.changes,
                 work: &work,
             };
-            locations.of(&names, &patterns).inside(effect, &own)
+            let location = locations.of(&names, &patterns);
+            if predicate == Predicate::Inside {
+                return location.inside(effect, &own);
+            }
+            // `programs` trusts a file a script's path leads to, as it trusts a program reached
+            // through a link, whatever the path is named. A directory is not trusted, since the
+            // file in it that runs may lead anywhere.
+            let trusted_script = names.iter().any(|name| name == crate::policy::PROGRAMS)
+                && effect.kind == EffectKind::Execute
+                && locations.trusts_program(&effect.target.object)
+                && matches!(
+                    &effect.target.object,
+                    Place::Exact(path) if matches!(own.entry_of(path), Some(Entry::File { .. }))
+                );
+            if trusted_script {
+                Truth::No
+            } else {
+                location.outside(effect, &own)
+            }
         }
-        (Predicate::Flag, View::Access { .. }) | (Predicate::Inside, View::Run { .. }) => {
-            Truth::Unknown
-        }
+        (Predicate::Flag, View::Access { .. })
+        | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => Truth::Unknown,
     }
 }
 

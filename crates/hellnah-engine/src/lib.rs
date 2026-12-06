@@ -9,9 +9,9 @@
 //!
 //! let policy = Policy::parse(r#"
 //!     [[rule]]
-//!     decision = "always_deny"
-//!     run = "git push"
-//!     if_any = ["force", "unpinned_lease"]
+//!     command = "git push"
+//!     when = "git.force || git.unpinned_lease"
+//!     then = "deny"
 //!     reason = "Force pushes rewrite shared history."
 //! "#)?;
 //! let verdict = policy.decide_example("timeout 5 git push -fu origin main");
@@ -19,7 +19,6 @@
 //! # Ok::<_, hellnah_engine::PolicyError>(())
 //! ```
 
-#[cfg(test)]
 mod condition;
 mod decision;
 mod engine;

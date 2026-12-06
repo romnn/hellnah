@@ -25,20 +25,20 @@ use indoc::formatdoc;
 /// Rules whose unknown match tells what was unknown: a path in no location, or an effect of
 /// unknown kind, which matches every kind.
 const PROBES: &str = r#"
-[locations]
+[let]
 nowhere = ["/nonexistent-replay-probe/**"]
 everywhere = ["/**"]
 
-[[path]]
-decision = "ask_user"
-effect = ["read", "write", "delete", "execute", "list"]
-inside = "nowhere"
+[[rule]]
+access = ["read", "write", "delete", "execute", "list"]
+when = "inside(nowhere)"
+then = "ask"
 reason = "path"
 
-[[path]]
-decision = "ask_user"
-effect = "list"
-inside = "everywhere"
+[[rule]]
+access = "list"
+when = "inside(everywhere)"
+then = "ask"
 reason = "kind"
 "#;
 

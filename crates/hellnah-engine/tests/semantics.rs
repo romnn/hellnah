@@ -14,7 +14,7 @@ const POLICY: &str = r#"
 [settings]
 programs = ["/usr/bin/*"]
 
-[locations]
+[let]
 git_dirs = ["**/.git", "**/.git/**"]
 secrets = ["**/.env"]
 irreplaceable = ["/", "~"]
@@ -34,42 +34,42 @@ links = { "/w/.env" = "settings", "/w/out" = "/etc" }
 devices = ["/dev/null"]
 
 [[rule]]
-decision = "always_deny"
-run = "git push"
-if_any = ["force"]
+command = "git push"
+when = "git.force"
+then = "deny"
 
 [[rule]]
-decision = "always_deny"
-run = "git clean"
-if_any = ["force"]
+command = "git clean"
+when = "git.force"
+then = "deny"
 
 [[rule]]
-decision = "allow"
-run = "ls"
+command = "ls"
+then = "allow"
 
 [[rule]]
-decision = "allow"
-run = "git status"
+command = "git status"
+then = "allow"
 
-[[path]]
-decision = "ask_user"
-effect = ["write", "delete"]
-inside = "git_dirs"
+[[rule]]
+access = ["write", "delete"]
+when = "inside(git_dirs)"
+then = "ask"
 
-[[path]]
-decision = "ask_user"
-effect = "read"
-inside = "secrets"
+[[rule]]
+access = "read"
+when = "inside(secrets)"
+then = "ask"
 
-[[path]]
-decision = "ask_user"
-effect = ["write", "delete"]
-outside = ["workspace", "tmp"]
+[[rule]]
+access = ["write", "delete"]
+when = "outside(workspace, tmp)"
+then = "ask"
 
-[[path]]
-decision = "always_deny"
-effect = "delete"
-inside = "irreplaceable"
+[[rule]]
+access = "delete"
+when = "inside(irreplaceable)"
+then = "deny"
 "#;
 
 fn policy() -> Result<Policy> {
@@ -251,7 +251,7 @@ fn prefix_assignments_keep_the_run() -> Result<()> {
     assert_decisions(&[
         ("FOO=1 ls", Defer),
         ("CARGO_TARGET_DIR=/x git clean -fd", Deny),
-        ("FOO=1 git clean -n", Unknown),
+        ("FOO=1 git clean -n", Ask),
         ("FOO=1 ls; cat .env", Ask),
         ("PATH=/x ls", Unknown),
         ("FOO=1 timeout 5 ls", Unknown),
@@ -259,9 +259,9 @@ fn prefix_assignments_keep_the_run() -> Result<()> {
     let policy = Policy::parse(
         r#"
         [[rule]]
-        decision = "ask_user"
-        run = "*"
-        if_any = ["dynamic_code"]
+        command = "*"
+        when = "dynamic_code"
+        then = "ask"
         "#,
     )?;
     // A value made while the command runs may be code the program runs.
@@ -632,20 +632,20 @@ fn identity_is_the_file_that_runs() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
         [fixture]
         paths = ["/usr/bin/cat"]
         executables = ["/bin/cat", "/w/ls", "/usr/bin/tool"]
         links = { "/usr/bin/ls" = "/w/ls" }
         [[rule]]
-        decision = "allow"
-        run = "ls"
+        command = "ls"
+        then = "allow"
         [[rule]]
-        decision = "allow"
-        run = "cat"
+        command = "cat"
+        then = "allow"
         [[rule]]
-        decision = "allow"
-        run = "tool"
+        command = "tool"
+        then = "allow"
         "#,
     )?;
     for (command, expected) in [
@@ -671,7 +671,7 @@ fn a_script_runs_from_where_its_path_leads() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*", "~/skills/**"]
 
-        [locations]
+        [let]
         secrets = ["~/.ssh/**"]
 
         [fixture]
@@ -686,18 +686,18 @@ fn a_script_runs_from_where_its_path_leads() -> Result<()> {
         links = { "/h/.agents/skills" = "/h/skills", "/usr/bin/run.sh" = "/h/Downloads/run.sh", "/w/k" = "/w/plain" }
 
         [[rule]]
-        decision = "allow"
-        run = ["python3", "bash", "cat"]
+        command = ["python3", "bash", "cat"]
+        then = "allow"
 
-        [[path]]
-        decision = "ask_user"
-        effect = "execute"
-        outside = ["workspace", "programs"]
+        [[rule]]
+        access = "execute"
+        when = "outside(workspace, programs)"
+        then = "ask"
 
-        [[path]]
-        decision = "ask_user"
-        effect = "read"
-        inside = "secrets"
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("python3 ~/skills/wait-ci/scripts/wait_ci.py", Allow),
@@ -751,7 +751,7 @@ fn outside_exempts_locations_from_inside() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
         git_directories = ["**/.git/**"]
 
         [fixture]
@@ -760,14 +760,13 @@ fn outside_exempts_locations_from_inside() -> Result<()> {
         links = { "/tmp/t.x/out" = "/w" }
 
         [[rule]]
-        decision = "allow"
-        run = "rm"
+        command = "rm"
+        then = "allow"
 
-        [[path]]
-        decision = "ask_user"
-        effect = ["write", "delete"]
-        inside = "git_directories"
-        outside = ["tmp"]
+        [[rule]]
+        access = ["write", "delete"]
+        when = "inside(git_directories) && outside(tmp)"
+        then = "ask"
         reason = "This edits a repository's internals."
     "#})?;
     for (command, expected) in [
@@ -796,20 +795,20 @@ fn repository_paths_follow_the_c_directory() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
         other = ["/other/**"]
 
         [fixture]
         executables = ["/usr/bin/git"]
 
         [[rule]]
-        decision = "allow"
-        run = "git"
+        command = "git"
+        then = "allow"
 
-        [[path]]
-        decision = "always_deny"
-        effect = "unknown"
-        inside = "other"
+        [[rule]]
+        access = "unknown"
+        when = "inside(other)"
+        then = "deny"
     "#})?;
     for (command, expected) in [
         ("git --git-dir=.git -C ../other status", Deny),
@@ -838,7 +837,7 @@ fn readers_change_nothing() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
         secrets = ["~/.ssh/**"]
 
         [fixture]
@@ -849,15 +848,13 @@ fn readers_change_nothing() -> Result<()> {
         paths = ["/w/README.md", "/w/src/a.rs", "/h/.ssh/id_ed25519"]
 
         [[rule]]
-        decision = "allow"
-        run = [
-          "cat", "nl", "stat", "du", "awk", "sha256sum", "basename", "which", "column",
-        ]
+        command = ["cat", "nl", "stat", "du", "awk", "sha256sum", "basename", "which", "column"]
+        then = "allow"
 
-        [[path]]
-        decision = "ask_user"
-        effect = ["read", "list"]
-        inside = "secrets"
+        [[rule]]
+        access = ["read", "list"]
+        when = "inside(secrets)"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("nl -b a README.md; cat README.md", Allow),
@@ -901,19 +898,19 @@ fn readers_change_nothing() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
 
         [fixture]
         executables = ["/usr/bin/awk"]
 
         [[rule]]
-        decision = "allow"
-        run = "awk"
+        command = "awk"
+        then = "allow"
 
-        [[path]]
-        decision = "ask_user"
-        effect = "write"
-        outside = ["tmp"]
+        [[rule]]
+        access = "write"
+        when = "outside(tmp)"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("awk '{print}' README.md", Allow),
@@ -941,7 +938,7 @@ fn tmp_holds_the_system_aliases() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
 
         [fixture]
         executables = ["/usr/bin/touch"]
@@ -949,13 +946,13 @@ fn tmp_holds_the_system_aliases() -> Result<()> {
         links = { "/tmp" = "private/tmp", "/private/tmp/t.x/out" = "/h" }
 
         [[rule]]
-        decision = "allow"
-        run = "touch"
+        command = "touch"
+        then = "allow"
 
-        [[path]]
-        decision = "ask_user"
-        effect = "write"
-        outside = ["workspace", "tmp"]
+        [[rule]]
+        access = "write"
+        when = "outside(workspace, tmp)"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("touch /tmp/t.x/a", ON_MACOS),
@@ -981,7 +978,7 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*", "~/tools/*"]
 
-        [locations]
+        [let]
 
         [fixture]
         executables = [
@@ -991,13 +988,13 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
         paths = ["/h/tools/app/__main__.py", "/h/tools/run.py", "/w/run.sh", "/w/index.js"]
 
         [[rule]]
-        decision = "allow"
-        run = ["python3", "bash", "sh", "node", "mkdir", "cat"]
+        command = ["python3", "bash", "sh", "node", "mkdir", "cat"]
+        then = "allow"
 
-        [[path]]
-        decision = "ask_user"
-        effect = "execute"
-        outside = ["workspace", "programs"]
+        [[rule]]
+        access = "execute"
+        when = "outside(workspace, programs)"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("python3 ~/tools/run.py", Allow),
@@ -1033,7 +1030,7 @@ fn a_failed_ln_leaves_its_link_unknown() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
         secrets = ["~/.ssh/**"]
 
         [fixture]
@@ -1042,13 +1039,13 @@ fn a_failed_ln_leaves_its_link_unknown() -> Result<()> {
         links = { "/w/k" = "/h/.ssh" }
 
         [[rule]]
-        decision = "allow"
-        run = ["cat", "ln", "timeout", "mv"]
+        command = ["cat", "ln", "timeout", "mv"]
+        then = "allow"
 
-        [[path]]
-        decision = "ask_user"
-        effect = "read"
-        inside = "secrets"
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("ln -sfn plain k && cat k/hosts", Allow),
@@ -1445,14 +1442,14 @@ fn receive_pack_runs_a_program() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
 
         [fixture]
         executables = ["/usr/bin/git"]
 
         [[rule]]
-        decision = "allow"
-        run = "git push"
+        command = "git push"
+        then = "allow"
     "#})?;
     for (command, expected) in [
         ("git push origin HEAD:refs/heads/x", Allow),
@@ -1489,19 +1486,19 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
 
         [fixture]
         executables = ["/usr/bin/git"]
 
         [[rule]]
-        decision = "allow"
-        run = "git push"
+        command = "git push"
+        then = "allow"
 
         [[rule]]
-        decision = "always_deny"
-        run = "git push"
-        if_any = ["force", "unpinned_lease"]
+        command = "git push"
+        when = "git.force || git.unpinned_lease"
+        then = "deny"
     "#})?;
     let oid = "0123456789abcdef0123456789abcdef01234567";
     // Without submodules, the lease alone decides.
@@ -1509,11 +1506,11 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
     for (command, expected) in [
         (
             format!("{push} --force-with-lease=x:{oid} origin HEAD:x"),
-            Unknown,
+            Ask,
         ),
         (
             format!("{push} --force-with-lease=x:{oid}abcdef0123456789abcdef01 origin HEAD:x"),
-            Unknown,
+            Ask,
         ),
         (
             format!("{push} --force-with-lease=x:origin/x origin HEAD:x"),
@@ -1521,11 +1518,11 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
         ),
         (
             format!("{push} --force-with-lease=x:c9b2915 origin HEAD:x"),
-            Unknown,
+            Ask,
         ),
         (
             format!("{push} --force-with-lease=x:{} origin HEAD:x", &oid[..39]),
-            Unknown,
+            Ask,
         ),
         // git abbreviates an id to at least four digits, which may all be zero.
         (
@@ -1534,7 +1531,7 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
         ),
         (
             format!("{push} --force-with-lease=x:0000 origin HEAD:x"),
-            Unknown,
+            Ask,
         ),
         (
             format!("{push} --force-with-lease=x:0123abg origin HEAD:x"),
@@ -1553,7 +1550,7 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
             Allow,
         ),
         // git reads `HEAD:x` as the repository, so the push follows the configuration.
-        (format!("{push} --repo=origin HEAD:x"), Unknown),
+        (format!("{push} --repo=origin HEAD:x"), Ask),
     ] {
         expect_that!(
             outcome(&policy.decide_example(&command)),
@@ -1710,17 +1707,17 @@ fn definite_facts_win_over_unknown_ones() -> Result<()> {
         // After `--` the unknown word can only be a refspec, so the force stands.
         ("git push -f -- origin \"$target\"", Deny),
         // Before it, the word may be `--no-force`.
-        ("git push -f \"$target\"", Unknown),
-        ("git push \"$target\"", Unknown),
+        ("git push -f \"$target\"", Ask),
+        ("git push \"$target\"", Ask),
         ("git \"$sub\" --force", Unknown),
         // Configuration decides what a push without a refspec does, or with one without a
         // colon, which goes through the remote's push mapping, whether a push also pushes
         // submodules, each through its own mapping, and whether clean needs -f.
-        ("git push", Unknown),
-        ("git push origin main", Unknown),
-        ("git push origin main:main", Unknown),
+        ("git push", Ask),
+        ("git push origin main", Ask),
+        ("git push origin main:main", Ask),
         ("git push --recurse-submodules=no origin main:main", Defer),
-        ("git clean", Unknown),
+        ("git clean", Ask),
         ("git clean -n", Defer),
         // Configuration from the command line can run programs.
         ("git -c core.pager=less status", Unknown),
@@ -1738,7 +1735,7 @@ fn files_combine_in_any_order() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
         secrets = ["**/.env"]
         [fixture]
         executables = ["/usr/bin/cat", "/usr/bin/git"]
@@ -1747,22 +1744,22 @@ fn files_combine_in_any_order() -> Result<()> {
     let ask = (
         "ask.toml",
         r#"
-        [[path]]
-        decision = "ask_user"
-        effect = "read"
-        inside = "secrets"
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "ask"
         "#,
     );
     let rules = (
         "rules.toml",
         r#"
         [[rule]]
-        decision = "allow"
-        run = "cat"
+        command = "cat"
+        then = "allow"
         [[rule]]
-        decision = "always_deny"
-        run = "git push"
-        if_any = ["force"]
+        command = "git push"
+        when = "git.force"
+        then = "deny"
         "#,
     );
     for files in [[locations, ask, rules], [rules, ask, locations]] {
@@ -1808,9 +1805,9 @@ fn dynamic_code_is_a_fact() -> Result<()> {
     let policy = Policy::parse(
         r#"
         [[rule]]
-        decision = "ask_user"
-        run = "*"
-        if_any = ["dynamic_code"]
+        command = "*"
+        when = "dynamic_code"
+        then = "ask"
         "#,
     )?;
     for (command, dynamic) in [
@@ -1876,76 +1873,76 @@ fn moves_tees_and_links() -> Result<()> {
 fn rules_read_programs_options_and_facts() -> Result<()> {
     let policy = Policy::parse(
         r#"
-        [locations]
+        [let]
         scripts = ["/w/bin/**"]
 
         [[rule]]
-        decision = "ask_user"
-        run = ["sudo", "doas"]
+        command = ["sudo", "doas"]
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "docker volume rm"
+        command = "docker volume rm"
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "sed"
-        if_option = ["-i", "--in-place"]
+        command = "sed"
+        when = 'flag("-i", "--in-place")'
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = ["node", "agentmux start"]
-        unless_args = ["-h", "--help"]
+        command = ["node", "agentmux start"]
+        when = 'args != ["-h"] && args != ["--help"]'
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "gh pr merge"
-        if_any = ["delete_branch"]
+        command = "gh pr merge"
+        when = "gh.delete_branch"
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = ["gh pr checks", "gh run watch"]
-        if_any = ["watch"]
+        command = ["gh pr checks", "gh run watch"]
+        when = "gh.watch"
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = ["git add", "git commit", "git stash", "git checkout"]
-        if_any = ["interactive"]
+        command = ["git add", "git commit", "git stash", "git checkout"]
+        when = "git.interactive"
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "git checkout"
-        if_any = ["discards_changes"]
+        command = "git checkout"
+        when = "git.discards_changes"
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = ["git rebase", "git merge"]
-        if_any = ["abort"]
+        command = ["git rebase", "git merge"]
+        when = "git.abort"
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "git branch"
-        if_any = ["changes_branches"]
+        command = "git branch"
+        when = "git.changes_branches"
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "git"
-        if_any = ["sets_identity"]
+        command = "git"
+        when = "git.sets_identity"
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "kubectl"
-        unless_any = ["read_only"]
+        command = "kubectl"
+        when = "!read_only"
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "kubectl"
-        if_any = ["reads_secrets"]
+        command = "kubectl"
+        when = "kubectl.reads_secrets"
+        then = "ask"
 
-        [[path]]
-        decision = "ask_user"
-        effect = "execute"
-        inside = "scripts"
+        [[rule]]
+        access = "execute"
+        when = "inside(scripts)"
+        then = "ask"
         "#,
     )?;
     for (command, expected) in [
@@ -1955,10 +1952,11 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("docker -H x volume rm v", Unknown),
         ("sed -i s/a/b/ f", Ask),
         ("sed --in-place=.bak s/a/b/ f", Ask),
-        ("sed -ni p f", Unknown),
-        ("sed -n p f", Defer),
+        ("sed -ni p f", Ask),
+        // Without an option table, any word with a dash may hold an option nobody listed.
+        ("sed -n p f", Ask),
         // `$x` may be `--`, which would make `-i` the script.
-        ("sed \"$x\" -i s/a/b/ f", Unknown),
+        ("sed \"$x\" -i s/a/b/ f", Ask),
         // `find` passes a path below `.`, which is no option, so `-p` still counts.
         ("find . -type f -exec git add {} -p \\;", Ask),
         ("agentmux start --delegate codex x", Ask),
@@ -1969,7 +1967,7 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("agentmux start --file --help", Ask),
         ("agentmux start --help x", Ask),
         ("agentmux --json start --help", Unknown),
-        ("agentmux start \"$x\"", Unknown),
+        ("agentmux start \"$x\"", Ask),
         // Another entry's words never excuse a program: node runs the script `start`.
         ("node start --help", Ask),
         ("gh pr merge 5 --squash -d", Ask),
@@ -1985,20 +1983,17 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("git stash -m x -p", Ask),
         ("git stash -m x show -p", Defer),
         // `save` has no pathspec options, so git refuses this.
-        ("git stash save --pathspec-file-nul -qp", Unknown),
+        ("git stash save --pathspec-file-nul -qp", Ask),
         ("git stash save --pat", Ask),
         ("git commit -am x", Defer),
         // `"$msg"` is one word, which `-m` takes, so the option after it still counts.
         ("git commit -m \"$msg\" --author=x", Ask),
-        ("git commit -m $msg --author=x", Unknown),
+        ("git commit -m $msg --author=x", Ask),
         ("git commit -m --end-of-options --author=x", Ask),
         ("git config --file f --end-of-options user.email a", Ask),
         // git config's options end at its first operand, so this is the value.
         ("git config --file f user.email --end-of-options", Ask),
-        (
-            "git config --file f --end-of-options user.email $v",
-            Unknown,
-        ),
+        ("git config --file f --end-of-options user.email $v", Ask),
         ("git config set --file f user.email a", Ask),
         // A third operand is a pattern of the values the write replaces.
         ("git config --file f user.email a --end-of-options", Ask),
@@ -2009,9 +2004,9 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("git checkout --end-of-options HEAD --", Defer),
         ("git checkout --end-of-options HEAD -- f", Ask),
         // An empty pathspec file name reads no pathspecs.
-        ("git checkout --pathspec-from-file \"$f\"", Unknown),
+        ("git checkout --pathspec-from-file \"$f\"", Ask),
         // `$rev` may be the first `--`, which makes the last one a path.
-        ("git checkout --end-of-options \"$rev\" --", Unknown),
+        ("git checkout --end-of-options \"$rev\" --", Ask),
         ("git checkout --end-of-options \"refs/heads/$b\" -- f", Ask),
         // A reference may make `"$ref"` several words, and declaring one is opaque.
         (
@@ -2032,21 +2027,21 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("kubectl -n x get pods", Defer),
         ("kubectl delete pod x", Ask),
         ("kubectl get --raw /x", Ask),
-        ("kubectl -A get pods", Unknown),
+        ("kubectl -A get pods", Ask),
         ("kubectl config view", Defer),
         ("kubectl config view --raw", Ask),
         ("kubectl config view --kubeconfig \"$cfg\" --raw", Ask),
-        ("kubectl config view --kubeconfig $cfg --raw", Unknown),
+        ("kubectl config view --kubeconfig $cfg --raw", Ask),
         ("kubectl config view --raw --raw=false", Defer),
         // `--flatten` skips the redaction too.
         ("kubectl config view --flatten", Ask),
         ("kubectl get --context \"$ctx\" --raw /api", Ask),
         // An empty `--raw` leaves the ordinary output, whose format is unknown here.
-        ("kubectl get secret x -o \"$fmt\" --raw=''", Unknown),
+        ("kubectl get secret x -o \"$fmt\" --raw=''", Ask),
         // cobra hands options before the verb to the command too.
-        ("kubectl --output \"$fmt\" get secret x", Unknown),
+        ("kubectl --output \"$fmt\" get secret x", Ask),
         // An empty `--raw` is an ordinary read, so one of unknown text may be.
-        ("kubectl get pods --raw \"$route\"", Unknown),
+        ("kubectl get pods --raw \"$route\"", Ask),
         ("kubectl get secret,cm x -o yaml", Ask),
         ("kubectl get secret x --template '{{.data}}'", Ask),
         ("kubectl get secrets", Defer),
@@ -2076,28 +2071,28 @@ fn kubectl_named_kubeconfig() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
 
         [fixture]
         executables = ["/usr/bin/kubectl"]
 
         [[rule]]
-        decision = "allow"
-        run = "kubectl"
-        if_any = ["read_only"]
+        command = "kubectl"
+        when = "read_only"
+        then = "allow"
 
         [[rule]]
-        decision = "allow"
-        run = "kubectl exec"
+        command = "kubectl exec"
+        then = "allow"
 
         [[rule]]
-        decision = "ask_user"
-        run = "kubectl config view"
+        command = "kubectl config view"
+        then = "ask"
 
-        [[path]]
-        decision = "ask_user"
-        effect = "write"
-        outside = ["workspace"]
+        [[rule]]
+        access = "write"
+        when = "outside(workspace)"
+        then = "ask"
     "#})?;
     let credentials = "a kubeconfig or kuberc the command names can run a credential program";
     for (command, expected, names) in [
@@ -2215,31 +2210,31 @@ fn tmux_default_server() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
 
         [fixture]
         executables = ["/usr/bin/tmux"]
 
         [[rule]]
-        decision = "always_deny"
-        run = "tmux"
-        if_any = ["kills_default_server"]
+        command = "tmux"
+        when = "tmux.kills_default_server"
+        then = "deny"
 
         [[rule]]
-        decision = "allow"
-        run = "tmux"
+        command = "tmux"
+        then = "allow"
     "#})?;
     for (command, expected) in [
         ("tmux kill-server", Deny),
         ("tmux -NLdefault -- kill-ser", Deny),
         ("tmux -q kill-server", Deny),
         ("tmux display-message ready \\; kill-server", Deny),
-        ("tmux -L agent-fix kill-server", Unknown),
-        ("tmux -L agent-fix ls", Unknown),
-        ("tmux ls", Unknown),
-        ("tmux source-file x.conf", Unknown),
-        ("tmux -S /tmp/agent.sock -L default kill-server", Unknown),
-        ("tmux \"$x\" kill-server", Unknown),
+        ("tmux -L agent-fix kill-server", Ask),
+        ("tmux -L agent-fix ls", Ask),
+        ("tmux ls", Ask),
+        ("tmux source-file x.conf", Ask),
+        ("tmux -S /tmp/agent.sock -L default kill-server", Ask),
+        ("tmux \"$x\" kill-server", Ask),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
@@ -2258,7 +2253,7 @@ fn options_before_the_subcommand() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
 
         [fixture]
         executables = ["/usr/bin/docker", "/usr/bin/codex", "/usr/bin/agentmux"]
@@ -2269,27 +2264,27 @@ fn options_before_the_subcommand() -> Result<()> {
         agentmux = { "--json" = 0 }
 
         [[rule]]
-        decision = "ask_user"
-        run = ["docker compose down", "codex exec"]
+        command = ["docker compose down", "codex exec"]
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "agentmux start"
-        unless_args = ["--help"]
+        command = "agentmux start"
+        when = 'args != ["--help"]'
+        then = "ask"
 
         [[rule]]
-        decision = "allow"
-        run = ["docker compose ps", "codex"]
+        command = ["docker compose ps", "codex"]
+        then = "allow"
 
         [[rule]]
-        decision = "allow"
-        run = "docker compose"
-        if_option = ["--dry-run"]
+        command = "docker compose"
+        when = 'flag("--dry-run")'
+        then = "allow"
 
         [[rule]]
-        decision = "ask_user"
-        run = "docker compose"
-        if_option = ["--file=prod.yaml"]
+        command = "docker compose"
+        when = 'flag("--file=prod.yaml")'
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("docker compose -f x.yaml down", Ask),
@@ -2337,36 +2332,37 @@ fn a_rule_on_git_reads_its_own_options() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
 
         [fixture]
         executables = ["/usr/bin/git"]
 
         [[rule]]
-        decision = "allow"
-        run = "git"
+        command = "git"
+        then = "allow"
 
         [[rule]]
-        decision = "always_deny"
-        run = "* branch"
-        if_option = ["--git-dir"]
+        command = "*"
+        when = 'flag("--git-dir")'
+        then = "deny"
 
         [[rule]]
-        decision = "ask_user"
-        run = "git"
-        if_option = ["--work-tree", "--hard"]
+        command = "git"
+        when = 'flag("--work-tree", "--hard")'
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = ["git branch", "git status"]
-        if_option = ["--git-dir", "-C"]
+        command = ["git branch", "git status"]
+        when = 'flag("--git-dir", "-C")'
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("git --git-dir=.git branch --show-current", Deny),
         ("git --git-dir .git status --short", Deny),
         ("git --work-tree . status --short", Ask),
-        ("git -C ../other branch --show-current", Allow),
-        ("git -C ../other status --short", Allow),
+        // A rule on a subcommand reads only its options, so `-C` before it is none of them.
+        ("git -C ../other branch", Allow),
+        ("git -C ../other status", Allow),
         ("git branch -C a b", Ask),
         // `-C` takes `--` as its directory, so `--hard` is an option.
         ("git -C -- reset --hard", Ask),
@@ -2388,19 +2384,19 @@ fn git_reads_an_option_after_a_dashdash_value() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
 
         [fixture]
         executables = ["/usr/bin/git"]
 
         [[rule]]
-        decision = "allow"
-        run = "git"
+        command = "git"
+        then = "allow"
 
         [[rule]]
-        decision = "always_deny"
-        run = ["git commit", "git clean", "git push", "git config"]
-        if_option = ["--amend", "--force", "--all", "--global", "--excl", "-ex"]
+        command = ["git commit", "git clean", "git push", "git config"]
+        when = 'flag("--amend", "--force", "--all", "--global", "--excl", "-ex")'
+        then = "deny"
     "#})?;
     for (command, expected) in [
         // `-m` takes `--` as the message, so `--amend` is an option.
@@ -2412,8 +2408,9 @@ fn git_reads_an_option_after_a_dashdash_value() -> Result<()> {
         ("git clean -n -- --force", Allow),
         // `--branches` is `--all`.
         ("git push --branches origin", Deny),
-        // `git config`, whose table is partial, keeps the raw words.
-        ("git config --global --unset alias.co", Deny),
+        // `git config`, whose table is partial, keeps the raw words, where `--global` may be
+        // another option's value, so the rule cannot tell and asks.
+        ("git config --global --unset alias.co", Ask),
         // A rule's abbreviation matches the word that spelled it, a value attached or not.
         ("git clean -n --excl='*.tmp' -- f", Deny),
         // A short option's attached value may hold `=`, as `-e` takes `x=y` here.
@@ -2438,39 +2435,39 @@ fn models_read_their_own_options() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
 
         [fixture]
         executables = ["/usr/bin/git", "/usr/bin/grep"]
 
         [[rule]]
-        decision = "allow"
-        run = ["git", "grep"]
+        command = ["git", "grep"]
+        then = "allow"
 
         [[rule]]
-        decision = "ask_user"
-        run = ["git add", "git stash"]
-        if_option = ["--patch"]
+        command = ["git add", "git stash"]
+        when = 'flag("--patch")'
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "git add"
-        if_option = ["--no-all", "--chmod=+x"]
+        command = "git add"
+        when = 'flag("--no-all", "--chmod=+x")'
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "grep"
-        if_option = ["-r", "-q"]
+        command = "grep"
+        when = 'flag("-r", "-q")'
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = "git branch"
-        if_any = ["changes_branches"]
+        command = "git branch"
+        when = "git.changes_branches"
+        then = "ask"
 
         [[rule]]
-        decision = "ask_user"
-        run = ["git branch", "git switch"]
-        if_option = ["-C"]
+        command = ["git branch", "git switch"]
+        when = 'flag("-C")'
+        then = "ask"
 
     "#})?;
     for (command, expected) in [
@@ -2496,11 +2493,11 @@ fn models_read_their_own_options() -> Result<()> {
         ("git add --no-patch x", Allow),
         ("git add --no-all x", Ask),
         ("git add --patch --no-patch", Ask),
-        ("git add --i x", Unknown),
+        ("git add --i x", Ask),
         // git resolves an abbreviated negation among every option at once, so only an exact
         // one is read.
-        ("git add --no-pat x", Unknown),
-        ("git branch --no-c HEAD --list", Unknown),
+        ("git add --no-pat x", Ask),
+        ("git branch --no-c HEAD --list", Ask),
         // `--exec-path` without a value prints a path and ends git, as do the options the
         // table does not hold, which may.
         ("git --exec-path ignored add --patc", Allow),
@@ -2511,25 +2508,25 @@ fn models_read_their_own_options() -> Result<()> {
         // `-e` takes the next word as its pattern, whatever it looks like.
         ("grep -e --end-of-options -r", Ask),
         ("grep -e -r file", Allow),
-        ("grep -e", Unknown),
+        ("grep -e", Ask),
         // `--silent` is `-q`, and `--de` may be `--devices` or `--dereference-recursive`.
         ("grep --silent x f", Ask),
-        ("grep --de x /dev/null", Unknown),
+        ("grep --de x /dev/null", Ask),
         // With `POSIXLY_CORRECT`, grep's options end at its first operand, and the variable
         // keeps the call from being allowed.
         ("grep x file -r", Ask),
         ("POSIXLY_CORRECT=1 grep x file -r", Defer),
         // A variable the command exports may be `POSIXLY_CORRECT`, which would make `--rec` a
         // file.
-        ("export POSIXLY_CORRECT=1; grep x /dev/null --rec", Unknown),
+        ("export POSIXLY_CORRECT=1; grep x /dev/null --rec", Ask),
         // `--format` takes `-D` as its value, and `--force` overwrites only a branch it makes.
         ("git branch --format -D --list", Allow),
         ("git branch -D topic", Ask),
         ("git branch -f --list", Allow),
         ("git branch -f topic", Ask),
-        ("git branch -D topic --list", Unknown),
+        ("git branch -D topic --list", Ask),
         // `"$@"` may be no operand or several, which decides whether git creates a branch.
-        ("git branch -fv -- \"$@\"", Unknown),
+        ("git branch -fv -- \"$@\"", Ask),
     ] {
         expect_that!(
             outcome(&options.decide_example(command)),
@@ -2543,7 +2540,7 @@ fn models_read_their_own_options() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [let]
         dashed = ["**/--patch", "**/--end-of-options", "/w/--", "/w/-", "/w/message"]
         stashed = ["/w/f"]
 
@@ -2551,18 +2548,18 @@ fn models_read_their_own_options() -> Result<()> {
         executables = ["/usr/bin/git"]
 
         [[rule]]
-        decision = "allow"
-        run = "git"
+        command = "git"
+        then = "allow"
 
-        [[path]]
-        decision = "always_deny"
-        effect = "unknown"
-        inside = "dashed"
+        [[rule]]
+        access = "unknown"
+        when = "inside(dashed)"
+        then = "deny"
 
-        [[path]]
-        decision = "ask_user"
-        effect = "unknown"
-        inside = "stashed"
+        [[rule]]
+        access = "unknown"
+        when = "inside(stashed)"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("git add --end-of-options --patch", Deny),
@@ -2597,20 +2594,80 @@ fn models_read_their_own_options() -> Result<()> {
     Ok(())
 }
 
-/// A negative example fails on a matching condition even where the program is not trusted,
-/// so the allow would not apply.
+/// A rule hellnah cannot settle asks only when it names the command that runs and restricts it
+/// (#89): an allow, `"*"` and an `access` rule give no answer.
 #[gtest]
-fn negative_examples_see_untrusted_matches() -> Result<()> {
+fn unknown_asks_only_for_named_commands() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        secrets = ["**/.env"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/gh", "/usr/bin/sed"]
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "deny"
+
+        [[rule]]
+        command = "sed"
+        when = 'flag("-i")'
+        then = "ask"
+
+        [[rule]]
+        command = "gh api"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        command = "*"
+        when = "dynamic_code"
+        then = "ask"
+
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("git push origin \"$branch\" $FLAGS", Ask),
+        ("sed -n p f", Ask),
+        ("gh api \"$endpoint\"", Unknown),
+        ("\"$cmd\"", Unknown),
+        ("cat \"$f\"", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
+/// An example gets the rule's answer, which an allow gives only to a trusted program.
+#[gtest]
+fn examples_see_the_trust_in_programs() -> Result<()> {
     let policy = Policy::parse(
         r#"
         [settings]
         programs = ["/usr/bin/*"]
 
-        [locations]
+        [fixture]
+        executables = ["/usr/bin/ls"]
+
         [[rule]]
-        decision = "allow"
-        run = "ls"
-        not_match = ["./ls", "cat x"]
+        command = "ls"
+        then = "allow"
+        examples = [
+          { command = "ls", expect = "allow" },
+          { command = "./ls", expect = "allow" },
+          { command = "cat x", expect = "harness" },
+        ]
         "#,
     )?;
     let failures: Vec<String> = policy
@@ -2628,11 +2685,14 @@ fn broken_examples_are_reported() -> Result<()> {
     let policy = Policy::parse(
         r#"
         [[rule]]
-        decision = "always_deny"
-        run = "git push"
-        if_any = ["force"]
-        match = ["git push origin main", { command = "git push $FLAGS", expect = "unknown" }]
-        not_match = ["git push -f"]
+        command = "git push"
+        when = "git.force"
+        then = "deny"
+        examples = [
+          { command = "git push origin main", expect = "deny" },
+          { command = "git push $FLAGS", expect = "ask" },
+          { command = "git push -f", expect = "harness" },
+        ]
         "#,
     )?;
     let failures: BTreeMap<String, String> = policy
@@ -2643,6 +2703,38 @@ fn broken_examples_are_reported() -> Result<()> {
     expect_that!(
         failures.keys().collect::<Vec<_>>(),
         unordered_elements_are![eq(&"git push origin main"), eq(&"git push -f")]
+    );
+    Ok(())
+}
+
+/// A rule needs an example that surely reaches `then`, and one that surely reaches `else` when
+/// it has one; an example that asks only because hellnah cannot tell reaches neither.
+#[gtest]
+fn every_branch_needs_an_example() -> Result<()> {
+    let policy = Policy::parse(
+        r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [[rule]]
+        command = "gh api"
+        when = "read_only"
+        then = "allow"
+        else = "ask"
+        examples = [{ command = "gh api \"$endpoint\"", expect = "ask" }]
+        "#,
+    )?;
+    let problems: Vec<String> = policy
+        .check_examples()
+        .into_iter()
+        .map(|failure| failure.problem)
+        .collect();
+    expect_that!(
+        problems,
+        elements_are![
+            eq("no example surely reaches `then`"),
+            eq("no example surely reaches `else`")
+        ]
     );
     Ok(())
 }

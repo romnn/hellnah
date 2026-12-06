@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking: rules have a new format (#106).** A `[[rule]]` names one subject, a `command` or an `access` to a path, and answers `then` (`deny`, `ask` or `allow`) where its `when` holds and `else` where it does not. `when` is one expression in a checked subset of CEL, such as `git.force || git.unpinned_lease`, `flag("--patch")` or `outside(workspace, tmp)`. `[let]` holds the lists rules read, and `examples = [{ command, expect }]` replaces `match` and `not_match`, with `expect` one of `deny`, `ask`, `allow` and `harness`, in the corpus too. Each example runs against its rule alone, and a rule needs an example that surely reaches each of its branches. Every field of the old format fails the load with a message naming its replacement; `policy/default.toml` shows the new one.
+- **A rule hellnah cannot settle asks when it restricts a command it names (#89).** `git push $FLAGS`, a plain `git push` whose force depends on configuration, and `gh api "$endpoint"` now ask instead of being left to the harness. Allow rules, `"*"` rules and access rules still give no answer when unsettled.
 - **A plain `cd` into a directory you may search works,** so `cd src; grep -rn x .` no longer asks about the `.env` beside `src`, and `cd dir && P=x; python3 -c "import $P"` no longer counts as dynamic code. A plain `cd` names its directory without `..`, `-P`, `$HOME` or a link, has no redirection, and comes before any program in the command. Every other `cd` may still fail, as before.
 - **The hook's command never changes: log-only mode and the log file are settings in the
   policy.** Set `log` under a new `[settings]` table, and `mode = "log_only"` under

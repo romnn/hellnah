@@ -12,9 +12,10 @@ For each program the command starts, a model says which files it touches and whi
 
 ## Facts
 
-A fact is a yes-or-no question about a call that a rule asks with `if_any` or `unless_any`. Each
-answer is `yes`, `no` or unknown, and a rule whose fact is unknown matches as unknown: it decides
-nothing, and keeps the call from being allowed.
+A fact is a yes-or-no question about a call that a rule's `when` reads, as `git.force` for the
+`force` fact of `git push`, or `read_only` and `dynamic_code`, which need no program name. Each
+answer is `yes`, `no` or unknown, and a rule hellnah cannot settle asks when it restricts a
+command it names, and otherwise gives no answer and keeps the call from being allowed.
 
 Every program has one fact:
 

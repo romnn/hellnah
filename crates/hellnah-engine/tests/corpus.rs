@@ -77,7 +77,7 @@ fn decide_all(text: &str) -> Result<Vec<Decision>> {
 #[gtest]
 fn nothing_is_known_unless_given() -> Result<()> {
     let cases = indoc! {r#"
-        cases = [
+        examples = [
           { command = "cat ~/.ssh/id_ed25519", expect = "allow" },
           { command = "cat /w/.e*", expect = "allow" },
         ]
@@ -106,25 +106,36 @@ fn nothing_is_known_unless_given() -> Result<()> {
     Ok(())
 }
 
-/// A field a case gives replaces the file's whole, so a case can also take a variable out of
-/// the environment.
+/// An example may give its own working directory, and no other part of the context, which
+/// belongs to its scenario.
 #[gtest]
-fn a_case_field_replaces_the_files() -> Result<()> {
+fn an_example_gives_only_its_cwd() -> Result<()> {
     let text = indoc! {r#"
         [[scenario]]
-        cwd = "/w"
-        path = "/usr/bin:/bin"
-        exported = ["pager"]
-        fixture.executables = ["/usr/bin/gh"]
-        cases = [
-          { command = "pager=cat; gh api repos/o/r/pulls", expect = "allow" },
-          { command = "pager=cat; gh api repos/o/r/pulls", expect = "allow", exported = [] },
+        cwd = "/w/src"
+        workspace = "/w"
+        home = "/h"
+        fixture.paths = ["/etc/hosts"]
+        examples = [
+          { command = "rm -rf ../etc", expect = "harness" },
+          { command = "rm -rf ../etc", expect = "ask", cwd = "/w" },
         ]
     "#};
     expect_that!(
         decide_all(text)?,
-        eq(&vec![Decision::LetHarnessDecide, Decision::Allow])
+        eq(&vec![Decision::LetHarnessDecide, Decision::AskUser])
     );
+    let error = CorpusFile::parse(
+        "test.toml",
+        indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            examples = [{ command = "ls", expect = "allow", exported = [] }]
+        "#},
+    )
+    .err()
+    .map(|err| err.to_string());
+    expect_that!(error, some(contains_substring("unknown field `exported`")));
     Ok(())
 }
 
@@ -137,14 +148,14 @@ fn each_scenario_has_its_own_world() -> Result<()> {
         workspace = "/w"
         home = "/h"
         fixture.paths = ["/etc/hosts"]
-        cases = [{ command = "rm -rf ../etc", expect = "ask_user" }]
+        examples = [{ command = "rm -rf ../etc", expect = "ask" }]
 
         [[scenario]]
         cwd = "/w/src"
         workspace = "/w"
         home = "/h"
         fixture.paths = ["/etc/hosts"]
-        cases = [{ command = "rm -rf ../etc", expect = "let_harness_decide" }]
+        examples = [{ command = "rm -rf ../etc", expect = "harness" }]
     "#};
     expect_that!(
         decide_all(text)?,
@@ -160,7 +171,7 @@ fn malformed_files_name_the_problem() {
         Ok(_) => "loaded".to_owned(),
         Err(err) => err.to_string(),
     };
-    let one = r#"cases = [{ command = "ls", expect = "allow" }]"#;
+    let one = r#"examples = [{ command = "ls", expect = "allow" }]"#;
     expect_that!(error(""), contains_substring("holds no [[scenario]]"));
     expect_that!(
         error(indoc! {r#"
@@ -169,23 +180,31 @@ fn malformed_files_name_the_problem() {
         "#}),
         all!(
             contains_substring("line 1"),
-            contains_substring("holds no cases")
+            contains_substring("holds no examples")
         )
     );
     expect_that!(
         error(indoc! {r#"
             [[scenario]]
             cwd = "/w"
-            cases = [
+            examples = [
               { command = "ls", expect = "allow" },
-              { command = "ls", read = "/w/a", expect = "allow" },
+              { command = "ls", access = "read", path = "/w/a", expect = "allow" },
             ]
         "#}),
         all!(
             contains_substring("test.toml"),
             contains_substring("line 5"),
-            contains_substring("exactly one")
+            contains_substring("needs a `command`, or an `access` and a `path`")
         )
+    );
+    expect_that!(
+        error(indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            examples = [{ command = "ls", expect = "always_deny" }]
+        "#}),
+        contains_substring("must be deny, ask, allow or harness")
     );
     expect_that!(
         error(indoc! {r#"
@@ -193,13 +212,13 @@ fn malformed_files_name_the_problem() {
             cwd = "/w"
             cases = [{ command = "ls", expect = "deny" }]
         "#}),
-        contains_substring("unknown decision \"deny\"")
+        contains_substring("`cases` is `examples` now")
     );
     expect_that!(
         error(indoc! {r#"
             [[scenario]]
             cwd = "/w"
-            cases = [{ command = "ls", expect = "allow", cdw = "/x" }]
+            examples = [{ command = "ls", expect = "allow", cdw = "/x" }]
         "#}),
         contains_substring("unknown field `cdw`")
     );

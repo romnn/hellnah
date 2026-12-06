@@ -7,27 +7,44 @@ workspace = "/w"
 home = "/h"
 path = "/usr/bin:/bin"
 fixture.executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/timeout"]
-cases = [
-  { command = "gh api -X POST repos/o/r/issues -f title=x", expect = "ask_user" },
+examples = [
+  { command = "gh api -X POST repos/o/r/issues -f title=x", expect = "ask" },
   # A field without a method makes gh send a POST.
-  { command = "gh api repos/o/r/issues -f title=x", expect = "ask_user" },
-  { command = "gh api --method=PATCH repos/o/r", expect = "ask_user" },
-  { command = "gh api -XDELETE repos/o/r/git/refs/heads/x", expect = "ask_user" },
-  { command = "gh api graphql -f query='mutation { x }'", expect = "ask_user" },
-  { command = "gh api repos/o/r/issues --input body.json", expect = "ask_user" },
-  { command = "gh api https://example.com/x", expect = "ask_user" },
-  { command = "gh api repos/o/r --jq env", expect = "ask_user" },
-  { command = "timeout 5 gh api -X POST repos/o/r/issues", expect = "ask_user" },
-  { command = "gh api \"$endpoint\"", expect = "let_harness_decide" },
-  { command = "gh api :owner/x", expect = "ask_user" },
+  { command = "gh api repos/o/r/issues -f title=x", expect = "ask" },
+  { command = "gh api --method=PATCH repos/o/r", expect = "ask" },
+  { command = "gh api -XDELETE repos/o/r/git/refs/heads/x", expect = "ask" },
+  { command = "gh api graphql -f query='mutation { x }'", expect = "ask" },
+  { command = "gh api repos/o/r/issues --input body.json", expect = "ask" },
+  { command = "gh api https://example.com/x", expect = "ask" },
+  { command = "gh api repos/o/r --jq env", expect = "ask" },
+  { command = "timeout 5 gh api -X POST repos/o/r/issues", expect = "ask" },
+  # hellnah cannot tell whether an unknown endpoint only reads, so it asks.
+  { command = "gh api \"$endpoint\"", expect = "ask" },
+  { command = "gh api :owner/x", expect = "ask" },
   # Look-alikes: commands that only resemble the ones above.
   { command = "gh api -X GET repos/o/r/issues -f state=open", expect = "allow" },
   { command = "gh api repos/o/r/pulls --jq '.[].number'", expect = "allow" },
   { command = "timeout 5 gh api repos/{owner}/{repo}/pulls", expect = "allow" },
   { command = "gh api repos/o/r/pulls", expect = "allow" },
-  # An allow needs gh found in an installed place, and a variable the environment already
-  # holds reaches gh when the command assigns it, so either can change what runs.
-  { command = "gh api repos/o/r/pulls", expect = "let_harness_decide", path = "/opt/bin" },
   { command = "pager=cat; gh api repos/o/r/pulls", expect = "allow" },
-  { command = "pager=cat; gh api repos/o/r/pulls", expect = "let_harness_decide", exported = ["pager"] },
 ]
+
+# An allow needs gh found in an installed place.
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/opt/bin"
+fixture.executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/timeout"]
+examples = [{ command = "gh api repos/o/r/pulls", expect = "harness" }]
+
+# A variable the environment already holds reaches gh when the command assigns it, so it can
+# change what runs.
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+exported = ["pager"]
+fixture.executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/timeout"]
+examples = [{ command = "pager=cat; gh api repos/o/r/pulls", expect = "harness" }]

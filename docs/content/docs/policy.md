@@ -6,8 +6,8 @@ weight: 3
 
 # Writing a policy
 
-A policy is a set of rules, each with a decision, the calls it covers, a `reason` the agent reads,
-and examples that prove it. This page shows each kind of rule and how they combine. The
+A policy is a set of rules, each with the calls it covers, when it applies, its answers, a
+`reason` the agent reads, and examples that prove it. This page shows each kind of rule and how they combine. The
 [example policy](https://github.com/romnn/hellnah/blob/main/policy/default.toml) uses all of them.
 
 ## Where hellnah looks
@@ -66,77 +66,80 @@ mode = "log_only"
 The hook's command stays `hellnah hook <harness>` in either mode, so turning log-only mode off is
 an edit to the policy, with nothing to change or trust again in the harness.
 
-## Decisions
+## Answers
 
-Every rule has one of four decisions:
+A rule answers one of three ways:
 
-- `always_deny`: the call does not run, and the agent reads the rule's `reason`.
-- `ask_user`: the harness asks you before the call runs, or denies it where it cannot ask.
+- `deny`: the call does not run, and the agent reads the rule's `reason`.
+- `ask`: the harness asks you before the call runs, or denies it where it cannot ask.
 - `allow`: the call runs without asking.
-- `let_harness_decide`: `hellnah` says nothing, and the harness's own rules decide.
 
-For each call, the strongest rule wins: a deny if any deny rule matches, else an ask if any ask rule
-matches. A call is allowed only when an allow rule matches every program it runs, every one of those
-programs is a shell builtin or a file in the `programs` location, and no rule matched as unknown.
-Everything else is left to the harness.
+For each call, the strongest answer wins: a deny if any rule denies, else an ask if any rule asks.
+A call is allowed only when an allow covers every program it runs, every one of those programs is
+a shell builtin or a file in `programs`, and no restriction is left unsettled. A call no rule
+answers is left to the harness, whose own rules decide.
 
-## Locations
+## Lists
 
-A location is a named set of paths, used by path rules:
+`[let]` names lists that rules read, such as the paths of secrets:
 
 ```toml {title="~/.config/hellnah/common.toml"}
-[locations]
+[let]
 secrets = ["~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.netrc", "**/.env", "**/.env.*"]
 
 # Directories outside the workspace that builds and tools write to as a matter of course.
 writable_roots = ["~/.cache/**"]
 ```
 
-`programs`, the files an allow may run, is a setting (see [Settings](#settings)), and path rules can
-name it like a location.
-
 `**` matches any number of path components, so `~/.cache/**` holds that directory and everything in
 it, while `/` holds only the root. A program matches by the file a symlink to it leads to, which is
 why Homebrew's programs are listed by their cellar. So does a script an interpreter runs, for an
-`execute` rule whose `outside` names `programs`, such as a skill reached through a link.
+`execute` rule whose `outside()` names `programs`, such as a skill reached through a link.
 
-Four locations are built in and cannot be redefined:
+Some locations are built in, and no list may take their names:
 
 - `workspace`: the directories of the session's project.
 - `tmp`: the temporary directories, `/tmp` and `TMPDIR`, and on macOS also under the names the
   system's own links give them, such as `/private/tmp`.
 - `home`: everything under `HOME`.
 - `root`: everything under `/`.
+- `programs`: the files an allow may run, from [Settings](#settings).
+
+`writable`, the writable roots of the harness's sandbox, is reserved for when hellnah can read them;
+until then, name them in a list of your own.
 
 ## Rules on commands
 
-A `[[rule]]` names the program and subcommand it covers with `run`, and the facts that make it apply
-with `if_any` or `unless_any`:
+A `[[rule]]` with `command` covers a program and its subcommand, or a list of them, and answers
+`then` where its `when` holds:
 
 ```toml
 [[rule]]
-decision = "ask_user"
-run = "git reset"
-if_any = ["hard"]
+command = "git reset"
+when = "git.hard"
+then = "ask"
 reason = "A hard reset discards uncommitted work."
-match = ["git reset --hard", "git reset origin/main --hard"]
-not_match = ["git reset --soft HEAD~1"]
+examples = [
+  { command = "git reset --hard", expect = "ask" },
+  { command = "git reset origin/main --hard", expect = "ask" },
+  { command = "git reset --soft HEAD~1", expect = "harness" },
+]
 ```
 
-- **`run`** is a program and its subcommand, or a list of them. `hellnah` skips global options before
-  the subcommand, so `git -C repo reset --hard` matches too. `*` names every program.
-- **`if_any`** and **`unless_any`** name facts of that program, such as `hard` for `git reset`.
-  [Commands `hellnah` reads]({{< ref "commands.md" >}}) lists every fact; a name the program does not
-  define fails the load.
-- **`if_option`** names options, as in `if_option = ["--patch"]`. For `grep` and the git
-  subcommands `add`, `branch`, `checkout`, `checkout-index`, `clean`, `commit`, `push`, `reset`,
-  `restore`, `stash` and `switch`, `hellnah` reads them as the program does, so `-vp` gives
-  `--patch` and `git commit -m -- --amend` gives `--amend`.
-- **`unless_args`** excuses calls whose whole rest is one of the listed argument lists, as
-  `unless_args = ["--help"]` lets `agentmux start --help` past a rule on `agentmux start`.
+- **`command`** is a program and its subcommand, or a list of them. `hellnah` skips global options
+  before the subcommand, so `git -C repo reset --hard` matches too. `"*"`, alone, names every
+  program.
+- **`when`** is one expression over what the call does, such as `git.hard`, `flag("--patch")`,
+  `args == ["--help"]` or `read_only`, joined with `&&`, `||` and `!`.
+  [Commands `hellnah` reads]({{< ref "commands.md" >}}) lists what each program reports; a name
+  the program does not report fails the load. Without `when`, the rule covers every call of its
+  `command`.
+- **`then`** and **`else`** are `deny`, `ask` or `allow`: `then` where `when` holds, and `else`, if
+  given, where it does not. An allow states what the call does, so an option nobody listed falls to
+  `else`.
 
-A rule without `if_any`, `unless_any` or `if_option` covers every call of its `run`, as the example
-policy's rule that asks before every `git push` does.
+When `hellnah` cannot tell whether `when` holds for a command the rule names, a deny or an ask asks
+the user.
 
 ### Programs hellnah has no model for
 
@@ -155,61 +158,36 @@ command.
 
 ## Rules on paths
 
-A `[[path]]` rule covers what a call does to files, whatever program does it:
+A `[[rule]]` with `access` covers what a call does to files, whatever program does it:
 
 ```toml
-[[path]]
-decision = "ask_user"
-effect = ["write", "delete"]
-outside = ["workspace", "tmp", "writable_roots"]
+[[rule]]
+access = ["write", "delete"]
+when = "outside(workspace, tmp, writable_roots)"
+then = "ask"
 reason = "This changes files outside the workspace."
-match = ["rm -rf ../x", "echo hi > ~/notes.txt", "find .. -delete"]
-not_match = ["rm -rf build", "find . -name '*.o' -delete"]
+examples = [
+  { command = "rm -rf ../x", expect = "ask" },
+  { command = "find . -name '*.o' -delete", expect = "harness" },
+]
 ```
 
-- **`effect`** names what is done: `read`, `write`, `delete`, `execute`, `list`, or `unknown`, the
+- **`access`** names what is done: `read`, `write`, `delete`, `execute`, `list`, or `unknown`, the
   effect of a program `hellnah` has no model for.
-- **`inside`** or **`outside`** names one or more locations. A rule needs one of them, and with both
-  it covers what is inside the one and outside the other, so `outside` exempts locations from an
-  `inside`. A path counts as outside only when it is not in the location for certain.
+- **`inside()`** holds when the path is in any of the lists or locations it names, and
+  **`outside()`** when it is in none of them for certain.
+- An access rule answers `deny` or `ask`; an allow takes evidence about the whole command.
 
-A rule that asks before hand edits of a repository's internals would also ask before every cleanup
-of a scratch repository a test built, since deleting it deletes its `.git`. `outside` leaves those
-alone when they live in a directory kept for them, such as one `mktemp -d /tmp/tmp.XXXXXXXXXX`
-makes. Plain `mktemp -d` may pick another directory, such as macOS's per-user one or `TMPDIR`:
-
-```toml
-[locations]
-git_directories = ["**/.git/**"]
-# Directories `mktemp -d /tmp/tmp.XXXXXXXXXX` makes; macOS also reaches /tmp as /private/tmp.
-scratch = ["/tmp/tmp.*/**", "/private/tmp/tmp.*/**"]
-
-[fixture]
-paths = ["/w/.git/HEAD", "/tmp/tmp.x1/repo/.git/HEAD"]
-
-[[path]]
-decision = "ask_user"
-effect = ["write", "delete"]
-inside = "git_directories"
-outside = ["scratch"]
-reason = "This edits a repository's internals."
-match = ["rm -rf .git", "rm .git/index.lock"]
-not_match = ["rm -rf /tmp/tmp.x1/repo"]
-```
-
-An exempt location must hold no repository the rule should protect: a workspace checked out there
-would lose the rule too. That is why the example names its own location rather than all of `tmp`.
-
-Path rules cover file-tool calls too: Claude Code's `Read` reads its file, `Write`, `Edit`,
+Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Write`, `Edit`,
 `MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory.
 
 ## Examples
 
-`match` and `not_match` hold calls as an agent would write them. Each `match` example must get
-exactly the rule's decision and be decided by this rule; each `not_match` example must not be
-decided by it. They run when you run `hellnah test`, in a fixed context: working directory and
-workspace `/w`, home `/h`, `PATH` set to `/usr/bin:/bin`, and an empty filesystem unless the policy
-declares a `[fixture]`:
+`examples` hold calls as an agent would write them, each with the answer the rule alone gives it,
+or `harness` for none: a `command`, or an `access` and a `path` for a file tool. A rule needs an
+example that surely reaches `then`, and one that reaches `else` if it has one. They run when you
+run `hellnah test`, in a fixed context: working directory and workspace `/w`, home `/h`, `PATH`
+set to `/usr/bin:/bin`, and an empty filesystem unless the policy declares a `[fixture]`:
 
 ```toml
 [fixture]
@@ -217,6 +195,5 @@ paths = ["/w/README.md", "/w/.env"]
 executables = ["/usr/bin/git", "/usr/bin/gh"]
 ```
 
-An example that `hellnah` can only match as unknown fails a `not_match`, which is how you find out
-that a rule cannot rule a call out. [Troubleshooting]({{< ref "troubleshooting.md" >}}) shows what
-to do about it.
+[Troubleshooting]({{< ref "troubleshooting.md" >}}) shows what to do when `hellnah` cannot settle
+a rule.

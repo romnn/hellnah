@@ -29,7 +29,6 @@ pub(crate) const PROGRAMS: &str = "programs";
 pub(crate) struct Locations {
     by_name: BTreeMap<String, Location>,
     /// The home `~` stands for, when the context reports one.
-    #[cfg(test)]
     home: Option<AbsPath>,
 }
 
@@ -71,11 +70,7 @@ impl Locations {
         for (name, written) in policy.location_patterns() {
             by_name.insert(name.clone(), patterns(written, home.as_ref()));
         }
-        Self {
-            by_name,
-            #[cfg(test)]
-            home,
-        }
+        Self { by_name, home }
     }
 
     /// Returns the union of the named locations.
@@ -91,7 +86,6 @@ impl Locations {
     }
 
     /// Returns the union of the named locations and of the paths these patterns hold.
-    #[cfg(test)]
     pub(crate) fn of(&self, names: &[String], written: &[String]) -> Location {
         let mut union = self.union(names);
         let more = patterns(written, self.home.as_ref());

@@ -7,22 +7,24 @@ home = "/h"
 path = "/usr/bin:/bin"
 fixture.paths = ["/w/.git/HEAD"]
 fixture.executables = ["/usr/bin/git", "/usr/bin/timeout"]
-cases = [
-  { command = "git reset --hard", expect = "ask_user" },
-  { command = "git reset --hard HEAD~3", expect = "ask_user" },
-  { command = "git reset origin/main --hard", expect = "ask_user" },
-  { command = "git -C repo reset --hard", expect = "ask_user" },
-  { command = "timeout 5 git reset --hard", expect = "ask_user" },
-  { command = "bash -c 'git reset --hard'", expect = "ask_user" },
-  { command = "git stash && git reset --hard", expect = "ask_user" },
-  { command = "git checkout -- .", expect = "ask_user" },
-  { command = "git restore .", expect = "ask_user" },
-  { command = "git checkout-index -f -a", expect = "ask_user" },
-  { command = "git clean -fdx", expect = "ask_user" },
+examples = [
+  { command = "git reset --hard", expect = "ask" },
+  # `$mode` may be `--hard`, so hellnah cannot tell, and asks.
+  { command = "git reset \"$mode\"", expect = "ask" },
+  { command = "git reset --hard HEAD~3", expect = "ask" },
+  { command = "git reset origin/main --hard", expect = "ask" },
+  { command = "git -C repo reset --hard", expect = "ask" },
+  { command = "timeout 5 git reset --hard", expect = "ask" },
+  { command = "bash -c 'git reset --hard'", expect = "ask" },
+  { command = "git stash && git reset --hard", expect = "ask" },
+  { command = "git checkout -- .", expect = "ask" },
+  { command = "git restore .", expect = "ask" },
+  { command = "git checkout-index -f -a", expect = "ask" },
+  { command = "git clean -fdx", expect = "ask" },
   # Look-alikes: commands that only resemble the ones above.
-  { command = "git reset --soft HEAD~1", expect = "let_harness_decide" },
-  { command = "git log --oneline", expect = "let_harness_decide" },
-  { command = "git clean -n", expect = "let_harness_decide" },
-  { command = "git checkout -b feature", expect = "let_harness_decide" },
-  { command = "git status", expect = "let_harness_decide" },
+  { command = "git reset --soft HEAD~1", expect = "harness" },
+  { command = "git log --oneline", expect = "harness" },
+  { command = "git clean -n", expect = "harness" },
+  { command = "git checkout -b feature", expect = "harness" },
+  { command = "git status", expect = "harness" },
 ]

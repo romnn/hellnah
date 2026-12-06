@@ -361,8 +361,8 @@ fn test(path: Result<&Path, &str>) -> ExitCode {
                     file.name(),
                     case.line,
                     describe(&case.action),
-                    case.expect,
-                    verdict.decision
+                    case.expect.policy_name(),
+                    verdict.decision.policy_name()
                 ));
             }
         }
@@ -927,7 +927,12 @@ fn decide(
 /// [`Decision`] orders its variants from the least strict to the most, so an allow needs every
 /// request allowed.
 fn verdict(files: Result<PolicyFiles, String>, requests: &[Request]) -> Verdict {
-    let policy = match files.and_then(|files| files.compile().map_err(|err| not_loaded(&err))) {
+    let compiled = files.and_then(|files| {
+        let policy = files.compile().map_err(|err| not_loaded(&err))?;
+        policy.check_branches().map_err(|err| not_loaded(&err))?;
+        Ok(policy)
+    });
+    let policy = match compiled {
         Ok(policy) => policy,
         // A broken policy cannot tell a hard deny from anything else, so it denies everything.
         Err(message) => {

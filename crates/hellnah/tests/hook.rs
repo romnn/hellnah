@@ -118,7 +118,8 @@ fn reads_the_policy_named_by_the_environment() -> Result<()> {
     std::fs::create_dir_all(temporary.join(".config/hellnah"))?;
     std::fs::write(
         temporary.join(".config/hellnah/policy.toml"),
-        "[[rule]]\ndecision = \"ask_user\"\nrun = \"git push\"\nreason = \"From home.\"\n",
+        "[[rule]]\ncommand = \"git push\"\nthen = \"ask\"\nreason = \"From home.\"\n\
+         examples = [{ command = \"git push\", expect = \"ask\" }]\n",
     )?;
     let named = run_with_policy_variable(&temporary, policy.as_os_str(), &[])?;
     expect_that!(named.status.code(), some(eq(0)));
@@ -140,7 +141,8 @@ fn reads_the_policy_named_by_the_environment() -> Result<()> {
     let variable = temporary.join("variable.toml");
     std::fs::write(
         &variable,
-        "[[rule]]\ndecision = \"ask_user\"\nrun = \"git push\"\nreason = \"From the variable.\"\n",
+        "[[rule]]\ncommand = \"git push\"\nthen = \"ask\"\nreason = \"From the variable.\"\n\
+         examples = [{ command = \"git push\", expect = \"ask\" }]\n",
     )?;
     let account = nix::unistd::User::from_uid(nix::unistd::getuid())?
         .or_fail()?
@@ -407,13 +409,13 @@ fn tests_policies() -> Result<()> {
     expect_that!(output.status.code(), some(eq(0)));
 
     let broken = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("broken-policy.toml");
-    // The example is not a force push, so the rule does not decide it.
+    // The example is not surely a force push, so the rule asks rather than denies.
     let text = r#"
         [[rule]]
-        decision = "always_deny"
-        run = "git push"
-        if_any = ["force"]
-        match = ["git push origin main"]
+        command = "git push"
+        when = "git.force"
+        then = "deny"
+        examples = [{ command = "git push origin main", expect = "deny" }]
     "#;
     std::fs::write(&broken, text)?;
     let failed = run(&["test"], &broken, "")?;
@@ -447,15 +449,16 @@ fn reads_policy_directories() -> Result<()> {
     std::fs::write(
         directory.join("locations.toml"),
         indoc! {r#"
-            [locations]
+            [let]
             secrets = ["~/.ssh/**"]
         "#},
     )?;
     let rule = indoc! {r#"
-        [[path]]
-        decision = "ask_user"
-        effect = "read"
-        inside = "secrets"
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "ask"
+        examples = [{ access = "read", path = "/h/.ssh/id_ed25519", expect = "ask" }]
     "#};
     std::fs::write(directory.join("secrets.toml"), rule)?;
     // Neither a subdirectory nor another kind of file is read.
@@ -467,7 +470,7 @@ fn reads_policy_directories() -> Result<()> {
 
     let duplicate = directory.join("more-locations.toml");
     let locations = indoc! {r#"
-        [locations]
+        [let]
         secrets = ["~/.aws/**"]
     "#};
     std::fs::write(&duplicate, locations)?;
@@ -497,13 +500,14 @@ fn tests_the_corpus() -> Result<()> {
     std::fs::write(
         directory.join("policy.toml"),
         indoc! {r#"
-            [locations]
+            [let]
             secrets = ["~/.ssh/**"]
 
-            [[path]]
-            decision = "ask_user"
-            effect = "read"
-            inside = "secrets"
+            [[rule]]
+            access = "read"
+            when = "inside(secrets)"
+            then = "ask"
+            examples = [{ access = "read", path = "/h/.ssh/id_ed25519", expect = "ask" }]
         "#},
     )?;
     // Without a corpus there is nothing to check besides the examples; an empty one fails.
@@ -521,9 +525,9 @@ fn tests_the_corpus() -> Result<()> {
         [[scenario]]
         cwd = "/w"
         home = "/h"
-        cases = [
-          { read = "/h/.ssh/Config", expect = "ask_user" },
-          { read = "/w/README.md", expect = "ask_user" },
+        examples = [
+          { access = "read", path = "/h/.ssh/Config", expect = "ask" },
+          { access = "read", path = "/w/README.md", expect = "ask" },
         ]
     "#};
     std::fs::write(corpus.join("reads.toml"), cases)?;
@@ -532,9 +536,7 @@ fn tests_the_corpus() -> Result<()> {
     let report = String::from_utf8_lossy(&output.stdout).into_owned();
     expect_that!(
         report,
-        contains_substring(
-            "reads.toml:6: read \"/w/README.md\": expected ask_user, got let_harness_decide"
-        )
+        contains_substring("reads.toml:6: read \"/w/README.md\": expected ask, got harness")
     );
     expect_that!(report, not(contains_substring("Config")));
 
@@ -977,10 +979,10 @@ fn a_broken_rule_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
     }
     let policy = policy_with("broken", "claude", "log_only", &log)?;
     let text = std::fs::read_to_string(&policy)?;
-    // A decision the engine does not know, and a rule without the field every rule needs.
+    // An answer the engine does not know, and a rule without the subject every rule needs.
     for rule in [
-        "run = \"git\"\ndecision = \"nope\"\nreason = \"x\"\nmatch = [\"git\"]",
-        "decision = \"always_deny\"\nreason = \"x\"\nmatch = [\"git\"]",
+        "command = \"git\"\nthen = \"nope\"\nreason = \"x\"",
+        "then = \"deny\"\nreason = \"x\"",
     ] {
         std::fs::write(&policy, format!("{text}\n[[rule]]\n{rule}\n"))?;
         let output = run(&["hook", "claude"], &policy, &bash_payload("git status"))?;
