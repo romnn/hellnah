@@ -79,4 +79,7 @@ pub struct Verdict {
     pub decision: Decision,
     /// Why, one line per rule or analysis gap that led to the decision.
     pub reasons: Vec<String>,
+    /// What each rule that denied or asked matched, such as `git push` or `write /etc/hosts`,
+    /// once each; empty for any other decision.
+    pub triggers: Vec<String>,
 }

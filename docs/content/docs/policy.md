@@ -71,7 +71,8 @@ an edit to the policy, with nothing to change or trust again in the harness.
 
 A rule answers one of three ways:
 
-- `deny`: the call does not run, and the agent reads the rule's `reason`.
+- `deny`: the call does not run, and the agent reads what the rule matched and its `reason`, as
+  `[git push] - Force pushes rewrite shared history.`
 - `ask`: the harness asks you before the call runs, or denies it where it cannot ask.
 - `allow`: the call runs without asking.
 
@@ -136,6 +137,8 @@ examples = [
   [Commands `hellnah` reads]({{< ref "commands.md" >}}) lists what each program reports; a name
   the program does not report fails the load. Without `when`, the rule covers every call of its
   `command`.
+- **`reason`** is what the agent and the permission prompt read, after what the rule matched. Keep
+  it to one short clause, and put any longer explanation in a TOML comment above the rule.
 - **`then`** and **`else`** are `deny`, `ask` or `allow`: `then` where `when` holds, and `else`, if
   given, where it does not. Write an allow's `when` as what the call does rather than what it must
   not do, since a form nobody thought of is then less likely to pass.

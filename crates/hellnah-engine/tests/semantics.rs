@@ -2789,6 +2789,42 @@ fn options_give_values_and_lists() -> Result<()> {
         expect_that!(
             policy.decide_example(command).decision,
             eq(decision),
+||||||| parent of c39b24f (feat(hook): start each deny and ask with what matched, in brackets)
+
+/// Each rule that denies or asks says what it matched: the command words it names, the
+/// program for `"*"`, or the access and the path.
+#[gtest]
+fn triggers_say_what_matched() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [[rule]]
+        command = "git push"
+        then = "ask"
+
+        [[rule]]
+        command = "*"
+        when = "dynamic_code"
+        then = "ask"
+
+        [[rule]]
+        access = "write"
+        when = "outside(workspace)"
+        then = "ask"
+    "#})?;
+    for (command, triggers) in [
+        ("git -C /w push", vec!["git push"]),
+        ("eval \"$x\"", vec!["eval"]),
+        ("echo hi > /etc/hosts", vec!["write /etc/hosts"]),
+        (
+            "git push; echo hi > /etc/hosts",
+            vec!["git push", "write /etc/hosts"],
+        ),
+    ] {
+        expect_that!(
+            policy.decide_example(command).triggers,
+            eq(&triggers),
             "{command}"
         );
     }

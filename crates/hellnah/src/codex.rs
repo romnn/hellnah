@@ -240,6 +240,7 @@ mod tests {
     #[test]
     fn answers_natively() {
         let verdict = |decision| Verdict {
+            triggers: Vec::new(),
             decision,
             reasons: vec!["Because.".to_owned()],
         };

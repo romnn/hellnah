@@ -627,6 +627,7 @@ fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) 
     let verdict = match decided.outcome {
         Ok(Some((_, verdict))) => verdict,
         Ok(None) => Verdict {
+            triggers: Vec::new(),
             decision: Decision::LetHarnessDecide,
             reasons: Vec::new(),
         },
@@ -635,8 +636,11 @@ fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) 
             return ExitCode::from(BLOCKED);
         }
     };
-    let reasons = shown(verdict.reasons);
-    let verdict = json!({"decision": verdict.decision.name(), "reasons": reasons});
+    let verdict = json!({
+        "decision": verdict.decision.name(),
+        "reasons": shown(verdict.reasons),
+        "triggers": shown(verdict.triggers),
+    });
     if writeln!(std::io::stdout(), "{verdict}").is_ok() {
         ExitCode::SUCCESS
     } else {
@@ -901,6 +905,7 @@ fn printed_verdict(printed: &[u8]) -> Option<Verdict> {
     struct Printed {
         decision: String,
         reasons: Vec<String>,
+        triggers: Vec<String>,
     }
     if printed.len() > MAX_VERDICT_BYTES {
         return None;
@@ -914,6 +919,7 @@ fn printed_verdict(printed: &[u8]) -> Option<Verdict> {
     Some(Verdict {
         decision: Decision::from_name(&printed.decision)?,
         reasons: printed.reasons,
+        triggers: printed.triggers,
     })
 }
 
@@ -941,6 +947,7 @@ fn fail(harness: Harness, log_only: bool, reason: &str) -> ExitCode {
 /// Denies the call with a reason, in the harness's own terms.
 fn deny(harness: Harness, reason: &str) -> ExitCode {
     let verdict = Verdict {
+        triggers: Vec::new(),
         decision: Decision::AlwaysDeny,
         reasons: vec![reason.to_owned()],
     };
@@ -1056,6 +1063,7 @@ fn verdict(files: Result<PolicyFiles, String>, requests: &[Request]) -> Verdict 
         // A broken policy cannot tell a hard deny from anything else, so it denies everything.
         Err(message) => {
             return Verdict {
+                triggers: Vec::new(),
                 decision: Decision::AlwaysDeny,
                 reasons: vec![format!(
                     "{message}. Fix it, then run `hellnah test` to check it."
@@ -1072,29 +1080,51 @@ fn verdict(files: Result<PolicyFiles, String>, requests: &[Request]) -> Verdict 
         .map(|verdict| verdict.decision)
         .max()
         .unwrap_or(Decision::LetHarnessDecide);
-    let mut reasons: Vec<String> = Vec::new();
-    for verdict in verdicts {
-        if verdict.decision == decision {
-            for reason in verdict.reasons {
-                if !reasons.contains(&reason) {
-                    reasons.push(reason);
+    let mut combined = Verdict {
+        decision,
+        reasons: Vec::new(),
+        triggers: Vec::new(),
+    };
+    for verdict in verdicts
+        .into_iter()
+        .filter(|verdict| verdict.decision == decision)
+    {
+        for (all, these) in [
+            (&mut combined.reasons, verdict.reasons),
+            (&mut combined.triggers, verdict.triggers),
+        ] {
+            for item in these {
+                if !all.contains(&item) {
+                    all.push(item);
                 }
             }
         }
     }
-    Verdict { decision, reasons }
+    combined
 }
 
 /// The longest answer, in bytes: POSIX's smallest `PIPE_BUF`, so that one write of it to the
 /// hook's stdout pipe is atomic and the harness never reads part of it.
 pub(crate) const MAX_ANSWER_BYTES: usize = 512;
 
-/// Returns what a verdict tells the agent: its reasons, or its decision when it has none.
+/// Returns what a verdict tells the agent: what the deciding rules matched, each in brackets,
+/// then the first of their reasons, since the triggers already say what the call does; other
+/// reasons as they are, or the decision when there are none.
 pub(crate) fn reasons(verdict: &Verdict) -> String {
-    if verdict.reasons.is_empty() {
-        verdict.decision.to_string()
-    } else {
-        verdict.reasons.join(" ")
+    match verdict.reasons.first() {
+        Some(first) if !verdict.triggers.is_empty() => {
+            let mut answer = String::new();
+            for trigger in &verdict.triggers {
+                answer.push('[');
+                answer.push_str(trigger);
+                answer.push(']');
+            }
+            answer.push_str(" - ");
+            answer.push_str(first);
+            answer
+        }
+        Some(_) => verdict.reasons.join(" "),
+        None => verdict.decision.to_string(),
     }
 }
 
@@ -1153,6 +1183,9 @@ fn log_line(decided: &Decided, time: u64) -> Option<String> {
             };
             line.insert("decision".to_owned(), json!(verdict.decision.to_string()));
             line.insert("reasons".to_owned(), json!(verdict.reasons));
+            if !verdict.triggers.is_empty() {
+                line.insert("triggers".to_owned(), json!(verdict.triggers));
+            }
         }
         Err(message) => {
             line.insert("error".to_owned(), json!(message));
@@ -1254,8 +1287,8 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Call, Decided, Decision, MAX_REASONS_BYTES, MAX_VERDICT_BYTES, Mode, after_mode, bounded,
-        log_line, printed_mode, printed_verdict, shown,
+        Call, Decided, Decision, MAX_REASONS_BYTES, MAX_VERDICT_BYTES, Mode, Verdict, after_mode,
+        bounded, log_line, printed_mode, printed_verdict, reasons, shown,
     };
 
     /// The log reads a call's ids from its raw payload, and records a non-string id as null.
@@ -1281,11 +1314,11 @@ mod tests {
             |printed: &str| printed_verdict(printed.as_bytes()).map(|verdict| verdict.decision);
         assert_eq!(read(""), None);
         assert_eq!(
-            read(r#"{"decision":"let_harness_decide","reasons":[]}"#),
+            read(r#"{"decision":"let_harness_decide","reasons":[],"triggers":[]}"#),
             Some(Decision::LetHarnessDecide)
         );
         assert_eq!(
-            read(r#"{"decision":"ask_user","reasons":["why"]}"#),
+            read(r#"{"decision":"ask_user","reasons":["why"],"triggers":["git push"]}"#),
             Some(Decision::AskUser)
         );
         assert_eq!(read(r#"{"decision":"ask","reasons":[]}"#), None);
@@ -1308,7 +1341,15 @@ mod tests {
         let odd = "x".repeat(MAX_REASONS_BYTES - 1);
         assert_eq!(shown(vec![odd, "é".to_owned(), "é".to_owned()]).len(), 1);
         assert!(reasons.iter().map(String::len).sum::<usize>() <= MAX_REASONS_BYTES);
-        let printed = serde_json::json!({"decision": "ask_user", "reasons": reasons}).to_string();
+        // Reasons and triggers at their longest, escaped as far as JSON can, still fit.
+        let longest = shown(vec!["\u{1}".repeat(MAX_REASONS_BYTES)]);
+        let printed = serde_json::json!({
+            "decision": "ask_user",
+            "reasons": longest,
+            "triggers": longest,
+        })
+        .to_string();
+        assert!(printed.len() <= MAX_VERDICT_BYTES);
         assert_eq!(
             printed_verdict(printed.as_bytes()).map(|verdict| verdict.decision),
             Some(Decision::AskUser)
@@ -1326,6 +1367,34 @@ mod tests {
         // A verdict without its mode line is not read.
         let verdict = b"{\"decision\":\"allow\",\"reasons\":[]}\n";
         assert_eq!(after_mode(verdict), None);
+    }
+
+    /// An answer starts with what the deciding rules matched, then the first of their reasons.
+    #[test]
+    fn answers_start_with_the_triggers() {
+        let verdict = |triggers: &[&str], reasons: &[&str]| Verdict {
+            decision: Decision::AskUser,
+            reasons: reasons.iter().map(|reason| (*reason).to_owned()).collect(),
+            triggers: triggers
+                .iter()
+                .map(|trigger| (*trigger).to_owned())
+                .collect(),
+        };
+        assert_eq!(
+            reasons(&verdict(&["git push"], &["A push publishes commits."])),
+            "[git push] - A push publishes commits."
+        );
+        assert_eq!(
+            reasons(&verdict(
+                &["git push", "git reset"],
+                &["A push publishes commits.", "A hard reset discards work."]
+            )),
+            "[git push][git reset] - A push publishes commits."
+        );
+        assert_eq!(
+            reasons(&verdict(&[], &["no rule allows `tail`"])),
+            "no rule allows `tail`"
+        );
     }
 
     /// An answer keeps the start of its reason however much escaping lengthens it.

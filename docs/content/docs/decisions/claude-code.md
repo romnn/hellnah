@@ -16,11 +16,12 @@ weight: 1
 {{< decision-tree "claude-code" >}}
 
 An allow never overrides Claude Code's own ask and deny rules, so a call you want `hellnah` to allow
-needs any native ask rule that covers it removed. The answer `hellnah` prints for a denied force
-push:
+needs any native ask rule that covers it removed. A deny or an ask starts with what each deciding
+rule matched, in brackets, then the first rule's reason. The answer `hellnah` prints for a denied
+force push:
 
 ```json
-{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hellnah: Force pushes rewrite shared history."}}
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hellnah: [git push] - Force pushes rewrite shared history."}}
 ```
 
 ## When hellnah fails

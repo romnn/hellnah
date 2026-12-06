@@ -397,11 +397,13 @@ mod tests {
     #[test]
     fn answers_natively() {
         let silent = Verdict {
+            triggers: Vec::new(),
             decision: Decision::LetHarnessDecide,
             reasons: Vec::new(),
         };
         assert_eq!(answer(&silent), None);
         let deny = Verdict {
+            triggers: Vec::new(),
             decision: Decision::AlwaysDeny,
             reasons: vec!["No.".to_owned()],
         };
@@ -416,6 +418,7 @@ mod tests {
         // A long reason is cut, and one that escaping lengthens past the bound is replaced.
         for reason in ["x".repeat(2000), "\"quoted\" ".repeat(200)] {
             let long = Verdict {
+                triggers: Vec::new(),
                 decision: Decision::AskUser,
                 reasons: vec![reason],
             };

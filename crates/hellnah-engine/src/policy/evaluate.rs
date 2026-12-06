@@ -73,6 +73,24 @@ impl Reached {
     }
 }
 
+/// The reasons of the rules that gave one answer, and what each matched.
+#[derive(Default)]
+struct Answered {
+    reasons: Vec<String>,
+    triggers: Vec<String>,
+}
+
+impl Answered {
+    fn add(&mut self, trigger: String, reason: String) {
+        add(&mut self.triggers, trigger);
+        add(&mut self.reasons, reason);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.reasons.is_empty()
+    }
+}
+
 /// Collects the decisions of every execution in one reading of a call.
 pub(crate) struct Evaluator<'policy> {
     policy: &'policy Policy,
@@ -83,9 +101,9 @@ pub(crate) struct Evaluator<'policy> {
     /// Whether an allow rule matched every execution and no rule matched as unknown.
     all_allowed: bool,
     reached: Reached,
-    /// The reasons of the rules that denied, and of those that asked.
-    denials: Vec<String>,
-    asks: Vec<String>,
+    /// The rules that denied, and those that asked.
+    denials: Answered,
+    asks: Answered,
     /// Why the call is not allowed: the rules hellnah could not settle, the code the walk
     /// could not analyze, and each execution no allow covered.
     undecided: Vec<String>,
@@ -111,8 +129,8 @@ impl<'policy> Evaluator<'policy> {
             runs: 0,
             all_allowed: true,
             reached: Reached::NEITHER,
-            denials: Vec::new(),
-            asks: Vec::new(),
+            denials: Answered::default(),
+            asks: Answered::default(),
             undecided: Vec::new(),
             trace: None,
         }
@@ -266,8 +284,8 @@ impl<'policy> Evaluator<'policy> {
                 // The checks leave only hellnah's own unknowns, so this is a defect, which
                 // denies like every other failure.
                 Err(error) => {
-                    add(
-                        &mut self.denials,
+                    self.denials.add(
+                        rule.label.clone(),
                         format!("{} failed to evaluate: {error}", rule.label),
                     );
                     return Reached::NEITHER;
@@ -287,14 +305,19 @@ impl<'policy> Evaluator<'policy> {
             (reached.otherwise, rule.otherwise),
         ] {
             match (answer, truth) {
-                (Some(Decision::AlwaysDeny), Truth::Yes) => add(&mut self.denials, reason.clone()),
-                (Some(Decision::AskUser), Truth::Yes) => add(&mut self.asks, reason.clone()),
+                (Some(Decision::AlwaysDeny), Truth::Yes) => {
+                    self.denials.add(trigger(view), reason.clone());
+                }
+                (Some(Decision::AskUser), Truth::Yes) => {
+                    self.asks.add(trigger(view), reason.clone());
+                }
                 // A command the rule names, about which hellnah cannot tell whether the
                 // restriction applies, needs a person (#89).
                 (Some(Decision::AlwaysDeny | Decision::AskUser), Truth::Unknown)
                     if named && subject == Truth::Yes =>
                 {
-                    add(&mut self.asks, format!("could not rule out: {reason}"));
+                    self.asks
+                        .add(trigger(view), format!("could not rule out: {reason}"));
                 }
                 (Some(Decision::AlwaysDeny | Decision::AskUser), Truth::Unknown) => {
                     self.all_allowed = false;
@@ -334,21 +357,48 @@ impl<'policy> Evaluator<'policy> {
         } else {
             Decision::LetHarnessDecide
         };
-        let reasons = match decision {
-            Decision::AlwaysDeny => self.denials,
-            Decision::AskUser => self.asks,
+        let (reasons, triggers) = match decision {
+            Decision::AlwaysDeny => (self.denials.reasons, self.denials.triggers),
+            Decision::AskUser => (self.asks.reasons, self.asks.triggers),
             // Every answer but an allow says why; an allow needs a program of the call's own,
             // which wrappers and the shell's own steps are not.
-            Decision::LetHarnessDecide if self.undecided.is_empty() => {
-                vec!["the call runs no program but wrappers and the shell's own steps".to_owned()]
-            }
-            Decision::LetHarnessDecide => self.undecided,
-            Decision::Allow => Vec::new(),
+            Decision::LetHarnessDecide if self.undecided.is_empty() => (
+                vec!["the call runs no program but wrappers and the shell's own steps".to_owned()],
+                Vec::new(),
+            ),
+            Decision::LetHarnessDecide => (self.undecided, Vec::new()),
+            Decision::Allow => (Vec::new(), Vec::new()),
         };
         Outcome {
-            verdict: Verdict { decision, reasons },
+            verdict: Verdict {
+                decision,
+                reasons,
+                triggers,
+            },
             reached: self.reached,
             trace: self.trace,
+        }
+    }
+}
+
+/// Returns what a rule matched, for the start of its reason: the command words a command rule
+/// names, such as `git push`, the program for `"*"`, or the access and the path.
+fn trigger(view: &View<'_>) -> String {
+    match view {
+        View::Run {
+            named: Some(named), ..
+        } => std::iter::once(named.program.as_str())
+            .chain(named.subcommand.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" "),
+        View::Run {
+            run, named: None, ..
+        } => run
+            .program
+            .as_ref()
+            .map_or_else(|| "a file tool".to_owned(), |program| program.name.clone()),
+        View::Access { effect, .. } => {
+            format!("{} {}", effect.kind.name(), effect.target.name.described())
         }
     }
 }
@@ -387,6 +437,7 @@ pub(crate) fn combine(outcomes: Vec<Outcome>) -> Outcome {
         verdict: Verdict {
             decision,
             reasons: Vec::new(),
+            triggers: Vec::new(),
         },
         reached: Reached::NEITHER,
         trace: None,
@@ -398,9 +449,10 @@ pub(crate) fn combine(outcomes: Vec<Outcome>) -> Outcome {
         }
         if outcome.verdict.decision == decision {
             for reason in outcome.verdict.reasons {
-                if !combined.verdict.reasons.contains(&reason) {
-                    combined.verdict.reasons.push(reason);
-                }
+                add(&mut combined.verdict.reasons, reason);
+            }
+            for trigger in outcome.verdict.triggers {
+                add(&mut combined.verdict.triggers, trigger);
             }
         }
     }

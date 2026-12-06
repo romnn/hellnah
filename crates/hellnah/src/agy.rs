@@ -176,6 +176,7 @@ mod tests {
     #[test]
     fn answers_strictly() {
         let verdict = |decision| Verdict {
+            triggers: Vec::new(),
             decision,
             reasons: vec!["Because.".to_owned()],
         };

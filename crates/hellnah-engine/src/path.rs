@@ -113,6 +113,20 @@ pub enum Place {
 }
 
 impl Place {
+    /// Returns the place in words, a path as the shell reads it back.
+    pub(crate) fn described(&self) -> String {
+        match self {
+            Self::Exact(path) => crate::execution::quoted(path.as_str()),
+            Self::Below(path) => {
+                format!(
+                    "somewhere below {}",
+                    crate::execution::quoted(path.as_str())
+                )
+            }
+            Self::Unknown => "an unknown path".to_owned(),
+        }
+    }
+
     /// Returns the exact path, if known.
     #[must_use]
     pub const fn exact(&self) -> Option<&AbsPath> {
