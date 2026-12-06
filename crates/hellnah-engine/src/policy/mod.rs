@@ -10,6 +10,7 @@ mod corpus;
 mod evaluate;
 mod examples;
 mod locations;
+mod settings;
 
 use std::collections::BTreeMap;
 
@@ -27,6 +28,7 @@ pub use corpus::{Case, CorpusFile};
 pub(crate) use evaluate::{Evaluator, Outcome, combine};
 pub use examples::ExampleFailure;
 pub(crate) use locations::Locations;
+pub use settings::{HarnessSettings, Mode, Settings};
 
 /// A loaded and validated policy.
 #[derive(Clone, Debug)]
@@ -136,6 +138,9 @@ pub(crate) const BUILT_IN_LOCATIONS: &[&str] = &["workspace", "tmp", "home", "ro
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PolicyFile {
+    /// Read on its own, before the rest, by [`PolicyFiles::parse`].
+    #[serde(rename = "settings")]
+    _settings: Option<toml::Value>,
     #[serde(default)]
     locations: BTreeMap<String, Vec<String>>,
     #[serde(default)]
@@ -251,69 +256,12 @@ impl Policy {
     /// Returns [`PolicyError::Syntax`] for text that is not TOML of the policy's shape, and
     /// [`PolicyError::Invalid`] for an unknown decision, effect, location or fact name, a
     /// location defined twice, a location pattern that is not anchored or holds a bracket
-    /// expression the engine cannot match, or an allow rule without a `programs` location.
+    /// expression the engine cannot match, settings that are not valid or given in two files,
+    /// or an allow rule without `programs` settings.
     pub fn parse_files<'a>(
         files: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Result<Self, PolicyError> {
-        let mut locations = BTreeMap::new();
-        let mut defined_in: BTreeMap<String, &str> = BTreeMap::new();
-        let mut fixture = Fixture::default();
-        let mut arities = Arities::default();
-        let mut parsed = Vec::new();
-        for (name, text) in files {
-            let file: PolicyFile = toml::from_str(text).map_err(|error| PolicyError::Syntax {
-                file: name.to_owned(),
-                error,
-            })?;
-            for (location, patterns) in &file.locations {
-                check_location(location, patterns).map_err(|problem| problem.in_file(name))?;
-                if let Some(first) = defined_in.insert(location.clone(), name) {
-                    return Err(invalid(
-                        format!("location {location:?}"),
-                        format!("is defined in {first} too"),
-                    )
-                    .in_file(name));
-                }
-            }
-            add_fixture(&mut fixture, &file.fixture).map_err(|problem| problem.in_file(name))?;
-            for (prefix, options) in file.options {
-                let label = format!("options {prefix:?}");
-                let prefix = check_options(&prefix, &options)
-                    .map_err(|problem| invalid(label.clone(), problem).in_file(name))?;
-                if !arities.insert(prefix, options) {
-                    return Err(invalid(label, "is listed in another file too").in_file(name));
-                }
-            }
-            locations.extend(file.locations);
-            parsed.push((name, file.rule, file.path));
-        }
-        let known_location =
-            |name: &str| BUILT_IN_LOCATIONS.contains(&name) || locations.contains_key(name);
-        let mut rules = Vec::new();
-        for (name, command_rules, path_rules) in parsed {
-            for rule in command_rules {
-                rules.push(command_rule(name, rule).map_err(|problem| problem.in_file(name))?);
-            }
-            for rule in path_rules {
-                let rule = path_rule(name, rule, &known_location);
-                rules.push(rule.map_err(|problem| problem.in_file(name))?);
-            }
-        }
-        if let Some(rule) = rules.iter().find(|rule| rule.decision == Decision::Allow)
-            && !locations.contains_key(locations::PROGRAMS)
-        {
-            return Err(invalid(
-                rule.label.clone(),
-                "an allow needs a `programs` location naming the files it may run",
-            )
-            .in_file(&rule.file));
-        }
-        Ok(Self {
-            locations,
-            fixture,
-            arities,
-            rules,
-        })
+        PolicyFiles::parse(files)?.compile()
     }
 
     pub(crate) fn rules(&self) -> &[Rule] {
@@ -342,6 +290,161 @@ fn invalid(location: String, problem: impl Into<String>) -> Problem {
 
 /// Checks that a location is not a built-in one and that each of its patterns is anchored and
 /// one the engine can match.
+/// A policy's files, parsed, with their settings checked, and their rules not yet compiled.
+///
+/// The hook reads the settings before it reads the call, so that it knows how to answer even
+/// if compiling the rules or deciding the call fails.
+pub struct PolicyFiles {
+    /// Each file's name, which messages use, and its text.
+    files: Vec<(String, String)>,
+    settings: Settings,
+    /// The file that holds the settings.
+    settings_file: Option<String>,
+}
+
+impl PolicyFiles {
+    /// Reads each file, given as its name, which messages use, and its text, as TOML, and
+    /// checks the settings. The rest of each file is read by [`PolicyFiles::compile`], so that
+    /// a rule that does not load leaves the settings readable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PolicyError::Syntax`] for text that is not TOML or settings of the wrong
+    /// shape, and [`PolicyError::Invalid`] for settings that are not valid or given in two
+    /// files.
+    pub fn parse<'a>(
+        files: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Result<Self, PolicyError> {
+        /// A file read for its settings alone.
+        #[derive(Deserialize)]
+        struct SettingsOnly {
+            settings: Option<Settings>,
+        }
+        let mut texts = Vec::new();
+        let mut found: Option<(String, Settings)> = None;
+        for (name, text) in files {
+            let file: SettingsOnly = toml::from_str(text).map_err(|error| PolicyError::Syntax {
+                file: name.to_owned(),
+                error,
+            })?;
+            if let Some(settings) = file.settings {
+                if let Some((first, _)) = &found {
+                    return Err(invalid(
+                        "settings".to_owned(),
+                        format!("are given in {first} too"),
+                    )
+                    .in_file(name));
+                }
+                settings
+                    .check()
+                    .map_err(|problem| invalid("settings".to_owned(), problem).in_file(name))?;
+                found = Some((name.to_owned(), settings));
+            }
+            texts.push((name.to_owned(), text.to_owned()));
+        }
+        let (settings_file, settings) = found
+            .map_or((None, Settings::default()), |(file, settings)| {
+                (Some(file), settings)
+            });
+        Ok(Self {
+            files: texts,
+            settings,
+            settings_file,
+        })
+    }
+
+    /// Returns the settings.
+    #[must_use]
+    pub const fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Compiles and validates the rules.
+    ///
+    /// Each file may define locations, rules and a fixture, and every rule sees the locations
+    /// of all of them.
+    /// The examples are not run; [`Policy::check_examples`] runs them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PolicyError::Invalid`] for an unknown decision, effect, location or fact name,
+    /// a location defined twice, a location pattern that is not anchored or holds a bracket
+    /// expression the engine cannot match, or an allow rule without `programs` settings.
+    pub fn compile(self) -> Result<Policy, PolicyError> {
+        let mut locations = BTreeMap::new();
+        let mut defined_in: BTreeMap<String, String> = BTreeMap::new();
+        let mut fixture = Fixture::default();
+        let mut arities = Arities::default();
+        let mut parsed = Vec::new();
+        if let (Some(name), Some(patterns)) = (&self.settings_file, self.settings.programs) {
+            check_location(locations::PROGRAMS, &patterns)
+                .map_err(|problem| problem.in_file(name))?;
+            locations.insert(locations::PROGRAMS.to_owned(), patterns);
+        }
+        for (name, text) in self.files {
+            let file: PolicyFile = toml::from_str(&text).map_err(|error| PolicyError::Syntax {
+                file: name.clone(),
+                error,
+            })?;
+            for (location, patterns) in file.locations {
+                if location == locations::PROGRAMS {
+                    return Err(invalid(
+                        "location \"programs\"".to_owned(),
+                        "is a setting now: move it to `programs` under [settings]",
+                    )
+                    .in_file(&name));
+                }
+                check_location(&location, &patterns).map_err(|problem| problem.in_file(&name))?;
+                if let Some(first) = defined_in.insert(location.clone(), name.clone()) {
+                    return Err(invalid(
+                        format!("location {location:?}"),
+                        format!("is defined in {first} too"),
+                    )
+                    .in_file(&name));
+                }
+                locations.insert(location, patterns);
+            }
+            add_fixture(&mut fixture, &file.fixture).map_err(|problem| problem.in_file(&name))?;
+            for (prefix, options) in file.options {
+                let label = format!("options {prefix:?}");
+                let prefix = check_options(&prefix, &options)
+                    .map_err(|problem| invalid(label.clone(), problem).in_file(&name))?;
+                if !arities.insert(prefix, options) {
+                    return Err(invalid(label, "is listed in another file too").in_file(&name));
+                }
+            }
+            parsed.push((name, file.rule, file.path));
+        }
+        let known_location =
+            |name: &str| BUILT_IN_LOCATIONS.contains(&name) || locations.contains_key(name);
+        let mut rules = Vec::new();
+        for (name, command_rules, path_rules) in parsed {
+            for rule in command_rules {
+                rules.push(command_rule(&name, rule).map_err(|problem| problem.in_file(&name))?);
+            }
+            for rule in path_rules {
+                let rule = path_rule(&name, rule, &known_location);
+                rules.push(rule.map_err(|problem| problem.in_file(&name))?);
+            }
+        }
+        if let Some(rule) = rules.iter().find(|rule| rule.decision == Decision::Allow)
+            && !locations.contains_key(locations::PROGRAMS)
+        {
+            return Err(invalid(
+                rule.label.clone(),
+                "an allow needs `programs` under [settings], naming the files it may run",
+            )
+            .in_file(&rule.file));
+        }
+        Ok(Policy {
+            locations,
+            fixture,
+            arities,
+            rules,
+        })
+    }
+}
+
 fn check_location(name: &str, patterns: &[String]) -> Result<(), Problem> {
     let location = format!("location {name:?}");
     if BUILT_IN_LOCATIONS.contains(&name) {

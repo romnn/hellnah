@@ -37,7 +37,10 @@ pub use decision::{Decision, Verdict};
 pub use engine::decide;
 pub use fs::{Entry, Filesystem, RealFilesystem};
 pub use path::AbsPath;
-pub use policy::{Case, CorpusFile, ExampleFailure, Policy, PolicyError};
+pub use policy::{
+    Case, CorpusFile, ExampleFailure, HarnessSettings, Mode, Policy, PolicyError, PolicyFiles,
+    Settings,
+};
 pub use request::{Action, Context, Dialect, Environment, FileAccess, Request};
 pub use shell::misread::misread;
 pub use truth::Truth;

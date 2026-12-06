@@ -8,7 +8,7 @@
 // or allow in `permission.evaluate` to the checks of the same call.
 //
 // Install it as `~/.config/opencode/plugins/hellnah.ts` with `hellnah` on `PATH`.
-// To try a policy first, add `"--log-only", "<file>"` to `ARGS`.
+// To try a policy first, set `mode = "log_only"` under `[settings.opencode]` in the policy.
 
 import { spawn } from "node:child_process"
 import { homedir } from "node:os"

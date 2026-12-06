@@ -11,6 +11,27 @@ fn default_policy() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../policy/default.toml")
 }
 
+/// Writes the example policy with `log` set and a `mode` for one harness, as
+/// `<tmp>/policies/<name>.toml`, and returns its path.
+fn policy_with(name: &str, harness: &str, mode: &str, log: &std::path::Path) -> Result<PathBuf> {
+    // The header starts a line; a checkout on Windows may end lines with CRLF.
+    let text = std::fs::read_to_string(default_policy())?.replacen(
+        "\n[settings]",
+        &format!("\n[settings]\nlog = {:?}", log.to_str().or_fail()?),
+        1,
+    );
+    if !text.contains("log = ") {
+        fail!("the example policy has no [settings] table to add the log to")?;
+    }
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("policies/{name}.toml"));
+    std::fs::create_dir_all(path.parent().or_fail()?)?;
+    std::fs::write(
+        &path,
+        format!("{text}\n[settings.{harness}]\nmode = {mode:?}\n"),
+    )?;
+    Ok(path)
+}
+
 /// Runs `hellnah` with a policy and stdin, in a session whose project is `/w`.
 fn run(args: &[&str], policy: &PathBuf, stdin: &str) -> Result<Output> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
@@ -240,14 +261,16 @@ fn logs_whole_records_from_concurrent_hooks() -> Result<()> {
     std::fs::write(&log, broken)?;
     #[cfg(unix)]
     std::fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    let hook = ["hook", "claude", "--log-only", log.to_str().or_fail()?];
+    let policy = policy_with("concurrent", "claude", "log_only", &log)?;
+    let hook = ["hook", "claude"];
     let hooks = 8;
     let outputs = std::thread::scope(|scope| {
         let threads: Vec<_> = (0..hooks)
             .map(|index| {
                 let command = format!("echo {index} {}", "x".repeat(64 * 1024));
                 let hook = &hook;
-                scope.spawn(move || run(hook, &default_policy(), &bash_payload(&command)))
+                let policy = &policy;
+                scope.spawn(move || run(hook, policy, &bash_payload(&command)))
             })
             .collect();
         threads
@@ -276,7 +299,7 @@ fn logs_whole_records_from_concurrent_hooks() -> Result<()> {
     {
         let held = std::fs::OpenOptions::new().append(true).open(&log)?;
         held.lock()?;
-        let output = run(&hook, &default_policy(), &bash_payload("echo held"))?;
+        let output = run(&hook, &policy, &bash_payload("echo held"))?;
         expect_that!(output.status.code(), some(eq(0)));
         expect_that!(
             std::fs::read_to_string(&log)?.lines().last(),
@@ -295,7 +318,8 @@ fn logs_instead_of_answering() -> Result<()> {
     if log.exists() {
         std::fs::remove_file(&log)?;
     }
-    let hook = ["hook", "claude", "--log-only", log.to_str().or_fail()?];
+    let policy = policy_with("log-only", "claude", "log_only", &log)?;
+    let hook = ["hook", "claude"];
     let call = |tool: &str, input: serde_json::Value| {
         serde_json::json!({
             "session_id": "s",
@@ -317,7 +341,7 @@ fn logs_instead_of_answering() -> Result<()> {
         // A tool the engine has no opinion on gets no line.
         call("WebFetch", serde_json::json!({})),
     ] {
-        let output = run(&hook, &default_policy(), &input)?;
+        let output = run(&hook, &policy, &input)?;
         expect_that!(output.status.code(), some(eq(0)));
         expect_that!(output.stdout, is_empty());
     }
@@ -356,7 +380,7 @@ fn logs_instead_of_answering() -> Result<()> {
     {
         std::fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
         let push = call("Bash", serde_json::json!({"command": "git push --force"}));
-        let output = run(&hook, &default_policy(), &push)?;
+        let output = run(&hook, &policy, &push)?;
         expect_that!(output.status.code(), some(eq(0)));
         expect_that!(
             String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -617,9 +641,9 @@ fn answers_shims() -> Result<()> {
     expect_that!(answer(&malformed)?, eq("always_deny"));
 
     let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log-only/shims.jsonl");
-    let hook = ["hook", "opencode", "--log-only", log.to_str().or_fail()?];
+    let policy = policy_with("shims", "opencode", "log_only", &log)?;
     for input in [push.as_str(), "not json"] {
-        let output = run(&hook, &default_policy(), input)?;
+        let output = run(&["hook", "opencode"], &policy, input)?;
         expect_that!(output.status.code(), some(eq(0)));
         expect_that!(answer(&output)?, eq("defer"));
     }
@@ -895,5 +919,151 @@ fn a_policy_path_may_start_with_a_dash() -> Result<()> {
         String::from_utf8_lossy(&output.stdout).into_owned(),
         contains_substring("Force pushes")
     );
+    Ok(())
+}
+
+/// A hook that answers logs its decision too, so the log shows what hellnah enforced.
+#[gtest]
+fn logs_while_answering() -> Result<()> {
+    let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log-only/answering.jsonl");
+    if log.exists() {
+        std::fs::remove_file(&log)?;
+    }
+    let policy = policy_with("answering", "claude", "answer", &log)?;
+    let output = run(
+        &["hook", "claude"],
+        &policy,
+        &bash_payload("git push --force"),
+    )?;
+    expect_that!(
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        contains_substring("\"permissionDecision\":\"deny\"")
+    );
+    expect_that!(
+        std::fs::read_to_string(&log)?,
+        contains_substring("\"decision\":\"always_deny\"")
+    );
+    Ok(())
+}
+
+/// A registration that still passes `--log-only` is denied with what replaces it.
+#[gtest]
+fn the_log_only_flag_says_what_replaces_it() -> Result<()> {
+    let output = run(
+        &["hook", "codex", "--log-only", "/tmp/x.jsonl"],
+        &default_policy(),
+        &bash_payload("git status"),
+    )?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    expect_that!(
+        stdout,
+        contains_substring("\"permissionDecision\":\"deny\"")
+    );
+    expect_that!(stdout, contains_substring("[settings.codex]"));
+    Ok(())
+}
+
+/// In log-only mode a policy whose rules do not load still lets the call go on, since its
+/// settings do, and logs why.
+#[gtest]
+fn a_broken_rule_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
+    let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log-only/broken.jsonl");
+    if log.exists() {
+        std::fs::remove_file(&log)?;
+    }
+    let policy = policy_with("broken", "claude", "log_only", &log)?;
+    let text = std::fs::read_to_string(&policy)?;
+    // A decision the engine does not know, and a rule without the field every rule needs.
+    for rule in [
+        "run = \"git\"\ndecision = \"nope\"\nreason = \"x\"\nmatch = [\"git\"]",
+        "decision = \"always_deny\"\nreason = \"x\"\nmatch = [\"git\"]",
+    ] {
+        std::fs::write(&policy, format!("{text}\n[[rule]]\n{rule}\n"))?;
+        let output = run(&["hook", "claude"], &policy, &bash_payload("git status"))?;
+        expect_that!(output.status.code(), some(eq(0)));
+        expect_that!(output.stdout, is_empty());
+    }
+    expect_that!(
+        std::fs::read_to_string(&log)?,
+        contains_substring("does not load")
+    );
+    Ok(())
+}
+
+/// A decision that has read its log-only mode and then hangs lets the call go on at the
+/// deadline, as if the hook were not there.
+#[gtest]
+fn a_hang_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
+    let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log-only/hang.jsonl");
+    let policy = policy_with("hang", "claude", "log_only", &log)?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["hook", "claude", "--policy"])
+        .arg(&policy)
+        .env("HOME", "/h")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    // The payload never ends, so the decision waits for it until the deadline.
+    let stdin = child.stdin.take().or_fail()?;
+    let output = finish(child, std::time::Duration::from_secs(9))?;
+    drop(stdin);
+    expect_that!(output.status.code(), some(eq(0)));
+    expect_that!(output.stdout, is_empty());
+    Ok(())
+}
+
+/// A log that is the policy file itself gets no record, which would break the policy.
+#[gtest]
+fn the_policy_is_never_the_log() -> Result<()> {
+    let policy = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policies/self-logging.conf");
+    std::fs::create_dir_all(policy.parent().or_fail()?)?;
+    let text = std::fs::read_to_string(default_policy())?.replacen(
+        "\n[settings]",
+        &format!("\n[settings]\nlog = {:?}", policy.to_str().or_fail()?),
+        1,
+    );
+    std::fs::write(&policy, &text)?;
+    let output = run(
+        &["hook", "claude"],
+        &policy,
+        &bash_payload("git push --force"),
+    )?;
+    expect_that!(
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        contains_substring("it is the policy")
+    );
+    expect_that!(std::fs::read_to_string(&policy)?, eq(&text));
+    Ok(())
+}
+
+/// A log that leads to a file of a policy directory gets no record either.
+#[cfg(unix)]
+#[gtest]
+fn a_policy_directory_file_is_never_the_log() -> Result<()> {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policies/self-logging-dir");
+    std::fs::create_dir_all(&directory)?;
+    let rules = directory.join("rules.toml");
+    let log = directory.join("decisions.jsonl");
+    if log.exists() {
+        std::fs::remove_file(&log)?;
+    }
+    std::os::unix::fs::symlink(&rules, &log)?;
+    let text = std::fs::read_to_string(default_policy())?.replacen(
+        "\n[settings]",
+        &format!("\n[settings]\nlog = {:?}", log.to_str().or_fail()?),
+        1,
+    );
+    std::fs::write(&rules, &text)?;
+    let output = run(
+        &["hook", "claude"],
+        &directory,
+        &bash_payload("git push --force"),
+    )?;
+    expect_that!(
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        contains_substring("it is the policy")
+    );
+    expect_that!(std::fs::read_to_string(&rules)?, eq(&text));
     Ok(())
 }

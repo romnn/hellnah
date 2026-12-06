@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The hook's command never changes: log-only mode and the log file are settings in the
+  policy.** Set `log` under a new `[settings]` table, and `mode = "log_only"` under
+  `[settings.<harness>]` for each harness to try the policy on; every other harness is answered.
+  While `log` is set, every decision is logged, answered or not. `--log-only` is gone: a
+  registration that still passes it denies every call, saying what replaces it. Codex keys a hook's
+  trust by its place among the hooks, so register hellnah first there.
+- **`programs` is a setting:** it moves from `[locations]` to `[settings]`, and a policy that
+  still lists it under `[locations]` fails to load, saying so. Path rules still name `programs`.
 - **A lease that names an abbreviated commit id reads like a full one:** `unpinned_lease` is
   unknown for `git push --force-with-lease=main:c9b2915`, as for a full id, since git resolves
   an abbreviation to the commit unless a ref has its name. It is `yes` for a value shorter than

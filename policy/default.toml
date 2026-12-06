@@ -13,6 +13,21 @@
 # The examples run in a fixed context, with workspace `/w`, home `/h`, `PATH` set to
 # `/usr/bin:/bin` and the fixture below.
 
+[settings]
+# Installed programs: the only files an allow may run, and files that running by path is no
+# different from running by name.
+# A program matches by the file a symlink to it leads to, and Homebrew links its programs from
+# its cellar.
+programs = [
+  "/bin/*",
+  "/sbin/*",
+  "/usr/bin/*",
+  "/usr/sbin/*",
+  "/usr/local/bin/*",
+  "/opt/homebrew/bin/*",
+  "/opt/homebrew/Cellar/*/*/bin/*",
+]
+
 [locations]
 secrets = ["~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.netrc", "**/.env", "**/.env.*"]
 # Directories outside the workspace that builds and tools write to as a matter of course.
@@ -28,19 +43,6 @@ harness_config = [
 ]
 # Deleting one of these deletes everything under it, the workspace included.
 irreplaceable = ["/", "~"]
-# Installed programs: the only files an allow may run, and files that running by path is no
-# different from running by name.
-# A program matches by the file a symlink to it leads to, and Homebrew links its programs from
-# its cellar.
-programs = [
-  "/bin/*",
-  "/sbin/*",
-  "/usr/bin/*",
-  "/usr/sbin/*",
-  "/usr/local/bin/*",
-  "/opt/homebrew/bin/*",
-  "/opt/homebrew/Cellar/*/*/bin/*",
-]
 
 # The filesystem the examples see, besides the workspace, home and /tmp. Each corpus file declares
 # its own.

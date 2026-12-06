@@ -134,9 +134,22 @@ to the harness's own permission rules, so keep them in place.
     hellnah test
     ```
 
-3. **Try it in log-only mode.** The hook answers nothing and writes what it would have answered,
-   one JSON line per call, so your sessions run as before. For Claude Code, add it to
-   `~/.claude/settings.json`:
+3. **Register it in log-only mode.** The hook answers nothing and writes what it would have
+   answered, one JSON line per call, so your sessions run as before. The mode is a setting in the
+   policy, so the hook's command never changes:
+
+    ```toml
+    [settings]
+    log = "~/.local/state/hellnah/decisions.jsonl"
+
+    [settings.claude]
+    mode = "log_only"
+    ```
+
+   Add `log` to the policy's one `[settings]` table, which the example policy already has, and
+   give each harness you register its own table: `[settings.codex]`, `[settings.agy]`,
+   `[settings.opencode]` or `[settings.pi]`. A harness without one is answered from the first
+   call. For Claude Code, add the hook to `~/.claude/settings.json`:
 
     ```json
     {
@@ -147,8 +160,8 @@ to the harness's own permission rules, so keep them in place.
             "hooks": [
               {
                 "type": "command",
-                "command": "hellnah hook claude --log-only ~/.local/state/hellnah/decisions.jsonl",
-                "onFailure": "continue"
+                "command": "hellnah hook claude",
+                "onFailure": "block"
               }
             ]
           }
@@ -162,7 +175,9 @@ to the harness's own permission rules, so keep them in place.
 > <summary><strong>Codex</strong>, with its config</summary>
 > <br />
 >
-> Add the hook to `~/.codex/config.toml`, then start Codex and trust it under `/hooks`:
+> Add the hook to `~/.codex/config.toml`, first among the `PreToolUse` hooks, since Codex keys a
+> hook's trust by its place in the list. Then start Codex and trust it under `/hooks`, as once more
+> when you replace an older registration that passed `--log-only`:
 >
 > ```toml
 > [[hooks.PreToolUse]]
@@ -170,7 +185,7 @@ to the harness's own permission rules, so keep them in place.
 >
 > [[hooks.PreToolUse.hooks]]
 > type = "command"
-> command = "hellnah hook codex --log-only ~/.local/state/hellnah/decisions.jsonl"
+> command = "hellnah hook codex"
 > ```
 >
 > </details>
@@ -185,17 +200,6 @@ to the harness's own permission rules, so keep them in place.
 > mkdir -p ~/.config/opencode/plugins
 > curl -fsSL -o ~/.config/opencode/plugins/hellnah.ts \
 >   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/opencode/hellnah.ts
-> ```
->
-> Then turn on log-only mode in its `ARGS`, with a full path to the log:
->
-> ```ts
-> const ARGS = [
->   "hook",
->   "opencode",
->   "--log-only",
->   `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
-> ]
 > ```
 >
 > </details>
@@ -216,7 +220,7 @@ to the harness's own permission rules, so keep them in place.
 >         "hooks": [
 >           {
 >             "type": "command",
->             "command": "hellnah hook agy --log-only ~/.local/state/hellnah/decisions.jsonl"
+>             "command": "hellnah hook agy"
 >           }
 >         ]
 >       }
@@ -239,26 +243,11 @@ to the harness's own permission rules, so keep them in place.
 >   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/pi/hellnah.ts
 > ```
 >
-> Then turn on log-only mode in its `ARGS`, with a full path to the log:
->
-> ```ts
-> const ARGS = [
->   "hook",
->   "pi",
->   "--log-only",
->   `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
-> ]
-> ```
->
 > </details>
 
-4. **Turn it on.** Once the log looks right, remove `--log-only` and its file:
-
-    - **Claude Code:** from the command, and set `onFailure` to `"block"`, so a crash or a timeout
-      blocks the call instead of letting it through.
-    - **Codex:** from the command, then trust the changed hook under `/hooks`.
-    - **agy:** from the command.
-    - **OpenCode and pi:** from `ARGS`.
+4. **Turn it on.** Once the log looks right, remove the harness's `mode` line from the policy. The
+   next call is answered, and the hook stays as it is. Once the harness's own permission rules are
+   gone too, never put it back in log-only mode, which would leave it with no rules at all.
 
 [Getting started](https://romnn.github.io/hellnah/docs/getting-started/) goes through each step,
 and [log-only mode](https://romnn.github.io/hellnah/docs/log-only/) shows how to read the log.

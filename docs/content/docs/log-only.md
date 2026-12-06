@@ -12,18 +12,21 @@ against your real sessions before it decides anything.
 
 ## Turn it on
 
-Register the hook with `--log-only` and the file to write.
-[Getting started]({{< ref "getting-started.md#4-try-it-in-log-only-mode" >}}) shows how for each
-harness.
+Set `log` under `[settings]` and `mode = "log_only"` under the harness's `[settings.<harness>]`.
+[Getting started]({{< ref "getting-started.md#4-register-it-in-log-only-mode" >}}) shows how, and
+how to register the hook, whose command stays the same in either mode. While `log` is set,
+`hellnah` logs every call it decides, the calls it answers included.
 
-`hellnah` creates the file and its directory, readable only by you. An error, a policy that does not
+`hellnah` creates the file and its directory, readable only by you. An error, a rule that does not
 load included, goes into the log instead of stopping the call.
 
-A decision that crashes, or has no answer within 5 seconds, lets the call go on too, but may leave
-no line in the log, since the hook stops it before it wrote one. A `hellnah` that cannot run at all
-is the harness's to handle:
+The mode comes from the policy, so a call whose settings `hellnah` cannot read, such as a policy
+file that is not valid TOML, is denied, as in any mode. A decision that crashes, or has no answer
+within 5 seconds, after it has read its settings lets the call go on, but may leave no line in the
+log, since the hook stops it before it wrote one. A `hellnah` that cannot run at all is the
+harness's to handle:
 
-- **Claude Code** lets the call through, with `"onFailure": "continue"`.
+- **Claude Code** blocks the call, with `"onFailure": "block"`.
 - **Codex** lets the call through.
 - **agy** blocks the call.
 - **The OpenCode plugin and the pi extension** block the call. They give `hellnah` 10 seconds.

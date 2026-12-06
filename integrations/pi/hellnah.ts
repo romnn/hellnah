@@ -5,7 +5,7 @@
 // call, an ask shows a confirmation that blocks unless a human says yes, and a deny blocks.
 //
 // Install it as `~/.pi/agent/extensions/hellnah.ts` with `hellnah` on `PATH`.
-// To try a policy first, add `"--log-only", "<file>"` to `ARGS`.
+// To try a policy first, set `mode = "log_only"` under `[settings.pi]` in the policy.
 
 import { spawn } from "node:child_process"
 import { homedir } from "node:os"

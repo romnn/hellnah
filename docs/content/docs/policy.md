@@ -41,6 +41,31 @@ Files have no order and no includes. Each file may define locations, rules and f
 every rule sees the locations of all of them, so you can keep git rules in `git.toml` and file rules
 in `files.toml`. A location defined in two files fails the load, naming both.
 
+## Settings
+
+One file of the policy holds a `[settings]` table: how the hook runs, rather than what it decides.
+
+```toml {title="~/.config/hellnah/default.toml"}
+[settings]
+# The only files an allow may run. A program matches by the file a symlink to it leads to.
+programs = ["/bin/*", "/usr/bin/*", "/usr/local/bin/*", "/opt/homebrew/Cellar/*/*/bin/*"]
+# Every decision is appended here, one JSON object per line.
+log = "~/.local/state/hellnah/decisions.jsonl"
+
+# A harness in log-only mode is told nothing: the call goes on, and the decision is only logged.
+[settings.codex]
+mode = "log_only"
+```
+
+- `programs`: the files an allow may run. A policy with an allow rule needs it.
+- `log`: an absolute path, or one under `~/`. `hellnah` logs every call it decides while it is
+  set, and [log-only mode]({{< ref "log-only.md" >}}) shows what each line holds.
+- `[settings.<harness>]`, for `claude`, `codex`, `agy`, `opencode` and `pi`: `mode` is `"answer"`,
+  the default, or `"log_only"`, which needs `log`.
+
+The hook's command stays `hellnah hook <harness>` in either mode, so turning log-only mode off is
+an edit to the policy, with nothing to change or trust again in the harness.
+
 ## Decisions
 
 Every rule has one of four decisions:
@@ -57,7 +82,7 @@ Everything else is left to the harness.
 
 ## Locations
 
-A location is a named set of paths, used by path rules and by `programs`:
+A location is a named set of paths, used by path rules:
 
 ```toml {title="~/.config/hellnah/common.toml"}
 [locations]
@@ -65,10 +90,10 @@ secrets = ["~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.netrc", "**/.env", "**/.
 
 # Directories outside the workspace that builds and tools write to as a matter of course.
 writable_roots = ["~/.cache/**"]
-
-# The only files an allow may run.
-programs = ["/bin/*", "/usr/bin/*", "/usr/local/bin/*", "/opt/homebrew/Cellar/*/*/bin/*"]
 ```
+
+`programs`, the files an allow may run, is a setting (see [Settings](#settings)), and path rules can
+name it like a location.
 
 `**` matches any number of path components, so `~/.cache/**` holds that directory and everything in
 it, while `/` holds only the root. A program matches by the file a symlink to it leads to, which is

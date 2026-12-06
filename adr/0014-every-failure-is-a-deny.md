@@ -13,8 +13,8 @@ was written for.
 
 Every failure hellnah itself can catch is answered as a deny in the harness's own terms (#104):
 
-- the hook decides in a child process of itself, which prints only its verdict, and the hook alone
-  writes the harness's answer;
+- the hook decides in a child process of itself, which prints its mode and then its verdict, and
+  the hook alone writes the harness's answer;
 - an error, a panic, a crash, an unreadable verdict and an oversized payload are each a deny
   saying the call was blocked, and so is a child that has not exited 5 seconds after it started;
 - a policy that fails to load is a deny with the error and how to repair it;
@@ -23,7 +23,10 @@ Every failure hellnah itself can catch is answered as a deny in the harness's ow
   every harness reads as a block, the shims' `defer` in log-only mode included.
 
 A value hellnah cannot look up is unknown, not a failure, and goes through the rules as unknown
-(ADR 2). In log-only mode a failure lets the call go on, since that mode only records.
+(ADR 2). Two failures are not denies: a record the log cannot take, which is reported while the
+decision stands, and a policy that does not load on a call of a tool hellnah has no opinion on,
+which gets no answer (ADR 15). In log-only mode a failure lets the call go on, since that mode only records, once the
+decision has read that mode from the settings (ADR 15).
 
 ## Consequences
 
