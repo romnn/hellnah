@@ -137,17 +137,17 @@ examples = [
   the program does not report fails the load. Without `when`, the rule covers every call of its
   `command`.
 - **`then`** and **`else`** are `deny`, `ask` or `allow`: `then` where `when` holds, and `else`, if
-  given, where it does not. An allow states what the call does, so a call that does more, such as
-  one with an option the allow does not list, is not allowed.
+  given, where it does not. Write an allow's `when` as what the call does, such as the options it
+  may give, rather than what it must not do, so that a form nobody thought of falls to `else`.
 
 ### Programs hellnah has no model for
 
 For a program it has no model for, `hellnah` reads the words after the name front to back, so
-`command = "docker volume rm"` works without one. An option stops that reading, since `hellnah`
-cannot know whether it takes a value: unless the words before it already rule the command out, as
-for `docker --version`, whether the rule covers the call is unknown. `flag()` is unknown for any
-word with a dash it cannot place. An `[options]` table says which options take a value, so the
-reading goes past them and `flag()` finds the options listed:
+`command = "docker volume rm"` works without one. `hellnah` cannot know whether an option takes a
+value, so where an option stands among the words that decide whether the command matches, whether
+the rule covers the call is unknown, and `flag()` is unknown for any word with a dash it cannot
+place. An `[options]` table says which options take a value, so the reading goes past them and
+`flag()` finds the options listed:
 
 ```toml
 [options]
@@ -189,21 +189,20 @@ Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Wr
 - `&&`, `||`, `!` and parentheses;
 - a program's facts, such as `git.force`, and `read_only` and `dynamic_code`. A rule may read a
   fact only when every command it names reports it;
-- `args`, the words after those the rule's `command` names, or every word for a rule on a whole
-  program or `"*"`. It is unknown when any word is, or when an option before the subcommand moves
-  the words, as in `git -C . reset --hard`;
+- `args`, the call's words after the program and the words the rule's `command` names. It is
+  unknown when any word is, or when `hellnah` cannot tell those words apart, as in
+  `git -C . reset --hard`;
 - `flag()`, true when the call gives any of the options it names, as the program's model or an
-  `[options]` table places them, such as `flag("-f", "--force")`. A rule on a subcommand reads only
-  that subcommand's options; a rule on a whole program, or `"*"`, also reads the program's own
-  options before the subcommand. `flag("--git-dir=/tmp")` asks for that option with that value.
-  Where no reading places the options, as for `gh pr merge` today, `flag()` is unknown;
+  `[options]` table places them, such as `flag("-f", "--force")`, and unknown where it cannot
+  place them. It takes strings or `[let]` lists, and `flag("--git-dir=/tmp")` asks for that
+  option with that value;
 - `inside()` and `outside()` for an access rule, which take `[let]` lists or the built-in
   locations, never a path itself. `outside()` holds when the path is in none of them for certain,
   so a link in the workspace to a file elsewhere is both inside and outside it;
-- `in` against a `[let]` list or a list of strings in quotes, `==` and `!=` with a value of the
-  name's type, `.all()` and `.exists()` over a list, and `startsWith`, `endsWith` and `matches`
-  with a string in quotes. `matches` searches with a regular expression, so `^…$` makes it match
-  the whole string.
+- `in` against `args`, a `[let]` list or a list of strings in quotes, `==` and `!=` with a value
+  of the name's type, `.all()` and `.exists()` over a list, and `startsWith`, `endsWith` and
+  `matches` with a string in quotes. `matches` searches with a regular expression, so `^(…)$`
+  makes it match the whole string.
 
 Arithmetic, `?:`, `has()`, indexing such as `args[0]` and building strings fail the load, as do a
 name the subject does not provide, a value of the wrong type and a pattern that does not compile.
@@ -214,9 +213,9 @@ On a file-tool call, a `"*"` rule's `flag()` and `dynamic_code` are false and it
 When `hellnah` cannot work out a value, such as whether `git push "$branch"` forces, the value is
 unknown, and so is the condition unless the rest settles it: `false && unknown` is false. A deny or
 ask then asks, when the call surely runs the command the rule names and only `when` is unknown,
-since that program runs and you decide. Otherwise, as when it is unknown whether the rule's command
-runs at all, and for an allow, a `"*"` rule or an access rule, the rule gives no answer and keeps
-the call from being allowed.
+since that program runs and you decide. Any other unsettled rule gives no answer: a restriction
+that might apply keeps the call from being allowed, and an allow that might apply does not allow
+it.
 
 ## Examples
 
