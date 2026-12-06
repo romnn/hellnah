@@ -37,6 +37,12 @@ pub trait Filesystem {
     /// Returns the names in a directory, following symlinks, or `None` when it cannot be listed
     /// or holds more than `limit` names.
     fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>>;
+
+    /// Returns whether the user may search the directory at `path`, so that `cd` into it
+    /// works: unknown unless the filesystem can tell.
+    fn searchable(&self, _path: &AbsPath) -> Truth {
+        Truth::Unknown
+    }
 }
 
 /// The host's filesystem.
@@ -44,6 +50,10 @@ pub trait Filesystem {
 pub struct RealFilesystem;
 
 impl Filesystem for RealFilesystem {
+    fn searchable(&self, path: &AbsPath) -> Truth {
+        executable(path)
+    }
+
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
         match std::fs::symlink_metadata(path.as_str()) {
             Ok(metadata) if metadata.is_symlink() => std::fs::read_link(path.as_str())
@@ -209,6 +219,11 @@ impl Fixture {
 }
 
 impl Filesystem for Fixture {
+    /// Every directory of a fixture is searchable.
+    fn searchable(&self, path: &AbsPath) -> Truth {
+        Truth::from_bool(self.entry(path) == Some(Entry::Directory))
+    }
+
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
         let parent = self.follow(&path.parent())?;
         let path = match path.file_name() {
@@ -485,6 +500,20 @@ impl FsView<'_> {
             None => Truth::Unknown,
             Some(physical) => match self.entry(&physical) {
                 Some(Entry::Directory) => Truth::Yes,
+                Some(Entry::Missing | Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => {
+                    Truth::No
+                }
+                None => Truth::Unknown,
+            },
+        }
+    }
+
+    /// Returns whether `cd` into `path` works: it leads to a directory the user may search.
+    pub(crate) fn enters(&self, path: &AbsPath) -> Truth {
+        match self.resolve(path.as_str(), true) {
+            None => Truth::Unknown,
+            Some(physical) => match self.entry(&physical) {
+                Some(Entry::Directory) => self.fs.searchable(&physical),
                 Some(Entry::Missing | Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => {
                     Truth::No
                 }

@@ -6,9 +6,14 @@ cwd = "/w"
 workspace = "/w"
 home = "/h"
 path = "/usr/bin:/bin"
+fixture.paths = ["/w/src/main.rs"]
 fixture.executables = ["/usr/bin/git"]
 cases = [
   { command = "eval \"$cmd\"", expect = "ask_user" },
+  # Where `cd` fails, `&&` skips the assignment, so the code takes `$P` from the environment;
+  # `cd` into an existing directory works, so the code is known.
+  { command = "cd src && P=x; python3 -c \"import $P\"", expect = "let_harness_decide" },
+  { command = "cd nowhere && P=x; python3 -c \"import $P\"", expect = "ask_user" },
   { command = "bash -c \"$cmd\"", expect = "ask_user" },
   # An unknown command name runs an unknown program, which is opaque, but no code text.
   { command = "$cmd", expect = "let_harness_decide" },

@@ -264,8 +264,8 @@ impl Walker<'_, '_> {
         Ok(true)
     }
 
-    /// `cd`, which forks into a path where it worked and one where it did not, since even an
-    /// existing directory may refuse entry.
+    /// `cd`, which works into a directory the user may search, fails into a path that is no
+    /// directory, and otherwise forks into a path where it worked and one where it did not.
     ///
     /// Only the forms [`cd_target`] reads have a known target; any other, and `pushd`, `popd`
     /// and `chdir`, leave the directory unknown where they worked.
@@ -295,8 +295,8 @@ impl Walker<'_, '_> {
             }
             None => Cwd::unknown(),
         };
-        let exists = match &cwd.physical {
-            Place::Exact(path) => self.view(&state).is_directory(path),
+        let enters = match &cwd.physical {
+            Place::Exact(path) => self.view(&state).enters(path),
             Place::Below(_) | Place::Unknown => Truth::Unknown,
         };
         let mut moved = state.clone();
@@ -306,9 +306,13 @@ impl Walker<'_, '_> {
         }
         moved.cwd = cwd;
         moved.forget_var("PWD");
-        match exists {
+        match enters {
             Truth::No => Outcomes::fail_only(vec![state]),
-            Truth::Yes | Truth::Unknown => Outcomes {
+            Truth::Yes => Outcomes {
+                ok: vec![moved],
+                ..Outcomes::default()
+            },
+            Truth::Unknown => Outcomes {
                 ok: vec![moved],
                 fail: vec![state],
                 ..Outcomes::default()

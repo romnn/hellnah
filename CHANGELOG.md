@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`cd` into a directory you may search works,** so `cd src; grep -rn x .` no longer asks about the `.env` beside `src`, and `cd dir && P=x; python3 -c "import $P"` no longer counts as dynamic code. The walk still considers a failing `cd` into a path that is missing, unknown, not a directory, not searchable, or one `CDPATH` may redirect.
 - **The hook's command never changes: log-only mode and the log file are settings in the
   policy.** Set `log` under a new `[settings]` table, and `mode = "log_only"` under
   `[settings.<harness>]` for each harness to try the policy on; every other harness is answered.

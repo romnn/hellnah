@@ -140,8 +140,10 @@ fn sequencing_follows_success() -> Result<()> {
         // `nowhere` does not exist, so the delete never runs.
         ("cd nowhere && rm -rf ../x", Defer),
         ("cd nowhere; rm -rf ../x", Ask),
-        // Even an existing directory may refuse entry, so `cd` can always fail.
-        ("cd build || rm -rf /", Deny),
+        ("cd nowhere || rm -rf /", Deny),
+        // `cd` into a directory the user may search works, so what runs only where it failed
+        // never runs.
+        ("cd build || rm -rf /", Defer),
     ])?;
     Ok(())
 }
@@ -1157,6 +1159,61 @@ fn context() -> Context {
         functions: BTreeSet::new(),
         aliases: BTreeSet::new(),
     }
+}
+
+/// [`OneFile`] with three directories in `/w`: `open`, which the user may search, `locked`,
+/// which the user may not, and `maybe`, which the filesystem cannot tell about.
+struct Searchable;
+
+impl Filesystem for Searchable {
+    fn entry(&self, path: &AbsPath) -> Option<Entry> {
+        match path.as_str() {
+            "/w/open" | "/w/locked" | "/w/maybe" => Some(Entry::Directory),
+            _ => OneFile.entry(path),
+        }
+    }
+
+    fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>> {
+        match path.as_str() {
+            "/w" => Some(
+                [".env", "locked", "maybe", "open"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ),
+            "/w/open" | "/w/locked" | "/w/maybe" => Some(Vec::new()),
+            _ => OneFile.list(path, limit),
+        }
+    }
+
+    fn searchable(&self, path: &AbsPath) -> Truth {
+        match path.as_str() {
+            "/w/open" => Truth::Yes,
+            "/w/locked" => Truth::No,
+            _ => Truth::Unknown,
+        }
+    }
+}
+
+/// `cd` works into a directory the user may search, fails into one the user may not, and may
+/// do either into one the filesystem cannot tell about, so `;` decides the rest in each
+/// directory it may be in.
+#[gtest]
+fn cd_works_into_a_searchable_directory() -> Result<()> {
+    // From `/w`, `../x` is outside the workspace; from a directory in it, it is inside. The
+    // context leaves `CDPATH` unknown, which may lead a relative name anywhere.
+    for (command, expected) in [
+        ("cd /w/open; rm -rf ../x", Defer),
+        ("cd /w/locked; rm -rf ../x", Ask),
+        ("cd /w/maybe; rm -rf ../x", Ask),
+    ] {
+        let request = Request {
+            action: shell(command, &[Dialect::Bash]),
+            context: context(),
+        };
+        let decided = outcome(&hellnah_engine::decide(&policy()?, &request, &Searchable));
+        expect_that!(decided, eq(expected), "{command}");
+    }
+    Ok(())
 }
 
 fn decide(action: Action) -> Result<Expect> {
