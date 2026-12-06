@@ -55,7 +55,12 @@ fn refused(source: &str, subject: &Subject) -> ConditionError {
 
 /// Returns every run the walk makes of a bash command in the examples' world.
 fn runs(command: &str) -> Vec<Run> {
-    let policy = Policy::parse(POLICY).unwrap();
+    runs_in(&Policy::parse(POLICY).unwrap(), command)
+}
+
+/// Returns every run the walk makes of a bash command in the examples' world of a policy.
+fn runs_in(policy: &Policy, command: &str) -> Vec<Run> {
+    let policy = policy.clone();
     let world = World::example(&policy);
     let locations = Locations::new(&policy, &world.context, &world.filesystem);
     let mut evaluator = Evaluator::new(&policy, &locations);
@@ -384,4 +389,67 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         expect_that!(answer, ok(eq(&expected)), "{shell}");
     }
     Ok(())
+}
+
+/// A predicate in a branch CEL skips does no work, and each query has a budget of its own, so
+/// a walk over a large tree cannot leave a later query unknown, in whichever order they come.
+#[gtest]
+fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
+    let files: Vec<String> = (0..5000)
+        .map(|index| format!("\"/w/big/f{index}\""))
+        .collect();
+    let policy = Policy::parse(&format!(
+        "[fixture]\npaths = [\"/w/.env\", {}]\n",
+        files.join(", ")
+    ))?;
+    let world = World::example(&policy);
+    let locations = Locations::new(&policy, &world.context, &world.filesystem);
+    let run = runs_in(&policy, "grep -r x .")
+        .into_iter()
+        .next()
+        .or_fail()?;
+    let effect = run.effects.first().or_fail()?;
+    let changes = Changes::default();
+    let work = Cell::new(0);
+    let fs = FsView {
+        fs: &world.filesystem,
+        changes: &changes,
+        work: &work,
+    };
+    let lists = lets(&[("broad", &["/nowhere/**"]), ("secrets", &["**/.env"])]);
+    for source in [
+        "(false && inside(broad)) || inside(secrets)",
+        "inside(broad) || inside(secrets)",
+        "inside(secrets) || inside(broad)",
+    ] {
+        let condition = Condition::compile(source, &Subject::Access, &lists)
+            .map_err(|err| err.message)
+            .or_fail()?;
+        let answer = condition.evaluate(&View::Access {
+            effect,
+            locations: &locations,
+            fs: &fs,
+        });
+        expect_that!(answer, ok(eq(&Truth::Yes)), "{source}");
+    }
+    expect_that!(work.get(), eq(0), "the walk's own budget is untouched");
+    Ok(())
+}
+
+/// A call that CEL meets only after an unknown name is still answered: `x || unknown` is true
+/// when `x` is.
+#[gtest]
+fn calls_behind_an_unknown_are_answered() {
+    let none = BTreeMap::new();
+    for (source, expected) in [
+        ("flag(\"-q\") || git.force", Truth::Yes),
+        ("git.force || flag(\"-q\")", Truth::Yes),
+        ("git.force && flag(\"--dry-run\")", Truth::No),
+    ] {
+        expect_that!(
+            truth(source, "git push", &none, "git push -q origin main"),
+            ok(eq(&expected)),
+            "{source}"
+        );
+    }
 }
