@@ -69,8 +69,8 @@ const SKIPPED: &[(&str, usize, &str)] = &[
         "the push goes to a remote `ls` names, which the stand-in cannot tell from a repository \
          here",
     ),
-    ("opaque-code.toml", 20, "the image has no node"),
-    ("opaque-code.toml", 44, "the image has no node"),
+    ("opaque-code.toml", 25, "the image has no node"),
+    ("opaque-code.toml", 49, "the image has no node"),
 ];
 
 /// A corpus case whose effects the engine is known to leave unpredicted.
