@@ -220,8 +220,8 @@ impl Fixture {
 
 impl Filesystem for Fixture {
     /// Every directory of a fixture is searchable.
-    fn searchable(&self, path: &AbsPath) -> Truth {
-        Truth::from_bool(self.entry(path) == Some(Entry::Directory))
+    fn searchable(&self, _path: &AbsPath) -> Truth {
+        Truth::Yes
     }
 
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
@@ -510,16 +510,10 @@ impl FsView<'_> {
 
     /// Returns whether `cd` into `path` works: it leads to a directory the user may search.
     pub(crate) fn enters(&self, path: &AbsPath) -> Truth {
-        match self.resolve(path.as_str(), true) {
-            None => Truth::Unknown,
-            Some(physical) => match self.entry(&physical) {
-                Some(Entry::Directory) => self.fs.searchable(&physical),
-                Some(Entry::Missing | Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => {
-                    Truth::No
-                }
-                None => Truth::Unknown,
-            },
-        }
+        let searchable = self
+            .resolve(path.as_str(), true)
+            .map_or(Truth::Unknown, |physical| self.fs.searchable(&physical));
+        self.is_directory(path).and(searchable)
     }
 
     /// Returns whether some path strictly below `root` matches `pattern` on the filesystem.

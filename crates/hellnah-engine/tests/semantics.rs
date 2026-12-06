@@ -1174,15 +1174,7 @@ impl Filesystem for Searchable {
     }
 
     fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>> {
-        match path.as_str() {
-            "/w" => Some(
-                [".env", "locked", "maybe", "open"]
-                    .map(str::to_owned)
-                    .to_vec(),
-            ),
-            "/w/open" | "/w/locked" | "/w/maybe" => Some(Vec::new()),
-            _ => OneFile.list(path, limit),
-        }
+        OneFile.list(path, limit)
     }
 
     fn searchable(&self, path: &AbsPath) -> Truth {
@@ -1194,17 +1186,21 @@ impl Filesystem for Searchable {
     }
 }
 
-/// `cd` works into a directory the user may search, fails into one the user may not, and may
-/// do either into one the filesystem cannot tell about, so `;` decides the rest in each
-/// directory it may be in.
+/// `cd` works into a directory the user may search and fails into one the user may not. It may
+/// do either into one the filesystem cannot tell about, through a name with `..`, whose
+/// earlier components the shell checks too, or where a redirection or a restricted shell can
+/// fail it.
 #[gtest]
 fn cd_works_into_a_searchable_directory() -> Result<()> {
-    // From `/w`, `../x` is outside the workspace; from a directory in it, it is inside. The
-    // context leaves `CDPATH` unknown, which may lead a relative name anywhere.
+    // The context leaves `CDPATH` unknown, which may lead a relative name anywhere.
     for (command, expected) in [
-        ("cd /w/open; rm -rf ../x", Defer),
-        ("cd /w/locked; rm -rf ../x", Ask),
-        ("cd /w/maybe; rm -rf ../x", Ask),
+        ("cd /w/open || rm -rf /", Defer),
+        ("cd /w/locked && rm -rf /", Defer),
+        ("cd /w/maybe && rm -rf /", Deny),
+        ("cd /w/maybe || rm -rf /", Deny),
+        ("cd /w/open/../open || rm -rf /", Deny),
+        ("cd /w/open < /nowhere || rm -rf /", Deny),
+        ("set -r; cd /w/open || rm -rf /", Unknown),
     ] {
         let request = Request {
             action: shell(command, &[Dialect::Bash]),
@@ -1339,7 +1335,7 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
         ("exec git status; git push --force", Defer),
         ("exec ls; git push --force", Allow),
         // A redirection that fails keeps `exec` from running, and bash goes on to the push.
-        ("exec ls </missing; git push --force", Unknown),
+        ("exec ls </missing; git push --force", Deny),
         ("exec git push --force", Deny),
         ("(exec true); git push --force", Deny),
         // Without a command, `exec` only applies its redirections to the shell.

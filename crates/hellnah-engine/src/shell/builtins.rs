@@ -267,6 +267,9 @@ impl Walker<'_, '_> {
     /// `cd`, which works into a directory the user may search, fails into a path that is no
     /// directory, and otherwise forks into a path where it worked and one where it did not.
     ///
+    /// A name with a `..` component always forks: the shells check the components before it,
+    /// which the resolved path no longer shows, and bash and zsh fall back differently.
+    ///
     /// Only the forms [`cd_target`] reads have a known target; any other, and `pushd`, `popd`
     /// and `chdir`, leave the directory unknown where they worked.
     fn cd(&self, state: State, name: &str, args: &[Arg]) -> Outcomes {
@@ -275,7 +278,7 @@ impl Walker<'_, '_> {
         } else {
             None
         };
-        let cwd = match target {
+        let cwd = match &target {
             Some(CdTarget::Home) => match self.var(&state, "HOME") {
                 Value::Literal(home) if !home.is_empty() => self.entered(&state, &home, false),
                 Value::Literal(_) | Value::Unset | Value::Integer | Value::Unknown => {
@@ -284,20 +287,24 @@ impl Walker<'_, '_> {
             },
             // `CDPATH` can send a relative name anywhere.
             Some(CdTarget::Dir { text, physical }) => {
-                let searched = !skips_cdpath(&text)
+                let searched = !skips_cdpath(text)
                     && !matches!(self.var(&state, "CDPATH"), Value::Unset)
                     && self.var(&state, "CDPATH") != Value::Literal(String::new());
                 if searched {
                     Cwd::unknown()
                 } else {
-                    self.entered(&state, &text, physical)
+                    self.entered(&state, text, *physical)
                 }
             }
             None => Cwd::unknown(),
         };
+        let climbs = match &target {
+            Some(CdTarget::Dir { text, .. }) => text.split('/').any(|part| part == ".."),
+            Some(CdTarget::Home) | None => false,
+        };
         let enters = match &cwd.physical {
-            Place::Exact(path) => self.view(&state).enters(path),
-            Place::Below(_) | Place::Unknown => Truth::Unknown,
+            Place::Exact(path) if !climbs => self.view(&state).enters(path),
+            Place::Exact(_) | Place::Below(_) | Place::Unknown => Truth::Unknown,
         };
         let mut moved = state.clone();
         match state.cwd.logical.exact() {

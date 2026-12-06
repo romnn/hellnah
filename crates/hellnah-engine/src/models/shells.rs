@@ -186,7 +186,8 @@ pub(crate) fn is_plain_letter(letter: char, dialect: &Dialect, enable: bool) -> 
     match dialect {
         Dialect::Zsh => "euxvnlf".contains(letter),
         Dialect::Bash | Dialect::Sh | Dialect::Unmodeled(_) => {
-            "euxvnlrphbmCETH".contains(letter) || (enable && letter == 'B')
+            // `-r` makes the shell restricted, which refuses every `cd`.
+            "euxvnlphbmCETH".contains(letter) || (enable && letter == 'B')
         }
     }
 }
