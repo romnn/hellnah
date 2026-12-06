@@ -426,6 +426,12 @@ fn values_and_flags_are_read_from_the_parse() {
             "gh pr checks 12 --web=false",
             Truth::Unknown,
         ),
+        (
+            "value(\"--no-web\") == \"\"",
+            "gh pr checks",
+            "gh pr checks 12 --web=false",
+            Truth::Unknown,
+        ),
         ("flags == []", "ls", "ls -l", Truth::Unknown),
         ("flags == []", "ls", "ls src", Truth::Yes),
     ] {

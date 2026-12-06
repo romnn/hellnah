@@ -336,6 +336,10 @@ impl Parsed {
                 Some(long) if *negated => format!("--no-{long}"),
                 _ => key.clone(),
             };
+            // The name `flags` gives it names it too.
+            if !spellings.contains(&name) {
+                spellings.push(name.clone());
+            }
             let given = match (value, option.takes) {
                 _ if *negated => Given::Switch,
                 (Some(Arg::Literal(text)), _) => Given::Text(text.clone()),
@@ -364,7 +368,7 @@ pub(crate) struct Occurrence {
     pub(crate) name: String,
     /// The option it gives, the same for its negation: its canonical name without `--no-`.
     pub(crate) key: String,
-    /// The spellings that name the option, the canonical one and the word as written included.
+    /// The spellings that name the option: its names, `name`, and the word as written.
     pub(crate) spellings: Vec<String>,
     pub(crate) given: Given,
     /// Whether it comes before the program's command, as git's `-C` does.
