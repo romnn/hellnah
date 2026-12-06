@@ -221,10 +221,9 @@ impl<'policy> Evaluator<'policy> {
             self.runs += 1;
             self.all_allowed &= allowed && run.program.is_some();
             let reason = match &run.program {
-                Some(program) if !allowed => Some(format!(
-                    "no rule allows `{}`",
-                    shortened(&program.command_line())
-                )),
+                Some(program) if !allowed => {
+                    Some(format!("no rule allows `{}`", program.command_line()))
+                }
                 Some(_) => None,
                 None => Some("an allow covers commands, never a file tool".to_owned()),
             };
@@ -351,15 +350,6 @@ impl<'policy> Evaluator<'policy> {
             reached: self.reached,
             trace: self.trace,
         }
-    }
-}
-
-/// Returns a command line cut to a length a reason can carry.
-fn shortened(line: &str) -> String {
-    const LIMIT: usize = 80;
-    match line.char_indices().nth(LIMIT) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line.to_owned(),
     }
 }
 
