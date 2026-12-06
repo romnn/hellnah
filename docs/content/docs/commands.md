@@ -52,8 +52,8 @@ Where configuration can decide it, the fact is unknown. Two examples from git:
 - `git.unpinned_lease` is `yes` for a `--force-with-lease` whose expected value can move, as the
   remote-tracking branch does when a background fetch updates it. A lease that names a commit id,
   in full or abbreviated as `--force-with-lease=main:c9b2915` does after a rebase, is unknown, since
-  a ref with an abbreviation's name would win, so a policy that denies force pushes leaves it to its
-  other rules.
+  a ref with an abbreviation's name would win and a full id's length depends on the repository's
+  hash, so a rule that denies it asks instead.
 
 ## Files
 

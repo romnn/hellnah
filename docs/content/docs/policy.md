@@ -128,26 +128,25 @@ examples = [
 ```
 
 - **`command`** is a program and its subcommand, or a list of them. `hellnah` skips global options
-  before the subcommand, so `git -C repo reset --hard` matches too. `"*"`, alone, names every
-  program.
+  before the subcommand, so `git -C repo reset --hard` matches too. The subcommand is the one the
+  program's model reads: `git stash push` is `git stash`, so a rule names `git stash`. `"*"`,
+  alone, names every program, and file-tool calls too.
 - **`when`** is one expression over what the call does, such as `git.hard`, `flag("--patch")`,
   `args == ["--help"]` or `read_only`, joined with `&&`, `||` and `!`.
   [Commands `hellnah` reads]({{< ref "commands.md" >}}) lists what each program reports; a name
   the program does not report fails the load. Without `when`, the rule covers every call of its
   `command`.
 - **`then`** and **`else`** are `deny`, `ask` or `allow`: `then` where `when` holds, and `else`, if
-  given, where it does not. An allow states what the call does, so an option nobody listed falls to
-  `else`.
-
-When `hellnah` cannot tell whether `when` holds for a command the rule names, a deny or an ask asks
-the user.
+  given, where it does not. An allow states what the call does, so a call that does more, such as
+  one with an option the allow does not list, is not allowed.
 
 ### Programs hellnah has no model for
 
 For a program it has no model for, `hellnah` reads the words after the name front to back, so
 `command = "docker volume rm"` works without one. An option stops that reading, since `hellnah`
-cannot know whether it takes a value, so whether the rule covers the call is unknown, and so is
-`flag()` for any word with a dash. An `[options]` table says which options take a value, so the
+cannot know whether it takes a value: unless the words before it already rule the command out, as
+for `docker --version`, whether the rule covers the call is unknown. `flag()` is unknown for any
+word with a dash it cannot place. An `[options]` table says which options take a value, so the
 reading goes past them and `flag()` finds the options listed:
 
 ```toml
@@ -188,22 +187,36 @@ Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Wr
 `when` is one expression in a small, checked part of [CEL](https://cel.dev). It holds:
 
 - `&&`, `||`, `!` and parentheses;
-- names: a program's facts, such as `git.force`, and `read_only`, `dynamic_code` and `args`, the
-  words after the command's subcommand;
-- `flag()`, true when the call gives any of the options it names, as the program reads them, such
-  as `flag("-f", "--force")`; `inside()` and `outside()` for an access rule; each takes strings or
-  `[let]` lists, and means "any of";
-- `in` against a list, `==` and `!=` with a value of the name's type, `.all()` and `.exists()`
-  over a list, and `startsWith`, `endsWith` and `matches` with a string in quotes.
+- a program's facts, such as `git.force`, and `read_only` and `dynamic_code`. A rule may read a
+  fact only when every command it names reports it;
+- `args`, the words after those the rule's `command` names, or every word for a rule on a whole
+  program or `"*"`. It is unknown when any word is, or when an option before the subcommand moves
+  the words, as in `git -C . reset --hard`;
+- `flag()`, true when the call gives any of the options it names, as the program's model or an
+  `[options]` table places them, such as `flag("-f", "--force")`. A rule on a subcommand reads only
+  that subcommand's options; a rule on a whole program, or `"*"`, also reads the program's own
+  options before the subcommand. `flag("--git-dir=/tmp")` asks for that option with that value.
+  Where no reading places the options, as for `gh pr merge` today, `flag()` is unknown;
+- `inside()` and `outside()` for an access rule, which take `[let]` lists or the built-in
+  locations, never a path itself. `outside()` holds when the path is in none of them for certain,
+  so a link in the workspace to a file elsewhere is both inside and outside it;
+- `in` against a `[let]` list or a list of strings in quotes, `==` and `!=` with a value of the
+  name's type, `.all()` and `.exists()` over a list, and `startsWith`, `endsWith` and `matches`
+  with a string in quotes. `matches` searches with a regular expression, so `^…$` makes it match
+  the whole string.
 
 Arithmetic, `?:`, `has()`, indexing such as `args[0]` and building strings fail the load, as do a
 name the subject does not provide, a value of the wrong type and a pattern that does not compile.
 A misspelled or misplaced name therefore never leaves a rule silently unable to answer.
 
+On a file-tool call, a `"*"` rule's `flag()` and `dynamic_code` are false and its `args` unknown.
+
 When `hellnah` cannot work out a value, such as whether `git push "$branch"` forces, the value is
 unknown, and so is the condition unless the rest settles it: `false && unknown` is false. A deny or
-ask on a command the rule names then asks, since that program runs and you decide; an allow, a
-`"*"` rule and an access rule give no answer, and keep the call from being allowed.
+ask then asks, when the call surely runs the command the rule names and only `when` is unknown,
+since that program runs and you decide. Otherwise, as when it is unknown whether the rule's command
+runs at all, and for an allow, a `"*"` rule or an access rule, the rule gives no answer and keeps
+the call from being allowed.
 
 ## Examples
 
