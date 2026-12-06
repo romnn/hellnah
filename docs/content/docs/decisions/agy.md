@@ -7,7 +7,7 @@ weight: 4
 # agy
 
 `hellnah hook agy` answers agy's `PreToolUse` hook for `run_command` and `write_file`.
-[Getting started]({{< ref "/docs/getting-started.md#4-try-it-in-log-only-mode" >}}) shows how to
+[Getting started]({{< ref "/docs/getting-started.md#4-register-it-in-log-only-mode" >}}) shows how to
 register it.
 
 Register it in agy's global hooks file, `~/.gemini/config/hooks.json`. agy skips a workspace's own

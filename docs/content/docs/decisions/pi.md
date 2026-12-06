@@ -9,7 +9,7 @@ weight: 5
 pi has no permission system of its own, so `hellnah` comes as an extension,
 [`integrations/pi/hellnah.ts`](https://github.com/romnn/hellnah/blob/main/integrations/pi/hellnah.ts),
 which runs `hellnah hook pi` for every tool call.
-[Getting started]({{< ref "/docs/getting-started.md#4-try-it-in-log-only-mode" >}}) shows how to
+[Getting started]({{< ref "/docs/getting-started.md#4-register-it-in-log-only-mode" >}}) shows how to
 install it.
 
 ## What each decision does

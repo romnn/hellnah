@@ -9,7 +9,7 @@ weight: 3
 OpenCode has no command hook, so `hellnah` comes as a plugin,
 [`integrations/opencode/hellnah.ts`](https://github.com/romnn/hellnah/blob/main/integrations/opencode/hellnah.ts),
 which runs `hellnah hook opencode` for every tool call.
-[Getting started]({{< ref "/docs/getting-started.md#4-try-it-in-log-only-mode" >}}) shows how to
+[Getting started]({{< ref "/docs/getting-started.md#4-register-it-in-log-only-mode" >}}) shows how to
 install it.
 
 ## What each decision does

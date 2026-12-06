@@ -7,7 +7,7 @@ weight: 2
 # Codex
 
 `hellnah hook codex` answers Codex's `PreToolUse` hook for shell commands and `apply_patch`.
-[Getting started]({{< ref "/docs/getting-started.md#4-try-it-in-log-only-mode" >}}) shows how to
+[Getting started]({{< ref "/docs/getting-started.md#4-register-it-in-log-only-mode" >}}) shows how to
 register it.
 
 Codex's hook can deny a call, but can neither ask nor allow. So in Codex, `hellnah` adds denies and
@@ -37,6 +37,7 @@ Codex runs a call without the hook's answer when:
   fi
   ```
 - **you have not trusted the hook.** Codex skips a hook until you trust it under `/hooks`, and again
-  after its definition changes, such as when you turn off log-only mode.
+  after its definition or its place among the hooks changes. The command never changes, since the
+  mode is a setting in the policy.
 - **the agent types into a running program.** A command written to a shell or interpreter through
   `write_stdin` reaches no hook, so only the command that started the program is decided.

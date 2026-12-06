@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Install hellnah, write your rules, try it in log-only mode, then let it answer every call.
+description: Install hellnah, write your rules, register its hook in log-only mode, then let it answer every call.
 weight: 1
 ---
 
@@ -66,13 +66,29 @@ secrets in a command with made-up values. Ask me where you are unsure.
 
 `hellnah test` runs every rule's examples and every corpus case. Run it after each change to the
 policy, and before you deploy one: a policy that fails to load denies every call `hellnah` decides,
-in every harness, unless it runs in log-only mode.
+in every harness, unless its `[settings]` load and put that harness in log-only mode.
 [Testing a policy]({{< ref "testing.md" >}}) explains what it checks and how to read a failure.
 
-## 4. Try it in log-only mode
+## 4. Register it in log-only mode
 
 In log-only mode `hellnah` answers nothing and appends what it would have answered to a file, so you
-can compare it with what your sessions did. Register it with your harness:
+can compare it with what your sessions did. The mode and the file are settings in the policy, so the
+hook's command never changes: turning log-only mode on or off is an edit to the policy, not to the
+harness. Add them to the policy's one `[settings]` table, which the example policy already has:
+
+```toml {title="~/.config/hellnah/default.toml", hl_lines=["2-5"]}
+[settings]
+log = "~/.local/state/hellnah/decisions.jsonl"
+
+[settings.claude]
+mode = "log_only"
+```
+
+Each harness has its own `[settings.<harness>]` table: `claude`, `codex`, `agy`, `opencode` and
+`pi`. A harness without one is answered. `hellnah` logs every call it decides while `log` is set,
+in log-only mode or not.
+
+Then register the hook:
 
 {{< tabs group="harness" >}}
 {{< tab name="claude" label="Claude Code" >}}
@@ -85,8 +101,8 @@ can compare it with what your sessions did. Register it with your harness:
         "hooks": [
           {
             "type": "command",
-            "command": "hellnah hook claude --log-only ~/.local/state/hellnah/decisions.jsonl",
-            "onFailure": "continue"
+            "command": "hellnah hook claude",
+            "onFailure": "block"
           }
         ]
       }
@@ -94,6 +110,9 @@ can compare it with what your sessions did. Register it with your harness:
   }
 }
 ```
+
+`"onFailure": "block"` blocks the call when `hellnah` cannot run at all, such as when the binary is
+missing.
 {{< /tab >}}
 {{< tab name="codex" label="Codex" >}}
 ```toml {title="~/.codex/config.toml"}
@@ -102,10 +121,12 @@ matcher = "^(Bash|apply_patch)$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = "hellnah hook codex --log-only ~/.local/state/hellnah/decisions.jsonl"
+command = "hellnah hook codex"
 ```
 
-Then start Codex and trust the hook under `/hooks`. Codex skips a hook until you trust it.
+Put it first among the `PreToolUse` hooks: Codex keys a hook's trust by its place in the list, so a
+hook added above it makes you trust it again. Then start Codex and trust the hook under `/hooks`.
+Codex skips a hook until you trust it.
 {{< /tab >}}
 {{< tab name="opencode" label="OpenCode" >}}
 Copy the plugin into OpenCode's plugin directory:
@@ -114,18 +135,6 @@ Copy the plugin into OpenCode's plugin directory:
 mkdir -p ~/.config/opencode/plugins
 curl -fsSL -o ~/.config/opencode/plugins/hellnah.ts \
   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/opencode/hellnah.ts
-```
-
-Then add log-only mode to `ARGS` in the copy. The log needs a full path, since the plugin starts
-`hellnah` without a shell and nothing expands `~`:
-
-```ts {title="~/.config/opencode/plugins/hellnah.ts"}
-const ARGS = [
-  "hook",
-  "opencode",
-  "--log-only",
-  `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
-]
 ```
 {{< /tab >}}
 {{< tab name="agy" label="agy" >}}
@@ -138,7 +147,7 @@ const ARGS = [
         "hooks": [
           {
             "type": "command",
-            "command": "hellnah hook agy --log-only ~/.local/state/hellnah/decisions.jsonl"
+            "command": "hellnah hook agy"
           }
         ]
       }
@@ -158,18 +167,6 @@ mkdir -p ~/.pi/agent/extensions
 curl -fsSL -o ~/.pi/agent/extensions/hellnah.ts \
   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/pi/hellnah.ts
 ```
-
-Then add log-only mode to `ARGS` in the copy. The log needs a full path, since the extension starts
-`hellnah` without a shell and nothing expands `~`:
-
-```ts {title="~/.pi/agent/extensions/hellnah.ts"}
-const ARGS = [
-  "hook",
-  "pi",
-  "--log-only",
-  `${process.env.HOME}/.local/state/hellnah/decisions.jsonl`,
-]
-```
 {{< /tab >}}
 {{< /tabs >}}
 
@@ -178,70 +175,19 @@ what each line holds and how to find the calls where `hellnah` would have answer
 
 ## 5. Turn it on
 
-Once the log looks right, let `hellnah` answer:
+Once the log looks right, let `hellnah` answer: remove the harness's `mode` line, or set it to
+`"answer"`. The next call is answered, with no change to the hook.
 
-{{< tabs group="harness" >}}
-{{< tab name="claude" label="Claude Code" >}}
-Replace the hook's command, and let a crash or a timeout block the call rather than let it through:
+```toml {title="~/.config/hellnah/default.toml", hl_lines=[5]}
+[settings]
+log = "~/.local/state/hellnah/decisions.jsonl"
 
-```json {title="~/.claude/settings.json", hl_lines=["3-4"]}
-{
-  "type": "command",
-  "command": "hellnah hook claude",
-  "onFailure": "block"
-}
-```
-{{< /tab >}}
-{{< tab name="codex" label="Codex" >}}
-Replace the hook's command:
-
-```toml {title="~/.codex/config.toml", hl_lines=[6]}
-[[hooks.PreToolUse]]
-matcher = "^(Bash|apply_patch)$"
-
-[[hooks.PreToolUse.hooks]]
-type = "command"
-command = "hellnah hook codex"
+[settings.claude]
+mode = "answer"
 ```
 
-Then trust the changed hook under `/hooks`. Until you do, Codex skips it and runs every call.
-{{< /tab >}}
-{{< tab name="opencode" label="OpenCode" >}}
-Set `ARGS` in the plugin back to how it came:
-
-```ts {title="~/.config/opencode/plugins/hellnah.ts"}
-const ARGS = ["hook", "opencode"]
-```
-{{< /tab >}}
-{{< tab name="agy" label="agy" >}}
-Replace the hook's command:
-
-```json {title="~/.gemini/config/hooks.json", hl_lines=[9]}
-{
-  "hellnah": {
-    "PreToolUse": [
-      {
-        "matcher": "run_command|write_file",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "hellnah hook agy"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-{{< /tab >}}
-{{< tab name="pi" label="pi" >}}
-Set `ARGS` in the extension back to how it came:
-
-```ts {title="~/.pi/agent/extensions/hellnah.ts"}
-const ARGS = ["hook", "pi"]
-```
-{{< /tab >}}
-{{< /tabs >}}
+Once you have also removed the harness's own permission rules, never put it back in log-only mode:
+the harness would then have no rules at all.
 
 A call the policy denies now stops with the rule's `reason`, which the agent reads. What an ask
 or an allow does depends on the harness; [Decisions]({{< ref "decisions" >}}) shows it for each.

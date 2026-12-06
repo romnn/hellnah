@@ -4,18 +4,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use googletest::prelude::*;
 use hellnah_engine::{
-    AbsPath, Action, Context, Decision, Dialect, Entry, FileAccess, Filesystem, Policy, Request,
-    Truth,
+    AbsPath, Action, Context, Decision, Dialect, Entry, FileAccess, Filesystem, Mode, Policy,
+    PolicyFiles, Request, Truth,
 };
 use indoc::indoc;
 
 /// A policy with one rule per kind of protection the tests below exercise.
 const POLICY: &str = r#"
+[settings]
+programs = ["/usr/bin/*"]
+
 [locations]
 git_dirs = ["**/.git", "**/.git/**"]
 secrets = ["**/.env"]
 irreplaceable = ["/", "~"]
-programs = ["/usr/bin/*"]
 
 [fixture]
 paths = ["/w/.git/HEAD", "/w/build/out.o", "/w/settings", "/w/config/", "/etc/hosts"]
@@ -625,8 +627,10 @@ fn unread_forms_are_unknown() -> Result<()> {
 fn identity_is_the_file_that_runs() -> Result<()> {
     let policy = Policy::parse(
         r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
         [fixture]
         paths = ["/usr/bin/cat"]
         executables = ["/bin/cat", "/w/ls", "/usr/bin/tool"]
@@ -662,8 +666,10 @@ fn identity_is_the_file_that_runs() -> Result<()> {
 #[gtest]
 fn a_script_runs_from_where_its_path_leads() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*", "~/skills/**"]
+
+        [locations]
         secrets = ["~/.ssh/**"]
 
         [fixture]
@@ -740,8 +746,10 @@ fn a_script_runs_from_where_its_path_leads() -> Result<()> {
 #[gtest]
 fn outside_exempts_locations_from_inside() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
         git_directories = ["**/.git/**"]
 
         [fixture]
@@ -783,8 +791,10 @@ fn outside_exempts_locations_from_inside() -> Result<()> {
 #[gtest]
 fn repository_paths_follow_the_c_directory() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
         other = ["/other/**"]
 
         [fixture]
@@ -823,8 +833,10 @@ fn repository_paths_follow_the_c_directory() -> Result<()> {
 #[gtest]
 fn readers_change_nothing() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
         secrets = ["~/.ssh/**"]
 
         [fixture]
@@ -884,8 +896,10 @@ fn readers_change_nothing() -> Result<()> {
     // An awk operand of unknown text may be an option that writes, so the call is opaque even
     // where only writes are guarded.
     let writes = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
 
         [fixture]
         executables = ["/usr/bin/awk"]
@@ -922,8 +936,10 @@ fn tmp_holds_the_system_aliases() -> Result<()> {
         Ask
     };
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
 
         [fixture]
         executables = ["/usr/bin/touch"]
@@ -960,8 +976,10 @@ fn tmp_holds_the_system_aliases() -> Result<()> {
 #[gtest]
 fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*", "~/tools/*"]
+
+        [locations]
 
         [fixture]
         executables = [
@@ -1010,8 +1028,10 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
 #[gtest]
 fn a_failed_ln_leaves_its_link_unknown() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
         secrets = ["~/.ssh/**"]
 
         [fixture]
@@ -1358,8 +1378,10 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
 #[gtest]
 fn receive_pack_runs_a_program() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
 
         [fixture]
         executables = ["/usr/bin/git"]
@@ -1400,8 +1422,10 @@ fn receive_pack_runs_a_program() -> Result<()> {
 #[gtest]
 fn only_an_object_id_pins_a_lease() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
 
         [fixture]
         executables = ["/usr/bin/git"]
@@ -1647,9 +1671,11 @@ fn files_combine_in_any_order() -> Result<()> {
     let locations = (
         "locations.toml",
         r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
         [locations]
         secrets = ["**/.env"]
-        programs = ["/usr/bin/*"]
         [fixture]
         executables = ["/usr/bin/cat", "/usr/bin/git"]
         "#,
@@ -1983,8 +2009,10 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
 #[gtest]
 fn kubectl_named_kubeconfig() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
 
         [fixture]
         executables = ["/usr/bin/kubectl"]
@@ -2120,8 +2148,10 @@ fn kubectl_named_kubeconfig() -> Result<()> {
 #[gtest]
 fn tmux_default_server() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
 
         [fixture]
         executables = ["/usr/bin/tmux"]
@@ -2161,8 +2191,10 @@ fn tmux_default_server() -> Result<()> {
 #[gtest]
 fn options_before_the_subcommand() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
 
         [fixture]
         executables = ["/usr/bin/docker", "/usr/bin/codex", "/usr/bin/agentmux"]
@@ -2238,8 +2270,10 @@ fn options_before_the_subcommand() -> Result<()> {
 #[gtest]
 fn a_rule_on_git_reads_its_own_options() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
 
         [fixture]
         executables = ["/usr/bin/git"]
@@ -2287,8 +2321,10 @@ fn a_rule_on_git_reads_its_own_options() -> Result<()> {
 #[gtest]
 fn git_reads_an_option_after_a_dashdash_value() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
 
         [fixture]
         executables = ["/usr/bin/git"]
@@ -2335,8 +2371,10 @@ fn models_read_their_own_options() -> Result<()> {
     // An allow for every call and an ask on an option, so an option that is not given allows,
     // one that is given asks, and one the model cannot rule out is left to the harness.
     let options = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
 
         [fixture]
         executables = ["/usr/bin/git", "/usr/bin/grep"]
@@ -2438,8 +2476,10 @@ fn models_read_their_own_options() -> Result<()> {
     // A deny for an effect on a path named like an option or value and an ask for one on `f`,
     // so the deny shows such a path is acted on.
     let paths = Policy::parse(indoc! {r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
         dashed = ["**/--patch", "**/--end-of-options", "/w/--", "/w/-", "/w/message"]
         stashed = ["/w/f"]
 
@@ -2499,8 +2539,10 @@ fn models_read_their_own_options() -> Result<()> {
 fn negative_examples_see_untrusted_matches() -> Result<()> {
     let policy = Policy::parse(
         r#"
-        [locations]
+        [settings]
         programs = ["/usr/bin/*"]
+
+        [locations]
         [[rule]]
         decision = "allow"
         run = "ls"
@@ -2538,5 +2580,69 @@ fn broken_examples_are_reported() -> Result<()> {
         failures.keys().collect::<Vec<_>>(),
         unordered_elements_are![eq(&"git push origin main"), eq(&"git push -f")]
     );
+    Ok(())
+}
+
+/// The settings are checked as the policy loads: given once, with known keys, a log that is
+/// absolute and no policy file, a log for log-only mode, and `programs` moved out of the
+/// locations.
+#[gtest]
+fn settings_are_checked_as_the_policy_loads() -> Result<()> {
+    let refused = |files: &[(&str, &str)]| {
+        PolicyFiles::parse(files.iter().copied())
+            .and_then(PolicyFiles::compile)
+            .err()
+            .map(|err| err.to_string())
+    };
+    for (files, problem) in [
+        (
+            &[
+                ("a", "[settings]\n"),
+                ("b", "[settings.codex]\nmode = \"answer\"\n"),
+            ][..],
+            "are given in a too",
+        ),
+        (
+            &[("a", "[settings.cursor]\nmode = \"answer\"\n")][..],
+            "unknown field",
+        ),
+        (
+            &[("a", "[settings.pi]\nmode = \"quiet\"\n")][..],
+            "unknown variant",
+        ),
+        (
+            &[("a", "[settings]\nlog = \"logs/x.jsonl\"\n")][..],
+            "must be absolute",
+        ),
+        (
+            &[("a", "[settings]\nlog = \"~/hellnah/x.toml\"\n")][..],
+            "must not be a `*.toml`",
+        ),
+        (
+            &[("a", "[settings.agy]\nmode = \"log_only\"\n")][..],
+            "needs a `log` file",
+        ),
+        (
+            &[("a", "[locations]\nprograms = [\"/usr/bin/*\"]\n")][..],
+            "move it to `programs` under [settings]",
+        ),
+    ] {
+        expect_that!(
+            refused(files),
+            some(contains_substring(problem)),
+            "{files:?}"
+        );
+    }
+    let files = PolicyFiles::parse([(
+        "a",
+        indoc! {r#"
+            [settings]
+            log = "~/.local/state/hellnah/decisions.jsonl"
+            [settings.codex]
+            mode = "log_only"
+        "#},
+    )])?;
+    expect_that!(files.settings().codex.mode, eq(Mode::LogOnly));
+    expect_that!(files.settings().claude.mode, eq(Mode::Answer));
     Ok(())
 }

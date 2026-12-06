@@ -21,16 +21,26 @@ An empty `rules.toml` is enough to start. Then check that every case holds:
 
 {{< command "hellnah test" >}}
 
-Then register the hook in log-only mode. It answers nothing and writes what `hellnah` would have
-answered, so your sessions run as before. For Claude Code:
+Then put a harness in log-only mode, where the hook answers nothing and writes what `hellnah` would
+have answered, so your sessions run as before:
+
+```toml {title="~/.config/hellnah/rules.toml"}
+[settings]
+log = "~/.local/state/hellnah/decisions.jsonl"
+
+[settings.claude]
+mode = "log_only"
+```
+
+And register the hook. Its command stays the same when you later let it answer. For Claude Code:
 
 ```json {title="~/.claude/settings.json, under hooks"}
 "PreToolUse": [{
   "matcher": "Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|LS",
   "hooks": [{
     "type": "command",
-    "command": "hellnah hook claude --log-only ~/.local/state/hellnah/decisions.jsonl",
-    "onFailure": "continue"
+    "command": "hellnah hook claude",
+    "onFailure": "block"
   }]
 }]
 ```

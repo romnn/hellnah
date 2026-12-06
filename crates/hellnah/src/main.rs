@@ -42,7 +42,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use hellnah_engine::{
-    Action, CorpusFile, Decision, Environment, Policy, RealFilesystem, Request, Verdict,
+    Action, CorpusFile, Decision, Environment, Mode, Policy, PolicyFiles, RealFilesystem, Request,
+    Settings, Verdict,
 };
 use serde_json::json;
 
@@ -67,9 +68,9 @@ enum Command {
     Hook {
         /// The harness that runs the hook
         harness: Harness,
-        /// Appends what each call would be answered to FILE, one JSON object per line, and
-        /// lets every call go on, so the session runs as if the hook were not there
-        #[arg(long, value_name = "FILE")]
+        /// Replaced by `mode` and `log` in the policy's `[settings]`: the hook denies every
+        /// call that registers it, saying so
+        #[arg(long, value_name = "FILE", hide = true)]
         log_only: Option<PathBuf>,
         /// Decides the call itself, as the child process the hook supervises
         #[arg(long, hide = true)]
@@ -120,10 +121,18 @@ fn main() -> ExitCode {
             harness,
             log_only,
             decide: false,
-        } => supervise(*harness, cli.policy.as_deref(), log_only.as_deref()),
-        Command::Hook {
-            harness, log_only, ..
-        } => {
+        } => match log_only {
+            Some(_) => deny(
+                *harness,
+                &format!(
+                    "`--log-only` is gone: register `hellnah hook {name}`, and in the policy set \
+                     `log` under [settings] and `mode = \"log_only\"` under [settings.{name}]",
+                    name = harness.name()
+                ),
+            ),
+            None => supervise(*harness, cli.policy.as_deref()),
+        },
+        Command::Hook { harness, .. } => {
             let harness = *harness;
             let project_dir = match harness {
                 Harness::Claude => std::env::var("CLAUDE_PROJECT_DIR").ok(),
@@ -150,7 +159,6 @@ fn main() -> ExitCode {
                 harness,
                 policy.as_deref().map_err(String::as_str),
                 &environment,
-                log_only.as_deref(),
             )
         }
     }
@@ -214,13 +222,23 @@ fn temporary_home_policy() -> Option<std::ffi::OsString> {
 
 /// Loads the policy, or explains how to repair it.
 fn load(path: Result<&Path, &str>) -> Result<Policy, String> {
+    parsed(path)?.compile().map_err(not_loaded)
+}
+
+/// Reads and parses the policy's files and checks their settings, or explains how to repair
+/// them.
+fn parsed(path: Result<&Path, &str>) -> Result<PolicyFiles, String> {
     let files = read_policy(path?)?;
-    Policy::parse_files(
+    PolicyFiles::parse(
         files
             .iter()
             .map(|(name, text)| (name.as_str(), text.as_str())),
     )
-    .map_err(|err| format!("the policy does not load: {err}"))
+    .map_err(not_loaded)
+}
+
+fn not_loaded(err: hellnah_engine::PolicyError) -> String {
+    format!("the policy does not load: {err}")
 }
 
 /// Reads the policy at `path`: the file itself, or each `*.toml` file directly in the
@@ -420,54 +438,98 @@ struct Decided {
     outcome: Result<Option<(Vec<Request>, Verdict)>, String>,
 }
 
-fn hook(
-    harness: Harness,
-    path: Result<&Path, &str>,
-    environment: &Environment,
-    log_only: Option<&Path>,
-) -> ExitCode {
+fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) -> ExitCode {
     // A panic is reported once, below, instead of by the default hook.
     std::panic::set_hook(Box::new(|_| {}));
-    let decided =
-        std::panic::catch_unwind(|| decide(harness, path, environment)).unwrap_or_else(|payload| {
-            let message = payload
-                .downcast_ref::<&str>()
-                .map(|message| (*message).to_owned())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown panic".to_owned());
-            Decided {
-                input: String::new(),
-                call: None,
-                outcome: Err(format!("hellnah panicked: {message}")),
-            }
-        });
-    if let Some(log) = log_only {
+    let files = parsed(path);
+    let settings = files.as_ref().ok().map(|files| files.settings().clone());
+    // The mode goes out first, so that the hook knows how to answer even if deciding fails.
+    if let Some(settings) = &settings {
+        let mode = match harness_settings(settings, harness).mode {
+            Mode::Answer => "answer",
+            Mode::LogOnly => "log_only",
+        };
+        let mut stdout = std::io::stdout();
+        if writeln!(stdout, "{}", json!({ "mode": mode }))
+            .and_then(|()| stdout.flush())
+            .is_err()
+        {
+            return ExitCode::from(BLOCKED);
+        }
+    }
+    let decided = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        decide(harness, files, environment)
+    }))
+    .unwrap_or_else(|payload| {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(|message| (*message).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_owned());
+        Decided {
+            input: String::new(),
+            call: None,
+            outcome: Err(format!("hellnah panicked: {message}")),
+        }
+    });
+    if let Some(log) = settings
+        .as_ref()
+        .and_then(|settings| settings.log.as_deref())
+    {
         let time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        if let Some(line) = log_line(&decided, time)
-            && let Err(err) = append(log, &line)
-        {
-            report(&format!("hellnah: cannot log to {}: {err}", log.display()));
-        }
-        return ExitCode::SUCCESS;
-    }
-    match decided.outcome {
-        // The supervising hook answers the harness; the decision gives it only the verdict.
-        Ok(Some((_, verdict))) => {
-            let reasons = shown(verdict.reasons);
-            let verdict = json!({"decision": verdict.decision.name(), "reasons": reasons});
-            if writeln!(std::io::stdout(), "{verdict}").is_ok() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(BLOCKED)
+        if let Some(line) = log_line(&decided, time) {
+            let written = log_path(log, environment.home.as_deref()).and_then(|log| {
+                append(&log, &line).map_err(|err| format!("{}: {err}", log.display()))
+            });
+            if let Err(err) = written {
+                report(&format!("hellnah: cannot log to {err}"));
             }
         }
-        Ok(None) => ExitCode::SUCCESS,
+    }
+    // The supervising hook answers the harness; the decision gives it only the verdict.
+    let verdict = match decided.outcome {
+        Ok(Some((_, verdict))) => verdict,
+        Ok(None) => Verdict {
+            decision: Decision::LetHarnessDecide,
+            reasons: Vec::new(),
+        },
         Err(message) => {
             report(&message);
-            ExitCode::from(BLOCKED)
+            return ExitCode::from(BLOCKED);
         }
+    };
+    let reasons = shown(verdict.reasons);
+    let verdict = json!({"decision": verdict.decision.name(), "reasons": reasons});
+    if writeln!(std::io::stdout(), "{verdict}").is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(BLOCKED)
+    }
+}
+
+/// Returns the settings for one harness.
+const fn harness_settings(
+    settings: &Settings,
+    harness: Harness,
+) -> hellnah_engine::HarnessSettings {
+    match harness {
+        Harness::Claude => settings.claude,
+        Harness::Codex => settings.codex,
+        Harness::Agy => settings.agy,
+        Harness::Opencode => settings.opencode,
+        Harness::Pi => settings.pi,
+    }
+}
+
+/// Returns the log file the settings name, with `~/` taken from `HOME`.
+fn log_path(log: &str, home: Option<&str>) -> Result<PathBuf, String> {
+    match log.strip_prefix("~/") {
+        Some(rest) => home
+            .map(|home| Path::new(home).join(rest))
+            .ok_or_else(|| format!("{log}: HOME is not set")),
+        None => Ok(PathBuf::from(log)),
     }
 }
 
@@ -513,11 +575,15 @@ const DEADLINE: Duration = Duration::from_secs(5);
 /// every way the decision can fail, a crash, an abort, running out of memory or time, or an
 /// answer the harness cannot read included, ends in an answer this process gives: a deny in
 /// the harness's own terms, or in log-only mode the answer that lets the call go on.
-fn supervise(harness: Harness, policy: Option<&Path>, log_only: Option<&Path>) -> ExitCode {
-    let logging = log_only.is_some();
+///
+/// The decision prints the mode first, as soon as it has read the settings, and then its
+/// verdict. A failure before the mode arrives is a deny.
+fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
+    let mode = std::sync::Arc::new(std::sync::OnceLock::new());
+    let logging = || mode.get() == Some(&Mode::LogOnly);
     let mut command = std::process::Command::new(match std::env::current_exe() {
         Ok(program) => program,
-        Err(err) => return fail(harness, logging, &format!("cannot find itself: {err}")),
+        Err(err) => return fail(harness, false, &format!("cannot find itself: {err}")),
     });
     // Each path goes in the word that names its option, so a path starting with `-` stays one.
     let option = |name: &str, path: &Path| {
@@ -529,9 +595,6 @@ fn supervise(harness: Harness, policy: Option<&Path>, log_only: Option<&Path>) -
         command.arg(option("--policy=", policy));
     }
     command.arg("hook").arg(harness.name());
-    if let Some(log) = log_only {
-        command.arg(option("--log-only=", log));
-    }
     let spawned = command
         .arg("--decide")
         .stdin(std::process::Stdio::inherit())
@@ -541,26 +604,22 @@ fn supervise(harness: Harness, policy: Option<&Path>, log_only: Option<&Path>) -
     let mut child = match spawned {
         Ok(child) => child,
         Err(err) => {
-            return fail(
-                harness,
-                logging,
-                &format!("cannot start the decision: {err}"),
-            );
+            return fail(harness, false, &format!("cannot start the decision: {err}"));
         }
     };
     let readers = (
         child
             .stdout
             .take()
-            .map(|pipe| drain(pipe, MAX_VERDICT_BYTES + 1)),
+            .map(|pipe| drain(pipe, MAX_DECISION_BYTES + 1, Some(mode.clone()))),
         child
             .stderr
             .take()
-            .map(|pipe| drain(pipe, MAX_REPORT_BYTES)),
+            .map(|pipe| drain(pipe, MAX_REPORT_BYTES, None)),
     );
     let (Some(Ok(stdout)), Some(Ok(stderr))) = readers else {
         child.kill().ok();
-        return fail(harness, logging, "cannot read the decision");
+        return fail(harness, false, "cannot read the decision");
     };
     let started = std::time::Instant::now();
     let status = loop {
@@ -573,12 +632,12 @@ fn supervise(harness: Harness, policy: Option<&Path>, log_only: Option<&Path>) -
             Ok(None) | Err(_) => {
                 child.kill().ok();
                 let reason = format!("did not decide within {} seconds", DEADLINE.as_secs());
-                return fail(harness, logging, &reason);
+                return fail(harness, logging(), &reason);
             }
         }
     };
     let (Ok(Ok(stdout)), Ok(Ok(stderr))) = (stdout.join(), stderr.join()) else {
-        return fail(harness, logging, "cannot read the decision");
+        return fail(harness, logging(), "cannot read the decision");
     };
     // What a decision reports beside its answer, such as a log it could not write, passes on
     // as far as stderr takes it.
@@ -587,20 +646,20 @@ fn supervise(harness: Harness, policy: Option<&Path>, log_only: Option<&Path>) -
     }
     match status.code() {
         // A call in log-only mode goes on, as if the hook were not there.
-        Some(0) if logging => let_go(harness),
-        Some(0) => match printed_verdict(&stdout) {
+        Some(0) if logging() => let_go(harness),
+        Some(0) => match printed_verdict(after_mode(&stdout)) {
             Some(verdict) => {
                 answer(harness, &verdict).map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
             }
-            None => fail(harness, logging, "gave a verdict the hook cannot read"),
+            None => fail(harness, logging(), "gave a verdict the hook cannot read"),
         },
         Some(BLOCKED_CODE) => {
             let message = String::from_utf8_lossy(&stderr);
             let message = message.trim();
             let message = message.strip_prefix("hellnah: ").unwrap_or(message);
-            fail(harness, logging, message)
+            fail(harness, logging(), message)
         }
-        _ => fail(harness, logging, &format!("failed: {status}")),
+        _ => fail(harness, logging(), &format!("failed: {status}")),
     }
 }
 
@@ -615,15 +674,63 @@ const MAX_REPORT_BYTES: usize = 4096;
 fn drain(
     pipe: impl std::io::Read + Send + 'static,
     keep: usize,
+    mode: Option<std::sync::Arc<std::sync::OnceLock<Mode>>>,
 ) -> std::io::Result<std::thread::JoinHandle<std::io::Result<Vec<u8>>>> {
     std::thread::Builder::new().spawn(move || {
         let mut pipe = pipe;
         let mut kept = Vec::new();
-        let limit = u64::try_from(keep).unwrap_or(u64::MAX);
-        (&mut pipe).take(limit).read_to_end(&mut kept)?;
-        std::io::copy(&mut pipe, &mut std::io::sink())?;
-        Ok(kept)
+        let mut chunk = [0; 4096];
+        loop {
+            let read = pipe.read(&mut chunk)?;
+            if read == 0 {
+                return Ok(kept);
+            }
+            let room = keep.saturating_sub(kept.len()).min(read);
+            kept.extend_from_slice(&chunk[..room]);
+            // The mode is published as soon as its line is whole, for a decision that then
+            // fails to finish.
+            if let Some(mode) = &mode
+                && let Some(printed) = printed_mode(&kept)
+            {
+                mode.set(printed).ok();
+            }
+        }
     })
+}
+
+/// The longest mode line the hook reads from its decision.
+const MAX_MODE_BYTES: usize = 64;
+
+/// The most the hook reads from its decision: the mode line and the verdict.
+const MAX_DECISION_BYTES: usize = MAX_MODE_BYTES + MAX_VERDICT_BYTES;
+
+/// Returns the mode the decision printed as its first line, if that line is whole and a mode.
+fn printed_mode(printed: &[u8]) -> Option<Mode> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Printed {
+        mode: Mode,
+    }
+    let line = &printed[..printed.iter().position(|&byte| byte == b'\n')?];
+    // A struct also reads from an array, which no mode line is.
+    if line.len() > MAX_MODE_BYTES || line.first() != Some(&b'{') {
+        return None;
+    }
+    serde_json::from_slice::<Printed>(line)
+        .ok()
+        .map(|printed| printed.mode)
+}
+
+/// Returns what the decision printed after its mode line, or all of it when it printed none,
+/// as it does when the settings do not load.
+fn after_mode(printed: &[u8]) -> &[u8] {
+    match printed_mode(printed) {
+        Some(_) => printed
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(printed, |end| &printed[end + 1..]),
+        None => printed,
+    }
 }
 
 /// The longest verdict the hook reads from its decision.
@@ -644,12 +751,6 @@ fn printed_verdict(printed: &[u8]) -> Option<Verdict> {
     }
     if printed.len() > MAX_VERDICT_BYTES {
         return None;
-    }
-    if printed.is_empty() {
-        return Some(Verdict {
-            decision: Decision::LetHarnessDecide,
-            reasons: Vec::new(),
-        });
     }
     // A struct also reads from an array, which no verdict is, and reading the bytes directly
     // rejects a field given twice.
@@ -678,16 +779,22 @@ fn fail(harness: Harness, log_only: bool, reason: &str) -> ExitCode {
     if log_only {
         return let_go(harness);
     }
+    deny(
+        harness,
+        &format!("{reason}; the call is blocked. Report the command that caused this."),
+    )
+}
+
+/// Denies the call with a reason, in the harness's own terms.
+fn deny(harness: Harness, reason: &str) -> ExitCode {
     let verdict = Verdict {
         decision: Decision::AlwaysDeny,
-        reasons: vec![format!(
-            "{reason}; the call is blocked. Report the command that caused this."
-        )],
+        reasons: vec![reason.to_owned()],
     };
     if let Some(answer) = answer(harness, &verdict) {
         write_answer(&answer)
     } else {
-        report(&format!("hellnah: {reason}; the call is blocked"));
+        report(&format!("hellnah: {reason}"));
         ExitCode::from(BLOCKED)
     }
 }
@@ -721,7 +828,11 @@ fn write_answer(answer: &str) -> ExitCode {
 const MAX_PAYLOAD_BYTES: u64 = 16 << 20;
 
 /// Decides one payload on stdin.
-fn decide(harness: Harness, path: Result<&Path, &str>, environment: &Environment) -> Decided {
+fn decide(
+    harness: Harness,
+    files: Result<PolicyFiles, String>,
+    environment: &Environment,
+) -> Decided {
     let mut bytes = Vec::new();
     let read = std::io::stdin()
         .take(MAX_PAYLOAD_BYTES + 1)
@@ -771,7 +882,7 @@ fn decide(harness: Harness, path: Result<&Path, &str>, environment: &Environment
             call: Some(call),
             outcome: requests.map(|requests| {
                 (!requests.is_empty()).then(|| {
-                    let verdict = verdict(path, &requests);
+                    let verdict = verdict(files, &requests);
                     (requests, verdict)
                 })
             }),
@@ -789,8 +900,8 @@ fn decide(harness: Harness, path: Result<&Path, &str>, environment: &Environment
 ///
 /// [`Decision`] orders its variants from the least strict to the most, so an allow needs every
 /// request allowed.
-fn verdict(path: Result<&Path, &str>, requests: &[Request]) -> Verdict {
-    let policy = match load(path) {
+fn verdict(files: Result<PolicyFiles, String>, requests: &[Request]) -> Verdict {
+    let policy = match files.and_then(|files| files.compile().map_err(not_loaded)) {
         Ok(policy) => policy,
         // A broken policy cannot tell a hard deny from anything else, so it denies everything.
         Err(message) => {
@@ -993,8 +1104,8 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Call, Decided, Decision, MAX_REASONS_BYTES, MAX_VERDICT_BYTES, bounded, log_line,
-        printed_verdict, shown,
+        Call, Decided, Decision, MAX_REASONS_BYTES, MAX_VERDICT_BYTES, Mode, after_mode, bounded,
+        log_line, printed_mode, printed_verdict, shown,
     };
 
     /// The log reads a call's ids from its raw payload, and records a non-string id as null.
@@ -1018,7 +1129,11 @@ mod tests {
     fn reads_only_verdicts() {
         let read =
             |printed: &str| printed_verdict(printed.as_bytes()).map(|verdict| verdict.decision);
-        assert_eq!(read(""), Some(Decision::LetHarnessDecide));
+        assert_eq!(read(""), None);
+        assert_eq!(
+            read(r#"{"decision":"let_harness_decide","reasons":[]}"#),
+            Some(Decision::LetHarnessDecide)
+        );
         assert_eq!(
             read(r#"{"decision":"ask_user","reasons":["why"]}"#),
             Some(Decision::AskUser)
@@ -1048,6 +1163,18 @@ mod tests {
             printed_verdict(printed.as_bytes()).map(|verdict| verdict.decision),
             Some(Decision::AskUser)
         );
+    }
+
+    /// The hook reads the mode only from a whole first line, and the verdict after it.
+    #[test]
+    fn reads_the_mode_line_first() {
+        let printed = b"{\"mode\":\"log_only\"}\n{\"decision\":\"allow\"}";
+        assert_eq!(printed_mode(printed), Some(Mode::LogOnly));
+        assert_eq!(after_mode(printed), b"{\"decision\":\"allow\"}");
+        assert_eq!(printed_mode(b"{\"mode\":\"log_only\"}"), None);
+        assert_eq!(printed_mode(b"[\"log_only\"]\n"), None);
+        let verdict = b"{\"decision\":\"allow\",\"reasons\":[]}\n";
+        assert_eq!(after_mode(verdict), verdict);
     }
 
     /// An answer keeps the start of its reason however much escaping lengthens it.
