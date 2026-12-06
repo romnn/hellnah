@@ -140,8 +140,10 @@ fn sequencing_follows_success() -> Result<()> {
         // `nowhere` does not exist, so the delete never runs.
         ("cd nowhere && rm -rf ../x", Defer),
         ("cd nowhere; rm -rf ../x", Ask),
-        // Even an existing directory may refuse entry, so `cd` can always fail.
-        ("cd build || rm -rf /", Deny),
+        ("cd nowhere || rm -rf /", Deny),
+        // `cd` into a directory the user may search works, so what runs only where it failed
+        // never runs.
+        ("cd build || rm -rf /", Defer),
     ])?;
     Ok(())
 }
@@ -1159,6 +1161,68 @@ fn context() -> Context {
     }
 }
 
+/// [`OneFile`] with three directories in `/w`: `open`, which the user may search, `locked`,
+/// which the user may not, and `maybe`, which the filesystem cannot tell about; and `link`, a
+/// link to `open`. `/dev/null` is a device.
+struct Searchable;
+
+impl Filesystem for Searchable {
+    fn entry(&self, path: &AbsPath) -> Option<Entry> {
+        match path.as_str() {
+            "/w/open" | "/w/locked" | "/w/maybe" | "/dev" => Some(Entry::Directory),
+            "/w/link" => Some(Entry::Symlink("/w/open".to_owned())),
+            "/dev/null" => Some(Entry::Device),
+            _ => OneFile.entry(path),
+        }
+    }
+
+    fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>> {
+        OneFile.list(path, limit)
+    }
+
+    fn searchable(&self, path: &AbsPath) -> Truth {
+        match path.as_str() {
+            "/w/open" => Truth::Yes,
+            "/w/locked" => Truth::No,
+            _ => Truth::Unknown,
+        }
+    }
+}
+
+/// `cd` surely works into a directory the user may search, by a plain name, before any program
+/// ran. Otherwise it may do either: into a directory the filesystem cannot tell about or calls
+/// unsearchable, which a shell may still enter another way, through `..`, `-P` or a link, which
+/// the shells look up their own ways, after a program that may have changed the filesystem, or
+/// where a redirection or a restricted shell can fail it.
+#[gtest]
+fn cd_works_into_a_searchable_directory() -> Result<()> {
+    // The context leaves `CDPATH` unknown, which may lead a relative name anywhere.
+    for (command, expected) in [
+        ("cd /w/open || rm -rf /", Defer),
+        ("cd /w/locked && rm -rf /", Deny),
+        ("cd /w/maybe && rm -rf /", Deny),
+        ("cd /w/maybe || rm -rf /", Deny),
+        ("cd /w/open/../open || rm -rf /", Deny),
+        ("cd /w/link || rm -rf /", Deny),
+        ("cd -P /w/open || rm -rf /", Deny),
+        ("ls; cd /w/open || rm -rf /", Deny),
+        ("cd /w/open < /nowhere || rm -rf /", Deny),
+        ("{ cd /w/open; } < /nowhere || rm -rf /", Deny),
+        // From /w, `../x` is outside the workspace.
+        ("{ cd /w/open; false; } < /nowhere || rm -rf ../x", Ask),
+        ("f() { cd /w/open; } < /nowhere; f || rm -rf /", Deny),
+        ("set -r; cd /w/open || rm -rf /", Unknown),
+    ] {
+        let request = Request {
+            action: shell(command, &[Dialect::Bash]),
+            context: context(),
+        };
+        let decided = outcome(&hellnah_engine::decide(&policy()?, &request, &Searchable));
+        expect_that!(decided, eq(expected), "{command}");
+    }
+    Ok(())
+}
+
 fn decide(action: Action) -> Result<Expect> {
     let request = Request {
         action,
@@ -1282,7 +1346,7 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
         ("exec git status; git push --force", Defer),
         ("exec ls; git push --force", Allow),
         // A redirection that fails keeps `exec` from running, and bash goes on to the push.
-        ("exec ls </missing; git push --force", Unknown),
+        ("exec ls </missing; git push --force", Deny),
         ("exec git push --force", Deny),
         ("(exec true); git push --force", Deny),
         // Without a command, `exec` only applies its redirections to the shell.

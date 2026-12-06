@@ -37,6 +37,12 @@ pub trait Filesystem {
     /// Returns the names in a directory, following symlinks, or `None` when it cannot be listed
     /// or holds more than `limit` names.
     fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>>;
+
+    /// Returns whether the user may search the directory at `path`, so that `cd` into it
+    /// works: unknown unless the filesystem can tell.
+    fn searchable(&self, _path: &AbsPath) -> Truth {
+        Truth::Unknown
+    }
 }
 
 /// The host's filesystem.
@@ -44,6 +50,10 @@ pub trait Filesystem {
 pub struct RealFilesystem;
 
 impl Filesystem for RealFilesystem {
+    fn searchable(&self, path: &AbsPath) -> Truth {
+        executable(path)
+    }
+
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
         match std::fs::symlink_metadata(path.as_str()) {
             Ok(metadata) if metadata.is_symlink() => std::fs::read_link(path.as_str())
@@ -209,6 +219,11 @@ impl Fixture {
 }
 
 impl Filesystem for Fixture {
+    /// Every directory of a fixture is searchable.
+    fn searchable(&self, _path: &AbsPath) -> Truth {
+        Truth::Yes
+    }
+
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
         let parent = self.follow(&path.parent())?;
         let path = match path.file_name() {
@@ -265,9 +280,15 @@ pub(crate) struct Changes {
     /// Symlinks the command made, by path, with their targets as written, which is all that
     /// is known at those changed paths.
     links: BTreeMap<AbsPath, String>,
+    /// Whether a program ran, which may have changed paths beyond those recorded.
+    programs: bool,
 }
 
 impl Changes {
+    /// Records that a program ran.
+    pub(crate) fn ran_program(&mut self) {
+        self.programs = true;
+    }
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
         if !self.everything {
@@ -306,6 +327,7 @@ impl Changes {
             .filter(|&(path, target)| other.links.get(path) == Some(target))
             .map(|(path, target)| (path.clone(), target.clone()))
             .collect();
+        self.programs |= other.programs;
         if other.everything {
             self.record_everything();
         } else {
@@ -491,6 +513,26 @@ impl FsView<'_> {
                 None => Truth::Unknown,
             },
         }
+    }
+
+    /// Returns whether `cd` into `path` surely works: no program ran before, which may have
+    /// changed what the filesystem shows; every component is a directory, none of them a link
+    /// or changed by the command, so that the kernel follows the path as written; and the user
+    /// may search it. Any other answer is unknown, since a shell may still enter it another way.
+    pub(crate) fn enters(&self, path: &AbsPath) -> bool {
+        if self.changes.programs {
+            return false;
+        }
+        let mut prefix = AbsPath::root();
+        for component in std::iter::once(None).chain(path.components().map(Some)) {
+            if let Some(name) = component {
+                prefix = prefix.child(name);
+            }
+            if self.entry_of(&prefix) != Some(Entry::Directory) {
+                return false;
+            }
+        }
+        self.fs.searchable(path) == Truth::Yes
     }
 
     /// Returns whether some path strictly below `root` matches `pattern` on the filesystem.

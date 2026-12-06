@@ -413,15 +413,18 @@ impl Walker<'_, '_> {
         state
     }
 
-    /// Returns the outcomes of a command that ran after its redirections left `redirected`,
-    /// with a stopped path besides where the command ended one: a redirection that fails
-    /// keeps the command from running, and bash goes on even after `exec` or `exit`, while
-    /// dash exits.
+    /// Returns the outcomes of a command that ran after its redirections left `redirected`: a
+    /// redirection that fails keeps the command from running and fails it, so the command gets
+    /// a failed path in `redirected`, and one that ended gets a stopped path besides, since
+    /// bash goes on even after `exec` or `exit`, while dash exits.
     pub(super) fn after_redirects(
         &mut self,
         mut outcomes: Outcomes,
         redirected: State,
     ) -> Outcomes {
+        if !outcomes.fail.contains(&redirected) {
+            outcomes.fail.push(redirected.clone());
+        }
         if outcomes.ended.any() {
             let reason = "a redirection that may fail and leave the shell running";
             outcomes.add(self.stop(redirected, reason).outcomes);
@@ -805,6 +808,9 @@ impl Walker<'_, '_> {
             specs.extend(fallback(&values).effects);
         }
         let effects = self.resolve_all(&state, &specs);
+        if !builtin {
+            state.changes.ran_program();
+        }
         let program = Program {
             name: name.to_owned(),
             subcommand: behavior.subcommand.clone(),
