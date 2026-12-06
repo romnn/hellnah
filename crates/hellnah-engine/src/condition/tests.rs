@@ -1,0 +1,387 @@
+//! Conditions checked, and evaluated against what the walk makes of real commands.
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+
+use googletest::prelude::*;
+use indoc::indoc;
+
+use super::{Condition, ConditionError, Subject, View};
+use crate::execution::{Execution, Run};
+use crate::fs::{Changes, FsView};
+use crate::path::{AbsPath, Place};
+use crate::policy::{Evaluator, Locations, Named, Policy, World};
+use crate::request::Dialect;
+use crate::truth::Truth;
+
+const POLICY: &str = indoc! {r#"
+    [fixture]
+    paths = ["/w/.env", "/w/README.md"]
+"#};
+
+/// The subject `command = "<program> <subcommand…>"`.
+fn command(words: &str) -> Subject {
+    let mut words = words.split(' ').map(str::to_owned);
+    let program = words.next().unwrap_or_default();
+    Subject::Commands(vec![Named {
+        program,
+        subcommand: words.collect(),
+    }])
+}
+
+fn lets(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
+    entries
+        .iter()
+        .map(|(name, values)| {
+            (
+                (*name).to_owned(),
+                values.iter().map(|&value| value.to_owned()).collect(),
+            )
+        })
+        .collect()
+}
+
+/// Returns why a condition does not load for a subject.
+fn refused(source: &str, subject: &Subject) -> ConditionError {
+    match Condition::compile(source, subject, &lets(&[("near", &["workspace"])])) {
+        Ok(_) => ConditionError {
+            line: 0,
+            column: 0,
+            message: format!("{source:?} loaded"),
+        },
+        Err(err) => err,
+    }
+}
+
+/// Returns every run the walk makes of a bash command in the examples' world.
+fn runs(command: &str) -> Vec<Run> {
+    let policy = Policy::parse(POLICY).unwrap();
+    let world = World::example(&policy);
+    let locations = Locations::new(&policy, &world.context, &world.filesystem);
+    let mut evaluator = Evaluator::new(&policy, &locations);
+    let cwd = AbsPath::parse("/w").map_or(Place::Unknown, Place::Exact);
+    crate::shell::analyze(
+        command,
+        &Dialect::Bash,
+        &cwd,
+        &world.context,
+        &world.filesystem,
+        &mut evaluator,
+    );
+    evaluator
+        .observed
+        .into_iter()
+        .filter_map(|execution| match execution {
+            Execution::Run(run) => Some(*run),
+            Execution::Opaque { .. } => None,
+        })
+        .collect()
+}
+
+/// Evaluates a condition on the first run of the subject's program, or for `"*"` of the
+/// command's last program, that a bash command makes.
+fn truth(
+    source: &str,
+    subject_words: &str,
+    lists: &BTreeMap<String, Vec<String>>,
+    shell: &str,
+) -> std::result::Result<Truth, String> {
+    let subject = if subject_words == "*" {
+        Subject::Every
+    } else {
+        command(subject_words)
+    };
+    let condition = Condition::compile(source, &subject, lists).map_err(|err| err.message)?;
+    let policy = Policy::parse(POLICY).map_err(|err| err.to_string())?;
+    let program = subject_words.split(' ').next().unwrap_or_default();
+    let mut found = runs(shell).into_iter().filter(|run| {
+        run.program
+            .as_ref()
+            .is_some_and(|actual| program == "*" || actual.name == program)
+    });
+    let run = if program == "*" {
+        found.next_back()
+    } else {
+        found.next()
+    }
+    .ok_or_else(|| format!("no run of {program} in {shell:?}"))?;
+    let named = match &subject {
+        Subject::Commands(commands) => commands.first(),
+        Subject::Every | Subject::Access => None,
+    };
+    condition.evaluate(&View::Run {
+        run: &run,
+        named,
+        policy: &policy,
+    })
+}
+
+/// Names, predicates, constructs and types the subset leaves out fail to load with a message
+/// that says what to write instead.
+#[gtest]
+fn conditions_outside_the_subset_do_not_load() {
+    let push = command("git push");
+    for (source, subject, problem) in [
+        (
+            "git.forced",
+            &push,
+            "does not report `git.forced`; it reports git.force",
+        ),
+        (
+            "git.force",
+            &command("git status"),
+            "`git status` does not report `git.force`",
+        ),
+        ("read_only", &push, "does not report `read_only`"),
+        ("gh.read_only", &command("gh api"), "write `read_only`"),
+        (
+            "git.force",
+            &Subject::Every,
+            "name them in the rule's `command`",
+        ),
+        ("nonsense", &push, "knows no name `nonsense`"),
+        (
+            "has(git.force)",
+            &push,
+            "`has()` is not part of a condition",
+        ),
+        (
+            "args[0] == \"x\"",
+            &push,
+            "indexing is not part of a condition",
+        ),
+        ("git.force ? true : false", &push, "instead of `?:`"),
+        ("\"a\" + \"b\" == \"ab\"", &push, "arithmetic"),
+        ("args", &push, "it must be true or false"),
+        (
+            "args == \"--force\"",
+            &push,
+            "this is a string, where a list of strings belongs",
+        ),
+        (
+            "args.exists(a, a.matches(\"(\"))",
+            &push,
+            "the pattern does not compile",
+        ),
+        (
+            "args.map(a, a).exists(a, a == \"x\")",
+            &push,
+            "only `all` and `exists`",
+        ),
+        ("inside(workspace)", &push, "use it in an `access` rule"),
+        (
+            "flag(\"-f\")",
+            &Subject::Access,
+            "an `access` rule is about a path",
+        ),
+        (
+            "args.exists(git, git.force)",
+            &push,
+            "`git` is a string, which has no fields",
+        ),
+        ("args.exists(a, flag(a))", &push, "changes with the list"),
+        (
+            "inside(near)",
+            &Subject::Access,
+            "must start with `/`, `~` or `**`",
+        ),
+    ] {
+        expect_that!(
+            refused(source, subject).message,
+            contains_substring(problem),
+            "{source}"
+        );
+    }
+    let clash = Condition::compile("true", &push, &lets(&[("workspace", &["x"])]));
+    expect_that!(
+        clash.err().map(|err| err.message),
+        some(contains_substring("is a built-in name"))
+    );
+}
+
+/// A message points at the part of the expression at fault.
+#[gtest]
+fn errors_point_at_the_part_at_fault() {
+    let error = refused("flag(\"--squash\")\n  && git.nope", &command("git push"));
+    expect_that!((error.line, error.column), eq((2, 6)));
+    let error = refused("git.force )", &command("git push"));
+    expect_that!((error.line, error.column), eq((1, 11)));
+}
+
+/// A fact reads yes, no or unknown from the model, and `&&`, `||` and `!` treat unknown as
+/// CEL treats an error.
+#[gtest]
+fn facts_read_yes_no_and_unknown() {
+    let none = BTreeMap::new();
+    for (source, shell, expected) in [
+        ("git.force", "git push -f origin main", Truth::Yes),
+        ("git.force", "git push --dry-run origin main", Truth::No),
+        ("git.force", "git push $options origin main", Truth::Unknown),
+        (
+            "!git.force",
+            "git push $options origin main",
+            Truth::Unknown,
+        ),
+        (
+            "git.force || true",
+            "git push $options origin main",
+            Truth::Yes,
+        ),
+        (
+            "false && git.force",
+            "git push $options origin main",
+            Truth::No,
+        ),
+        ("git.force == true", "git push $options", Truth::Unknown),
+        (
+            "git.force != git.unpinned_lease",
+            "git push -f origin main",
+            Truth::Yes,
+        ),
+        // The model leaves out a fact it cannot establish, which stays unknown.
+        ("!git.sets_identity", "git $options commit", Truth::Unknown),
+    ] {
+        expect_that!(
+            truth(
+                source,
+                if source.contains("sets_identity") {
+                    "git"
+                } else {
+                    "git push"
+                },
+                &none,
+                shell
+            ),
+            ok(eq(&expected)),
+            "{source} on {shell}"
+        );
+    }
+}
+
+/// `flag()` reads the options the model places, and `args`, `[let]` lists, `in`, `all`,
+/// `exists`, `startsWith` and `matches` work on the words.
+#[gtest]
+fn options_and_words_are_read_from_the_parse() {
+    let repos = lets(&[("numbers", &["12", "13"])]);
+    let merge = "gh pr merge";
+    for (source, shell, expected) in [
+        // gh's reading keeps no parse, so a word that looks like the option may be another
+        // option's value.
+        (
+            "flag(\"--squash\")",
+            "gh pr merge 12 --body --squash",
+            Truth::Unknown,
+        ),
+        // An alias nobody listed may be the option, so only words that cannot be one rule it out.
+        ("flag(\"--squash\")", "gh pr merge 12 -s", Truth::Unknown),
+        ("flag(\"--squash\")", "gh pr merge 12", Truth::No),
+        (
+            "args == [\"12\", \"--squash\"]",
+            "gh pr merge 12 --squash",
+            Truth::Yes,
+        ),
+        ("args == [\"12\"]", "gh pr merge $n", Truth::Unknown),
+        ("args.exists(a, a in numbers)", "gh pr merge 12", Truth::Yes),
+        (
+            "args.all(a, a.startsWith(\"1\"))",
+            "gh pr merge 12 14",
+            Truth::Yes,
+        ),
+        (
+            "args.all(a, a.matches(\"^[0-9]+$\"))",
+            "gh pr merge 12 --squash",
+            Truth::No,
+        ),
+        (
+            "args.exists(a, a == \"12\")",
+            "gh pr merge $n",
+            Truth::Unknown,
+        ),
+        ("\"12\" in args", "gh pr merge $n", Truth::Unknown),
+    ] {
+        expect_that!(
+            truth(source, merge, &repos, shell),
+            ok(eq(&expected)),
+            "{source} on {shell}"
+        );
+    }
+}
+
+/// `flag()` reads the options a model places, written in quotes or as `[let]` lists.
+#[gtest]
+fn flag_reads_the_options_a_model_places() {
+    let force = lets(&[("forcing", &["--force"])]);
+    for (source, shell, expected) in [
+        (
+            "flag(\"--force\", \"-f\")",
+            "git push -f origin main",
+            Truth::Yes,
+        ),
+        ("flag(forcing)", "git push --force origin main", Truth::Yes),
+        ("flag(forcing)", "git push --dry-run origin main", Truth::No),
+    ] {
+        expect_that!(
+            truth(source, "git push", &force, shell),
+            ok(eq(&expected)),
+            "{source} on {shell}"
+        );
+    }
+}
+
+/// `dynamic_code` is a name every execution has.
+#[gtest]
+fn every_execution_has_dynamic_code() {
+    let none = BTreeMap::new();
+    expect_that!(truth("dynamic_code", "*", &none, "ls"), ok(eq(&Truth::No)));
+    expect_that!(
+        truth("dynamic_code", "*", &none, "sh -c \"$(curl -s x)\""),
+        ok(eq(&Truth::Yes))
+    );
+}
+
+/// `inside()` reads an access's path, by the name it is written as and the file it leads to.
+#[gtest]
+fn inside_reads_the_path_of_an_access() -> Result<()> {
+    let policy = Policy::parse(POLICY)?;
+    let world = World::example(&policy);
+    let locations = Locations::new(&policy, &world.context, &world.filesystem);
+    let condition = Condition::compile(
+        "inside(secrets)",
+        &Subject::Access,
+        &lets(&[("secrets", &["**/.env"])]),
+    )
+    .map_err(|err| err.message)
+    .or_fail()?;
+    let changes = Changes::default();
+    let work = Cell::new(0);
+    let fs = FsView {
+        fs: &world.filesystem,
+        changes: &changes,
+        work: &work,
+    };
+    let both = Condition::compile(
+        "inside(secrets) && inside(workspace)",
+        &Subject::Access,
+        &lets(&[("secrets", &["/elsewhere/**"])]),
+    )
+    .map_err(|err| err.message)
+    .or_fail()?;
+    let run = runs("cat README.md").into_iter().next().or_fail()?;
+    let answer = both.evaluate(&View::Access {
+        effect: run.effects.first().or_fail()?,
+        locations: &locations,
+        fs: &fs,
+    });
+    expect_that!(answer, ok(eq(&Truth::No)), "each call keeps its own answer");
+    for (shell, expected) in [("cat .env", Truth::Yes), ("cat README.md", Truth::No)] {
+        let run = runs(shell).into_iter().next().or_fail()?;
+        let effect = run.effects.first().or_fail()?;
+        let answer = condition.evaluate(&View::Access {
+            effect,
+            locations: &locations,
+            fs: &fs,
+        });
+        expect_that!(answer, ok(eq(&expected)), "{shell}");
+    }
+    Ok(())
+}
