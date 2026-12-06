@@ -19,6 +19,8 @@
 //! # Ok::<_, hellnah_engine::PolicyError>(())
 //! ```
 
+#[cfg(test)]
+mod condition;
 mod decision;
 mod engine;
 mod execution;

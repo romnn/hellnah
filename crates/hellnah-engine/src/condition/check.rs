@@ -1,0 +1,346 @@
+//! The walk over a parsed condition, which admits only the accepted subset of CEL, types every
+//! part, and checks that the rule's subject provides every name it reads.
+
+use std::collections::BTreeMap;
+
+use cel::common::ast::operators;
+use cel::common::ast::{CallExpr, ComprehensionExpr, Expr, IdedExpr, LiteralValue, SelectExpr};
+
+use super::names::{self, Name, Predicate, Type};
+use super::{Call, Subject};
+
+/// The accumulator the `all` and `exists` macros expand to.
+const ACCUMULATOR: &str = "@result";
+
+/// What the walk collects: the names the condition reads, by spelling, the predicate calls,
+/// the `[let]` lists and the patterns of `matches`.
+#[derive(Default)]
+pub(super) struct Found {
+    pub(super) names: BTreeMap<String, Name>,
+    pub(super) calls: Vec<Call>,
+    pub(super) lets: BTreeMap<String, Vec<String>>,
+    pub(super) patterns: BTreeMap<String, regex::Regex>,
+}
+
+/// Why a part of the condition is not accepted: the node at fault and the message.
+pub(super) struct Rejected {
+    pub(super) id: u64,
+    pub(super) message: String,
+}
+
+/// The walk's state: what it may read, and the variables of the comprehensions around it.
+pub(super) struct Walk<'a> {
+    pub(super) subject: &'a Subject,
+    pub(super) lets: &'a BTreeMap<String, Vec<String>>,
+    pub(super) found: Found,
+    locals: Vec<String>,
+}
+
+impl<'a> Walk<'a> {
+    pub(super) fn new(subject: &'a Subject, lets: &'a BTreeMap<String, Vec<String>>) -> Self {
+        Self {
+            subject,
+            lets,
+            found: Found::default(),
+            locals: Vec::new(),
+        }
+    }
+
+    /// Checks the whole condition, which must be a boolean.
+    pub(super) fn condition(&mut self, root: &IdedExpr) -> Result<(), Rejected> {
+        match self.expr(root)? {
+            Type::Bool => Ok(()),
+            other => Err(reject(
+                root,
+                format!(
+                    "the condition is {}; it must be true or false",
+                    other.describe()
+                ),
+            )),
+        }
+    }
+
+    fn expr(&mut self, node: &IdedExpr) -> Result<Type, Rejected> {
+        match &node.expr {
+            Expr::Literal(LiteralValue::Boolean(_)) => Ok(Type::Bool),
+            Expr::Literal(LiteralValue::String(_)) => Ok(Type::String),
+            Expr::Literal(_) => Err(reject(
+                node,
+                "only strings, `true` and `false` are values here",
+            )),
+            Expr::Ident(name) => self.ident(node, name),
+            Expr::Select(select) => self.select(node, select),
+            Expr::List(list) => {
+                for element in &list.elements {
+                    if !matches!(element.expr, Expr::Literal(LiteralValue::String(_))) {
+                        return Err(reject(element, "a list holds only strings in quotes"));
+                    }
+                }
+                Ok(Type::Strings)
+            }
+            Expr::Call(call) => self.call(node, call),
+            Expr::Comprehension(comprehension) => self.comprehension(node, comprehension),
+            Expr::Map(_) | Expr::Struct(_) | Expr::Unspecified => Err(reject(
+                node,
+                "maps and messages are not part of a condition",
+            )),
+        }
+    }
+
+    fn ident(&mut self, node: &IdedExpr, name: &str) -> Result<Type, Rejected> {
+        if self.locals.iter().any(|local| local == name) {
+            return Ok(Type::String);
+        }
+        if let Some(values) = self.lets.get(name) {
+            self.found.lets.insert(name.to_owned(), values.clone());
+            return Ok(Type::Strings);
+        }
+        self.name(node, name)
+    }
+
+    fn name(&mut self, node: &IdedExpr, spelling: &str) -> Result<Type, Rejected> {
+        let (name, ty) =
+            names::resolve(spelling, self.subject).map_err(|message| reject(node, message))?;
+        self.found.names.insert(spelling.to_owned(), name);
+        Ok(ty)
+    }
+
+    fn select(&mut self, node: &IdedExpr, select: &SelectExpr) -> Result<Type, Rejected> {
+        let mut segments = vec![select.field.as_str()];
+        let mut operand = &*select.operand;
+        if select.test {
+            return Err(reject(
+                node,
+                "`has()` is not part of a condition; read the name itself",
+            ));
+        }
+        loop {
+            match &operand.expr {
+                Expr::Select(inner) if !inner.test => {
+                    segments.push(inner.field.as_str());
+                    operand = &inner.operand;
+                }
+                Expr::Ident(root) => {
+                    if self.locals.iter().any(|local| local == root) {
+                        return Err(reject(
+                            operand,
+                            format!("`{root}` is a string, which has no fields"),
+                        ));
+                    }
+                    segments.push(root.as_str());
+                    break;
+                }
+                _ => {
+                    return Err(reject(
+                        node,
+                        "a field is read only from a name such as `git.force`",
+                    ));
+                }
+            }
+        }
+        segments.reverse();
+        // A message points at where the name starts.
+        self.name(operand, &segments.join("."))
+    }
+
+    fn call(&mut self, node: &IdedExpr, call: &CallExpr) -> Result<Type, Rejected> {
+        let name = call.func_name.as_str();
+        match (name, &call.target, call.args.as_slice()) {
+            (operators::LOGICAL_AND | operators::LOGICAL_OR, None, [left, right]) => {
+                self.expect(left, Type::Bool)?;
+                self.expect(right, Type::Bool)?;
+                Ok(Type::Bool)
+            }
+            (operators::LOGICAL_NOT, None, [operand]) => {
+                self.expect(operand, Type::Bool)?;
+                Ok(Type::Bool)
+            }
+            (operators::EQUALS | operators::NOT_EQUALS, None, [left, right]) => {
+                let ty = self.expr(left)?;
+                self.expect(right, ty)?;
+                Ok(Type::Bool)
+            }
+            (operators::IN, None, [item, list]) => {
+                self.expect(item, Type::String)?;
+                self.expect(list, Type::Strings)?;
+                Ok(Type::Bool)
+            }
+            ("startsWith" | "endsWith" | "matches", Some(target), [argument]) => {
+                self.expect(target, Type::String)?;
+                let Expr::Literal(LiteralValue::String(text)) = &argument.expr else {
+                    return Err(reject(
+                        argument,
+                        format!("`{name}` takes a string in quotes"),
+                    ));
+                };
+                if name == "matches" {
+                    let text = text.to_string();
+                    let pattern = regex::Regex::new(&text).map_err(|err| {
+                        reject(argument, format!("the pattern does not compile: {err}"))
+                    })?;
+                    self.found.patterns.insert(text, pattern);
+                }
+                Ok(Type::Bool)
+            }
+            (_, None, arguments) if Predicate::named(name).is_some() => {
+                let predicate = Predicate::named(name).unwrap_or(Predicate::Flag);
+                self.predicate(node, predicate, arguments)
+            }
+            _ => Err(reject(node, unaccepted(name))),
+        }
+    }
+
+    fn predicate(
+        &mut self,
+        node: &IdedExpr,
+        predicate: Predicate,
+        arguments: &[IdedExpr],
+    ) -> Result<Type, Rejected> {
+        if let Some(message) = predicate.unavailable(self.subject) {
+            return Err(reject(node, message));
+        }
+        if arguments.is_empty() {
+            return Err(reject(
+                node,
+                format!("`{}()` needs at least one argument", predicate.name()),
+            ));
+        }
+        let mut written = Vec::new();
+        for argument in arguments {
+            match &argument.expr {
+                Expr::Literal(LiteralValue::String(text)) if predicate == Predicate::Flag => {
+                    written.push(Argument::Text(text.to_string()));
+                }
+                Expr::Ident(name) if self.lets.contains_key(name) => {
+                    self.ident(argument, name)?;
+                    written.push(Argument::Let(name.clone()));
+                }
+                Expr::Ident(name)
+                    if predicate == Predicate::Inside
+                        && crate::policy::BUILT_IN_LOCATIONS.contains(&name.as_str()) =>
+                {
+                    written.push(Argument::Location(name.clone()));
+                }
+                _ => {
+                    let takes = match predicate {
+                        Predicate::Flag => "options in quotes or `[let]` lists",
+                        Predicate::Inside => "locations: `[let]` lists or built-in locations",
+                    };
+                    return Err(reject(
+                        argument,
+                        format!("`{}()` takes {takes}", predicate.name()),
+                    ));
+                }
+            }
+        }
+        self.found.calls.push(Call {
+            predicate,
+            arguments: written,
+        });
+        Ok(Type::Bool)
+    }
+
+    /// Checks the comprehension the `all` and `exists` macros expand to, over a list.
+    fn comprehension(
+        &mut self,
+        node: &IdedExpr,
+        comprehension: &ComprehensionExpr,
+    ) -> Result<Type, Rejected> {
+        let body = macro_body(comprehension).ok_or_else(|| {
+            reject(
+                node,
+                "of the list macros only `all` and `exists` are part of a condition",
+            )
+        })?;
+        self.expect(&comprehension.iter_range, Type::Strings)?;
+        self.locals.push(comprehension.iter_var.clone());
+        let checked = self.expect(body, Type::Bool);
+        self.locals.pop();
+        checked?;
+        Ok(Type::Bool)
+    }
+
+    fn expect(&mut self, node: &IdedExpr, wanted: Type) -> Result<(), Rejected> {
+        let found = self.expr(node)?;
+        if found == wanted {
+            Ok(())
+        } else {
+            Err(reject(
+                node,
+                format!(
+                    "this is {}, where {} belongs",
+                    found.describe(),
+                    wanted.describe()
+                ),
+            ))
+        }
+    }
+}
+
+/// A predicate's argument as the condition writes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Argument {
+    /// A string in quotes.
+    Text(String),
+    /// A `[let]` list.
+    Let(String),
+    /// A location hellnah knows itself, such as `workspace`.
+    Location(String),
+}
+
+/// Returns the user's predicate of an `all` or `exists` expansion with one variable.
+fn macro_body(comprehension: &ComprehensionExpr) -> Option<&IdedExpr> {
+    if comprehension.accu_var != ACCUMULATOR || comprehension.iter_var2.is_some() {
+        return None;
+    }
+    let Expr::Literal(LiteralValue::Boolean(init)) = &comprehension.accu_init.expr else {
+        return None;
+    };
+    let Expr::Call(step) = &comprehension.loop_step.expr else {
+        return None;
+    };
+    let joins = if **init {
+        operators::LOGICAL_AND
+    } else {
+        operators::LOGICAL_OR
+    };
+    match (step.func_name.as_str(), step.args.as_slice()) {
+        (name, [accumulator, body])
+            if name == joins
+                && matches!(&accumulator.expr, Expr::Ident(accu) if accu == ACCUMULATOR) =>
+        {
+            Some(body)
+        }
+        _ => None,
+    }
+}
+
+fn reject(node: &IdedExpr, message: impl Into<String>) -> Rejected {
+    Rejected {
+        id: node.id,
+        message: message.into(),
+    }
+}
+
+/// Returns why a call the subset leaves out is not accepted.
+fn unaccepted(name: &str) -> String {
+    match name {
+        operators::ADD
+        | operators::SUBSTRACT // spellcheck:ignore-line
+        | operators::MULTIPLY
+        | operators::DIVIDE
+        | operators::MODULO
+        | operators::NEGATE => {
+            "arithmetic and string building are not part of a condition".to_owned()
+        }
+        operators::CONDITIONAL => "use `&&` and `||` instead of `?:`".to_owned(),
+        operators::INDEX | operators::OPT_INDEX => {
+            "indexing is not part of a condition; test the whole list, such as with `in`".to_owned()
+        }
+        operators::GREATER
+        | operators::GREATER_EQUALS
+        | operators::LESS
+        | operators::LESS_EQUALS => "only `==` and `!=` compare values".to_owned(),
+        _ => format!("`{name}` is not part of a condition"),
+    }
+}

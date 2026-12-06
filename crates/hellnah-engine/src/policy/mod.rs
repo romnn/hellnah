@@ -24,8 +24,12 @@ use crate::fs::Fixture;
 use crate::models;
 use crate::pattern::PathPattern;
 
+#[cfg(test)]
+pub(crate) use corpus::World;
 pub use corpus::{Case, CorpusFile};
 pub(crate) use evaluate::{Evaluator, Outcome, combine};
+#[cfg(test)]
+pub(crate) use evaluate::{gives, names_run};
 pub use examples::ExampleFailure;
 pub(crate) use locations::Locations;
 pub use settings::{HarnessSettings, Mode, Settings};
