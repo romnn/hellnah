@@ -145,9 +145,10 @@ the user.
 ### Programs hellnah has no model for
 
 For a program it has no model for, `hellnah` reads the words after the name front to back, so
-`run = "docker volume rm"` works without one. An option stops that reading, since `hellnah` cannot
-know whether it takes a value, and the rule then matches as unknown. An `[options]` table says
-which options take a value, so the reading goes past them:
+`command = "docker volume rm"` works without one. An option stops that reading, since `hellnah`
+cannot know whether it takes a value, so whether the rule covers the call is unknown, and so is
+`flag()` for any word with a dash. An `[options]` table says which options take a value, so the
+reading goes past them and `flag()` finds the options listed:
 
 ```toml
 [options]
@@ -181,6 +182,28 @@ examples = [
 
 Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Write`, `Edit`,
 `MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory.
+
+## Conditions
+
+`when` is one expression in a small, checked part of [CEL](https://cel.dev). It holds:
+
+- `&&`, `||`, `!` and parentheses;
+- names: a program's facts, such as `git.force`, and `read_only`, `dynamic_code` and `args`, the
+  words after the command's subcommand;
+- `flag()`, true when the call gives any of the options it names, as the program reads them, such
+  as `flag("-f", "--force")`; `inside()` and `outside()` for an access rule; each takes strings or
+  `[let]` lists, and means "any of";
+- `in` against a list, `==` and `!=` with a value of the name's type, `.all()` and `.exists()`
+  over a list, and `startsWith`, `endsWith` and `matches` with a string in quotes.
+
+Arithmetic, `?:`, `has()`, indexing such as `args[0]` and building strings fail the load, as do a
+name the subject does not provide, a value of the wrong type and a pattern that does not compile.
+A misspelled or misplaced name therefore never leaves a rule silently unable to answer.
+
+When `hellnah` cannot work out a value, such as whether `git push "$branch"` forces, the value is
+unknown, and so is the condition unless the rest settles it: `false && unknown` is false. A deny or
+ask on a command the rule names then asks, since that program runs and you decide; an allow, a
+`"*"` rule and an access rule give no answer, and keep the call from being allowed.
 
 ## Examples
 
