@@ -1426,7 +1426,7 @@ mod tests {
         assert_eq!(shown(many)[0].text, "The full reason.");
         // A trigger that does not fit is left out with its reason, never cut.
         let trigger = Reason {
-            trigger: Some("t".repeat(MAX_REASONS_BYTES)),
+            trigger: Some("t".repeat(MAX_REASONS_BYTES + 1)),
             text: "why".to_owned(),
         };
         assert_eq!(shown(vec![plain("first"), trigger]).len(), 1);
