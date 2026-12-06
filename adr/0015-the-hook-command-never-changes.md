@@ -20,7 +20,11 @@ decision is logged, answered or not. `programs`, which the engine reads, is a se
 
 The decision reads the settings before the call and tells the supervising hook its mode first, so
 that a later failure is answered as that mode answers it (ADR 14). A failure before the mode is
-known, such as a policy file that is not TOML, is a deny.
+known is a deny, and settings that do not load, such as in a policy file that is not TOML, leave
+the hook answering. A tool hellnah has no opinion on still gets no answer then.
+
+A record that cannot be written to the log is reported, and the decision stands: the log records,
+and a full disk should not block every call.
 
 ## Consequences
 

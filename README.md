@@ -146,7 +146,10 @@ to the harness's own permission rules, so keep them in place.
     mode = "log_only"
     ```
 
-   For Claude Code, add the hook to `~/.claude/settings.json`:
+   Add `log` to the policy's one `[settings]` table, which the example policy already has, and
+   give each harness you register its own table: `[settings.codex]`, `[settings.agy]`,
+   `[settings.opencode]` or `[settings.pi]`. A harness without one is answered from the first
+   call. For Claude Code, add the hook to `~/.claude/settings.json`:
 
     ```json
     {
@@ -173,7 +176,8 @@ to the harness's own permission rules, so keep them in place.
 > <br />
 >
 > Add the hook to `~/.codex/config.toml`, first among the `PreToolUse` hooks, since Codex keys a
-> hook's trust by its place in the list. Then start Codex and trust it under `/hooks`:
+> hook's trust by its place in the list. Then start Codex and trust it under `/hooks`, as once more
+> when you replace an older registration that passed `--log-only`:
 >
 > ```toml
 > [[hooks.PreToolUse]]

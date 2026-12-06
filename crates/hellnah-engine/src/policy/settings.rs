@@ -25,44 +25,33 @@ pub struct HarnessSettings {
 }
 
 /// The policy's settings, each with its default where the policy gives none.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Settings {
     /// The file every decision is appended to, as written: absolute, or under `~/`.
     pub log: Option<String>,
+    /// The files an allow may run, which become the built-in `programs` location.
+    pub(super) programs: Option<Vec<String>>,
     /// Claude Code's settings.
+    #[serde(default)]
     pub claude: HarnessSettings,
     /// Codex's settings.
+    #[serde(default)]
     pub codex: HarnessSettings,
     /// agy's settings.
+    #[serde(default)]
     pub agy: HarnessSettings,
     /// OpenCode's settings.
+    #[serde(default)]
     pub opencode: HarnessSettings,
     /// pi's settings.
+    #[serde(default)]
     pub pi: HarnessSettings,
 }
 
-/// `[settings]` as a policy file writes it.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SettingsFile {
-    log: Option<String>,
-    /// The files an allow may run, which become the built-in `programs` location.
-    pub(super) programs: Option<Vec<String>>,
-    #[serde(default)]
-    claude: HarnessSettings,
-    #[serde(default)]
-    codex: HarnessSettings,
-    #[serde(default)]
-    agy: HarnessSettings,
-    #[serde(default)]
-    opencode: HarnessSettings,
-    #[serde(default)]
-    pi: HarnessSettings,
-}
-
-impl SettingsFile {
-    /// Returns the settings, or why they are not valid.
-    pub(super) fn settings(&self) -> Result<Settings, String> {
+impl Settings {
+    /// Returns why the settings are not valid, if they are not.
+    pub(super) fn check(&self) -> Result<(), String> {
         if let Some(log) = &self.log {
             if !(log.starts_with("~/") || Path::new(log).is_absolute()) {
                 return Err(format!("log {log:?} must be absolute or start with `~/`"));
@@ -91,13 +80,6 @@ impl SettingsFile {
                 "{name}.mode = \"log_only\" needs a `log` file to write to"
             ));
         }
-        Ok(Settings {
-            log: self.log.clone(),
-            claude: self.claude,
-            codex: self.codex,
-            agy: self.agy,
-            opencode: self.opencode,
-            pi: self.pi,
-        })
+        Ok(())
     }
 }

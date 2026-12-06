@@ -1,18 +1,20 @@
 //! Command-line entry point for the `hellnah` permission engine.
 //!
 //! - `hellnah test` runs every example in the policy and every case in its corpus.
-//! - `hellnah hook HARNESS` answers one tool call of Claude Code, Codex, agy, OpenCode or pi.
-//! - `hellnah hook HARNESS --log-only FILE` records what it would answer, and lets the call go
-//!   on as if the hook were not there.
+//! - `hellnah hook HARNESS` answers one tool call of Claude Code, Codex, agy, OpenCode or pi,
+//!   or in log-only mode, which the policy's `[settings]` choose, records what it would answer
+//!   and lets the call go on as if the hook were not there.
 //!
 //! Every harness shares one driver: it reads the payload, decides each request the call makes,
 //! and answers for the strictest of them in the harness's own terms, which each harness's module
 //! owns.
-//! The hook decides in a child process of itself, which prints only its verdict, and the hook
-//! alone writes the harness's answer. An error, a panic, a crash, a payload longer than 16 MiB,
-//! a verdict the hook cannot read, and no verdict within 5 seconds are each a deny in the
-//! harness's own terms, or in log-only mode the answer that lets the call go on. A policy that
-//! fails to load is answered as `always_deny` with the error and how to repair it.
+//! The hook decides in a child process of itself, which prints its mode, read from the settings
+//! before the call, and then its verdict, and the hook alone writes the harness's answer. An
+//! error, a panic, a crash, a payload longer than 16 MiB, a verdict the hook cannot read, and
+//! no verdict within 5 seconds are each a deny in the harness's own terms, or once the mode is
+//! log-only, the answer that lets the call go on. A policy that fails to load is answered as
+//! `always_deny` with the error and how to repair it, except for a tool hellnah has no opinion
+//! on.
 //! The answer is at most 512 bytes, POSIX's smallest `PIPE_BUF`, and goes to stdout in one
 //! `write`, which to a pipe writes all of it or fails, so the harness reads all of the answer
 //! or none of it; a write that reports fewer bytes exits with status 2.
@@ -22,7 +24,9 @@
 //!
 //! In log-only mode every call goes on as if the hook were not there: it exits with status 0,
 //! an error included, which it logs instead, and prints nothing, except the `defer` answer the
-//! OpenCode and pi shims need to let the call through.
+//! OpenCode and pi shims need to let the call through. While the settings name a log, every
+//! decision is appended to it; a record that cannot be written is reported on stderr, and the
+//! decision stands.
 
 mod agy;
 mod bridge;
@@ -444,18 +448,20 @@ fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) 
     let files = parsed(path);
     let settings = files.as_ref().ok().map(|files| files.settings().clone());
     // The mode goes out first, so that the hook knows how to answer even if deciding fails.
-    if let Some(settings) = &settings {
-        let mode = match harness_settings(settings, harness).mode {
-            Mode::Answer => "answer",
-            Mode::LogOnly => "log_only",
-        };
-        let mut stdout = std::io::stdout();
-        if writeln!(stdout, "{}", json!({ "mode": mode }))
-            .and_then(|()| stdout.flush())
-            .is_err()
-        {
-            return ExitCode::from(BLOCKED);
-        }
+    // Settings that do not load leave the hook answering.
+    let mode = match settings
+        .as_ref()
+        .map(|settings| harness_settings(settings, harness).mode)
+    {
+        Some(Mode::LogOnly) => "log_only",
+        Some(Mode::Answer) | None => "answer",
+    };
+    let mut stdout = std::io::stdout();
+    if writeln!(stdout, "{}", json!({ "mode": mode }))
+        .and_then(|()| stdout.flush())
+        .is_err()
+    {
+        return ExitCode::from(BLOCKED);
     }
     let decided = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         decide(harness, files, environment)
@@ -480,9 +486,11 @@ fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) 
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         if let Some(line) = log_line(&decided, time) {
-            let written = log_path(log, environment.home.as_deref()).and_then(|log| {
-                append(&log, &line).map_err(|err| format!("{}: {err}", log.display()))
-            });
+            let written = log_path(log, environment.home.as_deref())
+                .and_then(|log| not_the_policy(log, path))
+                .and_then(|log| {
+                    append(&log, &line).map_err(|err| format!("{}: {err}", log.display()))
+                });
             if let Err(err) = written {
                 report(&format!("hellnah: cannot log to {err}"));
             }
@@ -520,6 +528,22 @@ const fn harness_settings(
         Harness::Agy => settings.agy,
         Harness::Opencode => settings.opencode,
         Harness::Pi => settings.pi,
+    }
+}
+
+/// Returns the log file, unless it is the policy file itself, which a record would break.
+fn not_the_policy(log: PathBuf, policy: Result<&Path, &str>) -> Result<PathBuf, String> {
+    let same = policy.is_ok_and(|policy| {
+        policy == log
+            || matches!(
+                (policy.canonicalize(), log.canonicalize()),
+                (Ok(policy), Ok(log)) if policy == log
+            )
+    });
+    if same {
+        Err(format!("{}: it is the policy", log.display()))
+    } else {
+        Ok(log)
     }
 }
 
@@ -641,13 +665,13 @@ fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
     };
     // What a decision reports beside its answer, such as a log it could not write, passes on
     // as far as stderr takes it.
-    if status.success() {
+    if status.success() || logging() {
         std::io::stderr().write_all(&stderr).ok();
     }
     match status.code() {
         // A call in log-only mode goes on, as if the hook were not there.
         Some(0) if logging() => let_go(harness),
-        Some(0) => match printed_verdict(after_mode(&stdout)) {
+        Some(0) => match after_mode(&stdout).and_then(printed_verdict) {
             Some(verdict) => {
                 answer(harness, &verdict).map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
             }
@@ -680,6 +704,7 @@ fn drain(
         let mut pipe = pipe;
         let mut kept = Vec::new();
         let mut chunk = [0; 4096];
+        let mut mode = mode;
         loop {
             let read = pipe.read(&mut chunk)?;
             if read == 0 {
@@ -688,8 +713,9 @@ fn drain(
             let room = keep.saturating_sub(kept.len()).min(read);
             kept.extend(chunk.iter().take(room));
             // The mode is published as soon as its line is whole, for a decision that then
-            // fails to finish.
-            if let Some(mode) = &mode
+            // fails to finish, and its line is read once.
+            if kept.contains(&b'\n')
+                && let Some(mode) = mode.take()
                 && let Some(printed) = printed_mode(&kept)
             {
                 mode.set(printed).ok();
@@ -701,8 +727,8 @@ fn drain(
 /// The longest mode line the hook reads from its decision.
 const MAX_MODE_BYTES: usize = 64;
 
-/// The most the hook reads from its decision: the mode line and the verdict.
-const MAX_DECISION_BYTES: usize = MAX_MODE_BYTES + MAX_VERDICT_BYTES;
+/// The most the hook reads from its decision: the mode line, its newline and the verdict.
+const MAX_DECISION_BYTES: usize = MAX_MODE_BYTES + 1 + MAX_VERDICT_BYTES;
 
 /// Returns the mode the decision printed as its first line, if that line is whole and a mode.
 fn printed_mode(printed: &[u8]) -> Option<Mode> {
@@ -721,17 +747,11 @@ fn printed_mode(printed: &[u8]) -> Option<Mode> {
         .map(|printed| printed.mode)
 }
 
-/// Returns what the decision printed after its mode line, or all of it when it printed none,
-/// as it does when the settings do not load.
-fn after_mode(printed: &[u8]) -> &[u8] {
-    match printed_mode(printed) {
-        Some(_) => printed
-            .iter()
-            .position(|&byte| byte == b'\n')
-            .and_then(|end| printed.get(end + 1..))
-            .unwrap_or(printed),
-        None => printed,
-    }
+/// Returns what the decision printed after its mode line, or `None` without one.
+fn after_mode(printed: &[u8]) -> Option<&[u8]> {
+    printed_mode(printed)?;
+    let end = printed.iter().position(|&byte| byte == b'\n')?;
+    printed.get(end + 1..)
 }
 
 /// The longest verdict the hook reads from its decision.
@@ -1171,11 +1191,12 @@ mod tests {
     fn reads_the_mode_line_first() {
         let printed = b"{\"mode\":\"log_only\"}\n{\"decision\":\"allow\"}";
         assert_eq!(printed_mode(printed), Some(Mode::LogOnly));
-        assert_eq!(after_mode(printed), b"{\"decision\":\"allow\"}");
+        assert_eq!(after_mode(printed), Some(&b"{\"decision\":\"allow\"}"[..]));
         assert_eq!(printed_mode(b"{\"mode\":\"log_only\"}"), None);
         assert_eq!(printed_mode(b"[\"log_only\"]\n"), None);
+        // A verdict without its mode line is not read.
         let verdict = b"{\"decision\":\"allow\",\"reasons\":[]}\n";
-        assert_eq!(after_mode(verdict), verdict);
+        assert_eq!(after_mode(verdict), None);
     }
 
     /// An answer keeps the start of its reason however much escaping lengthens it.

@@ -20,6 +20,9 @@ fn policy_with(name: &str, harness: &str, mode: &str, log: &std::path::Path) -> 
         &format!("\n[settings]\nlog = {:?}", log.to_str().or_fail()?),
         1,
     );
+    if !text.contains("log = ") {
+        fail!("the example policy has no [settings] table to add the log to")?;
+    }
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("policies/{name}.toml"));
     std::fs::create_dir_all(path.parent().or_fail()?)?;
     std::fs::write(
@@ -970,15 +973,16 @@ fn a_broken_rule_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
     }
     let policy = policy_with("broken", "claude", "log_only", &log)?;
     let text = std::fs::read_to_string(&policy)?;
-    std::fs::write(
-        &policy,
-        format!(
-            "{text}\n[[rule]]\nrun = \"git\"\ndecision = \"nope\"\nreason = \"x\"\nmatch = [\"git\"]\n"
-        ),
-    )?;
-    let output = run(&["hook", "claude"], &policy, &bash_payload("git status"))?;
-    expect_that!(output.status.code(), some(eq(0)));
-    expect_that!(output.stdout, is_empty());
+    // A decision the engine does not know, and a rule without the field every rule needs.
+    for rule in [
+        "run = \"git\"\ndecision = \"nope\"\nreason = \"x\"\nmatch = [\"git\"]",
+        "decision = \"always_deny\"\nreason = \"x\"\nmatch = [\"git\"]",
+    ] {
+        std::fs::write(&policy, format!("{text}\n[[rule]]\n{rule}\n"))?;
+        let output = run(&["hook", "claude"], &policy, &bash_payload("git status"))?;
+        expect_that!(output.status.code(), some(eq(0)));
+        expect_that!(output.stdout, is_empty());
+    }
     expect_that!(
         std::fs::read_to_string(&log)?,
         contains_substring("does not load")
@@ -1006,5 +1010,29 @@ fn a_hang_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
     drop(stdin);
     expect_that!(output.status.code(), some(eq(0)));
     expect_that!(output.stdout, is_empty());
+    Ok(())
+}
+
+/// A log that is the policy file itself gets no record, which would break the policy.
+#[gtest]
+fn the_policy_is_never_the_log() -> Result<()> {
+    let policy = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policies/self-logging.conf");
+    std::fs::create_dir_all(policy.parent().or_fail()?)?;
+    let text = std::fs::read_to_string(default_policy())?.replacen(
+        "\n[settings]",
+        &format!("\n[settings]\nlog = {:?}", policy.to_str().or_fail()?),
+        1,
+    );
+    std::fs::write(&policy, &text)?;
+    let output = run(
+        &["hook", "claude"],
+        &policy,
+        &bash_payload("git push --force"),
+    )?;
+    expect_that!(
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        contains_substring("it is the policy")
+    );
+    expect_that!(std::fs::read_to_string(&policy)?, eq(&text));
     Ok(())
 }
