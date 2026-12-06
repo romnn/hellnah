@@ -9,7 +9,7 @@
 //! a file, or any other command, may run anything with `e`, so the run is opaque.
 
 use super::files::{HELP, VERSION, gnu, informational};
-use super::options::{Opt, Takes, both, long, short};
+use super::options::{Opt, Reading, Takes, both, long, short};
 use super::{Behavior, Child, Invocation, literal};
 use crate::execution::{Arg, EffectKind, Recursion};
 
@@ -56,6 +56,10 @@ fn sed(args: &[Arg]) -> Behavior {
     let bsd = reading(args, BSD, true);
     behavior.effects.extend(bsd.effects);
     behavior.children.extend(bsd.children);
+    behavior.options = match (gnu(args, GNU), gnu(args, BSD)) {
+        (Some(gnu), Some(bsd)) => Reading::Known(vec![gnu, bsd]),
+        _ => Reading::Unknown,
+    };
     behavior
 }
 

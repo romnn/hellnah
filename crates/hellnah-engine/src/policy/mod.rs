@@ -756,6 +756,25 @@ mod tests {
                 "[let]\nworkspace = [\"/w/**\"]\n".to_owned(),
                 "is a built-in name",
             ),
+            // A spelling `flag()` can never find would leave the rule silent.
+            (
+                rule(
+                    "command = \"git reset\"\nwhen = 'flag(\"hard\") || flag(\"--soft\")'\nthen = \"deny\"",
+                ),
+                "\"hard\" is not an option spelling",
+            ),
+            (
+                format!(
+                    "[let]\nopts = [\"force\"]\n{}",
+                    rule("command = \"git push\"\nwhen = \"flag(opts)\"\nthen = \"deny\"")
+                ),
+                "`opts` holds options here",
+            ),
+            // The parser folds `--x` into `x`, so the minus is refused before it parses.
+            (
+                rule("command = \"git reset\"\nwhen = \"--git.hard\"\nthen = \"deny\""),
+                "arithmetic is not part of a condition",
+            ),
             (
                 format!(
                     "[let]\nbad = [\"relative/**\"]\n{}",

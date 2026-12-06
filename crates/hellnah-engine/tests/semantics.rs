@@ -1953,8 +1953,7 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("sed -i s/a/b/ f", Ask),
         ("sed --in-place=.bak s/a/b/ f", Ask),
         ("sed -ni p f", Ask),
-        // Without an option table, any word with a dash may hold an option nobody listed.
-        ("sed -n p f", Ask),
+        ("sed -n p f", Defer),
         // `$x` may be `--`, which would make `-i` the script.
         ("sed \"$x\" -i s/a/b/ f", Ask),
         // `find` passes a path below `.`, which is no option, so `-p` still counts.
@@ -2614,8 +2613,8 @@ fn unknown_asks_only_for_named_commands() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        command = "sed"
-        when = 'flag("-i")'
+        command = "tar"
+        when = 'flag("-z")'
         then = "ask"
 
         [[rule]]
@@ -2635,9 +2634,11 @@ fn unknown_asks_only_for_named_commands() -> Result<()> {
     "#})?;
     for (command, expected) in [
         ("git push origin \"$branch\" $FLAGS", Ask),
-        ("sed -n p f", Ask),
+        // tar has no model, so `-cf` may hold `-z`.
+        ("tar -cf x.tar src", Ask),
         ("gh api \"$endpoint\"", Unknown),
-        ("\"$cmd\"", Unknown),
+        // `$flags` may be `-c` and the next word code, so whether it runs dynamic code is unknown.
+        ("bash \"$flags\"", Unknown),
         ("cat \"$f\"", Unknown),
     ] {
         expect_that!(

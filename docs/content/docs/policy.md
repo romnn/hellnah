@@ -1,14 +1,15 @@
 ---
 title: Writing a policy
-description: Where hellnah reads its policy, locations, rules on commands and on paths, and how the decisions of several rules combine.
+description: Where hellnah reads its policy, its lists, rules on commands and on paths, and how the answers of several rules combine.
 weight: 3
 ---
 
 # Writing a policy
 
 A policy is a set of rules, each with the calls it covers, when it applies, its answers, a
-`reason` the agent reads, and examples that prove it. This page shows each kind of rule and how they combine. The
-[example policy](https://github.com/romnn/hellnah/blob/main/policy/default.toml) uses all of them.
+`reason` the agent reads, and examples that prove it. This page shows each kind of rule and how
+they combine. The [example policy](https://github.com/romnn/hellnah/blob/main/policy/default.toml)
+uses all of them.
 
 ## Where hellnah looks
 
@@ -37,9 +38,9 @@ ignored, since a project's harness settings could set it. The policy's `~` and i
 the temporary `HOME`, so a rule on `~/.ssh/**` covers the new home's, not yours. On Windows the
 variable is ignored.
 
-Files have no order and no includes. Each file may define locations, rules and fixture entries, and
-every rule sees the locations of all of them, so you can keep git rules in `git.toml` and file rules
-in `files.toml`. A location defined in two files fails the load, naming both.
+Files have no order and no includes. Each file may define lists, rules and fixture entries, and
+every rule sees the lists of all of them, so you can keep git rules in `git.toml` and file rules in
+`files.toml`. A list defined in two files fails the load, naming both.
 
 ## Settings
 

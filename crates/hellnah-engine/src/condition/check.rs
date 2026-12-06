@@ -220,9 +220,17 @@ impl<'a> Walk<'a> {
             }
             match &argument.expr {
                 Expr::Literal(LiteralValue::String(text)) if predicate == Predicate::Flag => {
+                    check_spelling(text).map_err(|problem| reject(argument, problem))?;
                     written.push(Argument::Text(text.to_string()));
                 }
                 Expr::Ident(name) if self.lets.contains_key(name) => {
+                    if predicate == Predicate::Flag {
+                        for spelling in self.lets.get(name).into_iter().flatten() {
+                            check_spelling(spelling).map_err(|problem| {
+                                reject(argument, format!("`{name}` holds options here: {problem}"))
+                            })?;
+                        }
+                    }
                     if predicate.takes_locations() {
                         for pattern in self.lets.get(name).into_iter().flatten() {
                             crate::policy::check_pattern(pattern).map_err(|problem| {
@@ -337,6 +345,19 @@ fn macro_body(comprehension: &ComprehensionExpr) -> Option<&IdedExpr> {
             Some(body)
         }
         _ => None,
+    }
+}
+
+/// Returns why a word is not an option spelling `flag()` can find, such as `-f`, `--force` or
+/// `--chmod=+x`, if it is not.
+fn check_spelling(spelling: &str) -> Result<(), String> {
+    let option = spelling.starts_with('-') && spelling != "-" && spelling != "--";
+    if option && !spelling.contains(char::is_whitespace) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{spelling:?} is not an option spelling such as \"-f\" or \"--force\""
+        ))
     }
 }
 

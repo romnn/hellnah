@@ -99,11 +99,14 @@ impl Condition {
         subject: &Subject,
         lets: &BTreeMap<String, Vec<String>>,
     ) -> Result<Self, ConditionError> {
-        if let Some(name) = lets.keys().find(|name| names::is_built_in(name)) {
+        // The parser folds `--x` into `x`, so a minus never reaches the checks; outside a string
+        // it can only be arithmetic, which a condition does not take.
+        if let Some(offset) = minus_outside_strings(source) {
+            let (line, column) = position(source, u32::try_from(offset).unwrap_or(u32::MAX));
             return Err(ConditionError {
-                line: 1,
-                column: 1,
-                message: format!("`{name}` is a built-in name; give the `[let]` list another"),
+                line,
+                column,
+                message: "arithmetic is not part of a condition".to_owned(),
             });
         }
         let program = Program::compile(source).map_err(|errors| {
@@ -193,12 +196,13 @@ impl Condition {
             else {
                 return self.read(result);
             };
-            if let Some(value) = known(answer(
-                call,
-                &self.spelled(&call.arguments),
-                &self.lets,
-                view,
-            )) {
+            // Only `flag()` reads its arguments as option spellings.
+            let spelled = if call.predicate == Predicate::Flag {
+                self.spelled(&call.arguments)
+            } else {
+                Vec::new()
+            };
+            if let Some(value) = known(answer(call, &spelled, &self.lets, view)) {
                 context.add_variable_from_value(variable(call.id), value);
             }
         }
@@ -273,6 +277,23 @@ impl VariableResolver for Demand {
         // The variables bound in the context answer every other name.
         None
     }
+}
+
+/// Returns the byte offset of the first `-` outside a string literal, if any.
+fn minus_outside_strings(source: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut escaped = false;
+    for (offset, character) in source.char_indices() {
+        match quote {
+            Some(_) if escaped => escaped = false,
+            Some(_) if character == '\\' => escaped = true,
+            Some(open) if character == open => quote = None,
+            None if character == '"' || character == '\'' => quote = Some(character),
+            None if character == '-' => return Some(offset),
+            Some(_) | None => {}
+        }
+    }
+    None
 }
 
 /// Returns the variable that holds a predicate call's answer.
@@ -424,8 +445,17 @@ fn placed(policy: &Policy, run: &Run, whole_program: bool, spellings: &[String])
         Truth::No
     };
     let own = match &program.options {
-        Reading::Known(parsed) => {
-            Truth::any(spellings.iter().map(|spelling| parsed.gives(spelling)))
+        // Readings that disagree leave the answer unknown.
+        Reading::Known(readings) => {
+            let mut answers = readings
+                .iter()
+                .map(|parsed| Truth::any(spellings.iter().map(|spelling| parsed.gives(spelling))));
+            let first = answers.next().unwrap_or(Truth::Unknown);
+            if answers.all(|answer| answer == first) {
+                first
+            } else {
+                Truth::Unknown
+            }
         }
         Reading::Unknown => Truth::Unknown,
         Reading::Raw => match program.args.get(program.leading.words..) {

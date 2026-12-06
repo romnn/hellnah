@@ -62,7 +62,7 @@ fn runs(command: &str) -> Vec<Run> {
 fn runs_in(policy: &Policy, command: &str) -> Vec<Run> {
     let world = World::example(policy);
     let locations = Locations::new(policy, &world.context, &world.filesystem);
-    let mut evaluator = Evaluator::new(policy, &locations);
+    let mut evaluator = Evaluator::new(policy, &locations, None);
     let cwd = AbsPath::parse("/w").map_or(Place::Unknown, Place::Exact);
     crate::shell::analyze(
         command,
@@ -196,11 +196,6 @@ fn conditions_outside_the_subset_do_not_load() {
             "{source}"
         );
     }
-    let clash = Condition::compile("true", &push, &lets(&[("workspace", &["x"])]));
-    expect_that!(
-        clash.err().map(|err| err.message),
-        some(contains_substring("is a built-in name"))
-    );
 }
 
 /// A message points at the part of the expression at fault.

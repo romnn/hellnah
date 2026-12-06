@@ -50,6 +50,8 @@ impl Reached {
 pub(crate) struct Evaluator<'policy> {
     policy: &'policy Policy,
     locations: &'policy Locations,
+    /// The one rule that applies, by index, when the others do not, as for a rule's examples.
+    only: Option<usize>,
     denied: bool,
     asked: bool,
     runs: usize,
@@ -68,10 +70,15 @@ pub(crate) struct Evaluator<'policy> {
 }
 
 impl<'policy> Evaluator<'policy> {
-    pub(crate) fn new(policy: &'policy Policy, locations: &'policy Locations) -> Self {
+    pub(crate) fn new(
+        policy: &'policy Policy,
+        locations: &'policy Locations,
+        only: Option<usize>,
+    ) -> Self {
         Self {
             policy,
             locations,
+            only,
             denied: false,
             asked: false,
             runs: 0,
@@ -109,7 +116,9 @@ impl<'policy> Evaluator<'policy> {
     fn observe_run(&mut self, run: &Run, view: &FsView<'_>) {
         let mut allowed = false;
         let policy = self.policy;
-        for (index, rule) in policy.rules().iter().enumerate() {
+        let only = self.only;
+        let rules = policy.rules().iter().enumerate();
+        for (index, rule) in rules.filter(|&(index, _)| only.is_none_or(|only| only == index)) {
             match &rule.subject {
                 // Each entry the run matches reads the condition with its own subcommand.
                 Subject::Commands(entries) => {
@@ -253,10 +262,6 @@ impl<'policy> Evaluator<'policy> {
 
     /// Returns whether a rule entry names the program that runs, with its subcommand.
     fn words(&self, named: &Named, run: &Run) -> Truth {
-        // `*` names every execution, even one of a program nobody named.
-        if named.program == "*" {
-            return Truth::Yes;
-        }
         run.program
             .as_ref()
             .filter(|actual| actual.name == named.program)

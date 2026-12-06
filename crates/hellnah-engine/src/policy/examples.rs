@@ -51,8 +51,7 @@ impl Policy {
     #[must_use]
     pub fn check_examples(&self) -> Vec<ExampleFailure> {
         let mut failures = Vec::new();
-        for rule in self.rules() {
-            let alone = self.alone(rule);
+        for (index, rule) in self.rules().iter().enumerate() {
             let failure = |command: String, problem: String| ExampleFailure {
                 file: rule.file.clone(),
                 rule: rule.label.clone(),
@@ -61,8 +60,8 @@ impl Policy {
             };
             let (mut then, mut otherwise) = (false, false);
             for example in &rule.examples {
-                let outcome = alone.run(example);
-                if let Some(reached) = outcome.reached.get(&0) {
+                let outcome = self.run(index, example);
+                if let Some(reached) = outcome.reached.get(&index) {
                     then |= reached.then == Truth::Yes;
                     otherwise |= reached.otherwise == Truth::Yes;
                 }
@@ -99,14 +98,13 @@ impl Policy {
     ///
     /// Returns [`PolicyError::Invalid`] for a rule with a branch no example surely reaches.
     pub fn check_branches(&self) -> Result<(), PolicyError> {
-        for rule in self.rules() {
-            let alone = self.alone(rule);
+        for (index, rule) in self.rules().iter().enumerate() {
             let (mut then, mut otherwise) = (false, rule.otherwise.is_none());
             for example in &rule.examples {
                 if then && otherwise {
                     break;
                 }
-                if let Some(reached) = alone.run(example).reached.get(&0) {
+                if let Some(reached) = self.run(index, example).reached.get(&index) {
                     then |= reached.then == Truth::Yes;
                     otherwise |= reached.otherwise == Truth::Yes;
                 }
@@ -122,17 +120,13 @@ impl Policy {
         Ok(())
     }
 
-    /// Returns this policy with `rule` as its only rule, which its examples run against.
-    fn alone(&self, rule: &Rule) -> Self {
-        Self {
-            rules: vec![rule.clone()],
-            ..self.clone()
-        }
-    }
-
-    /// Runs an example in the examples' world.
-    fn run(&self, example: &Example) -> Outcome {
-        World::example_in(self, example.cwd.as_deref()).decide(self, &example.action)
+    /// Runs an example of the rule at `index` in the examples' world, against that rule alone.
+    fn run(&self, index: usize, example: &Example) -> Outcome {
+        World::example_in(self, example.cwd.as_deref()).decide_under(
+            self,
+            Some(index),
+            &example.action,
+        )
     }
 }
 

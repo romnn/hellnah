@@ -103,11 +103,21 @@ impl World {
 
     /// Decides an action in this world.
     pub(crate) fn decide(&self, policy: &Policy, action: &Action) -> Outcome {
+        self.decide_under(policy, None, action)
+    }
+
+    /// Decides an action in this world under the policy's rule `only`, when given.
+    pub(crate) fn decide_under(
+        &self,
+        policy: &Policy,
+        only: Option<usize>,
+        action: &Action,
+    ) -> Outcome {
         let request = Request {
             action: action.clone(),
             context: self.context.clone(),
         };
-        engine::decide_outcome(policy, &request, &self.filesystem)
+        engine::decide_outcome(policy, only, &request, &self.filesystem)
     }
 }
 
