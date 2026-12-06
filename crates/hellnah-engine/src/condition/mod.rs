@@ -146,10 +146,14 @@ impl Condition {
     /// then answered for the next pass. A name or answer hellnah cannot work out stays
     /// unbound.
     pub(crate) fn evaluate(&self, view: &View<'_>) -> Result<Truth, String> {
-        let demand = Demand {
-            pending: Mutex::new(self.calls.iter().map(|call| variable(call.id)).collect()),
-            first: Mutex::new(None),
-        };
+        let demand = Demand(Mutex::new(Pending {
+            calls: self
+                .calls
+                .iter()
+                .map(|call| Some(variable(call.id)))
+                .collect(),
+            first: None,
+        }));
         let mut context = Context::default();
         context.set_variable_resolver(&demand);
         for (name, values) in &self.lets {
@@ -174,9 +178,12 @@ impl Condition {
             .map_err(|err| err.to_string())?;
         loop {
             let result = context.resolve(&self.expression);
-            let read_first = demand.take_first();
-            let Some(call) = read_first
-                .and_then(|name| self.calls.iter().find(|call| variable(call.id) == name))
+            // A definite result stands, whatever else CEL looked up on the way.
+            let Some(call) = result
+                .is_err()
+                .then(|| demand.take_first())
+                .flatten()
+                .and_then(|index| self.calls.get(index))
             else {
                 return self.read(result);
             };
@@ -224,20 +231,25 @@ impl Condition {
     }
 }
 
-/// The predicates of one evaluation that CEL has yet to read, and the first one it looked up in
-/// a pass.
-struct Demand {
-    pending: Mutex<Vec<String>>,
-    first: Mutex<Option<String>>,
+/// The predicates of one evaluation that CEL has yet to read, and the first of them it looked
+/// up in a pass, which a variable resolver records.
+struct Demand(Mutex<Pending>);
+
+struct Pending {
+    /// The variable of each call, or `None` once the call is answered, in the order of the
+    /// condition's calls.
+    calls: Vec<Option<String>>,
+    /// The index of the first call looked up in this pass.
+    first: Option<usize>,
 }
 
 impl Demand {
-    /// Takes the first unanswered predicate the last pass looked up, which is no longer
-    /// pending.
-    fn take_first(&self) -> Option<String> {
-        let first = self.first.lock().ok()?.take()?;
-        if let Ok(mut pending) = self.pending.lock() {
-            pending.retain(|name| *name != first);
+    /// Takes the index of the first call the last pass looked up, which is no longer pending.
+    fn take_first(&self) -> Option<usize> {
+        let mut pending = self.0.lock().ok()?;
+        let first = pending.first.take()?;
+        if let Some(call) = pending.calls.get_mut(first) {
+            *call = None;
         }
         Some(first)
     }
@@ -245,11 +257,12 @@ impl Demand {
 
 impl VariableResolver for Demand {
     fn resolve<'b>(&'b self, variable: &str) -> Option<CowVal<'b, 'b>> {
-        let pending = self.pending.lock().ok()?;
-        if pending.iter().any(|name| name == variable)
-            && let Ok(mut first) = self.first.lock()
-        {
-            first.get_or_insert_with(|| variable.to_owned());
+        let mut pending = self.0.lock().ok()?;
+        if pending.first.is_none() {
+            pending.first = pending
+                .calls
+                .iter()
+                .position(|call| call.as_deref() == Some(variable));
         }
         // The variables bound in the context answer every other name.
         None

@@ -411,8 +411,9 @@ impl Filesystem for Counting<'_> {
 /// a walk over a large tree cannot leave a later query unknown.
 #[gtest]
 fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
+    // Small directories, each listed within the budget, so a walk over all of them spends it.
     let files: Vec<String> = (0..5000)
-        .map(|index| format!("\"/w/big/f{index}\""))
+        .map(|index| format!("\"/w/big/d{}/f{index}\"", index / 50))
         .collect();
     let policy = Policy::parse(&format!(
         "[fixture]\npaths = [\"/w/.env\", {}]\n",
@@ -430,6 +431,7 @@ fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
     for (source, lists_big) in [
         ("(false && inside(broad)) || inside(secrets)", false),
         ("inside(workspace) || inside(broad)", false),
+        ("inside(broad) || true", false),
         ("inside(broad) || inside(secrets)", true),
     ] {
         let counting = Counting {
@@ -452,7 +454,11 @@ fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
             fs: &fs,
         });
         expect_that!(answer, ok(eq(&Truth::Yes)), "{source}");
-        let listed = counting.listed.borrow().iter().any(|path| path == "/w/big");
+        let listed = counting
+            .listed
+            .borrow()
+            .iter()
+            .any(|path| path.starts_with("/w/big"));
         expect_that!(listed, eq(lists_big), "{source} lists /w/big");
         expect_that!(work.get(), eq(0), "{source} leaves the walk's budget alone");
     }
