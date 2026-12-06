@@ -2742,6 +2742,9 @@ fn options_give_values_and_lists() -> Result<()> {
         ("tmux -L agent-x kill-server", Decision::LetHarnessDecide),
         ("tmux -S /tmp/s kill-server", Decision::LetHarnessDecide),
         ("tmux -L \"$l\" kill-server", Decision::AskUser),
+        // An unknown word may hold the label and the command, so the rule may apply, and no
+        // allow can.
+        ("tmux -L $words", Decision::LetHarnessDecide),
         ("gh pr merge 12 -s", Decision::Allow),
         // A value is not an option, so only `--body` is given.
         ("gh pr merge 12 --body --squash", Decision::Allow),

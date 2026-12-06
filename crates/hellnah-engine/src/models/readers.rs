@@ -60,7 +60,7 @@ fn reading(args: &[Arg], options: &'static [Opt]) -> Option<Reading> {
                 stop_at_operand,
             },
         );
-        (!parsed.uncertain).then_some(parsed)
+        (!parsed.uncertain()).then_some(parsed)
     };
     let gnu = read(false)?;
     let bsd = read(true)?;
@@ -321,7 +321,7 @@ fn awk(args: &[Arg]) -> Behavior {
     let Some((program, files)) = operands.split_first() else {
         return opaque_awk(args);
     };
-    let readable = !parsed.uncertain
+    let readable = !parsed.uncertain()
         && program
             .literal()
             .is_some_and(|program| !ACTIONS.iter().any(|action| program.contains(action)))

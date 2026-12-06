@@ -51,7 +51,7 @@ pub(super) fn gnu(args: &[Arg], options: &'static [Opt]) -> Option<Parsed> {
             stop_at_operand: false,
         },
     );
-    (!parsed.uncertain).then_some(parsed)
+    (!parsed.uncertain()).then_some(parsed)
 }
 
 /// Returns whether the argv only asks for help or the version.

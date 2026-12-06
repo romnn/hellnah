@@ -90,7 +90,6 @@ impl Behavior {
             leading: Leading {
                 options: Parsed {
                     items: Vec::new(),
-                    uncertain: false,
                     placed: None,
                 },
                 words: 0,

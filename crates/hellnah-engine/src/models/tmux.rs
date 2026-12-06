@@ -59,7 +59,7 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             stop_at_operand: true,
         },
     );
-    let default_server = !parsed.uncertain
+    let default_server = !parsed.uncertain()
         && parsed.values("S").is_empty()
         && parsed
             .values("L")
@@ -79,7 +79,7 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         .iter()
         .position(|item| matches!(item, Item::Operand(_)));
     match first {
-        Some(first) if !parsed.uncertain => {
+        Some(first) if !parsed.uncertain() => {
             // Every word from the first command on is an operand of its own.
             let command = args.len() - (parsed.items.len() - first);
             behavior.subcommand = Subcommand::Known(
@@ -98,12 +98,13 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
                 words: command + 1,
             };
         }
-        Some(_) => {
+        // An unknown word may hold the command.
+        _ if parsed.uncertain() => {
             behavior.subcommand = Subcommand::Partial(Vec::new());
             behavior.options = Reading::Unknown;
         }
         // Options alone, such as `tmux -V`, read with no command.
-        None => {
+        _ => {
             behavior.subcommand = Subcommand::Known(Vec::new());
             behavior.options = Reading::Known(vec![parsed]);
         }

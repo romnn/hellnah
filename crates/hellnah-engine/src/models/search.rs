@@ -80,9 +80,10 @@ fn grep(invocation: &Invocation<'_>) -> Behavior {
         stop_at_operand: assigned || invocation.exported.iter().any(posix),
     };
     let parsed = parse(args, &syntax);
-    if parsed.uncertain {
+    if parsed.uncertain() {
+        // The options placed before the unknown word still count for `flag()`.
         return Behavior {
-            options: Reading::Unknown,
+            options: Reading::Known(vec![parsed]),
             ..fallback_tree(args)
         };
     }

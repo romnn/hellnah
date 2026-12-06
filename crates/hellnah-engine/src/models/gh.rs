@@ -134,7 +134,7 @@ fn read_options(args: &[Arg], options: &'static [Opt]) -> Parsed {
 /// Returns whether a command's argv turns the switch `name` on, or unknown when an option is
 /// not in its options.
 fn switch(parsed: &Parsed, name: &str) -> Truth {
-    if parsed.uncertain {
+    if parsed.uncertain() {
         Truth::Unknown
     } else {
         Truth::from_bool(parsed.has(name))
@@ -172,7 +172,7 @@ fn api(args: &[Arg]) -> Behavior {
             stop_at_operand: false,
         },
     );
-    if parsed.uncertain {
+    if parsed.uncertain() {
         return Behavior::unknown(Subcommand::Known(Vec::new()), &["read_only"], args);
     }
     // `--cache` with a positive duration, or an `X-GH-CACHE-TTL` header, writes the response

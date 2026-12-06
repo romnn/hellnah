@@ -198,8 +198,9 @@ Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Wr
   option with that value. An option placed before a word `hellnah` cannot read stays given, as
   `-p` does in `git add -p "$f"`;
 - `value()`, the value the call gives one option, such as `value("-L")` for `tmux -L agent-x`,
-  `""` when it gives the option none or does not give it, and unknown when any word of the call
-  may give it, or when it is given twice with different values;
+  and `""` when the call does not give it, or gives it without its optional value. It is unknown
+  when any word of the call may give the option, when the call gives it twice with different
+  values, and for a switch, which takes no value, so use `flag()` for that;
 - `flags`, every option the call gives, global options such as git's `-C` included, each once by
   its long name where the program has one, so `-s` is `--squash`, and a negation such as
   `--no-verify` as written. It is unknown when any word may be an option `hellnah` cannot place,

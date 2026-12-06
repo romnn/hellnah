@@ -374,6 +374,39 @@ fn values_and_flags_are_read_from_the_parse() {
             "claude -p x --append-system-prompt --help",
             Truth::Unknown,
         ),
+        // git's `-C` and `git branch -C` are two options.
+        (
+            "flags.all(f, f in [\"-C\"])",
+            "git branch",
+            "git -C . branch -C a b",
+            Truth::Unknown,
+        ),
+        // A value given, even an empty one, is not one left out.
+        (
+            "value(\"-C\") == \"HEAD\"",
+            "git commit",
+            "git -C '' commit -C HEAD",
+            Truth::Unknown,
+        ),
+        // An abbreviation names its option, and a switch has no value to read.
+        (
+            "value(\"--col\") == \"always\"",
+            "grep",
+            "grep --col=always x notes.txt",
+            Truth::Yes,
+        ),
+        (
+            "value(\"--watch\") == \"\"",
+            "gh pr checks",
+            "gh pr checks 12 --watch=true",
+            Truth::Unknown,
+        ),
+        (
+            "flag(\"--quiet\")",
+            "grep",
+            "grep -q \"$p\" notes.txt",
+            Truth::Yes,
+        ),
         ("flags == []", "ls", "ls -l", Truth::Unknown),
         ("flags == []", "ls", "ls src", Truth::Yes),
     ] {

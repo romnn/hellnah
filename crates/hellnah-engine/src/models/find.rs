@@ -420,7 +420,7 @@ fn xargs(args: &[Arg], stdin: &Stream) -> Behavior {
             stop_at_operand: true,
         },
     );
-    if parsed.uncertain {
+    if parsed.uncertain() {
         return opaque("an xargs option is not modeled");
     }
     if parsed.has("help") || parsed.has("version") {

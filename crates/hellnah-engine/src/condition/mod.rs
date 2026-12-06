@@ -30,10 +30,9 @@ use crate::fs::Entry;
 use crate::fs::FsView;
 use crate::models::{
     self,
-    options::{Parsed, Reading},
+    options::{Given, Occurrence, Reading},
 };
 use crate::path::Place;
-use crate::policy::arity::Arities;
 use crate::policy::{Locations, Named, Policy};
 use crate::truth::Truth;
 
@@ -411,24 +410,22 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
             let View::Run { policy, .. } = view else {
                 return None;
             };
-            let flags = each_reading(
-                policy,
-                run,
-                true,
-                |options| match options {
-                    Options::Parsed(parsed) => parsed.flags(),
-                    Options::Table(arities, program, args) => arities.flags(program, args),
-                    Options::Raw(args) => (raw_absent(args) == Truth::No).then(Vec::new),
-                },
-                |mut first, second| {
-                    for flag in second {
-                        if !first.contains(&flag) {
-                            first.push(flag);
-                        }
+            let flags = agreed(&occurrences(policy, run)?, |given| {
+                let mut flags: Vec<String> = Vec::new();
+                for occurrence in given {
+                    // The same name before the command and after it names two options.
+                    let twice = given.iter().any(|other| {
+                        other.name == occurrence.name && other.leading != occurrence.leading
+                    });
+                    if twice {
+                        return None;
                     }
-                    Some(first)
-                },
-            )?;
+                    if !flags.contains(&occurrence.name) {
+                        flags.push(occurrence.name.clone());
+                    }
+                }
+                Some(flags)
+            })?;
             Some(strings(&flags))
         }
     }
@@ -450,24 +447,27 @@ fn answer(
         // Like `flags`, every option of the call, as tmux's `-L` comes before its command.
         (Predicate::Value, View::Run { run, policy, .. }) => {
             let spelling = spelled.first()?;
-            let value = each_reading(
-                policy,
-                run,
-                true,
-                |options| match options {
-                    Options::Parsed(parsed) => parsed.value(spelling),
-                    Options::Table(arities, program, args) => {
-                        arities.value(program, args, spelling)
+            let value = agreed(&occurrences(policy, run)?, |given| {
+                let named: Vec<&Occurrence> = given
+                    .iter()
+                    .filter(|occurrence| occurrence.spellings.contains(spelling))
+                    .collect();
+                let mut value: Option<&str> = None;
+                for occurrence in &named {
+                    // Before the command and after it, the spelling names two options.
+                    if occurrence.leading != named.first()?.leading {
+                        return None;
                     }
-                    Options::Raw(args) => (raw_absent(args) == Truth::No).then(String::new),
-                },
-                // Given in both places, it is known only when both give the same value.
-                |first, second| match (first.is_empty(), second.is_empty()) {
-                    (true, _) => Some(second),
-                    (_, true) => Some(first),
-                    _ => (first == second).then_some(first),
-                },
-            )?;
+                    let Given::Text(text) = &occurrence.given else {
+                        return None;
+                    };
+                    if value.is_some_and(|value| value != text) {
+                        return None;
+                    }
+                    value = Some(text);
+                }
+                Some(value.unwrap_or_default().to_owned())
+            })?;
             Some(Value::String(Arc::new(value)))
         }
         (
@@ -522,56 +522,52 @@ fn answer(
     }
 }
 
-/// One way a run's options were read.
-enum Options<'a> {
-    /// A model's parse.
-    Parsed(&'a Parsed),
-    /// The policy's option table, for the program and its arguments.
-    Table(&'a Arities, &'a str, &'a [Arg]),
-    /// Words no parse placed.
-    Raw(&'a [Arg]),
-}
-
-/// Answers a question about a run's options with `read`, for the options before its own, such
-/// as git's globals, when `leading`, joined by `join`, and for each reading of its own options,
-/// which must agree. `None` when any of them cannot be answered.
-fn each_reading<T: PartialEq>(
-    policy: &Policy,
-    run: &Run,
-    leading: bool,
-    read: impl Fn(Options<'_>) -> Option<T>,
-    join: impl Fn(T, T) -> Option<T>,
-) -> Option<T> {
+/// Returns the options the run gives, those before its command and its own, once for each
+/// reading of its own, or `None` when a word may be an option no reading places.
+fn occurrences(policy: &Policy, run: &Run) -> Option<Vec<Vec<Occurrence>>> {
     let Some(program) = &run.program else {
-        return read(Options::Raw(&[]));
+        return Some(vec![Vec::new()]);
     };
+    let leading = program.leading.options.occurrences(true)?;
     let own = match &program.options {
-        Reading::Known(readings) => {
-            let mut answers = readings.iter().map(|parsed| read(Options::Parsed(parsed)));
-            let first = answers.next()??;
-            for answer in answers {
-                if answer? != first {
-                    return None;
-                }
-            }
-            first
-        }
+        Reading::Known(readings) => readings
+            .iter()
+            .map(|parsed| parsed.occurrences(false))
+            .collect::<Option<Vec<_>>>()?,
         Reading::Unknown => return None,
         Reading::Raw => {
             let args = program.args.get(program.leading.words..)?;
             let arities = policy.arities();
             if arities.lists(&program.name) {
-                read(Options::Table(arities, &program.name, args))?
+                vec![arities.occurrences(&program.name, args)?]
+            } else if raw_absent(args) == Truth::No {
+                vec![Vec::new()]
             } else {
-                read(Options::Raw(args))?
+                return None;
             }
         }
     };
-    if leading {
-        join(read(Options::Parsed(&program.leading.options))?, own)
-    } else {
-        Some(own)
+    Some(
+        own.into_iter()
+            .map(|own| leading.iter().cloned().chain(own).collect())
+            .collect(),
+    )
+}
+
+/// Answers a question about the options of each reading of a run, or `None` unless every
+/// reading gives the same answer.
+fn agreed<T: PartialEq>(
+    readings: &[Vec<Occurrence>],
+    question: impl Fn(&[Occurrence]) -> Option<T>,
+) -> Option<T> {
+    let mut answers = readings.iter().map(|given| question(given));
+    let first = answers.next()??;
+    for answer in answers {
+        if answer? != first {
+            return None;
+        }
     }
+    Some(first)
 }
 
 /// Returns whether the run gives one of the options, as its program's parse places them: a

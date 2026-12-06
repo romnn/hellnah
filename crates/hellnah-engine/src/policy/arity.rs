@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use crate::execution::Arg;
-use crate::models::options;
+use crate::models::options::{self, Given, Occurrence};
 use crate::truth::Truth;
 
 /// Option arities by command prefix, as the policy's `[options]` table gives them.
@@ -31,28 +31,11 @@ pub(crate) struct Arities {
 struct Reading<'a> {
     /// The command words, in order.
     words: Vec<&'a str>,
-    /// The listed options it gives, an attached value's option both with and without it.
-    flags: Vec<&'a str>,
-    /// Each listed option it gives, by its name in the table, with its value.
-    given: Vec<(&'a str, Given)>,
+    /// Each listed option it gives: its name in the table, the word that gave it, which holds
+    /// an attached value, and the value.
+    given: Vec<(&'a str, &'a str, Given)>,
     /// The arguments from the first one the table could not read, empty when it read them all.
     rest: &'a [Arg],
-}
-
-/// The value a listed option was given.
-enum Given {
-    /// None, since the option takes none.
-    Switch,
-    Text(String),
-    /// A word whose text is unknown.
-    Unknown,
-}
-
-/// Returns whether unread words can give no option: none starts with a dash, and every one is
-/// known.
-fn clean(rest: &[Arg]) -> bool {
-    rest.iter()
-        .all(|arg| arg.literal().is_some_and(|word| !word.starts_with('-')))
 }
 
 impl Arities {
@@ -117,10 +100,11 @@ impl Arities {
             return None;
         }
         let reading = self.read(program, args);
-        let met = reading
-            .flags
-            .iter()
-            .any(|flag| spellings.iter().any(|spelling| spelling.as_ref() == *flag));
+        let met = reading.given.iter().any(|&(name, word, _)| {
+            spellings
+                .iter()
+                .any(|spelling| [name, word].contains(&spelling.as_ref()))
+        });
         let unread = reading.rest.iter().any(|arg| {
             arg.literal() == Some("--")
                 || options::given(std::slice::from_ref(arg), spellings) != Truth::No
@@ -134,45 +118,24 @@ impl Arities {
         })
     }
 
-    /// Returns the value `args` of `program` give the listed option `spelling`: `Some("")` when
-    /// it is not given or takes none, and `None` when it is unknown, as it is where an unread word
-    /// may give it again, or where it is given twice with different values.
-    pub(crate) fn value(&self, program: &str, args: &[Arg], spelling: &str) -> Option<String> {
+    /// Returns the listed options `args` of `program` give, as `value()` and `flags` read them,
+    /// or `None` when a word the table cannot read may give another.
+    pub(crate) fn occurrences(&self, program: &str, args: &[Arg]) -> Option<Vec<Occurrence>> {
         let reading = self.read(program, args);
-        if !clean(reading.rest) {
+        if !reading.rest.is_empty() {
             return None;
         }
-        let mut found: Option<String> = None;
-        for (name, value) in &reading.given {
-            if *name == spelling {
-                let value = match value {
-                    Given::Switch => String::new(),
-                    Given::Text(text) => text.clone(),
-                    Given::Unknown => return None,
-                };
-                if found.as_ref().is_some_and(|found| *found != value) {
-                    return None;
-                }
-                found = Some(value);
-            }
-        }
-        Some(found.unwrap_or_default())
-    }
-
-    /// Returns the listed options `args` of `program` give, each once by its name in the table,
-    /// or `None` when an unread word may give another.
-    pub(crate) fn flags(&self, program: &str, args: &[Arg]) -> Option<Vec<String>> {
-        let reading = self.read(program, args);
-        if !clean(reading.rest) {
-            return None;
-        }
-        let mut flags: Vec<String> = Vec::new();
-        for (name, _) in &reading.given {
-            if !flags.iter().any(|flag| flag == name) {
-                flags.push((*name).to_owned());
-            }
-        }
-        Some(flags)
+        let occurrences = reading
+            .given
+            .into_iter()
+            .map(|(name, word, given)| Occurrence {
+                name: name.to_owned(),
+                spellings: vec![name.to_owned(), word.to_owned()],
+                given,
+                leading: false,
+            })
+            .collect();
+        Some(occurrences)
     }
 
     /// Returns whether the table lists options at some prefix of `program`.
@@ -191,7 +154,6 @@ impl Arities {
     fn read<'a>(&self, program: &str, args: &'a [Arg]) -> Reading<'a> {
         let mut reading = Reading {
             words: Vec::new(),
-            flags: Vec::new(),
             given: Vec::new(),
             rest: &[],
         };
@@ -218,7 +180,7 @@ impl Arities {
                 .collect();
             match self.arity(&prefix, text) {
                 Some(0) => {
-                    reading.given.push((text, Given::Switch));
+                    reading.given.push((text, text, Given::Switch));
                     index += 1;
                 }
                 // A value whose text is unknown may be no word or several, unless it is one.
@@ -227,21 +189,20 @@ impl Arities {
                         Some(Arg::Literal(value)) => Given::Text(value.clone()),
                         _ => Given::Unknown,
                     };
-                    reading.given.push((text, value));
+                    reading.given.push((text, text, value));
                     index += 2;
                 }
                 Some(_) => return stop(reading),
                 None => match text.split_once('=') {
                     Some((name, value)) if self.arity(&prefix, name) == Some(1) => {
-                        reading.flags.extend([name, text.as_str()]);
-                        reading.given.push((name, Given::Text(value.to_owned())));
+                        reading
+                            .given
+                            .push((name, text, Given::Text(value.to_owned())));
                         index += 1;
-                        continue;
                     }
                     _ => return stop(reading),
                 },
             }
-            reading.flags.push(text);
         }
         reading
     }

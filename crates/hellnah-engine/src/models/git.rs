@@ -132,7 +132,7 @@ fn stash(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
             stop_at_operand,
         },
     );
-    if parsed.uncertain {
+    if parsed.uncertain() {
         return (unread(parsed), unknown(&["interactive"]));
     }
     let interactive = vec![("interactive", Truth::from_bool(parsed.has("patch")))];
@@ -466,7 +466,7 @@ fn git_parse(args: &[Arg], options: &'static [Opt]) -> Parsed {
 /// Reads a subcommand's argv, or returns `None` when the reading is uncertain.
 fn git_options(args: &[Arg], options: &'static [Opt]) -> Option<Parsed> {
     let parsed = git_parse(args, options);
-    (!parsed.uncertain).then_some(parsed)
+    (!parsed.uncertain()).then_some(parsed)
 }
 
 fn unknown(facts: &[&'static str]) -> Vec<(&'static str, Truth)> {
@@ -780,7 +780,7 @@ fn config_options(args: &[Arg]) -> Option<Parsed> {
         }
         _ => parse(args, &syntax),
     };
-    (!parsed.uncertain).then_some(parsed)
+    (!parsed.uncertain()).then_some(parsed)
 }
 
 /// Returns whether `git config [SCOPE] NAME VALUE [VALUE_PATTERN]` or `git config set NAME VALUE`
@@ -970,7 +970,7 @@ fn add(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         long("warn-embedded-repo", Takes::Nothing),
     ];
     let parsed = git_parse(args, OPTIONS);
-    if parsed.uncertain {
+    if parsed.uncertain() {
         return (unread(parsed), unknown(&["interactive"]));
     }
     let interactive = ["interactive", "patch", "edit"]
@@ -1027,7 +1027,7 @@ const BRANCH: &[Opt] = &[
 /// `git branch`, whose operands get the fallback's effects.
 fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let parsed = git_parse(args, BRANCH);
-    let changes = if parsed.uncertain {
+    let changes = if parsed.uncertain() {
         Truth::Unknown
     } else {
         branch_changes(&parsed)

@@ -323,9 +323,9 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     );
     let operands: Vec<Arg> = before.operands().into_iter().cloned().collect();
     let verb = match operands.split_first() {
-        Some((Arg::Literal(verb), rest)) if !before.uncertain => Some((verb.as_str(), rest)),
+        Some((Arg::Literal(verb), rest)) if !before.uncertain() => Some((verb.as_str(), rest)),
         Some(_) => None,
-        None if before.uncertain => None,
+        None if before.uncertain() => None,
         None => {
             behavior.subcommand = Subcommand::Known(Vec::new());
             behavior.facts = vec![("read_only", Truth::No), ("reads_secrets", Truth::No)];
@@ -367,7 +367,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
             stop_at_operand: false,
         },
     );
-    let certain = (!parsed.uncertain).then_some(&parsed);
+    let certain = (!parsed.uncertain()).then_some(&parsed);
     let mut only_reads = read_only(verb, second, certain);
     let mut secrets = reads_secrets(verb, second, certain);
     let kuberc = may_name_kuberc(args, assigned);
@@ -453,7 +453,7 @@ fn second_word(rest: &[Arg]) -> Option<String> {
             stop_at_operand: true,
         },
     );
-    if parsed.uncertain {
+    if parsed.uncertain() {
         return None;
     }
     match parsed
