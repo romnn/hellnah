@@ -1,6 +1,6 @@
 //! Conditions checked, and evaluated against what the walk makes of real commands.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use googletest::prelude::*;
@@ -8,7 +8,7 @@ use indoc::indoc;
 
 use super::{Condition, ConditionError, Subject, View};
 use crate::execution::{Execution, Run};
-use crate::fs::{Changes, FsView};
+use crate::fs::{Changes, Entry, Filesystem, FsView};
 use crate::path::{AbsPath, Place};
 use crate::policy::{Evaluator, Locations, Named, Policy, World};
 use crate::request::Dialect;
@@ -55,10 +55,14 @@ fn refused(source: &str, subject: &Subject) -> ConditionError {
 
 /// Returns every run the walk makes of a bash command in the examples' world.
 fn runs(command: &str) -> Vec<Run> {
-    let policy = Policy::parse(POLICY).unwrap();
-    let world = World::example(&policy);
-    let locations = Locations::new(&policy, &world.context, &world.filesystem);
-    let mut evaluator = Evaluator::new(&policy, &locations);
+    runs_in(&Policy::parse(POLICY).unwrap(), command)
+}
+
+/// Returns every run the walk makes of a bash command in the examples' world of a policy.
+fn runs_in(policy: &Policy, command: &str) -> Vec<Run> {
+    let world = World::example(policy);
+    let locations = Locations::new(policy, &world.context, &world.filesystem);
+    let mut evaluator = Evaluator::new(policy, &locations);
     let cwd = AbsPath::parse("/w").map_or(Place::Unknown, Place::Exact);
     crate::shell::analyze(
         command,
@@ -384,4 +388,97 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         expect_that!(answer, ok(eq(&expected)), "{shell}");
     }
     Ok(())
+}
+
+/// A filesystem that records the directories read from it.
+struct Counting<'a> {
+    inner: &'a dyn Filesystem,
+    listed: RefCell<Vec<String>>,
+}
+
+impl Filesystem for Counting<'_> {
+    fn entry(&self, path: &AbsPath) -> Option<Entry> {
+        self.inner.entry(path)
+    }
+
+    fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>> {
+        self.listed.borrow_mut().push(path.as_str().to_owned());
+        self.inner.list(path, limit)
+    }
+}
+
+/// A predicate in a branch CEL skips lists nothing, and each query has a budget of its own, so
+/// a walk over a large tree cannot leave a later query unknown.
+#[gtest]
+fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
+    // Small directories, each listed within the budget, so a walk over all of them spends it.
+    let files: Vec<String> = (0..5000)
+        .map(|index| format!("\"/w/big/d{}/f{index}\"", index / 50))
+        .collect();
+    let policy = Policy::parse(&format!(
+        "[fixture]\npaths = [\"/w/.env\", {}]\n",
+        files.join(", ")
+    ))?;
+    let world = World::example(&policy);
+    let locations = Locations::new(&policy, &world.context, &world.filesystem);
+    let run = runs_in(&policy, "grep -r x .")
+        .into_iter()
+        .next()
+        .or_fail()?;
+    let effect = run.effects.first().or_fail()?;
+    // A pattern that may match anywhere below, so a query on it lists the large directory.
+    let lists = lets(&[("broad", &["**/never-there"]), ("secrets", &["**/.env"])]);
+    for (source, lists_big) in [
+        ("(false && inside(broad)) || inside(secrets)", false),
+        ("inside(workspace) || inside(broad)", false),
+        ("inside(broad) || true", false),
+        ("inside(broad) || inside(secrets)", true),
+    ] {
+        let counting = Counting {
+            inner: &world.filesystem,
+            listed: RefCell::new(Vec::new()),
+        };
+        let changes = Changes::default();
+        let work = Cell::new(0);
+        let fs = FsView {
+            fs: &counting,
+            changes: &changes,
+            work: &work,
+        };
+        let condition = Condition::compile(source, &Subject::Access, &lists)
+            .map_err(|err| err.message)
+            .or_fail()?;
+        let answer = condition.evaluate(&View::Access {
+            effect,
+            locations: &locations,
+            fs: &fs,
+        });
+        expect_that!(answer, ok(eq(&Truth::Yes)), "{source}");
+        let listed = counting
+            .listed
+            .borrow()
+            .iter()
+            .any(|path| path.starts_with("/w/big"));
+        expect_that!(listed, eq(lists_big), "{source} lists /w/big");
+        expect_that!(work.get(), eq(0), "{source} leaves the walk's budget alone");
+    }
+    Ok(())
+}
+
+/// A call that CEL meets only after an unknown name is still answered: `x || unknown` is true
+/// when `x` is.
+#[gtest]
+fn calls_behind_an_unknown_are_answered() {
+    let none = BTreeMap::new();
+    for (source, expected) in [
+        ("flag(\"-q\") || git.force", Truth::Yes),
+        ("git.force || flag(\"-q\")", Truth::Yes),
+        ("git.force && flag(\"--dry-run\")", Truth::No),
+    ] {
+        expect_that!(
+            truth(source, "git push", &none, "git push -q origin main"),
+            ok(eq(&expected)),
+            "{source}"
+        );
+    }
 }

@@ -13,9 +13,11 @@ mod names;
 mod tests;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use cel::common::ast::Expr;
+use cel::common::value::CowVal;
+use cel::context::VariableResolver;
 use cel::extractors::This;
 use cel::{Context, ExecutionError, IdedExpr, Program, Value};
 
@@ -139,10 +141,21 @@ impl Condition {
     /// Evaluates the condition, or reports how evaluating it failed, which only a defect of
     /// hellnah can cause.
     ///
-    /// The predicates are answered only when the condition depends on them: with none of them
-    /// bound, an answer that is already definite stands.
+    /// A predicate is answered only once CEL looks its variable up, so a call in a branch CEL
+    /// skips does no work: each pass records the first unanswered call CEL reads, which is
+    /// then answered for the next pass. A name or answer hellnah cannot work out stays
+    /// unbound.
     pub(crate) fn evaluate(&self, view: &View<'_>) -> Result<Truth, String> {
+        let demand = Demand(Mutex::new(Pending {
+            calls: self
+                .calls
+                .iter()
+                .map(|call| Some(variable(call.id)))
+                .collect(),
+            first: None,
+        }));
         let mut context = Context::default();
+        context.set_variable_resolver(&demand);
         for (name, values) in &self.lets {
             context.add_variable_from_value(name.clone(), strings(values));
         }
@@ -163,11 +176,17 @@ impl Condition {
         context
             .add_function("matches", matches)
             .map_err(|err| err.to_string())?;
-        let first = self.read(context.resolve(&self.expression))?;
-        if first != Truth::Unknown || self.calls.is_empty() {
-            return Ok(first);
-        }
-        for call in &self.calls {
+        loop {
+            let result = context.resolve(&self.expression);
+            // A definite result stands, whatever else CEL looked up on the way.
+            let Some(call) = result
+                .is_err()
+                .then(|| demand.take_first())
+                .flatten()
+                .and_then(|index| self.calls.get(index))
+            else {
+                return self.read(result);
+            };
             if let Some(value) = known(answer(
                 call,
                 &self.spelled(&call.arguments),
@@ -177,7 +196,6 @@ impl Condition {
                 context.add_variable_from_value(variable(call.id), value);
             }
         }
-        self.read(context.resolve(&self.expression))
     }
 
     /// Reads CEL's result: a boolean, or the error of something hellnah could not work out,
@@ -210,6 +228,44 @@ impl Condition {
                 Argument::Let(name) => self.lets.get(name).cloned().unwrap_or_default(),
             })
             .collect()
+    }
+}
+
+/// The predicates of one evaluation that CEL has yet to read, and the first of them it looked
+/// up in a pass, which a variable resolver records.
+struct Demand(Mutex<Pending>);
+
+struct Pending {
+    /// The variable of each call, or `None` once the call is answered, in the order of the
+    /// condition's calls.
+    calls: Vec<Option<String>>,
+    /// The index of the first call looked up in this pass.
+    first: Option<usize>,
+}
+
+impl Demand {
+    /// Takes the index of the first call the last pass looked up, which is no longer pending.
+    fn take_first(&self) -> Option<usize> {
+        let mut pending = self.0.lock().ok()?;
+        let first = pending.first.take()?;
+        if let Some(call) = pending.calls.get_mut(first) {
+            *call = None;
+        }
+        Some(first)
+    }
+}
+
+impl VariableResolver for Demand {
+    fn resolve<'b>(&'b self, variable: &str) -> Option<CowVal<'b, 'b>> {
+        let mut pending = self.0.lock().ok()?;
+        if pending.first.is_none() {
+            pending.first = pending
+                .calls
+                .iter()
+                .position(|call| call.as_deref() == Some(variable));
+        }
+        // The variables bound in the context answer every other name.
+        None
     }
 }
 
@@ -315,7 +371,15 @@ fn answer(
                     Argument::Text(_) => {}
                 }
             }
-            locations.of(&names, &patterns).inside(effect, fs)
+            // A query reads the walk's view of the filesystem with a budget of its own, so it
+            // cannot spend the walk's, nor another query's.
+            let work = std::cell::Cell::new(0);
+            let own = FsView {
+                fs: fs.fs,
+                changes: fs.changes,
+                work: &work,
+            };
+            locations.of(&names, &patterns).inside(effect, &own)
         }
         (Predicate::Flag, View::Access { .. }) | (Predicate::Inside, View::Run { .. }) => {
             Truth::Unknown
