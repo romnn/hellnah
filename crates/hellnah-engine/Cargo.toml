@@ -11,6 +11,10 @@ keywords = ["agent", "permissions", "shell", "policy"]
 
 [dependencies]
 brush-parser.workspace = true
+# The rule language's evaluator; its own regex support is off, since hellnah compiles each
+# pattern once, when the policy loads.
+cel = { version = "0.16.0", default-features = false }
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 toml = "0.9"
@@ -19,12 +23,9 @@ toml = "0.9"
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
-# The rule language's evaluator, which only tests build until rules use it (#106).
-cel = { version = "0.16.0", default-features = false }
 googletest = "0.14"
 indoc = "2"
 proptest = "1"
-regex = "1"
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 

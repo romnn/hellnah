@@ -43,8 +43,10 @@ pub(crate) enum Name {
 pub(crate) enum Predicate {
     /// Whether the execution gives one of these options.
     Flag,
-    /// Whether the access's path is in one of these locations.
+    /// Whether the access reaches a path in one of these locations.
     Inside,
+    /// Whether the access reaches a path in none of these locations.
+    Outside,
 }
 
 impl Predicate {
@@ -53,6 +55,7 @@ impl Predicate {
         match name {
             "flag" => Some(Self::Flag),
             "inside" => Some(Self::Inside),
+            "outside" => Some(Self::Outside),
             _ => None,
         }
     }
@@ -62,20 +65,28 @@ impl Predicate {
         match self {
             Self::Flag => "flag",
             Self::Inside => "inside",
+            Self::Outside => "outside",
         }
+    }
+
+    /// Returns whether the predicate takes locations: `[let]` lists of path patterns, or the
+    /// locations hellnah knows itself.
+    pub(crate) const fn takes_locations(self) -> bool {
+        matches!(self, Self::Inside | Self::Outside)
     }
 
     /// Returns why the subject cannot use the predicate, if it cannot.
     pub(crate) fn unavailable(self, subject: &Subject) -> Option<String> {
         match (self, subject) {
             (Self::Flag, Subject::Commands(_) | Subject::Every)
-            | (Self::Inside, Subject::Access) => None,
-            (Self::Flag, Subject::Access) => Some(
+            | (Self::Inside | Self::Outside, Subject::Access(_)) => None,
+            (Self::Flag, Subject::Access(_)) => Some(
                 "`flag()` reads a command's options; an `access` rule is about a path".to_owned(),
             ),
-            (Self::Inside, Subject::Commands(_) | Subject::Every) => {
-                Some("`inside()` reads an access's path; use it in an `access` rule".to_owned())
-            }
+            (Self::Inside | Self::Outside, Subject::Commands(_) | Subject::Every) => Some(format!(
+                "`{}()` reads an access's path; use it in an `access` rule",
+                self.name()
+            )),
         }
     }
 }
@@ -83,11 +94,21 @@ impl Predicate {
 /// The programs whose models report facts, whose names a condition writes `<program>.<fact>`.
 const NAMESPACES: &[&str] = &["git", "gh", "kubectl", "tmux"];
 
+/// The location of the writable roots of the harness's sandbox, which #106 promises but hellnah
+/// cannot know yet, since it reads no harness settings; the name is reserved.
+pub(crate) const WRITABLE: &str = "writable";
+
+/// Returns whether a name is a location hellnah knows itself: the built-in ones, and the
+/// `programs` that the settings name.
+pub(crate) fn is_location(name: &str) -> bool {
+    crate::policy::BUILT_IN_LOCATIONS.contains(&name) || name == crate::policy::PROGRAMS
+}
+
 /// The names built into hellnah, which no `[let]` list may take.
 pub(crate) fn is_built_in(name: &str) -> bool {
-    matches!(name, "dynamic_code" | "args" | "read_only")
+    matches!(name, "dynamic_code" | "args" | "read_only" | WRITABLE)
         || NAMESPACES.contains(&name)
-        || crate::policy::BUILT_IN_LOCATIONS.contains(&name)
+        || is_location(name)
         || Predicate::named(name).is_some()
 }
 
@@ -96,7 +117,7 @@ pub(crate) fn is_built_in(name: &str) -> bool {
 pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type), String> {
     match spelling {
         "dynamic_code" | "args" => {
-            if matches!(subject, Subject::Access) {
+            if matches!(subject, Subject::Access(_)) {
                 return Err(format!(
                     "`{spelling}` is about the program that runs; an `access` rule is about a path"
                 ));

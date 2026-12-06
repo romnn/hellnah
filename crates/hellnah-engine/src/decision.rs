@@ -16,7 +16,32 @@ pub enum Decision {
 }
 
 impl Decision {
-    /// Returns the name the policy file uses.
+    /// Returns the name a policy writes: a rule's answer, or `harness` in an example that
+    /// expects the call left to the harness.
+    #[must_use]
+    pub const fn policy_name(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::LetHarnessDecide => "harness",
+            Self::AskUser => "ask",
+            Self::AlwaysDeny => "deny",
+        }
+    }
+
+    /// Parses the name a policy writes.
+    #[must_use]
+    pub fn from_policy_name(name: &str) -> Option<Self> {
+        [
+            Self::Allow,
+            Self::LetHarnessDecide,
+            Self::AskUser,
+            Self::AlwaysDeny,
+        ]
+        .into_iter()
+        .find(|decision| decision.policy_name() == name)
+    }
+
+    /// Returns the name the hook's answer and its log use.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -27,7 +52,7 @@ impl Decision {
         }
     }
 
-    /// Parses the name the policy file uses.
+    /// Parses the name the hook's answer and its log use.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         [

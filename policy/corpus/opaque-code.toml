@@ -8,49 +8,49 @@ home = "/h"
 path = "/usr/bin:/bin"
 fixture.paths = ["/w/src/main.rs"]
 fixture.executables = ["/usr/bin/git"]
-cases = [
-  { command = "eval \"$cmd\"", expect = "ask_user" },
+examples = [
+  { command = "eval \"$cmd\"", expect = "ask" },
   # Where `cd` fails, `&&` skips the assignment, so the code takes `$P` from the environment;
   # `cd` into an existing directory works, so the code is known.
-  { command = "cd src && P=x; python3 -c \"import $P\"", expect = "let_harness_decide" },
-  { command = "cd nowhere && P=x; python3 -c \"import $P\"", expect = "ask_user" },
-  { command = "bash -c \"$cmd\"", expect = "ask_user" },
+  { command = "cd src && P=x; python3 -c \"import $P\"", expect = "harness" },
+  { command = "cd nowhere && P=x; python3 -c \"import $P\"", expect = "ask" },
+  { command = "bash -c \"$cmd\"", expect = "ask" },
   # An unknown command name runs an unknown program, which is opaque, but no code text.
-  { command = "$cmd", expect = "let_harness_decide" },
-  { command = "\"$@\"", expect = "let_harness_decide" },
+  { command = "$cmd", expect = "harness" },
+  { command = "\"$@\"", expect = "harness" },
   # A shell or interpreter without a script runs whatever reaches its stdin.
-  { command = "sh", expect = "let_harness_decide" },
-  { command = "python3", expect = "let_harness_decide" },
-  { command = "python3 -c 'import os'", expect = "let_harness_decide" },
-  { command = "node -e 'process.exit()'", expect = "let_harness_decide" },
+  { command = "sh", expect = "harness" },
+  { command = "python3", expect = "harness" },
+  { command = "python3 -c 'import os'", expect = "harness" },
+  { command = "node -e 'process.exit()'", expect = "harness" },
   # bash 5.3 runs `${ cmd; }`, which brush reads as text.
-  { command = "echo ${ git push -f; }", expect = "let_harness_decide" },
+  { command = "echo ${ git push -f; }", expect = "harness" },
   # The input after a syntax error is opaque, and the commands before it run.
-  { command = "git status\nif true; then", expect = "let_harness_decide" },
-  { command = "git push -f\n(", expect = "always_deny" },
+  { command = "git status\nif true; then", expect = "harness" },
+  { command = "git push -f\n(", expect = "deny" },
   # These change how bash parses the lines after them.
-  { command = "shopt -s extglob\nrm -rf !(keep)", expect = "let_harness_decide" },
-  { command = "alias g=git\ng push -f", expect = "let_harness_decide" },
+  { command = "shopt -s extglob\nrm -rf !(keep)", expect = "harness" },
+  { command = "alias g=git\ng push -f", expect = "harness" },
   # An unknown value in arithmetic is unknown code.
-  { command = "(( n > 0 ))", expect = "let_harness_decide" },
-  { command = "[[ $x -eq 1 ]]", expect = "let_harness_decide" },
+  { command = "(( n > 0 ))", expect = "harness" },
+  { command = "[[ $x -eq 1 ]]", expect = "harness" },
   # brush has no `select` node, so it rejects the input.
-  { command = "select x in a b; do git push -f; done", expect = "let_harness_decide" },
-  { command = "git co main", expect = "let_harness_decide" },
+  { command = "select x in a b; do git push -f; done", expect = "harness" },
+  { command = "git co main", expect = "harness" },
   # zsh reads these as a keyword, a modifier and a subscript, which brush does not see.
-  { command = "repeat 1 git push -f", expect = "let_harness_decide" },
-  { command = "rm -rf $PWD:h:h", expect = "ask_user" },
-  { command = "rm -rf $HOME[1]", expect = "ask_user" },
+  { command = "repeat 1 git push -f", expect = "harness" },
+  { command = "rm -rf $PWD:h:h", expect = "ask" },
+  { command = "rm -rf $HOME[1]", expect = "ask" },
   # sed's `e` flag runs the text as a command.
-  { command = "sed 's/x/y/e' f", expect = "let_harness_decide" },
+  { command = "sed 's/x/y/e' f", expect = "harness" },
   # Look-alikes: commands that only resemble the ones above.
-  { command = "echo \"$cmd\"", expect = "let_harness_decide" },
-  { command = "python3 script.py", expect = "let_harness_decide" },
-  { command = "node --version", expect = "let_harness_decide" },
+  { command = "echo \"$cmd\"", expect = "harness" },
+  { command = "python3 script.py", expect = "harness" },
+  { command = "node --version", expect = "harness" },
   # The walk follows only a `for` over a literal list; every other loop is opaque.
-  { command = "for ((i = 0; i < 3; i++)); do echo $i; done", expect = "let_harness_decide" },
-  { command = "[[ $# -eq 0 ]] && echo none", expect = "let_harness_decide" },
-  { command = "echo hi", expect = "let_harness_decide" },
+  { command = "for ((i = 0; i < 3; i++)); do echo $i; done", expect = "harness" },
+  { command = "[[ $# -eq 0 ]] && echo none", expect = "harness" },
+  { command = "echo hi", expect = "harness" },
   # A precommand modifier with an unknown command name runs an unknown program.
-  { command = "exec -- \"$x\"", expect = "let_harness_decide" },
+  { command = "exec -- \"$x\"", expect = "harness" },
 ]

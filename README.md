@@ -254,29 +254,38 @@ and [log-only mode](https://romnn.github.io/hellnah/docs/log-only/) shows how to
 
 ## The policy
 
-Every `*.toml` file in `~/.config/hellnah/` is part of the policy. A rule names a decision, what it
-covers, the reason the agent reads, and examples that prove it:
+Every `*.toml` file in `~/.config/hellnah/` is part of the policy. A rule names what it is about,
+when it applies, its answer, the reason the agent reads, and examples that prove it:
 
 ```toml
+[let]
+writable_roots = ["~/.cache/**"]
+
 # Ask before a hard reset, however it is spelled.
 [[rule]]
-decision = "ask_user"
-run = "git reset"
-if_any = ["hard"]
+command = "git reset"
+when = "git.hard"
+then = "ask"
 reason = "A hard reset discards uncommitted work."
-match = ["git reset --hard", "git reset origin/main --hard"]
-not_match = ["git reset --soft HEAD~1"]
+examples = [
+  { command = "git reset --hard", expect = "ask" },
+  { command = "git reset origin/main --hard", expect = "ask" },
+  { command = "git reset --soft HEAD~1", expect = "harness" },
+]
 
 # Ask before any program changes files outside the project.
-[[path]]
-decision = "ask_user"
-effect = ["write", "delete"]
-outside = ["workspace", "tmp"]
+[[rule]]
+access = ["write", "delete"]
+when = "outside(workspace, tmp, writable_roots)"
+then = "ask"
 reason = "This changes files outside the workspace."
-match = ["rm -rf ../x", "echo hi > ~/notes.txt"]
+examples = [
+  { command = "rm -rf ../x", expect = "ask" },
+  { command = "echo hi > ~/notes.txt", expect = "ask" },
+]
 ```
 
-The corpus in `~/.config/hellnah/corpus/` holds real calls and the decision each must get:
+The corpus in `~/.config/hellnah/corpus/` holds real calls and the answer each must get:
 
 ```toml
 [[scenario]]
@@ -284,10 +293,10 @@ cwd = "/home/me/dev/app"
 workspace = "/home/me/dev/app"
 home = "/home/me"
 path = "/usr/bin:/bin"
-cases = [
-  { command = "git push --force origin main", expect = "always_deny" },
-  { command = "rm -rf ../other-app", expect = "ask_user" },
-  { read = "/home/me/.ssh/id_ed25519", expect = "ask_user" },
+examples = [
+  { command = "git push --force origin main", expect = "deny" },
+  { command = "rm -rf ../other-app", expect = "ask" },
+  { access = "read", path = "/home/me/.ssh/id_ed25519", expect = "ask" },
 ]
 ```
 

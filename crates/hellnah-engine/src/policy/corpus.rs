@@ -1,20 +1,21 @@
 //! Corpus files: hook calls and the decision a policy must give each, in a mock world.
 //!
-//! A file's `context` is what the harness reports for every call in it, field for field as
-//! [`Context::reported`] reads it, so a case knows no more than the hook does, and gets the
+//! A scenario's context is what the harness reports for every call in it, field for field as
+//! [`Context::reported`] reads it, so an example knows no more than the hook does, and gets the
 //! hook's decision when its fixture holds the files that decision depends on. A field it leaves
-//! out is one the harness did not report. There is no default world: a case
-//! knows only what its file and its own fields say. A case may give any context field itself,
-//! which replaces the file's for that case, and `fixture`, the mock filesystem, is empty
-//! unless the file or the case gives one.
-//! Nothing runs; every case is decided against the mock filesystem.
+//! out is one the harness did not report. There is no default world: an example knows only what
+//! its scenario says, and may give only its own `cwd`. `fixture`, the mock filesystem, is empty
+//! unless the scenario gives one.
+//! Each example has the shape of a rule's: a `command`, or an `access` and a `path` for a file
+//! tool, and the answer it `expect`s.
+//! Nothing runs; every example is decided against the mock filesystem.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde::Deserialize;
 
-use super::{FixtureFile, Outcome, Policy, PolicyError, add_fixture, invalid};
+use super::{FixtureFile, Outcome, Policy, PolicyError, add_fixture, invalid, line_of};
 use crate::decision::{Decision, Verdict};
 use crate::engine;
 use crate::fs::Fixture;
@@ -79,6 +80,11 @@ impl World {
     /// `PATH` set to `/usr/bin:/bin`, `CDPATH` unset, no other variable in the environment but
     /// the one naming the workspace, and the policy's fixture.
     pub(crate) fn example(policy: &Policy) -> Self {
+        Self::example_in(policy, None)
+    }
+
+    /// The world of [`World::example`], with `cwd` as the working directory when given.
+    pub(crate) fn example_in(policy: &Policy, cwd: Option<&str>) -> Self {
         let environment = Environment {
             home: Some("/h".to_owned()),
             path: Some("/usr/bin:/bin".to_owned()),
@@ -90,18 +96,28 @@ impl World {
             ..Environment::default()
         };
         Self::new(
-            Context::reported("/w".to_owned(), &environment),
+            Context::reported(cwd.unwrap_or("/w").to_owned(), &environment),
             policy.fixture().clone(),
         )
     }
 
     /// Decides an action in this world.
     pub(crate) fn decide(&self, policy: &Policy, action: &Action) -> Outcome {
+        self.decide_under(policy, None, action)
+    }
+
+    /// Decides an action in this world under the policy's rule `only`, when given.
+    pub(crate) fn decide_under(
+        &self,
+        policy: &Policy,
+        only: Option<usize>,
+        action: &Action,
+    ) -> Outcome {
         let request = Request {
             action: action.clone(),
             context: self.context.clone(),
         };
-        engine::decide_outcome(policy, &request, &self.filesystem)
+        engine::decide_outcome(policy, only, &request, &self.filesystem)
     }
 }
 
@@ -122,26 +138,25 @@ impl CorpusFile {
         if file.scenario.is_empty() {
             return Err(invalid("corpus".to_owned(), "holds no [[scenario]]").in_file(name));
         }
-        let line_of = |offset: usize| {
-            text.get(..offset)
-                .map_or(0, |before| before.matches('\n').count())
-                + 1
-        };
+        let line_of = |offset: usize| line_of(text, offset);
         let mut cases = Vec::new();
         for scenario in file.scenario {
             let at = format!("scenario at line {}", line_of(scenario.span().start));
             let scenario = scenario.into_inner();
+            if scenario.context.contains_key("cases") {
+                return Err(invalid(at, "`cases` is `examples` now").in_file(name));
+            }
             let context = ContextToml::deserialize(toml::Value::Table(scenario.context))
                 .map_err(|error| invalid(at.clone(), error.message().to_owned()).in_file(name))?;
-            if scenario.cases.is_empty() {
-                return Err(invalid(at, "holds no cases").in_file(name));
+            if scenario.examples.is_empty() {
+                return Err(invalid(at, "holds no examples").in_file(name));
             }
             let mut shared = None;
-            for case in scenario.cases {
+            for case in scenario.examples {
                 let line = line_of(case.span().start);
                 let (action, expect, world) = parse_case(case.into_inner(), &context, &mut shared)
                     .map_err(|problem| {
-                        invalid(format!("case at line {line}"), problem).in_file(name)
+                        invalid(format!("example at line {line}"), problem).in_file(name)
                     })?;
                 cases.push(Case {
                     line,
@@ -185,12 +200,12 @@ struct CorpusFileToml {
     scenario: Vec<toml::Spanned<ScenarioToml>>,
 }
 
-/// One scenario: its context fields and its cases, under one `[[scenario]]` header.
+/// One scenario: its context fields and its examples, under one `[[scenario]]` header.
 #[derive(Deserialize)]
 struct ScenarioToml {
     #[serde(default)]
-    cases: Vec<toml::Spanned<toml::Table>>,
-    /// The context fields, read as [`ContextToml`] once `cases` is out, so that an unknown
+    examples: Vec<toml::Spanned<toml::Table>>,
+    /// The context fields, read as [`ContextToml`] once `examples` is out, so that an unknown
     /// field is an error.
     #[serde(flatten)]
     context: toml::Table,
@@ -211,42 +226,6 @@ struct ContextToml {
 }
 
 impl ContextToml {
-    /// Returns this scenario's context with each field `case` gives replaced by the case's.
-    fn under(&self, case: Self) -> Self {
-        Self {
-            cwd: case.cwd.or_else(|| self.cwd.clone()),
-            workspace: case.workspace.or_else(|| self.workspace.clone()),
-            home: case.home.or_else(|| self.home.clone()),
-            path: case.path.or_else(|| self.path.clone()),
-            cdpath: case.cdpath.or_else(|| self.cdpath.clone()),
-            tmpdir: case.tmpdir.or_else(|| self.tmpdir.clone()),
-            exported: case.exported.or_else(|| self.exported.clone()),
-            fixture: case.fixture.or_else(|| self.fixture.clone()),
-        }
-    }
-
-    /// Returns whether no field is given.
-    fn is_empty(&self) -> bool {
-        let Self {
-            cwd,
-            workspace,
-            home,
-            path,
-            cdpath,
-            tmpdir,
-            exported,
-            fixture,
-        } = self;
-        cwd.is_none()
-            && workspace.is_none()
-            && home.is_none()
-            && path.is_none()
-            && cdpath.is_none()
-            && tmpdir.is_none()
-            && exported.is_none()
-            && fixture.is_none()
-    }
-
     /// Builds the world this context describes.
     ///
     /// Each variable given a value is in the environment, as it is in the hook's, the one
@@ -295,54 +274,82 @@ impl ContextToml {
     }
 }
 
-/// The keys of a case that name a file-tool call, and what the tool does with its path.
-const FILE_ACTIONS: [(&str, FileAccess); 4] = [
-    ("read", FileAccess::Read),
-    ("write", FileAccess::Write),
-    ("search", FileAccess::Search),
-    ("list", FileAccess::List),
-];
+/// An example as a rule or a corpus scenario writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExampleToml {
+    command: Option<String>,
+    access: Option<String>,
+    path: Option<String>,
+    expect: String,
+    cwd: Option<String>,
+}
 
-/// Reads a case: its action, its expected decision, and its world, which is its scenario's
-/// `shared` one unless the case gives a context field of its own.
+/// Reads an example: its action, the answer it expects, and its own working directory.
+pub(super) fn example(table: toml::Table) -> Result<(Action, Decision, Option<String>), String> {
+    for old in ["read", "write", "search", "list", "delete"] {
+        if table.contains_key(old) {
+            return Err(format!(
+                "`{old} = \"…\"` is `access = \"{old}\", path = \"…\"` now"
+            ));
+        }
+    }
+    let written = ExampleToml::deserialize(toml::Value::Table(table))
+        .map_err(|error| error.message().to_owned())?;
+    let action = match (written.command, written.access, written.path) {
+        (Some(command), None, None) => shell(&command),
+        (None, Some(access), Some(path)) => {
+            let access = match access.as_str() {
+                "read" => FileAccess::Read,
+                "write" => FileAccess::Write,
+                "search" => FileAccess::Search,
+                "list" => FileAccess::List,
+                "delete" => FileAccess::Delete,
+                _ => {
+                    return Err(format!(
+                        "access {access:?} must be what a file tool does: read, write, search, \
+                         list or delete"
+                    ));
+                }
+            };
+            Action::File { access, path }
+        }
+        _ => return Err("needs a `command`, or an `access` and a `path`".to_owned()),
+    };
+    let expect = Decision::from_policy_name(&written.expect).ok_or_else(|| {
+        format!(
+            "expect {:?} must be deny, ask, allow or harness",
+            written.expect
+        )
+    })?;
+    if let Some(cwd) = &written.cwd
+        && AbsPath::parse(cwd).is_none()
+    {
+        return Err(format!("cwd {cwd:?} must be absolute"));
+    }
+    Ok((action, expect, written.cwd))
+}
+
+/// Reads a scenario's example: its action, its expected decision, and its world, which is the
+/// scenario's `shared` one unless the example gives its own `cwd`.
 fn parse_case(
-    mut case: toml::Table,
+    case: toml::Table,
     context: &ContextToml,
     shared: &mut Option<Arc<World>>,
 ) -> Result<(Action, Decision, Arc<World>), String> {
-    let mut text = |key: &str| match case.remove(key) {
-        None => Ok(None),
-        Some(toml::Value::String(value)) => Ok(Some(value)),
-        Some(_) => Err(format!("`{key}` must be a string")),
-    };
-    let expect = text("expect")?.ok_or("needs an `expect`")?;
-    let mut actions: Vec<Action> = text("command")?
-        .iter()
-        .map(|command| shell(command))
-        .collect();
-    for (key, access) in FILE_ACTIONS {
-        if let Some(path) = text(key)? {
-            actions.push(Action::File { access, path });
-        }
-    }
-    let [action] = <[Action; 1]>::try_from(actions).map_err(|_| {
-        "needs exactly one of `command`, `read`, `write`, `search` and `list`".to_owned()
-    })?;
-    let expect = Decision::from_name(&expect).ok_or_else(|| {
-        format!(
-            "unknown decision {expect:?}; use always_deny, ask_user, allow or let_harness_decide"
-        )
-    })?;
-    // What is left are the case's own context fields.
-    let own = ContextToml::deserialize(toml::Value::Table(case))
-        .map_err(|error| error.message().to_owned())?;
-    let world = if own.is_empty() {
-        match shared {
+    let (action, expect, cwd) = example(case)?;
+    let world = match cwd {
+        None => match shared {
             Some(world) => Arc::clone(world),
             None => Arc::clone(shared.insert(Arc::new(context.clone().world()?))),
-        }
-    } else {
-        Arc::new(context.under(own).world()?)
+        },
+        Some(cwd) => Arc::new(
+            ContextToml {
+                cwd: Some(cwd),
+                ..context.clone()
+            }
+            .world()?,
+        ),
     };
     Ok((action, expect, world))
 }

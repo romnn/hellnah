@@ -50,7 +50,8 @@ Arithmetic, ternaries, `has()`, indexing such as `args[0]` and string building f
 
 `[let]` holds the named lists expressions use, such as `secrets` or `squash_merge_repos`. The
 locations hellnah knows itself (`workspace`, `writable`, `tmp`) are built-in names, and built-in
-names are reserved.
+names are reserved. `writable`, the harness sandbox's writable roots, stays reserved and fails the
+load with a pointer to a `[let]` list until hellnah reads a source for those roots.
 
 ### Checked when the policy loads
 

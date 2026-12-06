@@ -22,25 +22,30 @@ use cel::extractors::This;
 use cel::{Context, ExecutionError, IdedExpr, Program, Value};
 
 use check::{Argument, Walk};
+pub(crate) use names::is_built_in;
 use names::{Name, Predicate};
 
-use crate::execution::{Arg, Effect, Run};
+use crate::execution::{Arg, Effect, EffectKind, Run};
+use crate::fs::Entry;
 use crate::fs::FsView;
 use crate::models::{self, options::Reading};
+use crate::path::Place;
 use crate::policy::{Locations, Named, Policy};
 use crate::truth::Truth;
 
 /// What a rule is about, which decides the names its condition may read.
+#[derive(Clone, Debug)]
 pub(crate) enum Subject {
     /// These programs, each with the subcommand words it names.
     Commands(Vec<Named>),
     /// Every execution: `command = "*"`.
     Every,
-    /// One path an execution or a file tool acts on.
-    Access,
+    /// One path an execution or a file tool acts on, in one of these ways.
+    Access(Vec<EffectKind>),
 }
 
 /// A predicate call, whose arguments are fixed when the policy loads.
+#[derive(Clone, Debug)]
 pub(crate) struct Call {
     /// The call's node, which names the variable that holds its answer.
     id: u64,
@@ -58,6 +63,7 @@ pub(crate) struct ConditionError {
 }
 
 /// A checked condition.
+#[derive(Clone, Debug)]
 pub(crate) struct Condition {
     /// The checked expression, each predicate call replaced by the variable of its answer.
     expression: IdedExpr,
@@ -93,11 +99,14 @@ impl Condition {
         subject: &Subject,
         lets: &BTreeMap<String, Vec<String>>,
     ) -> Result<Self, ConditionError> {
-        if let Some(name) = lets.keys().find(|name| names::is_built_in(name)) {
+        // The parser folds `--x` into `x`, so a minus never reaches the checks; outside a string
+        // it can only be arithmetic, which a condition does not take.
+        if let Some(offset) = minus_outside_strings(source) {
+            let (line, column) = position(source, u32::try_from(offset).unwrap_or(u32::MAX));
             return Err(ConditionError {
-                line: 1,
-                column: 1,
-                message: format!("`{name}` is a built-in name; give the `[let]` list another"),
+                line,
+                column,
+                message: "arithmetic is not part of a condition".to_owned(),
             });
         }
         let program = Program::compile(source).map_err(|errors| {
@@ -187,12 +196,13 @@ impl Condition {
             else {
                 return self.read(result);
             };
-            if let Some(value) = known(answer(
-                call,
-                &self.spelled(&call.arguments),
-                &self.lets,
-                view,
-            )) {
+            // Only `flag()` reads its arguments as option spellings.
+            let spelled = if call.predicate == Predicate::Flag {
+                self.spelled(&call.arguments)
+            } else {
+                Vec::new()
+            };
+            if let Some(value) = known(answer(call, &spelled, &self.lets, view)) {
                 context.add_variable_from_value(variable(call.id), value);
             }
         }
@@ -267,6 +277,60 @@ impl VariableResolver for Demand {
         // The variables bound in the context answer every other name.
         None
     }
+}
+
+/// Returns the byte offset of the first `-` outside string literals and comments, if any.
+///
+/// It reads them as CEL's lexer does: a comment runs from `//` to the end of the line, and a
+/// string is quoted with `'`, `"` or three of either, where a backslash escapes the next
+/// character unless an `r` or `R` prefix makes the string raw.
+fn minus_outside_strings(source: &str) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        match byte {
+            b'/' if bytes.get(index + 1) == Some(&b'/') => {
+                while bytes.get(index).is_some_and(|&byte| byte != b'\n') {
+                    index += 1;
+                }
+            }
+            b'"' | b'\'' => {
+                // A prefix of `r`, `b` or both, in either order.
+                let prefix = bytes
+                    .get(index.saturating_sub(2)..index)
+                    .unwrap_or_default();
+                let raw = prefix
+                    .iter()
+                    .rev()
+                    .take_while(|byte| b"rRbB".contains(byte))
+                    .any(|byte| b"rR".contains(byte));
+                let triple = bytes.get(index..index + 3) == Some(&[byte; 3][..]);
+                let quote = if triple { 3 } else { 1 };
+                index += quote;
+                loop {
+                    match bytes.get(index) {
+                        None => return None,
+                        Some(b'\\') if !raw => index += 2,
+                        Some(&next)
+                            if next == byte
+                                && bytes.get(index..index + quote).is_some_and(|run| {
+                                    run.iter().all(|&quoted| quoted == byte)
+                                }) =>
+                        {
+                            index += quote;
+                            break;
+                        }
+                        Some(_) => index += 1,
+                    }
+                }
+                continue;
+            }
+            b'-' => return Some(index),
+            _ => {}
+        }
+        index += 1;
+    }
+    None
 }
 
 /// Returns the variable that holds a predicate call's answer.
@@ -353,7 +417,7 @@ fn answer(
             placed(policy, run, whole_program, spelled)
         }
         (
-            Predicate::Inside,
+            predicate @ (Predicate::Inside | Predicate::Outside),
             View::Access {
                 effect,
                 locations,
@@ -379,11 +443,28 @@ fn answer(
                 changes: fs.changes,
                 work: &work,
             };
-            locations.of(&names, &patterns).inside(effect, &own)
+            let location = locations.of(&names, &patterns);
+            if predicate == Predicate::Inside {
+                return location.inside(effect, &own);
+            }
+            // `programs` trusts a file a script's path leads to, as it trusts a program reached
+            // through a link, whatever the path is named. A directory is not trusted, since the
+            // file in it that runs may lead anywhere.
+            let trusted_script = names.iter().any(|name| name == crate::policy::PROGRAMS)
+                && effect.kind == EffectKind::Execute
+                && locations.trusts_program(&effect.target.object)
+                && matches!(
+                    &effect.target.object,
+                    Place::Exact(path) if matches!(own.entry_of(path), Some(Entry::File { .. }))
+                );
+            if trusted_script {
+                Truth::No
+            } else {
+                location.outside(effect, &own)
+            }
         }
-        (Predicate::Flag, View::Access { .. }) | (Predicate::Inside, View::Run { .. }) => {
-            Truth::Unknown
-        }
+        (Predicate::Flag, View::Access { .. })
+        | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => Truth::Unknown,
     }
 }
 
@@ -401,8 +482,17 @@ fn placed(policy: &Policy, run: &Run, whole_program: bool, spellings: &[String])
         Truth::No
     };
     let own = match &program.options {
-        Reading::Known(parsed) => {
-            Truth::any(spellings.iter().map(|spelling| parsed.gives(spelling)))
+        // Readings that disagree leave the answer unknown.
+        Reading::Known(readings) => {
+            let mut answers = readings
+                .iter()
+                .map(|parsed| Truth::any(spellings.iter().map(|spelling| parsed.gives(spelling))));
+            let first = answers.next().unwrap_or(Truth::Unknown);
+            if answers.all(|answer| answer == first) {
+                first
+            } else {
+                Truth::Unknown
+            }
         }
         Reading::Unknown => Truth::Unknown,
         Reading::Raw => match program.args.get(program.leading.words..) {

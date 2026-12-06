@@ -284,8 +284,9 @@ impl Parsed {
 pub(crate) enum Reading {
     /// No model read them, so a rule reads the raw words.
     Raw,
-    /// The model read every word the way the program does.
-    Known(Parsed),
+    /// The model read every word the way the program does, under each reading the program may
+    /// make of them, as GNU and BSD `sed` do.
+    Known(Vec<Parsed>),
     /// The model cannot tell which words are options.
     Unknown,
 }

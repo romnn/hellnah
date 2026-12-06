@@ -7,7 +7,7 @@ use googletest::prelude::*;
 use indoc::indoc;
 
 use super::{Condition, ConditionError, Subject, View};
-use crate::execution::{Execution, Run};
+use crate::execution::{EffectKind, Execution, Run};
 use crate::fs::{Changes, Entry, Filesystem, FsView};
 use crate::path::{AbsPath, Place};
 use crate::policy::{Evaluator, Locations, Named, Policy, World};
@@ -62,7 +62,7 @@ fn runs(command: &str) -> Vec<Run> {
 fn runs_in(policy: &Policy, command: &str) -> Vec<Run> {
     let world = World::example(policy);
     let locations = Locations::new(policy, &world.context, &world.filesystem);
-    let mut evaluator = Evaluator::new(policy, &locations);
+    let mut evaluator = Evaluator::new(policy, &locations, None);
     let cwd = AbsPath::parse("/w").map_or(Place::Unknown, Place::Exact);
     crate::shell::analyze(
         command,
@@ -111,7 +111,7 @@ fn truth(
     .ok_or_else(|| format!("no run of {program} in {shell:?}"))?;
     let named = match &subject {
         Subject::Commands(commands) => commands.first(),
-        Subject::Every | Subject::Access => None,
+        Subject::Every | Subject::Access(_) => None,
     };
     condition.evaluate(&View::Run {
         run: &run,
@@ -175,7 +175,7 @@ fn conditions_outside_the_subset_do_not_load() {
         ("inside(workspace)", &push, "use it in an `access` rule"),
         (
             "flag(\"-f\")",
-            &Subject::Access,
+            &Subject::Access(vec![EffectKind::Read]),
             "an `access` rule is about a path",
         ),
         (
@@ -186,7 +186,7 @@ fn conditions_outside_the_subset_do_not_load() {
         ("args.exists(a, flag(a))", &push, "changes with the list"),
         (
             "inside(near)",
-            &Subject::Access,
+            &Subject::Access(vec![EffectKind::Read]),
             "must start with `/`, `~` or `**`",
         ),
     ] {
@@ -196,11 +196,6 @@ fn conditions_outside_the_subset_do_not_load() {
             "{source}"
         );
     }
-    let clash = Condition::compile("true", &push, &lets(&[("workspace", &["x"])]));
-    expect_that!(
-        clash.err().map(|err| err.message),
-        some(contains_substring("is a built-in name"))
-    );
 }
 
 /// A message points at the part of the expression at fault.
@@ -351,7 +346,7 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
     let locations = Locations::new(&policy, &world.context, &world.filesystem);
     let condition = Condition::compile(
         "inside(secrets)",
-        &Subject::Access,
+        &Subject::Access(vec![EffectKind::Read]),
         &lets(&[("secrets", &["**/.env"])]),
     )
     .map_err(|err| err.message)
@@ -365,7 +360,7 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
     };
     let both = Condition::compile(
         "inside(secrets) && inside(workspace)",
-        &Subject::Access,
+        &Subject::Access(vec![EffectKind::Read]),
         &lets(&[("secrets", &["/elsewhere/**"])]),
     )
     .map_err(|err| err.message)
@@ -445,9 +440,10 @@ fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
             changes: &changes,
             work: &work,
         };
-        let condition = Condition::compile(source, &Subject::Access, &lists)
-            .map_err(|err| err.message)
-            .or_fail()?;
+        let condition =
+            Condition::compile(source, &Subject::Access(vec![EffectKind::Read]), &lists)
+                .map_err(|err| err.message)
+                .or_fail()?;
         let answer = condition.evaluate(&View::Access {
             effect,
             locations: &locations,

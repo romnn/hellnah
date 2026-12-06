@@ -14,11 +14,17 @@ use crate::shell;
 /// Decides a request under a policy, reading paths from `fs`.
 #[must_use]
 pub fn decide(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> Verdict {
-    decide_outcome(policy, request, fs).verdict
+    decide_outcome(policy, None, request, fs).verdict
 }
 
-/// Decides a request and reports which rules decided it.
-pub(crate) fn decide_outcome(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> Outcome {
+/// Decides a request, under the policy's rule `only` when given, and reports how far it reached
+/// each rule.
+pub(crate) fn decide_outcome(
+    policy: &Policy,
+    only: Option<usize>,
+    request: &Request,
+    fs: &dyn Filesystem,
+) -> Outcome {
     let locations = Locations::new(policy, &request.context, fs);
     let cwd = AbsPath::parse(&request.context.cwd).map_or(Place::Unknown, Place::Exact);
     let changes = Changes::default();
@@ -38,7 +44,7 @@ pub(crate) fn decide_outcome(policy: &Policy, request: &Request, fs: &dyn Filesy
             }
             let mut outcomes = Vec::new();
             for dialect in &dialects {
-                let mut evaluator = Evaluator::new(policy, &locations);
+                let mut evaluator = Evaluator::new(policy, &locations, only);
                 if let Dialect::Unmodeled(name) = dialect {
                     let reason =
                         format!("the command runs in {name}, which the engine does not model");
@@ -76,7 +82,7 @@ pub(crate) fn decide_outcome(policy: &Policy, request: &Request, fs: &dyn Filesy
                     .collect(),
                 transparent: false,
             };
-            let mut evaluator = Evaluator::new(policy, &locations);
+            let mut evaluator = Evaluator::new(policy, &locations, only);
             evaluator.observe(&Execution::Run(Box::new(run)), view);
             evaluator.finish()
         }

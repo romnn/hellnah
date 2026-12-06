@@ -8,8 +8,8 @@ weight: 5
 
 `hellnah test` runs two kinds of checks, and reports every call that comes out differently:
 
-- every rule's `match` and `not_match` examples, which prove one rule each;
-- every case in the corpus, which proves the whole policy on real calls.
+- every rule's `examples`, which prove one rule each, run against that rule alone;
+- every example in the corpus, which proves the whole policy on real calls.
 
 {{< command "hellnah test" >}}
 
@@ -24,7 +24,7 @@ It exits with status 1 when a check fails, so it can guard a deployment or run i
 ## The corpus
 
 The corpus is every `*.toml` file directly in `corpus/` beside the policy. Each file holds one or
-more scenarios. A scenario states what the hook is told about the call, then lists its cases, one
+more scenarios. A scenario states what the hook is told about the call, then lists its examples, one
 per line:
 
 ```toml {title="~/.config/hellnah/corpus/app.toml"}
@@ -34,11 +34,11 @@ workspace = "/home/me/dev/app"
 home = "/home/me"
 path = "/usr/bin:/bin"
 fixture.paths = ["/home/me/dev/app/.env"]
-cases = [
-  { command = "git push --force origin main", expect = "always_deny" },
-  { command = "cat .env", expect = "ask_user" },
-  { command = "rm -rf target", expect = "let_harness_decide", cwd = "/home/me/dev/app/crates/core" },
-  { read = "/home/me/.ssh/id_ed25519", expect = "ask_user" },
+examples = [
+  { command = "git push --force origin main", expect = "deny" },
+  { command = "cat .env", expect = "ask" },
+  { command = "rm -rf target", expect = "harness", cwd = "/home/me/dev/app/crates/core" },
+  { access = "read", path = "/home/me/.ssh/id_ed25519", expect = "ask" },
 ]
 ```
 
@@ -49,9 +49,10 @@ cases = [
 - **Nothing is assumed.** A field left out is one the harness did not report: `HOME` and `PATH` are
   unknown, the workspace has no root, and the filesystem holds only the working directory, the
   workspace, `/tmp` and home. Nothing runs, so the paths need not exist on your machine.
-- **A case** is a `command`, run as Claude Code's `Bash` tool runs it, or a file-tool call: `read`,
-  `write`, `search` or `list` with its path. Its `expect` is one of the four decisions, matched
-  exactly, whichever rule gives it. A case may replace any scenario field, as `cwd` above.
+- **An example** is a `command`, run as Claude Code's `Bash` tool runs it, or a file-tool call: an
+  `access` of `read`, `write`, `delete`, `search` or `list` with its `path`. Its `expect` is
+  `deny`, `ask`, `allow` or `harness`, matched exactly, whichever rule gives it. An example may give
+  its own `cwd`, as above; the rest of the context belongs to its scenario.
 
 A `corpus/` directory without a `*.toml` file fails the check, so a corpus that went missing does
 not pass unnoticed.
@@ -68,11 +69,11 @@ is one to add.
 
 ## Reading a failure
 
-A failing case names its file and line, the call, what you expected, what the policy gave, and the
+A failing example names its file and line, the call, what you expected, what the policy gave, and the
 reasons of the rules that decided it:
 
 ```text
-corpus/app.toml:13: "rm -rf ../..": expected allow, got always_deny (Deleting the root or home directory deletes everything under it. This changes files outside the workspace.)
+corpus/app.toml:13: "rm -rf ../..": expected allow, got deny (Deleting the root or home directory deletes everything under it. This changes files outside the workspace.)
 1 failures in the policy's examples and 270 corpus cases in 11 files
 ```
 

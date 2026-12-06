@@ -138,7 +138,7 @@ fn stash(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let interactive = vec![("interactive", Truth::from_bool(parsed.has("patch")))];
     if args.first().and_then(Arg::literal) == Some("save") {
         let behavior = Behavior {
-            options: Reading::Known(parsed),
+            options: Reading::Known(vec![parsed]),
             ..Behavior::nothing()
         };
         return (behavior, interactive);
@@ -171,7 +171,7 @@ fn on_pathspecs(parsed: Parsed, mut paths: Vec<Arg>) -> Behavior {
         paths.push(Arg::unknown());
     }
     Behavior {
-        options: Reading::Known(parsed),
+        options: Reading::Known(vec![parsed]),
         ..Behavior::nothing().on_each(EffectKind::Unknown, &paths, Recursion::No)
     }
 }
@@ -418,7 +418,8 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
 /// rule's `if_option` asks about, or as raw words when that reading is uncertain.
 fn read_with(args: &[Arg], options: &'static [Opt]) -> Behavior {
     Behavior {
-        options: git_options(args, options).map_or(Reading::Raw, Reading::Known),
+        options: git_options(args, options)
+            .map_or(Reading::Raw, |parsed| Reading::Known(vec![parsed])),
         ..fallback(args)
     }
 }
@@ -1014,7 +1015,7 @@ fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let parsed = git_options(args, BRANCH);
     let changes = parsed.as_ref().map_or(Truth::Unknown, branch_changes);
     let behavior = Behavior {
-        options: parsed.map_or(Reading::Unknown, Reading::Known),
+        options: parsed.map_or(Reading::Unknown, |parsed| Reading::Known(vec![parsed])),
         ..fallback(args)
     };
     (behavior, vec![("changes_branches", changes)])

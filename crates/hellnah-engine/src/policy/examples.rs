@@ -1,14 +1,15 @@
 //! Running a policy's examples in a fixed context.
 //!
-//! Every example runs against the whole policy in [`World::example`], with bash and zsh as
-//! candidate shells.
+//! Every example runs against its rule alone in [`World::example`], with bash and zsh as
+//! candidate shells, so that it shows what that rule answers.
 
 use std::fmt;
 
-use super::Policy;
 use super::corpus::{World, shell};
 use super::evaluate::Outcome;
+use super::{Example, Policy, PolicyError, Rule};
 use crate::decision::Verdict;
+use crate::request::{Action, FileAccess};
 use crate::truth::Truth;
 
 /// An example whose decision did not come out as its rule says.
@@ -18,7 +19,7 @@ pub struct ExampleFailure {
     pub file: String,
     /// The rule the example belongs to.
     pub rule: String,
-    /// The example command.
+    /// The example's call, or empty for a branch no example reaches.
     pub command: String,
     /// What came out instead.
     pub problem: String,
@@ -42,81 +43,112 @@ impl Policy {
         World::example(self).decide(self, &shell(command)).verdict
     }
 
-    /// Runs every rule's examples and returns those that failed.
+    /// Runs every rule's examples, each against its rule alone, and returns those that failed.
     ///
-    /// A `match` example must get exactly the rule's decision and be decided by the rule, or,
-    /// when it expects `unknown`, be matched by the rule as unknown and never as `yes`, which
-    /// leaves it to the harness.
-    /// A `not_match` example must not match the rule at all, not even as unknown, whatever
-    /// else decides it, and whether or not its decision and program would let it apply.
+    /// Each example must get the answer it expects. A rule needs an example that surely
+    /// reaches its `then`, and one that surely reaches its `else` when it has one, so that a
+    /// branch no call can reach does not load unnoticed.
     #[must_use]
     pub fn check_examples(&self) -> Vec<ExampleFailure> {
-        let world = World::example(self);
         let mut failures = Vec::new();
         for (index, rule) in self.rules().iter().enumerate() {
+            let failure = |command: String, problem: String| ExampleFailure {
+                file: rule.file.clone(),
+                rule: rule.label.clone(),
+                command,
+                problem,
+            };
+            let (mut then, mut otherwise) = (false, false);
             for example in &rule.examples {
-                let outcome = world.decide(self, &shell(&example.command));
+                let outcome = self.run(index, example);
+                then |= outcome.reached.then == Truth::Yes;
+                otherwise |= outcome.reached.otherwise == Truth::Yes;
                 let decision = outcome.verdict.decision;
-                let problem = if example.matches && example.expects_unknown {
-                    match outcome.matched.get(&index) {
-                        Some(Truth::Unknown) => None,
-                        Some(Truth::Yes) => Some(
-                            "expected this rule to match as unknown, but it matched".to_owned(),
-                        ),
-                        Some(Truth::No) | None => Some(format!(
-                            "expected this rule to match as unknown, but it did not match, got \
-                             {decision}{}",
-                            explanation(self, &outcome)
-                        )),
-                    }
-                } else if example.matches {
-                    (!outcome.decided_by(index, rule)).then(|| {
+                if decision != example.expect {
+                    let reasons = if outcome.verdict.reasons.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", outcome.verdict.reasons.join("; "))
+                    };
+                    failures.push(failure(
+                        describe(example),
                         format!(
-                            "expected {} decided by this rule, got {decision}{}",
-                            rule.decision,
-                            explanation(self, &outcome)
-                        )
-                    })
-                } else {
-                    outcome.matched.get(&index).map(|truth| match truth {
-                        Truth::Unknown => {
-                            "expected this rule not to match it, but it matched it as unknown"
-                                .to_owned()
-                        }
-                        Truth::Yes | Truth::No => {
-                            "expected this rule not to match it, but it matched it".to_owned()
-                        }
-                    })
-                };
-                if let Some(problem) = problem {
-                    failures.push(ExampleFailure {
-                        file: rule.file.clone(),
-                        rule: rule.label.clone(),
-                        command: example.command.clone(),
-                        problem,
-                    });
+                            "expected {}, got {}{reasons}",
+                            example.expect.policy_name(),
+                            decision.policy_name()
+                        ),
+                    ));
                 }
+            }
+            for problem in uncovered(rule, then, otherwise) {
+                failures.push(failure(String::new(), problem.to_owned()));
             }
         }
         failures
     }
 }
 
-/// Names the rules behind an outcome, or why it was left to the harness, for a failure
-/// message.
-fn explanation(policy: &Policy, outcome: &Outcome) -> String {
-    let labels: Vec<&str> = policy
-        .rules()
-        .iter()
-        .enumerate()
-        .filter(|&(index, rule)| outcome.decided_by(index, rule))
-        .map(|(_, rule)| rule.label.as_str())
-        .collect();
-    if !labels.is_empty() {
-        format!(" from {}", labels.join(", "))
-    } else if outcome.verdict.reasons.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", outcome.verdict.reasons.join("; "))
+impl Policy {
+    /// Checks that every rule has examples that surely reach its branches, as the load does,
+    /// running each rule's examples only until they do.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PolicyError::Invalid`] for a rule with a branch no example surely reaches.
+    pub fn check_branches(&self) -> Result<(), PolicyError> {
+        for (index, rule) in self.rules().iter().enumerate() {
+            let (mut then, mut otherwise) = (false, rule.otherwise.is_none());
+            for example in &rule.examples {
+                if then && otherwise {
+                    break;
+                }
+                let reached = self.run(index, example).reached;
+                then |= reached.then == Truth::Yes;
+                otherwise |= reached.otherwise == Truth::Yes;
+            }
+            if let Some(problem) = uncovered(rule, then, otherwise).next() {
+                return Err(PolicyError::Invalid {
+                    file: rule.file.clone(),
+                    location: rule.label.clone(),
+                    problem: problem.to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs an example of the rule at `index` in the examples' world, against that rule alone.
+    fn run(&self, index: usize, example: &Example) -> Outcome {
+        World::example_in(self, example.cwd.as_deref()).decide_under(
+            self,
+            Some(index),
+            &example.action,
+        )
+    }
+}
+
+/// Returns what a rule's examples leave unproven, given whether they surely reached its `then`
+/// and its `else`.
+fn uncovered(rule: &Rule, then: bool, otherwise: bool) -> impl Iterator<Item = &'static str> {
+    let then = (!then).then_some("no example surely reaches `then`");
+    let otherwise =
+        (rule.otherwise.is_some() && !otherwise).then_some("no example surely reaches `else`");
+    then.into_iter().chain(otherwise)
+}
+
+/// Describes an example's call for a failure message.
+fn describe(example: &Example) -> String {
+    match &example.action {
+        Action::Shell { command, .. } => command.clone(),
+        Action::File { access, path } => {
+            let access = match access {
+                FileAccess::Read => "read",
+                FileAccess::Write => "write",
+                FileAccess::Search => "search",
+                FileAccess::List => "list",
+                FileAccess::Delete => "delete",
+            };
+            format!("{access} {path}")
+        }
     }
 }
