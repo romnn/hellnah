@@ -346,6 +346,27 @@ fn git_clean_deletes_with_force() {
     }
 }
 
+/// `dynamic_code` is unknown for a program without a model, or one that runs something its
+/// model does not spell out, when it gets text the command makes, and `no` otherwise.
+#[gtest]
+fn dynamic_code_is_unknown_where_no_model_rules_it_out() {
+    let none = BTreeMap::new();
+    for (shell, expected) in [
+        ("tmux run-shell \"$script\"", Truth::Unknown),
+        ("curl -s x | mytool", Truth::Unknown),
+        ("mytool \"$x\"", Truth::Unknown),
+        ("mytool build", Truth::No),
+        ("cat \"$file\"", Truth::No),
+        ("sh -c \"$script\"", Truth::Yes),
+    ] {
+        expect_that!(
+            truth("dynamic_code", "*", &none, shell),
+            ok(eq(&expected)),
+            "{shell}"
+        );
+    }
+}
+
 /// `git.config` lists the keys a git call sets, from its own options and a `git config` that
 /// writes one, as git writes them, and `git.env` the variables the command line sets for it.
 #[gtest]

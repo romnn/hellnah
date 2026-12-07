@@ -794,7 +794,7 @@ impl Walker<'_, '_> {
             environment_changed: state.environment_changed(&self.context.exported),
         });
         let mut specs = behavior.effects.clone();
-        let mut facts = run_facts(name, &behavior, args, stdin);
+        let mut facts = behavior.facts.clone();
         let mut identity = if builtin {
             Identity::Builtin
         } else if word.contains('/') {
@@ -1414,33 +1414,6 @@ fn open_facts(
         open.push((fact, truth.max(floor)));
     }
     open
-}
-
-/// Returns the facts of a run: its model's, and `dynamic_code` unknown where the model reports
-/// none and the program may still run as code the text the command makes while it runs, as a
-/// program without a model, or one that runs something its model does not spell out, may when
-/// it gets such text.
-fn run_facts(
-    name: &str,
-    behavior: &Behavior,
-    args: &[Arg],
-    stdin: &Stream,
-) -> Vec<(&'static str, Truth)> {
-    let mut facts = behavior.facts.clone();
-    let reports = behavior
-        .facts
-        .iter()
-        .any(|&(fact, _)| fact == models::DYNAMIC_CODE);
-    let opaque = behavior
-        .children
-        .iter()
-        .any(|child| matches!(child, Child::Opaque(_)));
-    let gets_made_text =
-        *stdin == Stream::Produced || args.iter().any(|arg| arg.literal().is_none());
-    if !reports && gets_made_text && (opaque || !models::has_model(name)) {
-        facts.push((models::DYNAMIC_CODE, Truth::Unknown));
-    }
-    facts
 }
 
 /// What a precommand modifier leaves to run.
