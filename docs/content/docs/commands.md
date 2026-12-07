@@ -68,6 +68,8 @@ run:
   opaque; and `basename` and `dirname`, which read nothing. Their options that some builds read
   differently, or that read more files, are left to the fallback;
 - redirections such as `> file` and `2>> log`, whatever the program;
+- `tmux`, which makes its socket directory below `/tmp`, or wherever `TMUX_TMPDIR` points, unless
+  `-S` names the socket, and whose other words get the fallback below;
 - shells and interpreters running a script named by a path, such as `bash ./build.sh` or
   `python3 tool.py`. The run is placed at the script only when that is a regular file: a shell
   runs a missing script from `PATH`, Python runs a directory's `__main__.py`, and node tries

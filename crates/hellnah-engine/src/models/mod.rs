@@ -271,7 +271,7 @@ fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
             "git" => Some(git::behavior(args, invocation.assigned)),
             "gh" => Some(gh::behavior(args)),
             "kubectl" => Some(kubectl::behavior(args, invocation.assigned)),
-            "tmux" => Some(tmux::behavior(args)),
+            "tmux" => Some(tmux::behavior(invocation)),
             _ => None,
         })
 }

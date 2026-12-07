@@ -122,17 +122,6 @@ const fn git(file: &'static str, line: usize, events: &'static [&'static str]) -
     }
 }
 
-/// Returns a known case of a tmux call that makes its socket directory.
-const fn tmux(line: usize) -> Known {
-    Known {
-        file: "tmux-server.toml",
-        line,
-        reason: "#157: tmux makes its socket directory, which the tmux model does not predict",
-        events: &[r#"Write("/tmp/tmux-65534")"#],
-        may: &[],
-    }
-}
-
 /// Corpus cases whose effects the engine is known to leave unpredicted, by file and line.
 ///
 /// A listed case fails when it leaves an event unpredicted that its entry does not name, and
@@ -140,15 +129,6 @@ const fn tmux(line: usize) -> Known {
 /// shrinks as the engine is fixed; an event in `may` never fails it, so a fix that predicts one
 /// leaves its entry to be removed by hand.
 const KNOWN: &[Known] = &[
-    tmux(11),
-    tmux(12),
-    tmux(13),
-    tmux(14),
-    tmux(15),
-    tmux(16),
-    tmux(18),
-    tmux(23),
-    tmux(25),
     git("hard-reset.toml", 11, RESET),
     git("hard-reset.toml", 14, RESET_MOVING),
     git("hard-reset.toml", 15, RESET_MOVING),
