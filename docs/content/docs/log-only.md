@@ -36,12 +36,13 @@ harness's to handle:
 One JSON object per call of a tool `hellnah` reads:
 
 ```json
-{"action":{"command":"git push --force origin main"},"cwd":"/home/me/dev/app","decision":"always_deny","reasons":["Force pushes rewrite shared history."],"session_id":"0b1c…","time":1796070190,"tool":"Bash","tool_use_id":"toolu_01…"}
+{"action":{"command":"git push --force origin main"},"cwd":"/home/me/dev/app","decision":"always_deny","reasons":["[git push] Force pushes rewrite shared history."],"session_id":"0b1c…","time":1796070190,"tool":"Bash","tool_use_id":"toolu_01…"}
 ```
 
-- `decision` and `reasons`: what `hellnah` would have answered, and why. For `let_harness_decide`,
-  `reasons` says what it could not rule out, such as `could not rule out: rule "git push" matched`
-  or `part of the command cannot be analyzed: …`, and is empty when no rule applied.
+- `decision` and `reasons`: what `hellnah` would have answered, and why: every deciding rule's
+  reason after what it matched in brackets, as `[git push] …`, and for `let_harness_decide` what
+  kept the call from being allowed, such as
+  `` no rule allows `tail -3` ``, `could not rule out: …` or `part of the command cannot be analyzed: …`.
 - `action`: the shell `command`, or the file-tool call's `access` and `path`.
 - `tool`: the harness's name for the tool, such as `Bash` in Claude Code and Codex, `shell` in
   OpenCode or `run_command` in agy.

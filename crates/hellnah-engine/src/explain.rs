@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::engine::decide_outcome;
-use crate::execution::{Execution, Identity, Run, quoted};
+use crate::execution::{Execution, Identity, Run};
 use crate::fs::Filesystem;
 use crate::path::Place;
 use crate::policy::{Policy, Traced};
@@ -71,7 +71,7 @@ fn execution(text: &mut String, step: &Traced) {
         let identity = match &program.identity {
             Identity::Builtin => "a shell builtin".to_owned(),
             Identity::File(Place::Unknown) => "an unknown file".to_owned(),
-            Identity::File(place) => self::place(place),
+            Identity::File(place) => place.described(),
         };
         let _ = writeln!(text, "    runs {identity}");
     }
@@ -88,9 +88,14 @@ fn execution(text: &mut String, step: &Traced) {
         let resolved = if name == object {
             String::new()
         } else {
-            format!(", which leads to {}", place(object))
+            format!(", which leads to {}", object.described())
         };
-        let _ = writeln!(text, "    {} {}{resolved}", effect.kind.name(), place(name));
+        let _ = writeln!(
+            text,
+            "    {} {}{resolved}",
+            effect.kind.name(),
+            name.described()
+        );
     }
     for rule in &step.rules {
         let otherwise = rule
@@ -131,13 +136,5 @@ const fn truth(value: Truth) -> &'static str {
         Truth::Yes => "yes",
         Truth::No => "no",
         Truth::Unknown => "unknown",
-    }
-}
-
-fn place(place: &Place) -> String {
-    match place {
-        Place::Exact(path) => quoted(path.as_str()),
-        Place::Below(path) => format!("somewhere below {}", quoted(path.as_str())),
-        Place::Unknown => "an unknown path".to_owned(),
     }
 }

@@ -11,7 +11,7 @@
 //! hook, so here hellnah adds denies to Codex's own rules and sandbox and replaces neither.
 
 use hellnah_engine::{
-    Action, Context, Decision, Dialect, Environment, FileAccess, Request, Verdict,
+    Action, Context, Decision, Dialect, Environment, FileAccess, Request,
 };
 use serde::Deserialize;
 
@@ -118,24 +118,23 @@ pub(crate) fn patch_actions(patch: &str) -> Result<Vec<Action>, String> {
     Ok(actions)
 }
 
-/// Returns the answer to print for a verdict, with its final newline, or `None` to stay
-/// silent.
-pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
-    let reasons = crate::reasons(verdict);
-    let reason = match verdict.decision {
-        Decision::AlwaysDeny => format!("hellnah: {reasons}"),
-        Decision::AskUser => format!(
-            "hellnah: a human must run this, since Codex cannot ask for approval: {reasons}"
-        ),
+/// Returns the answer to print for what a verdict tells, with its final newline, or `None` to
+/// stay silent.
+pub(crate) fn answer(mut told: crate::Told) -> Option<String> {
+    // What matched comes first, as for every harness, then why Codex denies an ask.
+    let preamble = match told.decision {
+        Decision::AlwaysDeny => "",
+        Decision::AskUser => "a human must run this, since Codex cannot ask for approval: ",
         Decision::Allow | Decision::LetHarnessDecide => return None,
     };
-    Some(crate::claude::pre_tool_use("deny", reason))
+    told.reason.insert_str(0, preamble);
+    Some(crate::claude::pre_tool_use("deny", told))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Payload, answer, patch_actions, requests};
-    use hellnah_engine::{Action, Decision, Dialect, Environment, FileAccess, Verdict};
+    use hellnah_engine::{Action, Decision, Dialect, Environment, FileAccess, Reason, Verdict};
     use indoc::indoc;
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {
@@ -241,12 +240,12 @@ mod tests {
     fn answers_natively() {
         let verdict = |decision| Verdict {
             decision,
-            reasons: vec!["Because.".to_owned()],
+            reasons: vec![Reason::plain("Because.")],
         };
-        assert_eq!(answer(&verdict(Decision::Allow)), None);
-        assert_eq!(answer(&verdict(Decision::LetHarnessDecide)), None);
+        assert_eq!(answer(crate::Told::of(&verdict(Decision::Allow))), None);
+        assert_eq!(answer(crate::Told::of(&verdict(Decision::LetHarnessDecide))), None);
         for decision in [Decision::AlwaysDeny, Decision::AskUser] {
-            let text = answer(&verdict(decision)).unwrap();
+            let text = answer(crate::Told::of(&verdict(decision))).unwrap();
             let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
             assert_eq!(parsed["hookSpecificOutput"]["permissionDecision"], "deny");
             let reason = parsed["hookSpecificOutput"]["permissionDecisionReason"]

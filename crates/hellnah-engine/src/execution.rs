@@ -253,6 +253,7 @@ impl Program {
     pub(crate) fn command_line(&self) -> String {
         let words = self.args.iter().map(|arg| match arg {
             Arg::Literal(text) => quoted(text),
+            Arg::Unknown { prefix, .. } if prefix.is_empty() => "<unknown>".to_owned(),
             Arg::Unknown { prefix, .. } => format!("{}<unknown>", quoted(prefix)),
             Arg::Below { root } => format!("{}/<path>", quoted(root)),
             Arg::Pipe(_) => "<pipe>".to_owned(),

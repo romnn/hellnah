@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use hellnah_engine::{
-    Action, Context, Decision, Dialect, Environment, FileAccess, Request, Verdict,
+    Action, Context, Decision, Dialect, Environment, FileAccess, Request,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -116,25 +116,22 @@ const fn file(access: FileAccess, path: String) -> Action {
     Action::File { access, path }
 }
 
-/// Returns the answer to print for a verdict, with its final newline, or `None` to stay
-/// silent.
-pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
-    let decision = match verdict.decision {
+/// Returns the answer to print for what a verdict tells, with its final newline, or `None` to
+/// stay silent.
+pub(crate) fn answer(told: crate::Told) -> Option<String> {
+    let decision = match told.decision {
         Decision::AlwaysDeny => "deny",
         Decision::AskUser => "ask",
         Decision::Allow => "allow",
         Decision::LetHarnessDecide => return None,
     };
-    Some(pre_tool_use(
-        decision,
-        format!("hellnah: {}", crate::reasons(verdict)),
-    ))
+    Some(pre_tool_use(decision, told))
 }
 
 /// Returns a `PreToolUse` answer with a permission decision and its reason, which Codex reads
 /// as well.
-pub(crate) fn pre_tool_use(decision: &str, reason: String) -> String {
-    crate::bounded(reason, |reason| {
+pub(crate) fn pre_tool_use(decision: &str, told: crate::Told) -> String {
+    crate::bounded(told, |reason| {
         json!({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
@@ -301,7 +298,7 @@ fn ends_quoted(line: &str, mut quoted: bool) -> bool {
 mod tests {
     use super::{Environment, Payload, answer, defined_names, request};
     use crate::MAX_ANSWER_BYTES;
-    use hellnah_engine::{Action, Decision, Dialect, FileAccess, Verdict};
+    use hellnah_engine::{Action, Decision, Dialect, FileAccess, Reason, Verdict};
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {
         Payload {
@@ -400,12 +397,12 @@ mod tests {
             decision: Decision::LetHarnessDecide,
             reasons: Vec::new(),
         };
-        assert_eq!(answer(&silent), None);
+        assert_eq!(answer(crate::Told::of(&silent)), None);
         let deny = Verdict {
             decision: Decision::AlwaysDeny,
-            reasons: vec!["No.".to_owned()],
+            reasons: vec![Reason::plain("No.")],
         };
-        let text = answer(&deny).unwrap();
+        let text = answer(crate::Told::of(&deny)).unwrap();
         assert!(text.ends_with('\n'));
         let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed["hookSpecificOutput"]["permissionDecision"], "deny");
@@ -417,9 +414,9 @@ mod tests {
         for reason in ["x".repeat(2000), "\"quoted\" ".repeat(200)] {
             let long = Verdict {
                 decision: Decision::AskUser,
-                reasons: vec![reason],
+                reasons: vec![Reason::plain(reason)],
             };
-            let text = answer(&long).unwrap();
+            let text = answer(crate::Told::of(&long)).unwrap();
             assert!(text.len() <= MAX_ANSWER_BYTES);
             assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok());
         }

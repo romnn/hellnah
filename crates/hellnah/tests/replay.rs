@@ -105,7 +105,12 @@ fn replay() -> Result<(), Box<dyn Error>> {
             // A call left to the harness with reasons has a part the engine could not decide.
             (Decision::LetHarnessDecide, Some(_)) => {
                 let unknown = || what_was_unknown(&probes, &request(call));
-                undecided.add(class(&verdict.reasons, &unknown), &shape, &call.command);
+                let texts: Vec<String> = verdict
+                    .reasons
+                    .iter()
+                    .map(|reason| reason.text.clone())
+                    .collect();
+                undecided.add(class(&texts, &unknown), &shape, &call.command);
                 for name in names {
                     let is_unmodeled = *unmodeled
                         .entry(name.clone())
@@ -244,13 +249,15 @@ fn has_no_model(probes: &Policy, name: &str) -> bool {
     probes
         .decide_example(&format!("{name} /replay-probe"))
         .reasons
-        == ["could not rule out: kind"]
+        .iter()
+        .map(|reason| reason.text.as_str())
+        .eq(["could not rule out: kind"])
 }
 
 /// Returns what was not known where a rule matched as unknown, as the probe rules tell it.
 fn what_was_unknown(probes: &Policy, request: &Request) -> &'static str {
     let probe = hellnah_engine::decide(probes, request, &RealFilesystem);
-    let found = |reason: &str| probe.reasons.iter().any(|given| given == reason);
+    let found = |reason: &str| probe.reasons.iter().any(|given| given.text == reason);
     if found("could not rule out: path") {
         "an unknown path"
     } else if found("could not rule out: kind") {

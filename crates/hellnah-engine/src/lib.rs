@@ -35,7 +35,7 @@ mod request;
 mod shell;
 mod truth;
 
-pub use decision::{Decision, Verdict};
+pub use decision::{Decision, Reason, Verdict};
 pub use engine::decide;
 pub use explain::explain;
 pub use fs::{Entry, Filesystem, RealFilesystem};

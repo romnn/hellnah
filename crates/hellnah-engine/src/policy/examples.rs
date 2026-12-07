@@ -68,7 +68,15 @@ impl Policy {
                     let reasons = if outcome.verdict.reasons.is_empty() {
                         String::new()
                     } else {
-                        format!(" ({})", outcome.verdict.reasons.join("; "))
+                        {
+                            let reasons: Vec<String> = outcome
+                                .verdict
+                                .reasons
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect();
+                            format!(" ({})", reasons.join("; "))
+                        }
                     };
                     failures.push(failure(
                         describe(example),

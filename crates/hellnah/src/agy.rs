@@ -12,7 +12,7 @@
 //! It blocks a call whose hook fails in any way, a non-zero exit included.
 
 use hellnah_engine::{
-    Action, Context, Decision, Dialect, Environment, FileAccess, Request, Verdict,
+    Action, Context, Decision, Dialect, Environment, FileAccess, Request,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -93,25 +93,24 @@ fn request(payload: &Payload, environment: &Environment) -> Result<Option<Reques
     Ok(Some(Request { action, context }))
 }
 
-/// Returns the answer to print for a verdict, with its final newline, or `None` to stay
-/// silent.
-pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
-    let decision = match verdict.decision {
+/// Returns the answer to print for what a verdict tells, with its final newline, or `None` to
+/// stay silent.
+pub(crate) fn answer(told: crate::Told) -> Option<String> {
+    let decision = match told.decision {
         Decision::AlwaysDeny => "deny",
         Decision::AskUser => "force_ask",
         Decision::Allow => "auto_approve",
         Decision::LetHarnessDecide => return None,
     };
-    Some(crate::bounded(
-        format!("hellnah: {}", crate::reasons(verdict)),
-        |reason| json!({ "decision": decision, "reason": reason }),
-    ))
+    Some(crate::bounded(told, |reason| {
+        json!({ "decision": decision, "reason": reason })
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Payload, answer, request};
-    use hellnah_engine::{Action, Decision, Dialect, Environment, FileAccess, Verdict};
+    use hellnah_engine::{Action, Decision, Dialect, Environment, FileAccess, Reason, Verdict};
 
     fn payload(json: &serde_json::Value) -> Payload {
         serde_json::from_value(json.clone()).unwrap()
@@ -177,15 +176,15 @@ mod tests {
     fn answers_strictly() {
         let verdict = |decision| Verdict {
             decision,
-            reasons: vec!["Because.".to_owned()],
+            reasons: vec![Reason::plain("Because.")],
         };
-        assert_eq!(answer(&verdict(Decision::LetHarnessDecide)), None);
+        assert_eq!(answer(crate::Told::of(&verdict(Decision::LetHarnessDecide))), None);
         for (decision, native) in [
             (Decision::AlwaysDeny, "deny"),
             (Decision::AskUser, "force_ask"),
             (Decision::Allow, "auto_approve"),
         ] {
-            let text = answer(&verdict(decision)).unwrap();
+            let text = answer(crate::Told::of(&verdict(decision))).unwrap();
             let parsed: serde_json::Map<String, serde_json::Value> =
                 serde_json::from_str(&text).unwrap();
             let keys: Vec<&str> = parsed.keys().map(String::as_str).collect();
