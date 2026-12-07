@@ -138,7 +138,7 @@ fn grep_reads(parsed: &Parsed) -> Behavior {
     }
     let mut pattern_files: Vec<&Arg> = parsed.values("file");
     pattern_files.extend(parsed.values("exclude-from"));
-    Behavior::nothing()
+    Behavior::complete()
         .on_each(EffectKind::Read, &files, recursion)
         .on_each(EffectKind::Read, pattern_files, Recursion::No)
 }
@@ -243,23 +243,35 @@ const RG_OPTIONS: &[Opt] = &[
 /// does, so a file below is read for certain only when `--hidden`, `-.` or `-uu` makes rg
 /// search hidden files and no glob, type or depth option narrows the search.
 /// `--pre` runs its command on every file searched.
+/// The last of `--files`, `--type-list` and the options that pick a kind of search, such as
+/// `--count`, sets rg's mode, so with both it may search.
 /// A configuration file that `RIPGREP_CONFIG_PATH` names can add any option, so it makes the
 /// run opaque, while `--pre-glob`, `--search-zip` and every option the model does not list
 /// make its effects unknown.
 fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
+    const SEARCHES: &[&str] = &[
+        "count",
+        "count-matches",
+        "files-with-matches",
+        "files-without-match",
+        "json",
+    ];
     let Some(parsed) = gnu(args, RG_OPTIONS) else {
         return fallback_tree(args);
     };
-    if informational(&parsed) || parsed.has("type-list") || parsed.has("pcre2-version") {
+    let listing = parsed.has("files");
+    let types = parsed.has("type-list");
+    let search = SEARCHES.iter().any(|name| parsed.has(name));
+    if informational(&parsed) || (types && !listing && !search) || parsed.has("pcre2-version") {
         return Behavior::nothing();
     }
+    let searches = search || (!listing && !types);
     if exported.contains("RIPGREP_CONFIG_PATH") && !parsed.has("no-config") {
         return Behavior {
             children: vec![Child::Opaque("rg reads options from RIPGREP_CONFIG_PATH")],
             ..Behavior::nothing()
         };
     }
-    let listing = parsed.has("files");
     // The first operand is the pattern, unless `-e`, `-f` or `--files` stands for it.
     let has_pattern =
         listing || !parsed.values("regexp").is_empty() || !parsed.values("file").is_empty();
@@ -292,18 +304,18 @@ fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
     } else {
         Recursion::Physical
     };
-    let kind = if listing {
-        EffectKind::List
-    } else {
-        EffectKind::Read
-    };
     let mut read_files = parsed.values("file");
     read_files.extend(parsed.values("ignore-file"));
-    let mut behavior = Behavior::nothing()
-        .on_each(kind, &roots, recursion)
-        .on_each(EffectKind::Read, read_files, Recursion::No);
+    let mut behavior = Behavior::complete();
+    if listing {
+        behavior = behavior.on_each(EffectKind::List, &roots, recursion);
+    }
+    if searches {
+        behavior = behavior.on_each(EffectKind::Read, &roots, recursion);
+    }
+    behavior = behavior.on_each(EffectKind::Read, read_files, Recursion::No);
     if let Some(&command) = parsed.values("pre").last()
-        && !listing
+        && searches
     {
         behavior.children = roots
             .iter()

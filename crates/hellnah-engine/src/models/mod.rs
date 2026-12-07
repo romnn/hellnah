@@ -72,6 +72,13 @@ pub(crate) struct Behavior {
     /// reports, as the file and text models do, and no git call does, since one may run helpers
     /// from its config.
     pub(crate) keeps_repositories: bool,
+    /// Whether the call changes state that neither its effects nor its children show, such as a
+    /// commit or a merged pull request.
+    ///
+    /// `No` states that the model's account is complete: the effects and children are everything
+    /// the call does, apart from bookkeeping such as a cache the program rebuilds by itself.
+    /// An empty list of effects alone proves nothing, so the default is `Unknown`.
+    pub(crate) other_changes: Truth,
 }
 
 /// A symlink a program makes.
@@ -109,6 +116,16 @@ impl Behavior {
             },
             repository: None,
             keeps_repositories: false,
+            other_changes: Truth::Unknown,
+        }
+    }
+
+    /// A program whose account is complete and that does nothing the policy can see, before
+    /// the model adds what it reads or lists.
+    pub(crate) fn complete() -> Self {
+        Self {
+            other_changes: Truth::No,
+            ..Self::nothing()
         }
     }
 
@@ -117,7 +134,43 @@ impl Behavior {
         Self {
             children,
             transparent: true,
-            ..Self::nothing()
+            ..Self::complete()
+        }
+    }
+
+    /// Returns whether the call changes nothing but bookkeeping: `No` once it surely writes,
+    /// deletes, executes or runs a command, and `Yes` only from a complete account that reads,
+    /// lists and runs nothing.
+    pub(crate) fn read_only(&self) -> Truth {
+        self.children
+            .iter()
+            .fold(self.reads_alone(), |read_only, child| {
+                read_only.and(match child {
+                    Child::Opaque(_) => Truth::Unknown,
+                    Child::Command { .. } | Child::Code { .. } => Truth::No,
+                })
+            })
+    }
+
+    /// Returns whether the call only reads when the children it runs are left out, which is
+    /// how far a wrapper lets its children read only.
+    pub(crate) fn reads_alone(&self) -> Truth {
+        let changes = |effect: &EffectSpec| {
+            matches!(
+                effect.kind,
+                EffectKind::Write | EffectKind::Delete | EffectKind::Execute
+            )
+        };
+        if self.effects.iter().any(changes) {
+            return Truth::No;
+        }
+        let complete = self.other_changes.not();
+        let reads =
+            |effect: &EffectSpec| matches!(effect.kind, EffectKind::Read | EffectKind::List);
+        if self.effects.iter().all(reads) {
+            complete
+        } else {
+            complete.and(Truth::Unknown)
         }
     }
 
@@ -324,12 +377,15 @@ pub(crate) fn leading_words(args: &[Arg]) -> Subcommand {
 /// in the command or kept in a file.
 pub(crate) const DYNAMIC_CODE: &str = "dynamic_code";
 
+/// The fact every run has, which [`Behavior::read_only`] works out and the walk narrows by the
+/// redirections and wrappers around the run: whether it changes nothing but bookkeeping.
+pub(crate) const READ_ONLY: &str = "read_only";
+
 /// Returns the facts a model defines for a program and subcommand, or none when the program has
 /// no model with facts.
 pub(crate) fn declared_facts(program: &str, subcommand: &[String]) -> &'static [&'static str] {
     match program {
         "git" => git::facts(subcommand),
-        "gh" => gh::facts(subcommand),
         "kubectl" => kubectl::facts(subcommand),
         _ => &[],
     }

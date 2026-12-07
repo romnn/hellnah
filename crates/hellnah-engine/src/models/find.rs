@@ -129,10 +129,20 @@ fn find(args: &[Arg], stdin: &Stream) -> Behavior {
     } else {
         Recursion::Physical
     };
-    let mut behavior = Behavior::nothing()
-        .on_each(EffectKind::List, &starts, recursion)
-        .on_each(EffectKind::Write, &expression.writes, Recursion::No)
-        .on_each(EffectKind::Read, &expression.reads, Recursion::No);
+    // Whether an action runs depends on tests the model may misjudge, as `-maxdepth 0 -name`
+    // does in a locale it does not follow, so only a search without one is complete.
+    let other_changes = if expression.actions.is_empty() {
+        Truth::No
+    } else {
+        Truth::Unknown
+    };
+    let mut behavior = Behavior {
+        other_changes,
+        ..Behavior::nothing()
+    }
+    .on_each(EffectKind::List, &starts, recursion)
+    .on_each(EffectKind::Write, &expression.writes, Recursion::No)
+    .on_each(EffectKind::Read, &expression.reads, Recursion::No);
     for (action, before) in &expression.actions {
         let tests = expression.tests.get(..*before).unwrap_or_default();
         let matches = matches(&starts, tests, &expression, follows_links);

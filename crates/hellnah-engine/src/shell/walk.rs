@@ -21,6 +21,7 @@ use crate::path::AbsPath;
 use crate::policy::Evaluator;
 use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
+use crate::truth::Truth;
 
 /// How many simple commands one decision may analyze, counting each path separately.
 const MAX_STEPS: u32 = 4000;
@@ -89,6 +90,10 @@ pub(crate) struct Walker<'run, 'policy> {
     parts: Vec<Vec<(usize, Part)>>,
     /// How many pipelines of more than one stage the walk met.
     pipelines: usize,
+    /// Whether the redirections and wrappers around the code being walked only read, which
+    /// caps what each run in it reports as `read_only`: a reader whose output goes to a file
+    /// does not only read.
+    pub(super) read_only_scope: Truth,
 }
 
 /// A part of a command that runs beside others.
@@ -127,7 +132,17 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             },
             parts: vec![Vec::new()],
             pipelines: 0,
+            read_only_scope: Truth::Yes,
         }
+    }
+
+    /// Walks code inside redirections or a wrapper that only read as far as `scope` says.
+    pub(super) fn within<T>(&mut self, scope: Truth, walk: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.read_only_scope;
+        self.read_only_scope = outer.and(scope);
+        let walked = walk(self);
+        self.read_only_scope = outer;
+        walked
     }
 
     /// Walks one part of the command, which records what it reads and changes as its own.
@@ -577,8 +592,10 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                     let redirected =
                         self.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
                     let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
-                    let entry = self.apply_redirects(state, &redirected);
-                    let ran = self.compound(compound, vec![entry.clone()], &input);
+                    let (entry, scope) = self.apply_redirects(state, &redirected);
+                    let ran = self.within(scope, |walker| {
+                        walker.compound(compound, vec![entry.clone()], &input)
+                    });
                     outcomes.add(self.after_redirects(ran, entry));
                 }
                 Ran {

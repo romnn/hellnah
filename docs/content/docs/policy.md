@@ -186,14 +186,66 @@ examples = [
 Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Write`, `Edit`,
 `MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory.
 
+## Allowing what only reads
+
+`read_only` holds when a call changes nothing, on this machine or on a service, apart from
+bookkeeping. One rule then allows every call that only reads, a chain of readers included, and
+leaves the rest to your other rules and the harness:
+
+```toml
+[[rule]]
+command = "*"
+when = "read_only"
+then = "allow"
+examples = [
+  { command = "cat README.md | head -5", expect = "allow" },
+  { command = "sed -i s/a/b/ README.md", expect = "harness" },
+]
+```
+
+An example that expects an allow needs its programs among the fixture's `executables`, as
+[Examples](#examples) shows.
+
+`read_only` is `yes` only where a model of `hellnah` accounts for everything the call does, and
+the call reads or lists every path it touches. It is `no` where the call surely writes, deletes,
+runs a program or changes a service, as `gh pr merge` does, and unknown everywhere else: for a
+program without a model, an option the model does not read, and a form it does not prove, such as
+`git reset --hard`. A rule that names programs may use `read_only` only when `hellnah` models each
+of them, so `command = "tailscale"` with `when = "read_only"` fails to load.
+[Commands `hellnah` reads]({{< ref "commands.md#what-only-reads" >}}) lists the forms that only
+read.
+
+Bookkeeping is state a tool keeps for itself and rebuilds on its own: kubectl's discovery cache,
+gh's log cache, git's refresh of the index's stat data, and the temporary files a large `sort`
+spills to. File content, refs, config, git's object store, the worktree and anything remote are
+changes. Programs your own configuration names, such as a credential helper, a textconv driver or a
+pager, are trusted, while an option on the command line that turns one on, such as
+`--show-signature`, leaves `read_only` unknown.
+
+Where a reader's output goes counts too: `cat a > b`, `{ cat a; } > b` and `nohup cat a` do not
+only read, while `cat a 2>/dev/null` does. A variable the command line sets for a program, as in
+`LC_ALL=C sort a`, leaves `read_only` unknown, since it can change what the program does.
+
+`hellnah` assumes the agent's command writes to no terminal, so a pager such as git's never starts.
+An option that opens something regardless, such as `--web` or `git --paginate`, is not read-only.
+Whether a harness gives a command a terminal:
+
+- Claude Code: not confirmed, since the hook payload does not say how the command runs.
+- Codex: yes, when the model asks for one. A pager may then start, and what the model types into it
+  through `write_stdin` never reaches the hook, whatever `hellnah` answers.
+- pi: no, since its bash tool reads the command's output through pipes.
+- OpenCode: not confirmed. It ships a terminal library, and whether its bash tool uses one is
+  unverified.
+- agy: not confirmed. It runs commands in its terminal sandbox, which is unverified.
+
 ## Conditions
 
 `when` is one expression in a small, checked part of [CEL](https://cel.dev). It holds:
 
 - `&&`, `||`, `!` and parentheses;
-- a program's facts, such as `git.force`, and `read_only` and `dynamic_code`. A rule may read a
-  name in a program's namespace, such as `git.force`, only when every command it names provides
-  it;
+- a program's facts, such as `git.force`, and `read_only` and `dynamic_code`, which every call
+  has. A rule may read a name in a program's namespace, such as `git.force`, only when every
+  command it names provides it, and `read_only` only when `hellnah` models each program it names;
 - `git.checkout`, the main checkout of the repository a git call acts on, a linked worktree's
   included, and `git.rebasing`, whether a rebase is in progress in its worktree, for every git
   subcommand but `init`, `clone`, `version` and `help`, which act on no repository they find. git

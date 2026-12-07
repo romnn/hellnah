@@ -9,6 +9,7 @@ use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short
 use super::{Behavior, Child, ChildCwd, Invocation, literal};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::request::Dialect;
+use crate::truth::Truth;
 
 /// Returns the behavior of a wrapper, or `None` when the name is not one.
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
@@ -139,9 +140,10 @@ fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
             ChildCwd::Dir((*directory).clone())
         });
     // The project's environment comes first on `PATH`, so a name may find another program,
-    // and an allow needs `uv run` itself allowed too.
+    // and an allow needs `uv run` itself allowed too, which may sync that environment first.
     Behavior {
         transparent: false,
+        other_changes: Truth::Unknown,
         ..Behavior::wrapper(vec![Child::Command {
             argv: words,
             cwd,

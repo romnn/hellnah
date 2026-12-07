@@ -15,7 +15,9 @@ use crate::truth::Truth;
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
     let args = invocation.args;
     let behavior = match invocation.name {
-        name if is_plain_builtin(name) => Behavior::nothing(),
+        name if is_plain_builtin(name) => Behavior::complete(),
+        // `printf -v` and `%n` set variables, and `exit` and `shift` change the shell.
+        "printf" | "exit" | "shift" => Behavior::nothing(),
         "echo" => echo(args),
         "rm" => rm(args),
         "cat" => cat(args, invocation.stdin),
@@ -30,14 +32,9 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
     Some(behavior)
 }
 
-/// Returns whether a name is a shell builtin that does nothing a policy can see.
-///
-/// `printf` belongs here once the walk has handled `printf -v`.
+/// Returns whether a name is a shell builtin that only prints or tests.
 fn is_plain_builtin(name: &str) -> bool {
-    matches!(
-        name,
-        "true" | "false" | ":" | "test" | "[" | "pwd" | "printf" | "exit" | "shift"
-    )
+    matches!(name, "true" | "false" | ":" | "test" | "[" | "pwd")
 }
 
 /// Reads an argv with GNU conventions, or `None` when the reading is uncertain or asks only for
@@ -85,7 +82,7 @@ fn echo(args: &[Arg]) -> Behavior {
     };
     Behavior {
         stdout,
-        ..Behavior::nothing()
+        ..Behavior::complete()
     }
 }
 
@@ -176,7 +173,7 @@ fn cat(args: &[Arg], stdin: &Stream) -> Behavior {
     };
     Behavior {
         stdout,
-        ..Behavior::nothing().on_each(EffectKind::Read, files, Recursion::No)
+        ..Behavior::complete().on_each(EffectKind::Read, files, Recursion::No)
     }
 }
 
@@ -194,7 +191,7 @@ fn ls(args: &[Arg]) -> Behavior {
     if operands.is_empty() {
         operands.push(literal("."));
     }
-    Behavior::nothing().on_each(EffectKind::List, &operands, recursion)
+    Behavior::complete().on_each(EffectKind::List, &operands, recursion)
 }
 
 /// `cp` of files, which reads each source and writes the target.

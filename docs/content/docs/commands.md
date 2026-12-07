@@ -19,27 +19,28 @@ asks when it restricts a command it names, and otherwise gives no answer and kee
 being allowed. A rule may read only the names every command it names provides, or the load fails
 and lists the names the command does provide.
 
-Every program has one fact:
+Every program has two facts:
 
 - `dynamic_code`: the call runs code that the command makes while it runs, such as a download piped
   into a shell or `eval "$cmd"`, rather than code written out in the command or kept in a file.
+- `read_only`: the call changes nothing, on this machine or on a service, apart from bookkeeping,
+  as [Allowing what only reads]({{< ref "policy.md#allowing-what-only-reads" >}}) explains. It is
+  `yes` only for the forms [below](#what-only-reads), and unknown for a program without a model.
 
 These programs have their own:
 
-| Program and subcommand             | Facts                                |
-| ---------------------------------- | ------------------------------------ |
-| `git push`                         | `git.force`                          |
-| `git reset`                        | `git.hard`                           |
-| `git checkout`, `git restore`      | `git.discards_changes`               |
-| `git switch`, `git checkout-index` | `git.discards_changes`               |
-| `git clean`                        | `git.clean_deletes`                  |
-| `git branch`                       | `git.changes_branches`               |
-| `gh api`                           | `read_only`                          |
-| `kubectl`                          | `read_only`, `kubectl.reads_secrets` |
-| a kubectl plugin                   | `read_only`                          |
+| Program and subcommand             | Facts                   |
+| ---------------------------------- | ----------------------- |
+| `git push`                         | `git.force`             |
+| `git reset`                        | `git.hard`              |
+| `git checkout`, `git restore`      | `git.discards_changes`  |
+| `git switch`, `git checkout-index` | `git.discards_changes`  |
+| `git clean`                        | `git.clean_deletes`     |
+| `git branch`                       | `git.changes_branches`  |
+| `kubectl`                          | `kubectl.reads_secrets` |
 
 `git.clean_deletes` is `yes` with `-f`, `no` with `--dry-run`, and unknown otherwise, since
-`clean.requireForce` decides.
+`clean.requireForce` decides. A kubectl plugin reports no fact.
 
 A fact is `no` only where the command itself settles it, whatever the program's configuration says.
 Where configuration can decide it, the fact is unknown.
@@ -195,6 +196,40 @@ run:
 
 Every other program gets an `unknown` effect on each word that may be a path, which an access rule
 with `access = ["unknown"]` covers.
+
+## What only reads
+
+`read_only` is `yes` for these forms when the model reads every option, in a pipe or a list too:
+
+- the shell builtins `true`, `false`, `:`, `test`, `[`, `pwd` and `echo`;
+- `cat`, `ls`, `head`, `tail`, `cut`, `wc`, `tr`, `diff`, `jq`, `sleep`, `grep`, and the programs
+  above that only read what they name, `awk` with a program it reads among them;
+- `sort` and `uniq` without an output file, and `rg` unless it runs a `--pre` command, which it
+  does for any search, `rg --files --count` included, since a later search option makes `--files`
+  search;
+- `sed` without `-i`, with a script `hellnah` reads to its end that writes no file and runs no
+  command. A script the model stops reading early, at a character GNU sed may accept, is unknown;
+- `find` without an action other than `-print`, `-print0`, `-ls` and `-printf`. With `-exec`,
+  `-ok`, `-delete`, `-fprint` or `-fls` it is `no` or unknown;
+- `timeout`, `nice`, `stdbuf`, `watch`, `xargs`, `env` that leaves the environment alone, and
+  `time` and `strace` without `-o`, which pass on what the command they run does;
+- git: `log`, `show`, `diff`, `status`, `rev-parse` and `ls-files` with the options that shape
+  what they print, `branch` when it lists, `remote` alone or with `-v`, and the `config` reads.
+  `--output`, `--ext-diff`, `--textconv`, `--show-signature`, a format with `%G`, and `git -p`
+  leave it unknown, and so does `-c`, which makes the call opaque. A partial clone's lazy fetch is
+  trusted as bookkeeping;
+- gh: `pr view`, `pr list`, `pr status`, `pr checks`, `pr diff`, `issue view`, `issue list`,
+  `run view`, `run list` and `repo view`, without `--web`, and `gh api` with a request it proves
+  only reads, without `--cache`. A merge, a new pull request or issue, a comment, an edit, a
+  workflow run and an `api` request that is no plain GET are `no`;
+- kubectl: `get` without `--raw`, `describe`, `logs`, `top`, `events`, `explain`, `api-resources`,
+  `api-versions`, `version`, `cluster-info` without a dump to files, `wait`, `auth can-i` and
+  `whoami`, `config view`, `get-contexts` and `current-context`, and `rollout status` and
+  `history`, without `--kustomize`, and without a kubeconfig or kuberc the call names.
+  `--profile` and `--cache-dir` write, and every other command is `no`.
+
+Everything else is unknown unless a write, a delete, a file it runs or a command it starts makes it
+`no`: tmux, `sudo`, `printf`, which may set a variable, and git's other subcommands among them.
 
 ## What hellnah cannot read
 

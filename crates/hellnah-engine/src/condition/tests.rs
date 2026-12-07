@@ -148,7 +148,11 @@ fn conditions_outside_the_subset_do_not_load() {
             &command("git status"),
             "`git status` does not provide `git.force`",
         ),
-        ("read_only", &push, "does not provide `read_only`"),
+        (
+            "read_only",
+            &command("tailscale"),
+            "`tailscale` has no model; use `command = \"*\"`",
+        ),
         ("gh.read_only", &command("gh api"), "write `read_only`"),
         (
             "git.force",
@@ -300,7 +304,6 @@ fn names_load_only_where_they_are_provided() {
             "kubectl create secret",
             "kubectl create example",
         ),
-        ("read_only", "kubectl view-secret", "git push"),
     ] {
         // Compared with itself, a name of any type makes a condition.
         let compared = format!("{name} == {name}");

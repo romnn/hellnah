@@ -33,7 +33,7 @@ pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
         "which" => which(args),
         "awk" | "gawk" | "mawk" | "nawk" => awk(args),
         // They print what they compute from their words.
-        "basename" | "dirname" => Behavior::nothing(),
+        "basename" | "dirname" => Behavior::complete(),
         _ => return None,
     };
     Some(behavior)
@@ -78,7 +78,7 @@ fn reads(args: &[Arg], options: &'static [Opt]) -> Behavior {
     match reading(args, options) {
         Some(reading) if reading.informational => Behavior::nothing(),
         Some(reading) => {
-            Behavior::nothing().on_each(EffectKind::Read, &reading.files, Recursion::No)
+            Behavior::complete().on_each(EffectKind::Read, &reading.files, Recursion::No)
         }
         None => fallback(args),
     }
@@ -234,7 +234,7 @@ fn checksums(args: &[Arg]) -> Behavior {
     if reading.informational {
         return Behavior::nothing();
     }
-    let behavior = Behavior::nothing().on_each(EffectKind::Read, &reading.files, Recursion::No);
+    let behavior = Behavior::complete().on_each(EffectKind::Read, &reading.files, Recursion::No);
     if reading.flags.has("check") {
         behavior.on_each(EffectKind::Read, [&Arg::unknown()], Recursion::No)
     } else {
@@ -279,7 +279,7 @@ fn du(args: &[Arg]) -> Behavior {
     } else {
         Recursion::Physical
     };
-    Behavior::nothing().on_each(EffectKind::List, &trees, recursion)
+    Behavior::complete().on_each(EffectKind::List, &trees, recursion)
 }
 
 /// `which`, which looks programs up in `PATH` and reads a name with a `/` as a path.
@@ -292,7 +292,7 @@ fn which(args: &[Arg]) -> Behavior {
         .files
         .iter()
         .filter(|name| name.literal().is_none_or(|text| text.contains('/')));
-    Behavior::nothing().on_each(EffectKind::Read, paths, Recursion::No)
+    Behavior::complete().on_each(EffectKind::Read, paths, Recursion::No)
 }
 
 /// `awk`, which reads the files it names when its program is literal and runs, pipes,
@@ -332,7 +332,7 @@ fn awk(args: &[Arg]) -> Behavior {
     if !readable {
         return opaque_awk(args);
     }
-    Behavior::nothing().on_each(EffectKind::Read, files.iter().copied(), Recursion::No)
+    Behavior::complete().on_each(EffectKind::Read, files.iter().copied(), Recursion::No)
 }
 
 fn opaque_awk(args: &[Arg]) -> Behavior {
