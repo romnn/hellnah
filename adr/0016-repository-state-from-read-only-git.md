@@ -44,8 +44,11 @@ later step reads it, as `git checkout main && git push` or `echo x > .git/HEAD; 
 
 ## Consequences
 
-- `repo.checkout` and `repo.rebasing` can be read in `when` for git calls. #112 and #114 add the
-  push target and the GitHub repository through the same lookup.
+- `git.checkout` and `git.rebasing` can be read in `when` for git calls that act on the repository
+  they find, which `init`, `clone`, `version` and `help` do not, so a rule naming one of those
+  fails to load. #112 and #114 add the push target and the GitHub repository through the same
+  lookup.
+- #174 renamed them from `repo.checkout` and `repo.rebasing`.
 - State another process changes between the decision and the run is not seen, as for any path.
 - A local `refs/remotes/<remote>/HEAD` can lag the server's default branch; it is what git knows.
 - An unmodeled program, a git call or any change before a git call costs that call its

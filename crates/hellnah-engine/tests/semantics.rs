@@ -40,7 +40,7 @@ then = "deny"
 
 [[rule]]
 command = "git clean"
-when = "git.force"
+when = "git.clean_deletes"
 then = "deny"
 
 [[rule]]
@@ -688,13 +688,13 @@ fn git_calls_know_their_repository() -> Result<()> {
         ]
 
         [[rule]]
-        command = ["git push", "git init"]
-        when = 'repo.checkout == "/w"'
+        command = ["git push", "git config"]
+        when = 'git.checkout == "/w"'
         then = "allow"
 
         [[rule]]
         command = "git checkout"
-        when = "repo.rebasing"
+        when = "git.rebasing"
         then = "deny"
 
         [[rule]]
@@ -713,8 +713,6 @@ fn git_calls_know_their_repository() -> Result<()> {
         ("git -C /d checkout x", Decision::AskUser),
         // A git the policy does not trust is never run to ask.
         ("./tools/git push", Decision::LetHarnessDecide),
-        // `init` acts on the repository it names.
-        ("git init /r", Decision::LetHarnessDecide),
         // A program known to change nothing keeps the answer.
         ("cat src/main.rs && git push", Decision::Allow),
         // Any change, any git call, or a program that may do anything, does not.
@@ -726,6 +724,18 @@ fn git_calls_know_their_repository() -> Result<()> {
         // Something that points git elsewhere leaves the repository unknown.
         ("git --git-dir=/r/.git push", Decision::LetHarnessDecide),
         ("GIT_DIR=/r/.git git push", Decision::LetHarnessDecide),
+        // A config call may act on a file other than the repository's own.
+        ("git config --get a.b", Decision::Allow),
+        ("git config --global --get a.b", Decision::LetHarnessDecide),
+        (
+            "git config --file ~/x --get a.b",
+            Decision::LetHarnessDecide,
+        ),
+        ("git config -f/dev/null --list", Decision::LetHarnessDecide),
+        (
+            "git config --fil=/dev/null --list",
+            Decision::LetHarnessDecide,
+        ),
     ] {
         expect_that!(
             policy.decide_example(command).decision,
@@ -733,16 +743,25 @@ fn git_calls_know_their_repository() -> Result<()> {
             "{command}"
         );
     }
-    // Only a git call has a repository to ask about.
-    let error = Policy::parse(indoc! {r#"
-        [[rule]]
-        command = "ls"
-        when = "repo.rebasing"
-        then = "deny"
-    "#})
-    .err()
-    .map(|err| err.to_string());
-    expect_that!(error, some(contains_substring("known only for git calls")));
+    // Only a git call that acts on the repository it finds has one to ask about; `init` and
+    // `clone` act on the one they name.
+    for command in ["ls", "git init", "git clone"] {
+        let error = Policy::parse(&formatdoc! {r#"
+            [[rule]]
+            command = "{command}"
+            when = "git.rebasing"
+            then = "deny"
+        "#})
+        .err()
+        .map(|err| err.to_string());
+        expect_that!(
+            error,
+            some(contains_substring(format!(
+                "`{command}` does not provide `git.rebasing`"
+            ))),
+            "{command}"
+        );
+    }
     Ok(())
 }
 
@@ -960,7 +979,7 @@ fn git_push_says_what_it_updates() -> Result<()> {
     Ok(())
 }
 
-/// A push's force is what the push requests, in a rule that names other commands too.
+/// A push's force is what the push requests.
 #[gtest]
 fn a_push_has_one_force() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -971,7 +990,7 @@ fn a_push_has_one_force() -> Result<()> {
         executables = ["/usr/bin/git"]
 
         [[rule]]
-        command = ["git push", "git clean"]
+        command = "git push"
         when = "!git.force"
         then = "allow"
     "#})?;
@@ -992,7 +1011,7 @@ fn a_push_has_one_force() -> Result<()> {
     Ok(())
 }
 
-/// `repo.name` is the github.com repository a call requests.
+/// `gh.repo` and `git.repo` are the github.com repository a call requests.
 /// gh takes a pull request URL, then `--repo`, then `GH_REPO`, then the remote
 /// `gh repo set-default` marked, then `upstream`, `github` or `origin` when it cannot prompt.
 /// Each step here names another repository than the next, so a step out of order changes the
@@ -1005,13 +1024,23 @@ fn calls_name_the_repository_they_request() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [[rule]]
-        command = ["gh pr merge", "git push"]
-        when = 'repo.name == "acme/app"'
+        command = "gh pr merge"
+        when = 'gh.repo == "acme/app"'
         then = "allow"
 
         [[rule]]
-        command = ["gh pr merge", "git push"]
-        when = 'repo.name == "acme/other"'
+        command = "git push"
+        when = 'git.repo == "acme/app"'
+        then = "allow"
+
+        [[rule]]
+        command = "gh pr merge"
+        when = 'gh.repo == "acme/other"'
+        then = "deny"
+
+        [[rule]]
+        command = "git push"
+        when = 'git.repo == "acme/other"'
         then = "deny"
     "#})?;
     // Each worktree's remotes lead gh to the repository its name says, or to none it can be

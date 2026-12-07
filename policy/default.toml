@@ -175,7 +175,7 @@ examples = [
 
 [[rule]]
 command = "git clean"
-when = "git.force"
+when = "git.clean_deletes"
 then = "ask"
 reason = "git clean deletes untracked files."
 examples = [

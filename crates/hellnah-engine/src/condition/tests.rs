@@ -141,14 +141,14 @@ fn conditions_outside_the_subset_do_not_load() {
         (
             "git.forced",
             &push,
-            "does not report `git.forced`; it reports git.force",
+            "does not provide `git.forced`; it provides git.config, git.env, git.checkout, git.rebasing, git.force,",
         ),
         (
             "git.force",
             &command("git status"),
-            "`git status` does not report `git.force`",
+            "`git status` does not provide `git.force`",
         ),
-        ("read_only", &push, "does not report `read_only`"),
+        ("read_only", &push, "does not provide `read_only`"),
         ("gh.read_only", &command("gh api"), "write `read_only`"),
         (
             "git.force",
@@ -199,7 +199,7 @@ fn conditions_outside_the_subset_do_not_load() {
         (
             "git.config == []",
             &command("gh pr merge"),
-            "`git.config` is known only for git calls",
+            "`gh pr merge` does not provide `git.config`; it provides gh.repo",
         ),
         (
             "inside(near)",
@@ -250,12 +250,95 @@ fn retired_facts_name_their_replacement() {
             "git",
             "write `\"user.name\" in git.config`",
         ),
+        ("repo.checkout", "git status", "write `git.checkout`"),
+        ("repo.rebasing", "git checkout", "write `git.rebasing`"),
+        (
+            "repo.name",
+            "git push",
+            "write `git.repo` for `git push`, or `gh.repo` for `gh pr merge`",
+        ),
     ] {
         let message = refused(source, &command(subject)).message;
         expect_that!(
             message,
             contains_substring(format!("`{source}` is retired; {replacement}")),
             "{source}"
+        );
+    }
+}
+
+/// A name loads only on the commands that provide it, and a load on any other lists what that
+/// command provides.
+#[gtest]
+fn names_load_only_where_they_are_provided() {
+    let none = BTreeMap::new();
+    for (name, provider, other) in [
+        ("git.checkout", "git status", "git clone"),
+        // An alias may run anything, so only git's own subcommands provide repository state.
+        ("git.checkout", "git status", "git co"),
+        ("git.rebasing", "git checkout", "git version"),
+        ("git.rebasing", "git push", "git help"),
+        // A rule on `git` itself covers `git clone` too.
+        ("git.checkout", "git push", "git"),
+        ("git.pushed", "git push", "git fetch"),
+        ("git.deleted", "git push", "git fetch"),
+        ("git.remote_default", "git push", "git fetch"),
+        ("git.pinned_lease", "git push", "git fetch"),
+        ("git.repo", "git push", "git fetch"),
+        ("gh.repo", "gh pr merge", "gh issue list"),
+        ("gh.repo", "gh pr merge 7", "gh pr"),
+        ("git.force", "git push", "git clean"),
+        ("git.clean_deletes", "git clean", "git push"),
+        (
+            "kubectl.reads_secrets",
+            "kubectl get",
+            "kubectl view-secret",
+        ),
+        // `kubectl create foo` runs the plugin `kubectl-create-foo`.
+        (
+            "kubectl.reads_secrets",
+            "kubectl create secret",
+            "kubectl create example",
+        ),
+        ("read_only", "kubectl view-secret", "git push"),
+    ] {
+        // Compared with itself, a name of any type makes a condition.
+        let compared = format!("{name} == {name}");
+        let loads = Condition::compile(&compared, &command(provider), &none).map(|_| ());
+        expect_that!(loads, ok(anything()), "{name} on {provider}");
+        expect_that!(
+            refused(name, &command(other)).message,
+            contains_substring(format!("`{other}` does not provide `{name}`")),
+            "{name} on {other}"
+        );
+    }
+    // Every git call provides its lists, which are all a call without a repository provides.
+    expect_that!(
+        refused("git.checkout", &command("git clone")).message,
+        ends_with("it provides git.config, git.env")
+    );
+    expect_that!(
+        refused("gh.repo", &command("gh issue list")).message,
+        ends_with("it provides only the names every call has")
+    );
+}
+
+/// `git.clean_deletes` is yes when `git clean` deletes, no for a dry run, and unknown where
+/// `clean.requireForce` decides.
+#[gtest]
+fn git_clean_deletes_with_force() {
+    let none = BTreeMap::new();
+    for (shell, expected) in [
+        ("git clean -fd", Truth::Yes),
+        ("git clean -fn", Truth::No),
+        ("git clean -d", Truth::Unknown),
+        // The prompt decides what an interactive clean deletes.
+        ("git clean -fi", Truth::Unknown),
+    ] {
+        expect_that!(
+            truth("git.clean_deletes", "git clean", &none, shell),
+            ok(eq(&expected)),
+            "{shell}"
         );
     }
 }

@@ -13,9 +13,9 @@ push URL, rewrites and submodules lead.
 
 ## Decision
 
-- `repo.name` is the github.com repository the call requests, as `owner/name` in lowercase, since
-  GitHub compares names without regard to case. GitHub's redirects after a rename or a transfer
-  are trusted, as ADR 17 trusts the remote's refs.
+- `gh.repo` on `gh pr merge` and `git.repo` on `git push` are the github.com repository the call
+  requests, as `owner/name` in lowercase, since GitHub compares names without regard to case.
+  GitHub's redirects after a rename or a transfer are trusted, as ADR 17 trusts the remote's refs.
 - gh's choice is worked out in the gh model, from the argv, the environment and the repository's
   settings. Only `gh pr merge` has one so far, and it follows gh:
   - a pull request URL selects its own repository first, and leaves the name unknown, as does a
@@ -32,8 +32,7 @@ push URL, rewrites and submodules lead.
   and no URL rewrite may apply: gh drops or reads any other remote differently, which may change
   its choice.
 - For git, only `git push` to a remote it names has a name: a configured remote, no group, with
-  one github.com URL, no `pushurl`, no rewrite and no submodule push. Every other git call is
-  unknown.
+  one github.com URL, no `pushurl`, no rewrite and no submodule push. Any other push is unknown.
 - The hook reports the values of `GH_REPO`, `GH_HOST` and `GH_PROMPT_DISABLED` into the request,
   and so the log, besides `XDG_CONFIG_HOME`, which git reads its user config from. A command that
   changes the environment leaves gh's choice unknown.
@@ -48,6 +47,7 @@ push URL, rewrites and submodules lead.
   accepted.
 - Enterprise repositories, aliases, rewrites and forks with several remotes of equal rank stay
   unknown.
+- #174 renamed `repo.name` to `gh.repo` and `git.repo`, each loading only on its command.
 
 ## References
 

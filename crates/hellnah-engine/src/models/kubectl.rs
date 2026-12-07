@@ -16,9 +16,44 @@ use super::{Behavior, Child, fallback, leading_words};
 use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
 use crate::truth::Truth;
 
-/// Returns the facts a kubectl command defines.
-pub(super) fn facts(_subcommand: &[String]) -> &'static [&'static str] {
-    &["read_only", "reads_secrets"]
+/// Returns the facts a kubectl command defines; whether a plugin prints a secret's data, the
+/// model cannot tell.
+pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
+    match subcommand.first() {
+        Some(verb)
+            if is_plugin(
+                verb,
+                subcommand
+                    .get(1)
+                    .map(|word| Arg::Literal(word.clone()))
+                    .as_ref(),
+            ) =>
+        {
+            &["read_only"]
+        }
+        Some(_) | None => &["read_only", "reads_secrets"],
+    }
+}
+
+/// The subcommands of `kubectl create` and their aliases; another word after `create` may name a
+/// plugin, as `kubectl create foo` runs `kubectl-create-foo`.
+const CREATE: &str = "\
+    clusterrole clusterrolebinding configmap cm cronjob cj deployment deploy ingress ing job \
+    namespace ns poddisruptionbudget pdb priorityclass pc quota resourcequota role rolebinding \
+    secret service svc serviceaccount sa token";
+
+/// Returns whether a call is a plugin rather than one of kubectl's own commands, from its verb
+/// and the word after it, if any.
+fn is_plugin(verb: &str, next: Option<&Arg>) -> bool {
+    if !COMMANDS.split_whitespace().any(|known| known == verb) {
+        return true;
+    }
+    verb == "create"
+        && next.is_some_and(|word| {
+            word.literal().is_none_or(|word| {
+                !word.starts_with('-') && !CREATE.split_whitespace().any(|known| known == word)
+            })
+        })
 }
 
 /// kubectl's own commands; any other verb is a plugin, a program on `PATH`.
@@ -341,7 +376,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         behavior.children.push(Child::Opaque(CREDENTIALS));
         return behavior;
     };
-    let plugin = !COMMANDS.split_whitespace().any(|known| known == verb);
+    let plugin = is_plugin(verb, rest.first());
     if plugin {
         behavior.children.push(Child::Opaque("a kubectl plugin"));
     }
@@ -377,7 +412,10 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         only_reads = only_reads.and(Truth::Unknown);
         secrets = secrets.or(Truth::Unknown);
     }
-    behavior.facts = vec![("read_only", only_reads), ("reads_secrets", secrets)];
+    behavior.facts = vec![("read_only", only_reads)];
+    if !plugin {
+        behavior.facts.push(("reads_secrets", secrets));
+    }
     // A kuberc can also give options that act locally, such as a profile's output file, on
     // every command; a plugin is opaque already.
     if !plugin && (kuberc || authenticates(verb, certain) && may_name_kubeconfig(certain, assigned))

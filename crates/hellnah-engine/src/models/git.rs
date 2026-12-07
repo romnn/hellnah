@@ -27,7 +27,7 @@ use crate::truth::Truth;
 /// Returns the facts a git subcommand defines.
 pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
     match subcommand.first().map(String::as_str) {
-        Some("push" | "clean") => &["force"],
+        Some("clean") => &["clean_deletes"],
         Some("reset") => &["hard"],
         Some("checkout" | "restore" | "checkout-index" | "switch") => &["discards_changes"],
         Some("branch") => &["changes_branches"],
@@ -325,6 +325,26 @@ fn keys_set(
     (!includes).then_some(keys)
 }
 
+/// Returns whether a subcommand acts on the repository git finds from its working directory:
+/// every one of git's own but `init` and `clone`, which act on the one their operand names, and
+/// `version` and `help`, which need none. An alias may run anything.
+pub(crate) fn acts_on_repository(subcommand: &str) -> bool {
+    COMMANDS.split_whitespace().any(|known| known == subcommand)
+        && !matches!(subcommand, "init" | "clone" | "version" | "help")
+}
+
+/// Returns whether a `git config` call may act on a file other than the repository's own: with
+/// `--global`, `--system` or `--file` in any spelling git reads, or options its parse cannot
+/// place, such as `--blob`.
+fn config_elsewhere(rest: &[Arg]) -> bool {
+    config_options(rest).is_none_or(|parsed| {
+        parsed.uncertain()
+            || parsed.has("global")
+            || parsed.has("system")
+            || !parsed.values("file").is_empty()
+    })
+}
+
 /// What a git call does, its lists aside.
 fn call(args: &[Arg]) -> Behavior {
     let mut cwd: Option<Arg> = None;
@@ -418,10 +438,10 @@ fn call(args: &[Arg]) -> Behavior {
         opaque = Some("git push may run a program from its command line or push submodules");
     }
     let mut behavior = place(behavior, &command, repository_paths, cwd.as_ref());
-    let elsewhere = points_elsewhere(&behavior.leading.options.items);
-    // `init` and `clone` act on the repository their operand names.
-    let named = matches!(command.as_str(), "init" | "clone");
-    behavior.repository = (!elsewhere && !named).then(|| cwd.unwrap_or_else(|| literal(".")));
+    let elsewhere = points_elsewhere(&behavior.leading.options.items)
+        || (command == "config" && config_elsewhere(rest));
+    behavior.repository =
+        (!elsewhere && acts_on_repository(&command)).then(|| cwd.unwrap_or_else(|| literal(".")));
     if let Some(reason) = opaque {
         behavior.children.push(Child::Opaque(reason));
     }
@@ -913,17 +933,18 @@ const CLEAN: &[Opt] = &[
 /// lets it.
 fn clean(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     let Some(parsed) = git_options(args, CLEAN) else {
-        return unknown(&["force"]);
+        return unknown(&["clean_deletes"]);
     };
-    let force = if parsed.has("dry-run") {
+    // The interactive prompt decides what `-i` deletes, and `clean.requireForce` what a call
+    // without `-f` does.
+    let deletes = if parsed.has("dry-run") {
         Truth::No
-    } else if parsed.has("force") {
+    } else if parsed.has("force") && !parsed.has("interactive") {
         Truth::Yes
     } else {
-        // `clean.requireForce` decides, or the interactive prompt.
         Truth::Unknown
     };
-    vec![("force", force)]
+    vec![("clean_deletes", deletes)]
 }
 
 /// `git add`, which acts on its pathspecs; its options are from git 2.56.
