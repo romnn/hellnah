@@ -16,12 +16,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use hellnah_engine::{
-    Action, Context, Decision, Dialect, Environment, FileAccess, Request,
+    Action, Context, Decision, Dialect, Environment, FileAccess,
 };
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{Call, Read};
+use crate::{Asked, Call, Read};
 
 /// The parts of a `PreToolUse` payload the adapter reads.
 #[derive(Debug, Deserialize)]
@@ -41,26 +41,20 @@ pub(crate) fn read(
     let payload: Payload = serde_json::from_str(input)
         .map_err(|err| format!("hellnah: the hook payload is not a PreToolUse payload: {err}"))?;
     Ok(Read {
-        call: Call::new(
-            &payload.tool_name,
-            &payload.cwd,
-            "/session_id",
-            "/tool_use_id",
-        ),
-        requests: request(&payload, environment, snapshots)
-            .map(|request| request.into_iter().collect()),
+        call: Call::new(&payload.tool_name, "/session_id", "/tool_use_id"),
+        asked: request(&payload, environment, snapshots),
     })
 }
 
-/// Returns the request a payload asks about, `None` for a tool the engine has no opinion on,
-/// or why the payload of a tool it knows is malformed.
+/// Returns what a payload asks, `None` for a tool the engine has no opinion on, or why the
+/// payload of a tool it knows is malformed.
 ///
 /// A Bash call's shell starts with what Claude Code's shell snapshots in `snapshots` define.
 pub(crate) fn request(
     payload: &Payload,
     environment: &Environment,
     snapshots: Option<&Path>,
-) -> Result<Option<Request>, String> {
+) -> Result<Option<Asked>, String> {
     let input = &payload.tool_input;
     let optional = |key: &str| {
         input
@@ -109,7 +103,7 @@ pub(crate) fn request(
         context.functions = startup.functions;
         context.aliases = startup.aliases;
     }
-    Ok(Some(Request { action, context }))
+    Ok(Asked::new(context, vec![action]))
 }
 
 const fn file(access: FileAccess, path: String) -> Action {
@@ -324,11 +318,11 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(
-            bash.action,
-            Action::Shell {
+            bash.actions,
+            [Action::Shell {
                 command: "ls".to_owned(),
                 shells: vec![Dialect::Bash, Dialect::Zsh]
-            }
+            }]
         );
         // The working directory resolves paths, while only the project is the workspace.
         assert_eq!(bash.context.cwd, "/w/sub");
@@ -344,11 +338,11 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(
-            write.action,
-            Action::File {
+            write.actions,
+            [Action::File {
                 access: FileAccess::Write,
                 path: "/w/a".to_owned()
-            }
+            }]
         );
 
         let powershell = request(
@@ -359,8 +353,8 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(matches!(
-            powershell.action,
-            Action::Shell { shells, .. } if matches!(shells.as_slice(), [Dialect::Unmodeled(_)])
+            powershell.actions.as_slice(),
+            [Action::Shell { shells, .. }] if matches!(shells.as_slice(), [Dialect::Unmodeled(_)])
         ));
 
         assert!(

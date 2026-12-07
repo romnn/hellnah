@@ -17,8 +17,9 @@ Set `log` under `[settings]` and `mode = "log_only"` under the harness's `[setti
 how to register the hook, whose command stays the same in either mode. While `log` is set,
 `hellnah` logs every call it decides, the calls it answers included.
 
-`hellnah` creates the file and its directory, readable only by you. An error, a rule that does not
-load included, goes into the log instead of stopping the call.
+`hellnah` creates the file and its directory. On Unix only you can read the file; on Windows it
+takes its directory's permissions. An error, a rule that does not load included, goes into the log
+instead of stopping the call.
 
 The mode comes from the policy, so a call whose settings `hellnah` cannot read, such as a policy
 file that is not valid TOML, is denied, as in any mode. A decision that crashes, or has no answer
@@ -36,14 +37,21 @@ harness's to handle:
 One JSON object per call of a tool `hellnah` reads:
 
 ```json
-{"action":{"command":"git push --force origin main"},"cwd":"/home/me/dev/app","decision":"always_deny","reasons":["[git push] Force pushes rewrite shared history."],"session_id":"0b1c…","time":1796070190,"tool":"Bash","tool_use_id":"toolu_01…"}
+{"actions":[{"command":"git push --force origin main","shells":["bash","zsh"]}],"context":{"aliases":[],"cwd":"/home/me/dev/app","environment":{"CDPATH":null,"HOME":"/home/me","PATH":"/usr/bin:/bin"},"exported":["HOME","PATH","TERM"],"functions":[],"tmp":["/tmp"],"workspace":["/home/me/dev/app"]},"decision":"always_deny","reasons":["[git push] Force pushes rewrite shared history."],"session_id":"0b1c…","time":1796070190,"tool":"Bash","tool_use_id":"toolu_01…"}
 ```
 
 - `decision` and `reasons`: what `hellnah` would have answered, and why: every deciding rule's
   reason after what it matched in brackets, as `[git push] …`, and for `let_harness_decide` what
   kept the call from being allowed, such as
   `` no rule allows `tail -3` ``, `could not rule out: …` or `part of the command cannot be analyzed: …`.
-- `action`: the shell `command`, or the file-tool call's `access` and `path`.
+- `actions`: what the call does, each a shell `command` with the `shells` that may run it, or a
+  file-tool call's `access` and `path`. A patch has one for each file it changes.
+- `context`: where the call runs, as the decision read it: the working directory, the workspace
+  and temporary directories, the values of `HOME`, `PATH` and `CDPATH`, and the names of the
+  exported variables and of the shell's startup functions and aliases. With `actions`, it is all
+  a decision reads besides the policy and the filesystem, so
+  [`hellnah replay`](#check-a-policy-change) can decide the call again. The values of other
+  variables, and what a file tool writes, are never logged.
 - `tool`: the harness's name for the tool, such as `Bash` in Claude Code and Codex, `shell` in
   OpenCode or `run_command` in agy.
 - `session_id` and `tool_use_id`: where to find the call in the session's transcript, such as
@@ -67,7 +75,8 @@ List the calls `hellnah` would have stopped:
 
 ```bash
 jq -Rr 'fromjson? | select(.decision == "always_deny" or .decision == "ask_user")
-  | "\(.decision)\t\(.action.command // "\(.action.access) \(.action.path)")"' \
+  | .decision as $decision | (.actions // [.action])[]
+  | "\($decision)\t\(.command // "\(.access) \(.path)")"' \
   ~/.local/state/hellnah/decisions.jsonl
 ```
 
@@ -76,3 +85,26 @@ rule is too broad; a call it would let through that you want stopped means one i
 both kinds to the [corpus]({{< ref "testing.md" >}}), change the rules until `hellnah test` passes,
 and keep the log running until it holds no surprises. Then [turn the hook on]({{< ref
 "getting-started.md#5-turn-it-on" >}}).
+
+## Check a policy change
+
+`hellnah replay` decides each call in a log again with the policy, and lists each whose decision
+changed, with the line it is on:
+
+```console
+$ hellnah replay ~/.local/state/hellnah/decisions.jsonl
+line 812: let_harness_decide -> ask_user: "kubectl delete pod web-0"
+1 changed, 4021 unchanged, 3 not replayable
+```
+
+It exits with status 1 when a decision changed, so it can gate a change to the policy, and with
+status 2 when it cannot compare: the policy does not load, the log cannot be read, or no call in
+it can be decided again. A line written before `hellnah` logged the `context`, an error, or a line
+a hook left unfinished is not replayable, and only counted.
+
+It prints the commands and paths the log holds, so keep its output as private as the log, also
+when it runs as a check.
+
+`replay` reads the filesystem as it is now. A path that changed since the call, such as a symlink
+that now leads elsewhere, can change a decision too, so check a policy change against a log from
+the same machine and checkout.

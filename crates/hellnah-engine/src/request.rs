@@ -11,8 +11,10 @@ pub struct Request {
     pub context: Context,
 }
 
-/// The operation of a tool call.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The operation of a tool call, written in a log line as `{"command", "shells"}` or
+/// `{"access", "path"}`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Action {
     /// A shell command line.
     Shell {
@@ -33,7 +35,8 @@ pub enum Action {
 }
 
 /// What a file tool does with its path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FileAccess {
     /// Reads one file.
     Read,
@@ -48,7 +51,10 @@ pub enum FileAccess {
 }
 
 /// A shell the harness may run a command with.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Dialect {
     /// GNU bash.
     Bash,
@@ -61,7 +67,8 @@ pub enum Dialect {
 }
 
 /// Where a tool call runs, as the harness reports it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Context {
     /// The working directory, which must be absolute to be used.
     ///
