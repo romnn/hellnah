@@ -331,17 +331,58 @@ mod tests {
         assert_eq!(paths(b"w\n"), Vec::new());
     }
 
-    /// git itself says which repository a directory is in, and a directory outside any, or a
-    /// lookup past its deadline, gives no answer.
-    #[test]
-    fn asks_git() {
-        let Some(git) = std::env::var("PATH")
+    /// Returns the git on `PATH`, if there is one.
+    fn installed_git() -> Option<AbsPath> {
+        std::env::var("PATH")
             .unwrap_or_default()
             .split(':')
             .map(|directory| format!("{directory}/git"))
             .find(|candidate| std::path::Path::new(candidate).is_file())
             .and_then(|candidate| AbsPath::parse(&candidate))
-        else {
+    }
+
+    /// A push reads the current branch, its settings and the refs its sources may name, and
+    /// gives no answer for a name that is no plain ref name.
+    #[test]
+    fn reads_what_a_push_needs() {
+        let Some(git) = installed_git() else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("hellnah-push-{}", std::process::id()));
+        let git_in = |args: &[&str]| {
+            std::process::Command::new(git.as_str())
+                .args(args)
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        let text = root.to_string_lossy().into_owned();
+        assert!(git_in(&["init", "-q", &text]));
+        assert!(git_in(&["-C", &text, "config", "remote.origin.url", "o"]));
+        let at = Probe {
+            dir: AbsPath::parse(&root.canonicalize().unwrap().to_string_lossy()).unwrap(),
+            git: git.clone(),
+            home: None,
+        };
+        let later = Instant::now() + Duration::from_secs(10);
+        let push = super::push(&at, &["HEAD".to_owned()], later);
+        let unplain = super::push(&at, &["-x".to_owned()], later);
+        std::fs::remove_dir_all(&root).ok();
+        let push = push.expect("push state");
+        assert!(
+            push.head
+                .as_deref()
+                .is_some_and(|head| head.starts_with("refs/heads/"))
+        );
+        assert_eq!(push.value("remote.origin.url"), Some("o"));
+        assert_eq!(push.refs, Vec::new());
+        assert_eq!(unplain, None);
+    }
+
+    /// git itself says which repository a directory is in, and a directory outside any, or a
+    /// lookup past its deadline, gives no answer.
+    #[test]
+    fn asks_git() {
+        let Some(git) = installed_git() else {
             return;
         };
         let root = std::env::temp_dir().join(format!("hellnah-repo-{}", std::process::id()));
@@ -368,21 +409,6 @@ mod tests {
         assert_eq!(repository.git_dir, checkout.child(".git"));
         assert_eq!(repository.checkout, Some(checkout.clone()));
         assert_eq!(probe(&at(&checkout), Instant::now()), None);
-        // A push reads the current branch, its settings and the refs it may name.
-        let configured = std::process::Command::new(git.as_str())
-            .args(["-C", checkout.as_str(), "config", "remote.origin.url", "o"])
-            .status()
-            .unwrap();
-        assert!(configured.success());
-        let push = super::push(&at(&checkout), &["HEAD".to_owned()], later).expect("push state");
-        assert!(
-            push.head
-                .as_deref()
-                .is_some_and(|head| head.starts_with("refs/heads/"))
-        );
-        assert_eq!(push.value("remote.origin.url"), Some("o"));
-        assert_eq!(push.refs, Vec::new());
-        assert_eq!(super::push(&at(&checkout), &["-x".to_owned()], later), None);
         assert_eq!(probe(&at(&absolute(&root)), later), None);
         // A linked worktree's main checkout is the worktree of the git directory it shares, even
         // when that directory is kept apart; git older than 2.42 cannot add one without a
