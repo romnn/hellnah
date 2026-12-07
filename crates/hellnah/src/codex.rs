@@ -11,11 +11,11 @@
 //! hook, so here hellnah adds denies to Codex's own rules and sandbox and replaces neither.
 
 use hellnah_engine::{
-    Action, Context, Decision, Dialect, Environment, FileAccess, Request,
+    Action, Context, Decision, Dialect, Environment, FileAccess,
 };
 use serde::Deserialize;
 
-use crate::{Call, Read};
+use crate::{Asked, Call, Read};
 
 /// The parts of a `PreToolUse` payload the adapter reads.
 #[derive(Debug, Deserialize)]
@@ -34,19 +34,14 @@ pub(crate) fn read(input: &str, environment: &Environment) -> Result<Read, Strin
     let payload: Payload = serde_json::from_str(input)
         .map_err(|err| format!("hellnah: the hook payload is not a PreToolUse payload: {err}"))?;
     Ok(Read {
-        call: Call::new(
-            &payload.tool_name,
-            &payload.cwd,
-            "/session_id",
-            "/tool_use_id",
-        ),
-        requests: requests(&payload, environment),
+        call: Call::new(&payload.tool_name, "/session_id", "/tool_use_id"),
+        asked: requests(&payload, environment),
     })
 }
 
-/// Returns the requests a call makes, none for a tool the engine has no opinion on, or why the
-/// input of a tool it knows is malformed.
-fn requests(payload: &Payload, environment: &Environment) -> Result<Vec<Request>, String> {
+/// Returns what a call asks, `None` for a tool the engine has no opinion on, or why the input
+/// of a tool it knows is malformed.
+fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked>, String> {
     let command = payload
         .tool_input
         .get("command")
@@ -65,16 +60,10 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Vec<Request>
             shells: vec![Dialect::Bash, Dialect::Zsh],
         }],
         "apply_patch" => patch_actions(command?)?,
-        _ => return Ok(Vec::new()),
+        _ => return Ok(None),
     };
     let context = Context::reported(payload.cwd.clone(), environment);
-    Ok(actions
-        .into_iter()
-        .map(|action| Request {
-            action,
-            context: context.clone(),
-        })
-        .collect())
+    Ok(Asked::new(context, actions))
 }
 
 /// Returns the file actions of a patch in the format of Codex's `apply_patch`, which OpenCode's
@@ -164,22 +153,20 @@ mod tests {
             &payload("Bash", serde_json::json!({"command": "ls"})),
             &environment,
         )
+        .unwrap()
         .unwrap();
-        let [bash] = bash.as_slice() else {
-            panic!("expected one request, got {bash:?}");
-        };
         assert_eq!(
-            bash.action,
-            Action::Shell {
+            bash.actions,
+            [Action::Shell {
                 command: "ls".to_owned(),
                 shells: vec![Dialect::Bash, Dialect::Zsh]
-            }
+            }]
         );
         assert_eq!(bash.context.cwd, "/w/sub");
         assert_eq!(bash.context.workspace, vec!["/w".to_owned()]);
 
         let other = payload("web_search", serde_json::json!({}));
-        assert_eq!(requests(&other, &environment).unwrap(), []);
+        assert_eq!(requests(&other, &environment).unwrap(), None);
         // A tool the adapter knows, without its command, is a malformed payload.
         assert!(requests(&payload("Bash", serde_json::json!({})), &environment).is_err());
     }
@@ -204,13 +191,11 @@ mod tests {
             *** End Patch
         "};
         let input = serde_json::json!({ "command": patch });
-        let requests = requests(&payload("apply_patch", input), &Environment::default()).unwrap();
-        let actions: Vec<Action> = requests
-            .iter()
-            .map(|request| request.action.clone())
-            .collect();
+        let asked = requests(&payload("apply_patch", input), &Environment::default())
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            actions,
+            asked.actions,
             vec![
                 file(FileAccess::Write, "/w/new.rs"),
                 file(FileAccess::Write, "src/old.rs"),
@@ -220,11 +205,7 @@ mod tests {
                 file(FileAccess::Write, "kept.rs"),
             ]
         );
-        assert!(
-            requests
-                .iter()
-                .all(|request| request.context.cwd == "/w/sub")
-        );
+        assert_eq!(asked.context.cwd, "/w/sub");
         // The path keeps the spaces after the marker's own one, as Codex reads it.
         assert_eq!(
             patch_actions("*** Add File:  spaced.rs  ").unwrap(),

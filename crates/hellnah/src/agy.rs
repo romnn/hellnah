@@ -12,12 +12,12 @@
 //! It blocks a call whose hook fails in any way, a non-zero exit included.
 
 use hellnah_engine::{
-    Action, Context, Decision, Dialect, Environment, FileAccess, Request,
+    Action, Context, Decision, Dialect, Environment, FileAccess,
 };
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{Call, Read};
+use crate::{Asked, Call, Read};
 
 /// The parts of a `PreToolUse` payload the adapter reads.
 #[derive(Debug, Deserialize)]
@@ -43,19 +43,14 @@ pub(crate) fn read(input: &str, environment: &Environment) -> Result<Read, Strin
         format!("hellnah: the hook payload is not an agy PreToolUse payload: {err}")
     })?;
     Ok(Read {
-        call: Call::new(
-            &payload.tool_call.name,
-            &payload.cwd,
-            "/conversationId",
-            "/toolCall/id",
-        ),
-        requests: request(&payload, environment).map(|request| request.into_iter().collect()),
+        call: Call::new(&payload.tool_call.name, "/conversationId", "/toolCall/id"),
+        asked: request(&payload, environment),
     })
 }
 
-/// Returns the request a call makes, `None` for a tool the engine has no opinion on, or why
-/// the input of a tool it knows is malformed.
-fn request(payload: &Payload, environment: &Environment) -> Result<Option<Request>, String> {
+/// Returns what a call asks, `None` for a tool the engine has no opinion on, or why the input
+/// of a tool it knows is malformed.
+fn request(payload: &Payload, environment: &Environment) -> Result<Option<Asked>, String> {
     let args = &payload.tool_call.args;
     let optional = |key: &str| {
         args.get(key)
@@ -90,7 +85,7 @@ fn request(payload: &Payload, environment: &Environment) -> Result<Option<Reques
     };
     let mut context = Context::reported(cwd, environment);
     context.workspace.clone_from(&payload.workspace_paths);
-    Ok(Some(Request { action, context }))
+    Ok(Asked::new(context, vec![action]))
 }
 
 /// Returns the answer to print for what a verdict tells, with its final newline, or `None` to
@@ -135,11 +130,11 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(
-            plain.action,
-            Action::Shell {
+            plain.actions,
+            [Action::Shell {
                 command: "ls".to_owned(),
                 shells: vec![Dialect::Bash]
-            }
+            }]
         );
         assert_eq!(plain.context.cwd, "/w");
         assert_eq!(
@@ -155,11 +150,11 @@ mod tests {
             "toolCall": {"name": "write_file", "args": {"Path": "/w/a", "Content": "x"}},
         }));
         assert_eq!(
-            request(&write, &environment).unwrap().unwrap().action,
-            Action::File {
+            request(&write, &environment).unwrap().unwrap().actions,
+            [Action::File {
                 access: FileAccess::Write,
                 path: "/w/a".to_owned()
-            }
+            }]
         );
 
         let other = payload(&serde_json::json!({

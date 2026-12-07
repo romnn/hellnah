@@ -18,11 +18,11 @@
 
 use std::path::Path;
 
-use hellnah_engine::{Action, Context, Dialect, Environment, FileAccess, Request};
+use hellnah_engine::{Action, Context, Dialect, Environment, FileAccess};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{Call, Harness, Read};
+use crate::{Asked, Call, Harness, Read};
 
 /// The answer in log-only mode, which lets the call go on as if hellnah were not there.
 pub(crate) const DEFER: &str = "{\"decision\":\"defer\"}\n";
@@ -47,13 +47,13 @@ pub(crate) fn read(
     let payload: Payload = serde_json::from_str(input)
         .map_err(|err| format!("hellnah: the payload is not a hellnah shim payload: {err}"))?;
     Ok(Read {
-        call: Call::new(&payload.tool, &payload.cwd, "/session", "/id"),
-        requests: requests(harness, &payload, environment),
+        call: Call::new(&payload.tool, "/session", "/id"),
+        asked: requests(harness, &payload, environment),
     })
 }
 
-/// Returns the requests a call makes, none for a tool the engine has no opinion on, or why the
-/// input of a tool it knows is malformed.
+/// Returns what a call asks, `None` for a tool the engine has no opinion on, or why the input
+/// of a tool it knows is malformed.
 ///
 /// OpenCode and pi share the tools `read`, `write`, `edit` and `grep`, each with a `path`
 /// argument; every other tool is only the one harness's.
@@ -61,7 +61,7 @@ fn requests(
     harness: Harness,
     payload: &Payload,
     environment: &Environment,
-) -> Result<Vec<Request>, String> {
+) -> Result<Option<Asked>, String> {
     let input = &payload.input;
     let optional = |key: &str| {
         input
@@ -116,17 +116,11 @@ fn requests(
             FileAccess::List,
             optional("path").unwrap_or_else(|| payload.cwd.clone()),
         ),
-        _ => return Ok(Vec::new()),
+        _ => return Ok(None),
     };
     let mut context = Context::reported(cwd, environment);
     context.workspace.clone_from(&payload.workspace);
-    Ok(actions
-        .into_iter()
-        .map(|action| Request {
-            action,
-            context: context.clone(),
-        })
-        .collect())
+    Ok(Asked::new(context, actions))
 }
 
 /// Returns the answer to print for what a verdict tells, with its final newline.
@@ -153,9 +147,7 @@ mod tests {
     fn actions(harness: Harness, tool: &str, input: serde_json::Value) -> Vec<Action> {
         requests(harness, &payload(tool, input), &Environment::default())
             .unwrap()
-            .into_iter()
-            .map(|request| request.action)
-            .collect()
+            .map_or_else(Vec::new, |asked| asked.actions)
     }
 
     fn file(access: FileAccess, path: &str) -> Vec<Action> {
@@ -172,16 +164,15 @@ mod tests {
         let environment = Environment::default();
         for (harness, tool) in [(Harness::Opencode, "shell"), (Harness::Pi, "bash")] {
             let input = serde_json::json!({"command": "ls", "workdir": "/w/sub"});
-            let shell = requests(harness, &payload(tool, input), &environment).unwrap();
-            let [shell] = shell.as_slice() else {
-                panic!("expected one request, got {shell:?}");
-            };
+            let shell = requests(harness, &payload(tool, input), &environment)
+                .unwrap()
+                .unwrap();
             assert_eq!(
-                shell.action,
-                Action::Shell {
+                shell.actions,
+                [Action::Shell {
                     command: "ls".to_owned(),
                     shells: vec![Dialect::Bash]
-                }
+                }]
             );
             assert_eq!(shell.context.workspace, vec!["/w".to_owned()]);
             // pi's bash has no `workdir`, so one in its input changes nothing.

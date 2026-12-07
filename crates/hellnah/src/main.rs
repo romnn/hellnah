@@ -83,6 +83,13 @@ enum Command {
         #[arg(long)]
         workspace: Option<PathBuf>,
     },
+    /// Decides each call a log records again with the policy, and lists those whose decision
+    /// changed. Exits with 1 when any did, and with 2 when it cannot compare: the policy does
+    /// not load, the log cannot be read, or no call in it can be decided again.
+    Replay {
+        /// The log, as the policy's `log` setting names it
+        log: PathBuf,
+    },
     /// Answers a harness's permission hook: a JSON payload on stdin, the answer on stdout.
     Hook {
         /// The harness that runs the hook
@@ -149,6 +156,7 @@ fn main() -> ExitCode {
             workspace.as_deref(),
             home,
         ),
+        Command::Replay { log } => replay(policy().as_deref().map_err(String::as_str), log),
         Command::Hook {
             harness,
             log_only,
@@ -425,10 +433,9 @@ fn explain(
         });
         let snapshots = claude_snapshots(&environment);
         let read = claude::read(&payload.to_string(), &environment, snapshots.as_deref());
-        let first = read.and_then(|read| read.requests).and_then(|requests| {
-            requests
-                .into_iter()
-                .next()
+        let first = read.and_then(|read| read.asked).and_then(|asked| {
+            asked
+                .and_then(|asked| asked.requests().next())
                 .ok_or_else(|| "hellnah: Claude Code's bridge read no command".to_owned())
         });
         match first {
@@ -514,7 +521,82 @@ fn test(path: Result<&Path, &str>) -> ExitCode {
     }
 }
 
-/// Names a corpus case's action for a failure message.
+/// Decides each call the log at `log` records again with the policy at `path`, and prints each
+/// whose decision changed, then how many calls changed, did not, and could not be decided
+/// again: a line from before the log recorded what a call asked, an error, or a broken line.
+fn replay(path: Result<&Path, &str>, log: &Path) -> ExitCode {
+    /// What a log line records that `replay` reads.
+    #[derive(serde::Deserialize)]
+    struct Logged {
+        context: Context,
+        actions: Vec<Action>,
+        decision: String,
+    }
+    /// The status of a comparison that could not be made.
+    const NOT_COMPARED: u8 = 2;
+    let policy = match compiled(parsed(path)) {
+        Ok(policy) => policy,
+        Err(message) => {
+            eprintln!("hellnah: {message}");
+            return ExitCode::from(NOT_COMPARED);
+        }
+    };
+    let mut reader = match std::fs::File::open(log) {
+        Ok(file) => std::io::BufReader::new(file),
+        Err(err) => {
+            eprintln!("hellnah: {}", cannot(log, &err));
+            return ExitCode::from(NOT_COMPARED);
+        }
+    };
+    let (mut changed, mut unchanged, mut skipped) = (0_usize, 0_usize, 0_usize);
+    let mut line = Vec::new();
+    for number in 1.. {
+        line.clear();
+        match std::io::BufRead::read_until(&mut reader, b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(err) => {
+                eprintln!("hellnah: {}", cannot(log, &err));
+                return ExitCode::from(NOT_COMPARED);
+            }
+        }
+        if line.trim_ascii().is_empty() {
+            continue;
+        }
+        let logged = serde_json::from_slice::<Logged>(&line).ok().and_then(|logged| {
+            Some((
+                Asked::new(logged.context, logged.actions)?,
+                Decision::from_name(&logged.decision)?,
+            ))
+        });
+        let Some((asked, before)) = logged else {
+            skipped += 1;
+            continue;
+        };
+        let after = verdict(&policy, &asked).decision;
+        if after == before {
+            unchanged += 1;
+            continue;
+        }
+        changed += 1;
+        let actions: Vec<String> = asked.actions.iter().map(describe).collect();
+        println!("line {number}: {before} -> {after}: {}", actions.join(", "));
+    }
+    println!("{changed} changed, {unchanged} unchanged, {skipped} not replayable");
+    if changed + unchanged == 0 {
+        eprintln!(
+            "hellnah: no call in {} can be decided again; a log from before `replay` cannot",
+            log.display()
+        );
+        ExitCode::from(NOT_COMPARED)
+    } else if changed > 0 {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// Names a corpus case's or a logged call's action.
 fn describe(action: &Action) -> String {
     match action {
         Action::Shell { command, .. } => format!("{command:?}"),
@@ -524,11 +606,10 @@ fn describe(action: &Action) -> String {
     }
 }
 
-/// Which call a payload is, for the log: its tool and working directory, and where the raw
-/// payload holds the session and tool-call ids that find it in the session's transcript.
+/// Which call a payload is, for the log: its tool, and where the raw payload holds the session
+/// and tool-call ids that find it in the session's transcript.
 pub(crate) struct Call {
     tool: String,
-    cwd: String,
     /// The JSON pointer to the session id.
     session: &'static str,
     /// The JSON pointer to the tool-call id.
@@ -539,13 +620,36 @@ impl Call {
     /// Returns a call whose ids the JSON pointers `session` and `id` find in its raw payload.
     ///
     /// Only the log reads the ids, so answering never depends on them.
-    pub(crate) fn new(tool: &str, cwd: &str, session: &'static str, id: &'static str) -> Self {
+    pub(crate) fn new(tool: &str, session: &'static str, id: &'static str) -> Self {
         Self {
             tool: tool.to_owned(),
-            cwd: cwd.to_owned(),
             session,
             id,
         }
+    }
+}
+
+/// What one call asks the engine: where it runs and what it does, which the log records so that
+/// `hellnah replay` decides the call again as the hook did.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Asked {
+    pub(crate) context: Context,
+    /// What the call does, never empty.
+    pub(crate) actions: Vec<Action>,
+}
+
+impl Asked {
+    /// Returns what a call asks, or `None` for one that does nothing the engine decides.
+    pub(crate) fn new(context: Context, actions: Vec<Action>) -> Option<Self> {
+        (!actions.is_empty()).then_some(Self { context, actions })
+    }
+
+    /// Returns the request of each action.
+    pub(crate) fn requests(&self) -> impl Iterator<Item = Request> {
+        self.actions.iter().map(|action| Request {
+            action: action.clone(),
+            context: self.context.clone(),
+        })
     }
 }
 
@@ -553,9 +657,9 @@ impl Call {
 pub(crate) struct Read {
     /// Which call it is.
     pub(crate) call: Call,
-    /// The requests the call makes, none for a tool the engine has no opinion on, or why the
-    /// input of a tool it knows is malformed.
-    pub(crate) requests: Result<Vec<Request>, String>,
+    /// What the call asks, `None` for a tool the engine has no opinion on, or why the input of
+    /// a tool it knows is malformed.
+    pub(crate) asked: Result<Option<Asked>, String>,
 }
 
 /// What the hook made of one call, for the log and the answer.
@@ -564,9 +668,9 @@ struct Decided {
     input: String,
     /// The call, unless its payload does not parse.
     call: Option<Call>,
-    /// The requests and the verdict for the whole call, `None` for a tool the engine has no
-    /// opinion on, or why there is none.
-    outcome: Result<Option<(Vec<Request>, Verdict)>, String>,
+    /// What the call asks and the verdict for it, `None` for a tool the engine has no opinion
+    /// on, or why there is none.
+    outcome: Result<Option<(Asked, Verdict)>, String>,
 }
 
 fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) -> ExitCode {
@@ -1012,13 +1116,23 @@ fn decide(
         Harness::Opencode | Harness::Pi => bridge::read(harness, &input, environment),
     };
     match read {
-        Ok(Read { call, requests }) => Decided {
+        Ok(Read { call, asked }) => Decided {
             input,
             call: Some(call),
-            outcome: requests.map(|requests| {
-                (!requests.is_empty()).then(|| {
-                    let verdict = verdict(files, &requests);
-                    (requests, verdict)
+            outcome: asked.map(|asked| {
+                asked.map(|asked| {
+                    let verdict = match compiled(files) {
+                        Ok(policy) => verdict(&policy, &asked),
+                        // A broken policy cannot tell a hard deny from anything else, so it
+                        // denies everything.
+                        Err(message) => Verdict {
+                            decision: Decision::AlwaysDeny,
+                            reasons: vec![Reason::plain(format!(
+                                "{message}. Fix it, then run `hellnah test` to check it."
+                            ))],
+                        },
+                    };
+                    (asked, verdict)
                 })
             }),
         },
@@ -1030,32 +1144,23 @@ fn decide(
     }
 }
 
-/// Decides each request of one call, of which the strictest decision governs the call, with
+/// Returns the policy that decides, compiled, once every branch has an example that reaches
+/// it, or why it does not load.
+fn compiled(files: Result<PolicyFiles, String>) -> Result<Policy, String> {
+    let policy = files?.compile().map_err(|err| not_loaded(&err))?;
+    policy.check_branches().map_err(|err| not_loaded(&err))?;
+    Ok(policy)
+}
+
+/// Decides each action of one call, of which the strictest decision governs the call, with
 /// the reasons for it.
 ///
 /// [`Decision`] orders its variants from the least strict to the most, so an allow needs every
-/// request allowed.
-fn verdict(files: Result<PolicyFiles, String>, requests: &[Request]) -> Verdict {
-    let compiled = files.and_then(|files| {
-        let policy = files.compile().map_err(|err| not_loaded(&err))?;
-        policy.check_branches().map_err(|err| not_loaded(&err))?;
-        Ok(policy)
-    });
-    let policy = match compiled {
-        Ok(policy) => policy,
-        // A broken policy cannot tell a hard deny from anything else, so it denies everything.
-        Err(message) => {
-            return Verdict {
-                decision: Decision::AlwaysDeny,
-                reasons: vec![Reason::plain(format!(
-                    "{message}. Fix it, then run `hellnah test` to check it."
-                ))],
-            };
-        }
-    };
-    let verdicts: Vec<Verdict> = requests
-        .iter()
-        .map(|request| hellnah_engine::decide(&policy, request, &RealFilesystem))
+/// action allowed.
+fn verdict(policy: &Policy, asked: &Asked) -> Verdict {
+    let verdicts: Vec<Verdict> = asked
+        .requests()
+        .map(|request| hellnah_engine::decide(policy, &request, &RealFilesystem))
         .collect();
     let decision = verdicts
         .iter()
@@ -1207,8 +1312,8 @@ pub(crate) fn bounded(mut told: Told, render: impl Fn(&str) -> serde_json::Value
 /// has no opinion on: when it ran, `time` in seconds since the Unix epoch, which call it was,
 /// and what the hook decided or why it could not.
 ///
-/// The `action` is the request the call makes, or `actions` lists them when it makes several,
-/// as a patch does.
+/// The `context` and `actions` are what the call asked, all that its decision read besides the
+/// policy and the filesystem, so that `hellnah replay` can decide it again.
 /// A file tool's line holds its path, never the content it writes.
 fn log_line(decided: &Decided, time: u64) -> Option<String> {
     let mut line = serde_json::Map::new();
@@ -1219,25 +1324,13 @@ fn log_line(decided: &Decided, time: u64) -> Option<String> {
         line.insert("session_id".to_owned(), json!(id_at(call.session)));
         line.insert("tool_use_id".to_owned(), json!(id_at(call.id)));
         line.insert("tool".to_owned(), json!(call.tool));
-        line.insert("cwd".to_owned(), json!(call.cwd));
     }
     match &decided.outcome {
         Ok(None) => return None,
-        Ok(Some((requests, verdict))) => {
-            let actions: Vec<serde_json::Value> = requests
-                .iter()
-                .map(|request| match &request.action {
-                    Action::Shell { command, .. } => json!({ "command": command }),
-                    Action::File { access, path } => {
-                        json!({ "access": format!("{access:?}").to_lowercase(), "path": path })
-                    }
-                })
-                .collect();
-            match actions.as_slice() {
-                [action] => line.insert("action".to_owned(), action.clone()),
-                _ => line.insert("actions".to_owned(), json!(actions)),
-            };
-            line.insert("decision".to_owned(), json!(verdict.decision.to_string()));
+        Ok(Some((asked, verdict))) => {
+            line.insert("context".to_owned(), json!(asked.context));
+            line.insert("actions".to_owned(), json!(asked.actions));
+            line.insert("decision".to_owned(), json!(verdict.decision.name()));
             line.insert("reasons".to_owned(), json!(written(verdict)));
         }
         Err(message) => {
@@ -1349,7 +1442,7 @@ mod tests {
     fn logs_ids_from_the_payload() {
         let decided = Decided {
             input: r#"{"session_id": "s", "tool_use_id": 7}"#.to_owned(),
-            call: Some(Call::new("Bash", "/w", "/session_id", "/tool_use_id")),
+            call: Some(Call::new("Bash", "/session_id", "/tool_use_id")),
             outcome: Err("broken".to_owned()),
         };
         let line: serde_json::Value =

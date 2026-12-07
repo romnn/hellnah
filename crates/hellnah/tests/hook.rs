@@ -298,7 +298,7 @@ fn logs_whole_records_from_concurrent_hooks() -> Result<()> {
         .collect::<std::result::Result<_, _>>()?;
     let mut indexes: Vec<&str> = records
         .iter()
-        .filter_map(|record| record["action"]["command"].as_str()?.split(' ').nth(1))
+        .filter_map(|record| record["actions"][0]["command"].as_str()?.split(' ').nth(1))
         .collect();
     indexes.sort_unstable();
     expect_that!(indexes, eq(&["0", "1", "2", "3", "4", "5", "6", "7"]));
@@ -315,6 +315,65 @@ fn logs_whole_records_from_concurrent_hooks() -> Result<()> {
             some(contains_substring("echo held"))
         );
     }
+    Ok(())
+}
+
+/// `replay` decides each logged call again: under the same policy none changes, under another
+/// it lists each call that does, and a log with nothing to decide again, a broken policy or a
+/// missing log cannot be compared.
+#[gtest]
+fn replays_a_log() -> Result<()> {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("replay");
+    std::fs::create_dir_all(&directory)?;
+    let log = directory.join("decisions.jsonl");
+    if log.exists() {
+        std::fs::remove_file(&log)?;
+    }
+    let policy = policy_with("replay", "claude", "log_only", &log)?;
+    for command in ["git push --force", "ls"] {
+        run(&["hook", "claude"], &policy, &bash_payload(command))?;
+    }
+    let old = directory.join("old.jsonl");
+    std::fs::write(
+        &old,
+        indoc! {r#"
+            {"action":{"command":"ls"},"cwd":"/w","decision":"allow","reasons":[]}
+            not json
+        "#},
+    )?;
+    let mut text = std::fs::read_to_string(&log)?;
+    text.push_str(&std::fs::read_to_string(&old)?);
+    std::fs::write(&log, text)?;
+    let replay = |policy: &PathBuf, log: &std::path::Path| -> Result<Output> {
+        run(&["replay", log.to_str().or_fail()?], policy, "")
+    };
+
+    let same = replay(&policy, &log)?;
+    expect_that!(same.status.code(), some(eq(0)));
+    expect_that!(
+        String::from_utf8_lossy(&same.stdout),
+        eq("0 changed, 2 unchanged, 2 not replayable\n")
+    );
+
+    let empty = directory.join("empty.toml");
+    std::fs::write(&empty, "")?;
+    let changed = replay(&empty, &log)?;
+    expect_that!(changed.status.code(), some(eq(1)));
+    expect_that!(
+        String::from_utf8_lossy(&changed.stdout),
+        contains_substring("line 1: always_deny -> let_harness_decide: \"git push --force\"")
+    );
+
+    let broken = directory.join("broken.toml");
+    std::fs::write(&broken, "[[rule]]\nbogus = 1\n")?;
+    expect_that!(replay(&broken, &log)?.status.code(), some(eq(2)));
+    expect_that!(replay(&policy, &old)?.status.code(), some(eq(2)));
+    expect_that!(
+        replay(&policy, &directory.join("missing.jsonl"))?
+            .status
+            .code(),
+        some(eq(2))
+    );
     Ok(())
 }
 
@@ -365,11 +424,11 @@ fn logs_instead_of_answering() -> Result<()> {
     };
     expect_that!(push["tool_use_id"].as_str(), some(eq("t")));
     expect_that!(
-        push["action"]["command"].as_str(),
+        push["actions"][0]["command"].as_str(),
         some(eq("git push --force"))
     );
     expect_that!(push["decision"].as_str(), some(eq("always_deny")));
-    expect_that!(write["action"]["path"].as_str(), some(eq("/w/a")));
+    expect_that!(write["actions"][0]["path"].as_str(), some(eq("/w/a")));
     expect_that!(missing["tool_use_id"].as_str(), some(eq("t")));
     expect_that!(
         missing["error"].as_str(),
