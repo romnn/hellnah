@@ -756,7 +756,7 @@ fn arg_matches_arguments() -> Result<()> {
 
         [fixture]
         paths = ["/w/.env"]
-        executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/deploy"]
+        executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/deploy", "/usr/bin/tar"]
 
         [let]
         ci_workflows = ["ci.yml", "lint*"]
@@ -764,6 +764,7 @@ fn arg_matches_arguments() -> Result<()> {
 
         [options]
         "deploy run" = { "--ref" = 1, "-f" = 1 }
+        tar = { "--exclude" = 1 }
 
         [[rule]]
         command = ["gh workflow run", "deploy run"]
@@ -774,6 +775,11 @@ fn arg_matches_arguments() -> Result<()> {
         command = "git push"
         when = 'arg("main")'
         then = "ask"
+
+        [[rule]]
+        command = "tar"
+        when = '!arg("sample.txt")'
+        then = "allow"
 
         [[rule]]
         access = "read"
@@ -799,7 +805,10 @@ fn arg_matches_arguments() -> Result<()> {
             "gh workflow run ci.yml -F key=@/w/.env",
             Decision::AlwaysDeny,
         ),
-        // A table names options, but only a model places arguments.
+        // `tar tf` takes `--exclude` as its archive, so `sample.txt` may be a member.
+        ("tar tf --exclude sample.txt", Decision::LetHarnessDecide),
+        ("tar tf archive.tar other.txt", Decision::Allow),
+        // Only a model places arguments; a table cannot rule a word out.
         ("deploy run --ref main ci.yml", Decision::LetHarnessDecide),
         (
             "deploy run --ref ci.yml release.yml",

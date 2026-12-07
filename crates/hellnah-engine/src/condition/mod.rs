@@ -563,12 +563,9 @@ fn answer(
                 known(location.outside(effect, &own))
             }
         }
-        (
-            Predicate::Arg,
-            View::Run {
-                run, named, policy, ..
-            },
-        ) => arg(spelled, policy, run, *named).map(Value::Bool),
+        (Predicate::Arg, View::Run { run, named, .. }) => {
+            arg(spelled, run, *named).map(Value::Bool)
+        }
         (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
         | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => None,
     }
@@ -608,7 +605,7 @@ fn occurrences(policy: &Policy, run: &Run) -> Option<Vec<Vec<Occurrence>>> {
 
 /// Returns whether one of a run's arguments, after the words a rule's command names, matches
 /// one of the globs `spelled`, or `None` when that is unknown.
-fn arg(spelled: &[String], policy: &Policy, run: &Run, named: Option<&Named>) -> Option<bool> {
+fn arg(spelled: &[String], run: &Run, named: Option<&Named>) -> Option<bool> {
     let globs: Vec<Glob> = spelled
         .iter()
         .map(|text| Glob::parse(text))
@@ -617,7 +614,7 @@ fn arg(spelled: &[String], policy: &Policy, run: &Run, named: Option<&Named>) ->
         return Some(false);
     }
     let command = named.map_or(&[][..], |named| named.subcommand.as_slice());
-    matched(&arguments(policy, run, command)?, &globs)
+    matched(&arguments(run, command)?, &globs)
 }
 
 /// A word of a run that may be one of its arguments.
@@ -660,7 +657,7 @@ fn matched(readings: &[Vec<Word>], globs: &[Glob]) -> Option<bool> {
 /// Each reading finds them by their place in the argv: the subcommand that ends the leading
 /// span, the words a model read itself between that span and the words it parsed, and the
 /// operands of the parse.
-fn arguments(policy: &Policy, run: &Run, command: &[String]) -> Option<Vec<Vec<Word>>> {
+fn arguments(run: &Run, command: &[String]) -> Option<Vec<Vec<Word>>> {
     let Some(program) = &run.program else {
         return Some(vec![Vec::new()]);
     };
@@ -700,20 +697,10 @@ fn arguments(policy: &Policy, run: &Run, command: &[String]) -> Option<Vec<Vec<W
             })
             .collect::<Option<_>>()?,
         Reading::Unknown => return None,
+        // Without a model every word may be an argument or an option's value, which no
+        // `[options]` table can rule out, as `tar tf x` hides a value.
         Reading::Raw => {
-            let rest = args.get(leading..)?;
-            let arities = policy.arities();
-            // A table names options, but cannot say that a word without a dash is no option, as
-            // `f`'s value is in `tar tf x`, so only a model places arguments.
-            let found: Vec<usize> = if arities.lists(&program.name) {
-                arities.operands(&program.name, rest)?
-            } else {
-                (0..rest.len()).collect()
-            };
-            let at = subcommand
-                .into_iter()
-                .chain(found.into_iter().map(|at| leading + at))
-                .collect();
+            let at = subcommand.into_iter().chain(leading..args.len()).collect();
             vec![place(at, false, leading)?]
         }
     };
