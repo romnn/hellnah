@@ -731,6 +731,11 @@ fn git_calls_know_their_repository() -> Result<()> {
             "git config --file ~/x --get a.b",
             Decision::LetHarnessDecide,
         ),
+        ("git config -f/dev/null --list", Decision::LetHarnessDecide),
+        (
+            "git config --fil=/dev/null --list",
+            Decision::LetHarnessDecide,
+        ),
     ] {
         expect_that!(
             policy.decide_example(command).decision,

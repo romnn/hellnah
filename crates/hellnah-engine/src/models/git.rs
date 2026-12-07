@@ -334,14 +334,14 @@ pub(crate) fn acts_on_repository(subcommand: &str) -> bool {
 }
 
 /// Returns whether a `git config` call may act on a file other than the repository's own: with
-/// `--global`, `--system`, `--file` or `--blob`, or a word the walk cannot read.
+/// `--global`, `--system` or `--file` in any spelling git reads, or options its parse cannot
+/// place, such as `--blob`.
 fn config_elsewhere(rest: &[Arg]) -> bool {
-    rest.iter().any(|word| {
-        word.literal().is_none_or(|word| {
-            matches!(word, "--global" | "--system" | "--file" | "-f" | "--blob")
-                || word.starts_with("--file=")
-                || word.starts_with("--blob=")
-        })
+    config_options(rest).is_none_or(|parsed| {
+        parsed.uncertain()
+            || parsed.has("global")
+            || parsed.has("system")
+            || !parsed.values("file").is_empty()
     })
 }
 
