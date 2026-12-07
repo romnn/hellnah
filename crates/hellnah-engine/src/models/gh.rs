@@ -497,22 +497,17 @@ fn api(args: &[Arg]) -> Behavior {
     behavior
 }
 
-/// Returns whether a request surely sends a method other than GET: one `--method` names, a
-/// body from `--input`, a GraphQL query, or a field without a method, which makes gh POST.
+/// Returns whether a request surely sends a method other than GET, as gh picks it: the last
+/// `--method`, or without one a POST when a field or `--input` gives a body.
 fn writes(parsed: &Parsed) -> bool {
-    let methods = parsed.values("method");
-    let named = methods.iter().any(|method| {
-        method
+    match parsed.values("method").last() {
+        Some(method) => method
             .literal()
-            .is_some_and(|method| !method.eq_ignore_ascii_case("GET"))
-    });
-    let graphql = parsed
-        .operands()
-        .first()
-        .and_then(|operand| operand.literal())
-        == Some("graphql");
-    let fields = !parsed.values("field").is_empty() || !parsed.values("raw-field").is_empty();
-    named || graphql || !parsed.values("input").is_empty() || (fields && methods.is_empty())
+            .is_some_and(|method| !method.eq_ignore_ascii_case("GET")),
+        None => ["field", "raw-field", "input"]
+            .iter()
+            .any(|name| !parsed.values(name).is_empty()),
+    }
 }
 
 /// Returns whether the parsed request can only send a GET.

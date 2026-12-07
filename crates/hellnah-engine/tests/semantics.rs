@@ -3872,6 +3872,10 @@ fn read_only_allows_only_readers() -> Result<()> {
         // Writes the walk cannot place, or a standard input it does not follow.
         ("strace -ff -o f cat a", Unknown),
         ("echo a | { exec <<<'b'; xargs cat; }", Unknown),
+        ("echo a | { command exec -- <<<'b'; xargs cat; }", Unknown),
+        // gh sends the last method, so a request that ends on GET is no known write.
+        ("gh api -X POST -X GET repos/o/r --cache 1h", Unknown),
+        ("gh api -X GET -X POST repos/o/r", Defer),
         // Forms that may run code, or that hellnah does not read.
         ("test -v 'a[$(cmd)]'", Defer),
         ("uniq +1 a b", Defer),

@@ -172,17 +172,12 @@ impl Walker<'_, '_> {
         let (Some(readings), Some(argvs)) = (product(assignments), product(words)) else {
             return self.stop(state, "a command with too many possible readings");
         };
-        // `exec` without a command keeps a redirection of standard input for every later command,
-        // which the walk does not follow.
-        let bare_exec = |argv: &Vec<Arg>| matches!(argv.as_slice(), [word] if word.literal().is_none_or(|word| word == "exec"));
-        if redirected.stdin.is_some() && argvs.iter().any(bare_exec) {
-            return self.stop(state, "exec changes the shell's standard input");
-        }
         let mut outcomes = Outcomes::default();
         let mut streams = Vec::new();
         for argv in &argvs {
             for chosen in &readings {
-                let ran = self.dispatch(state.clone(), argv, chosen, &input);
+                let moved = redirected.stdin.is_some();
+                let ran = self.dispatch(state.clone(), argv, chosen, &input, moved);
                 outcomes.add(ran.outcomes);
                 streams.push(ran.stdout);
             }
@@ -539,6 +534,7 @@ impl Walker<'_, '_> {
         argv: &[Arg],
         assignments: &[(String, Value)],
         stdin: &Stream,
+        stdin_moved: bool,
     ) -> Ran {
         let Some((first, arguments)) = argv.split_first() else {
             // Only assignments and redirections: they act on the shell itself.
@@ -555,10 +551,11 @@ impl Walker<'_, '_> {
         if self.is_unread_keyword(name) {
             return self.stop(state, "a zsh keyword brush reads as a command name");
         }
-        self.run_named(state, name, arguments, assignments, stdin)
+        self.run_named(state, name, arguments, assignments, stdin, stdin_moved)
     }
 
-    /// Runs a command by name: after any precommand modifiers, a function, builtin or program.
+    /// Runs a command by name: after any precommand modifiers, a function, builtin or program;
+    /// `stdin_moved` says whether the command's own redirections replace its standard input.
     fn run_named(
         &mut self,
         state: State,
@@ -566,6 +563,7 @@ impl Walker<'_, '_> {
         args: &[Arg],
         assignments: &[(String, Value)],
         stdin: &Stream,
+        stdin_moved: bool,
     ) -> Ran {
         let zsh = self.dialect == Dialect::Zsh;
         let mut name = name.to_owned();
@@ -624,7 +622,12 @@ impl Walker<'_, '_> {
                 _ => {}
             }
             let Some((first, tail)) = args.split_first() else {
-                // `exec` without a command only applies its redirections to the shell.
+                // `exec` without a command only applies its redirections to the shell, where one of
+                // standard input changes what every later command reads, which the walk does not
+                // follow.
+                if replaces && stdin_moved {
+                    return self.stop(state, "exec changes the shell's standard input");
+                }
                 return Ran::both(vec![state]);
             };
             let Arg::Literal(next) = first else {
