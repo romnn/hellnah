@@ -1,7 +1,7 @@
 //! What the walk hands to the policy: executions with their facts and path effects.
 
 use crate::models::options::{Leading, Reading};
-use crate::path::Place;
+use crate::path::{AbsPath, Place};
 use crate::truth::Truth;
 
 /// One word of an argv after expansion.
@@ -93,6 +93,19 @@ pub(crate) struct Run {
     pub(crate) effects: Vec<Effect>,
     /// Whether this run only wraps another, like `timeout 5`, and so needs no allow of its own.
     pub(crate) transparent: bool,
+    /// Where git would look up the repository the run acts on, or `None` when that is unknown.
+    pub(crate) repository: Option<Probe>,
+}
+
+/// How to ask which repository a git run acts on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Probe {
+    /// The directory git starts in, after `-C`.
+    pub(crate) dir: AbsPath,
+    /// The git program that runs.
+    pub(crate) git: AbsPath,
+    /// The home directory git reads its user config from.
+    pub(crate) home: Option<String>,
 }
 
 /// A program as rules name it.

@@ -3,24 +3,24 @@
 //! The answer is a snapshot taken when the call is decided, so another process can change it
 //! before the call runs, as it can any file. Any doubt gives [`Found::Unknown`], never a guess.
 
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::path::AbsPath;
 
 /// Whether a directory is in a repository, and which one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Found {
+pub enum Found {
     /// The lookup failed, timed out, or the command may have changed what it reads.
     Unknown,
     /// The directory is in no repository.
     Outside,
-    Inside(Rc<Repo>),
+    Inside(Arc<Repo>),
 }
 
 /// A repository, with where git keeps its state.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Repo {
+pub struct Repo {
     /// The working tree the directory is in: a linked worktree's own, if it is one.
     pub(crate) worktree: AbsPath,
     /// The worktree's own git directory, which holds its `HEAD` and rebase state.
@@ -58,11 +58,20 @@ pub(crate) const BUDGET: Duration = Duration::from_secs(1);
 /// Asks git which repository `dir` is in, with only `home` from the environment, and gives up
 /// at `deadline`.
 pub(crate) fn probe(git: &AbsPath, dir: &AbsPath, home: Option<&str>, deadline: Instant) -> Found {
+    if Instant::now() >= deadline {
+        return Found::Unknown;
+    }
     let mut command = std::process::Command::new(git.as_str());
     command
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
-        .args(["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
+        .args([
+            "--no-pager",
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "-C",
+        ])
         .arg(dir.as_str())
         .args([
             "rev-parse",
@@ -108,7 +117,7 @@ pub(crate) fn probe(git: &AbsPath, dir: &AbsPath, home: Option<&str>, deadline: 
     let text = String::from_utf8_lossy(&output.stdout);
     let paths: Vec<Option<AbsPath>> = text.lines().map(AbsPath::parse).collect();
     match paths.as_slice() {
-        [Some(worktree), Some(git_dir), Some(common_dir)] => Found::Inside(Rc::new(Repo {
+        [Some(worktree), Some(git_dir), Some(common_dir)] => Found::Inside(Arc::new(Repo {
             worktree: worktree.clone(),
             git_dir: git_dir.clone(),
             common_dir: common_dir.clone(),
@@ -119,7 +128,9 @@ pub(crate) fn probe(git: &AbsPath, dir: &AbsPath, home: Option<&str>, deadline: 
 
 #[cfg(test)]
 mod tests {
-    use super::Repo;
+    use std::time::{Duration, Instant};
+
+    use super::{Found, Repo, probe};
     use crate::path::AbsPath;
 
     fn path(text: &str) -> AbsPath {
@@ -155,5 +166,42 @@ mod tests {
         assert!(linked.reaches(&path("/h/.gitconfig")));
         assert!(linked.reaches(&path("/wt/x/sub/.git/HEAD")));
         assert!(linked.reaches(&path("/")));
+    }
+
+    /// git itself says which repository a directory is in, that one outside any is in none, and
+    /// that a lookup past its deadline knows nothing.
+    #[test]
+    fn asks_git() {
+        let Some(git) = std::env::var("PATH")
+            .unwrap_or_default()
+            .split(':')
+            .map(|directory| format!("{directory}/git"))
+            .find(|candidate| std::path::Path::new(candidate).is_file())
+            .and_then(|candidate| AbsPath::parse(&candidate))
+        else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("hellnah-repo-{}", std::process::id()));
+        let checkout = root.join("main");
+        std::fs::create_dir_all(&checkout).unwrap();
+        let initialized = std::process::Command::new(git.as_str())
+            .args(["init", "-q"])
+            .arg(&checkout)
+            .status()
+            .unwrap();
+        assert!(initialized.success());
+        let checkout = AbsPath::parse(&checkout.canonicalize().unwrap().to_string_lossy()).unwrap();
+        let later = Instant::now() + Duration::from_secs(10);
+        let Found::Inside(repository) = probe(&git, &checkout, None, later) else {
+            panic!("{checkout:?} is a repository");
+        };
+        assert_eq!(repository.worktree, checkout);
+        assert_eq!(repository.git_dir, checkout.child(".git"));
+        assert_eq!(repository.checkout(), Some(checkout.clone()));
+        assert_eq!(probe(&git, &checkout, None, Instant::now()), Found::Unknown);
+        let outside = AbsPath::parse(&root.canonicalize().unwrap().to_string_lossy()).unwrap();
+        let found = probe(&git, &outside, None, later);
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(found, Found::Outside);
     }
 }

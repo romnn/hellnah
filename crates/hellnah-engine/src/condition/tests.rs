@@ -114,10 +114,20 @@ fn truth(
         Subject::Commands(commands) => commands.first(),
         Subject::Every | Subject::Access(_) => None,
     };
+    let changes = crate::fs::Changes::default();
+    let work = std::cell::Cell::new(0);
+    let trace = crate::fs::Trace::default();
+    let fs = crate::fs::FsView {
+        fs: &crate::fs::Fixture::default(),
+        changes: &changes,
+        work: &work,
+        trace: &trace,
+    };
     condition.evaluate(&View::Run {
         run: &run,
         named,
         policy: &policy,
+        fs: &fs,
     })
 }
 

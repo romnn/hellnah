@@ -45,7 +45,9 @@ examples = [
 - **The scenario's fields** are the hook's inputs: `cwd`, the call's working directory; `workspace`,
   the directory the session started in; `home`, `path`, `cdpath` and `tmpdir`, the values of
   `HOME`, `PATH`, `CDPATH` and `TMPDIR`; `exported`, the names of other environment variables; and
-  `fixture`, the files that exist (`paths`, `executables`, `links`, `devices`).
+  `fixture`, the files that exist (`paths`, `executables`, `links`, `devices`) and the git
+  `repositories`, each a `worktree` with its `git_dir` and `common_dir` when they are not
+  `<worktree>/.git`. A directory in no repository is in none.
 - **Nothing is assumed.** A field left out is one the harness did not report: `HOME` and `PATH` are
   unknown, the workspace has no root, and the filesystem holds only the working directory, the
   workspace, `/tmp` and home. Nothing runs, so the paths need not exist on your machine.

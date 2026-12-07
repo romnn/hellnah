@@ -162,26 +162,32 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             };
             first.iter().any(|&(number, part)| match part {
                 Part::Started => !second.iter().any(|&(other, _)| other == number),
-                Part::Stage { pipeline } => second.iter().any(|&(other, part)| {
-                    other != number && part == Part::Stage { pipeline }
-                }),
+                Part::Stage { pipeline } => second
+                    .iter()
+                    .any(|&(other, part)| other != number && part == Part::Stage { pipeline }),
             })
         };
         let changes = touched.iter().enumerate().filter(|(_, (_, touched))| {
             matches!(
                 touched,
-                Touched::Content { .. } | Touched::Names(_) | Touched::Everything
+                Touched::Content { .. }
+                    | Touched::Names(_)
+                    | Touched::Everything
+                    | Touched::Repositories
             )
         });
         for (index, (part, change)) in changes {
-            let conflict = touched.iter().enumerate().any(|(other, (other_part, seen))| {
-                let runs_beside = match other.cmp(&index) {
-                    std::cmp::Ordering::Less => beside(*other_part, *part),
-                    std::cmp::Ordering::Greater => beside(*part, *other_part),
-                    std::cmp::Ordering::Equal => false,
-                };
-                runs_beside && affects(change, seen)
-            });
+            let conflict = touched
+                .iter()
+                .enumerate()
+                .any(|(other, (other_part, seen))| {
+                    let runs_beside = match other.cmp(&index) {
+                        std::cmp::Ordering::Less => beside(*other_part, *part),
+                        std::cmp::Ordering::Greater => beside(*part, *other_part),
+                        std::cmp::Ordering::Equal => false,
+                    };
+                    runs_beside && affects(change, seen)
+                });
             if conflict {
                 let changes = Changes::default();
                 let view = FsView {
@@ -279,6 +285,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             facts: vec![(crate::models::DYNAMIC_CODE, crate::truth::Truth::Yes)],
             effects: Vec::new(),
             transparent: true,
+            repository: None,
         };
         self.emit(state, &Execution::Run(Box::new(run)));
     }
@@ -823,7 +830,9 @@ pub(super) fn with_changes(states: Vec<State>, inner: &Outcomes) -> Vec<State> {
 fn affects(change: &Touched, other: &Touched) -> bool {
     let overlap = |a: &AbsPath, b: &AbsPath| a.is_at_or_below(b) || b.is_at_or_below(a);
     match (change, other) {
-        (Touched::Everything, _) | (_, Touched::Everything) => true,
+        (Touched::Everything, _)
+        | (_, Touched::Everything)
+        | (Touched::Repositories, Touched::Repository(_)) => true,
         (Touched::Names(changed), Touched::Entry(path) | Touched::Content { path, .. }) => {
             path.is_at_or_below(changed)
         }
@@ -838,8 +847,19 @@ fn affects(change: &Touched, other: &Touched) -> bool {
             *creates && path.parent() == *directory
         }
         (Touched::Content { path, .. }, Touched::Names(changed)) => path.is_at_or_below(changed),
-        (Touched::Content { .. }, Touched::Content { .. })
-        | (Touched::Entry(_) | Touched::Missing(_) | Touched::Listing(_), _) => false,
+        (Touched::Names(path) | Touched::Content { path, .. }, Touched::Repository(repository)) => {
+            repository.reaches(path)
+        }
+        (Touched::Content { .. } | Touched::Names(_), Touched::Repositories)
+        | (Touched::Content { .. }, Touched::Content { .. })
+        | (
+            Touched::Repositories
+            | Touched::Entry(_)
+            | Touched::Missing(_)
+            | Touched::Listing(_)
+            | Touched::Repository(_),
+            _,
+        ) => false,
     }
 }
 

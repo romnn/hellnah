@@ -38,6 +38,10 @@ pub(crate) enum Name {
     Flags,
     /// A fact a program's model reports, written `read_only` or `<program>.<fact>`.
     Fact(&'static str),
+    /// The main checkout of the repository a git call acts on, a linked worktree's included.
+    Checkout,
+    /// Whether a rebase is in progress in the worktree a git call acts on.
+    Rebasing,
 }
 
 /// A predicate a condition may call, each taking strings or `[let]` lists and meaning "any of".
@@ -115,7 +119,7 @@ pub(crate) fn is_location(name: &str) -> bool {
 pub(crate) fn is_built_in(name: &str) -> bool {
     matches!(
         name,
-        "dynamic_code" | "args" | "flags" | "read_only" | WRITABLE
+        "dynamic_code" | "args" | "flags" | "read_only" | "repo" | WRITABLE
     ) || NAMESPACES.contains(&name)
         || is_location(name)
         || Predicate::named(name).is_some()
@@ -138,6 +142,19 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
             })
         }
         "read_only" => fact(subject, None, "read_only").map(|fact| (Name::Fact(fact), Type::Bool)),
+        "repo.checkout" | "repo.rebasing" => {
+            let git = matches!(subject, Subject::Commands(commands)
+                if commands.iter().all(|named| named.program == "git"));
+            if !git {
+                return Err(format!(
+                    "`{spelling}` is known only for git calls; name them in the rule's `command`"
+                ));
+            }
+            Ok(match spelling {
+                "repo.checkout" => (Name::Checkout, Type::String),
+                _ => (Name::Rebasing, Type::Bool),
+            })
+        }
         _ => match spelling.split_once('.') {
             Some((program, wanted)) if NAMESPACES.contains(&program) => {
                 if wanted == "read_only" {

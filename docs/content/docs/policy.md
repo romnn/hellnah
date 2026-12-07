@@ -192,6 +192,11 @@ Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Wr
 - `&&`, `||`, `!` and parentheses;
 - a program's facts, such as `git.force`, and `read_only` and `dynamic_code`. A rule may read a
   fact only when every command it names reports it;
+- `repo.checkout`, the main checkout of the repository a git call acts on, a linked worktree's
+  included, and `repo.rebasing`, whether a rebase is in progress in its worktree. git itself
+  reports them, read-only. They are unknown when an earlier step of the command may have changed
+  them, including any program without a model, as in `cargo test && git push`, and when an option
+  or a `GIT_*` variable points git elsewhere;
 - `args`, the call's words after the program and the words the rule's `command` names. It is
   unknown when any word is, or when `hellnah` cannot tell those words apart, as in
   `git -C . reset --hard`;

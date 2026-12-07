@@ -5,9 +5,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Instant;
 
+use crate::execution::Probe;
 use crate::path::AbsPath;
 use crate::pattern::{Glob, PathPattern};
+use crate::repo::{self, Found, Repo};
 use crate::truth::Truth;
 
 /// What a path names, without following a final symlink.
@@ -43,6 +47,12 @@ pub trait Filesystem {
     fn searchable(&self, _path: &AbsPath) -> Truth {
         Truth::Unknown
     }
+
+    /// Returns which repository a git run would act on, giving up at `deadline`: unknown
+    /// unless the filesystem can tell.
+    fn repository(&self, _probe: &Probe, _deadline: Instant) -> Found {
+        Found::Unknown
+    }
 }
 
 /// The host's filesystem.
@@ -52,6 +62,10 @@ pub struct RealFilesystem;
 impl Filesystem for RealFilesystem {
     fn searchable(&self, path: &AbsPath) -> Truth {
         executable(path)
+    }
+
+    fn repository(&self, probe: &Probe, deadline: Instant) -> Found {
+        repo::probe(&probe.git, &probe.dir, probe.home.as_deref(), deadline)
     }
 
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
@@ -133,9 +147,16 @@ const fn executable(_: &AbsPath) -> Truth {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Fixture {
     entries: BTreeMap<AbsPath, Entry>,
+    /// The repositories it declares; a directory in none is in no repository.
+    repositories: Vec<Arc<Repo>>,
 }
 
 impl Fixture {
+    /// Declares a repository.
+    pub(crate) fn add_repository(&mut self, repository: Repo) {
+        self.repositories.push(Arc::new(repository));
+    }
+
     /// Adds a file the shell may not execute, or a directory when the text ends with `/`.
     pub(crate) fn add_path(&mut self, text: &str) -> Option<()> {
         let path = AbsPath::parse(text)?;
@@ -224,6 +245,17 @@ impl Filesystem for Fixture {
         Truth::Yes
     }
 
+    /// The innermost declared repository whose worktree holds the directory.
+    fn repository(&self, probe: &Probe, _deadline: Instant) -> Found {
+        self.repositories
+            .iter()
+            .filter(|repository| probe.dir.is_at_or_below(&repository.worktree))
+            .max_by_key(|repository| repository.worktree.as_str().len())
+            .map_or(Found::Outside, |repository| {
+                Found::Inside(Arc::clone(repository))
+            })
+    }
+
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
         let parent = self.follow(&path.parent())?;
         let path = match path.file_name() {
@@ -282,12 +314,32 @@ pub(crate) struct Changes {
     links: BTreeMap<AbsPath, String>,
     /// Whether a program ran, which may have changed paths beyond those recorded.
     programs: bool,
+    /// Whether a program ran that may have changed a git repository's state beyond the paths
+    /// recorded, as an unmodeled program or a `git checkout` may.
+    repositories: bool,
 }
 
 impl Changes {
     /// Records that a program ran.
     pub(crate) fn ran_program(&mut self) {
         self.programs = true;
+    }
+
+    /// Records that a program may have changed a git repository's state.
+    pub(crate) fn change_repositories(&mut self) {
+        self.repositories = true;
+    }
+
+    /// Returns whether a recorded change may change what git reports of `repository`.
+    fn reach(&self, repository: &Repo) -> bool {
+        self.everything
+            || self.repositories
+            || self
+                .paths
+                .iter()
+                .chain(&self.written)
+                .chain(self.links.keys())
+                .any(|path| repository.reaches(path))
     }
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
@@ -328,6 +380,7 @@ impl Changes {
             .map(|(path, target)| (path.clone(), target.clone()))
             .collect();
         self.programs |= other.programs;
+        self.repositories |= other.repositories;
         if other.everything {
             self.record_everything();
         } else {
@@ -385,6 +438,10 @@ pub(crate) enum Touched {
     Names(AbsPath),
     /// May have changed any path.
     Everything,
+    /// Read which repository a git run acts on, and found this one.
+    Repository(Arc<Repo>),
+    /// May have changed a git repository's state beyond the paths it reports.
+    Repositories,
 }
 
 /// What each part of a command read of the filesystem and changed, in the order the walk met
@@ -395,6 +452,10 @@ pub(crate) struct Trace {
     /// The part of the command the walk is in, which the walk numbers.
     pub(crate) part: Cell<usize>,
     pub(crate) touched: RefCell<Vec<(usize, Touched)>>,
+    /// The repository of each directory a lookup asked about, so that each is asked once.
+    repositories: RefCell<BTreeMap<AbsPath, Found>>,
+    /// When the decision's lookups give up, set by the first.
+    deadline: Cell<Option<Instant>>,
 }
 
 impl Trace {
@@ -461,6 +522,33 @@ impl FsView<'_> {
                 self.fs.entry(path),
                 Some(Entry::File { .. } | Entry::Device)
             )
+    }
+
+    /// Returns which repository a git run acts on, or unknown when a step before it may have
+    /// changed what git would report, and records the read.
+    pub(crate) fn repository(&self, probe: &Probe) -> Found {
+        let known = self.trace.repositories.borrow().get(&probe.dir).cloned();
+        let found = known.unwrap_or_else(|| {
+            let deadline = self
+                .trace
+                .deadline
+                .get()
+                .unwrap_or_else(|| Instant::now() + repo::BUDGET);
+            self.trace.deadline.set(Some(deadline));
+            let found = self.fs.repository(probe, deadline);
+            self.trace
+                .repositories
+                .borrow_mut()
+                .insert(probe.dir.clone(), found.clone());
+            found
+        });
+        if let Found::Inside(repository) = &found {
+            if self.changes.reach(repository) {
+                return Found::Unknown;
+            }
+            self.trace.touch(Touched::Repository(Arc::clone(repository)));
+        }
+        found
     }
 
     /// Returns what a resolved path names, or `None` when that is unknown or changed.

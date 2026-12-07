@@ -62,6 +62,12 @@ pub(crate) struct Behavior {
     pub(crate) options: Reading,
     /// The options before the subcommand, which `options` leaves out.
     pub(crate) leading: Leading,
+    /// The directory, relative to the working directory, whose repository a git call acts on,
+    /// or `None` when the call names its repository otherwise or is no git call.
+    pub(crate) repository: Option<Arg>,
+    /// Whether the program changes the state of a git repository only through the effects it
+    /// reports, which every model but git's own is sure of.
+    pub(crate) keeps_repositories: bool,
 }
 
 /// A symlink a program makes.
@@ -94,6 +100,8 @@ impl Behavior {
                 },
                 words: 0,
             },
+            repository: None,
+            keeps_repositories: false,
         }
     }
 
@@ -236,6 +244,11 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     let Some(mut behavior) = modeled(invocation) else {
         return fallback(invocation.args);
     };
+    // A model reports every effect of its program, so only git's own state changes go unseen,
+    // which git's model says itself.
+    if invocation.name != "git" {
+        behavior.keeps_repositories = true;
+    }
     if !reads_own_options(invocation.name) {
         behavior.subcommand = leading_words(invocation.args);
     }
