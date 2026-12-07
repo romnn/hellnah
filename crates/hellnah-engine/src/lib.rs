@@ -31,6 +31,7 @@ mod pattern;
 mod policy;
 #[cfg(test)]
 mod replay;
+mod repo;
 mod request;
 mod shell;
 mod truth;
