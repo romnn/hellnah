@@ -221,9 +221,9 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         }
     }
 
-    /// Returns whether the policy trusts a program to be the one its name says.
-    pub(super) fn trusted(&self, program: &crate::execution::Program) -> bool {
-        self.evaluator.trusted(program)
+    /// Returns whether the policy trusts what runs to be the program its name says.
+    pub(super) fn trusted(&self, identity: &crate::execution::Identity) -> bool {
+        self.evaluator.trusted(identity)
     }
 
     /// Hands an execution to the evaluator.
@@ -292,6 +292,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             effects: Vec::new(),
             transparent: true,
             repository: None,
+            gh: None,
         };
         self.emit(state, &Execution::Run(Box::new(run)));
     }

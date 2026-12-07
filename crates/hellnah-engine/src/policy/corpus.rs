@@ -10,7 +10,7 @@
 //! tool, and the answer it `expect`s.
 //! Nothing runs; every example is decided against the mock filesystem.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -20,7 +20,7 @@ use crate::decision::{Decision, Verdict};
 use crate::engine;
 use crate::fs::Fixture;
 use crate::path::AbsPath;
-use crate::request::{Action, Context, Dialect, Environment, FileAccess, Request};
+use crate::request::{Action, Context, Dialect, Environment, FileAccess, REPORTED, Request};
 
 /// One parsed corpus file: its cases, each with the world it runs in.
 #[derive(Clone, Debug)]
@@ -221,6 +221,8 @@ struct ContextToml {
     path: Option<String>,
     cdpath: Option<String>,
     tmpdir: Option<String>,
+    /// The values of the variables of [`REPORTED`] that are set.
+    environment: Option<BTreeMap<String, String>>,
     exported: Option<Vec<String>>,
     fixture: Option<FixtureFile>,
 }
@@ -246,7 +248,18 @@ impl ContextToml {
                 return Err(format!("{what} {path:?} must be absolute"));
             }
         }
+        let values = self.environment.unwrap_or_default();
+        if let Some(name) = values
+            .keys()
+            .find(|name| !REPORTED.contains(&name.as_str()))
+        {
+            return Err(format!(
+                "environment gives {name}, but only {} have values",
+                REPORTED.join(", ")
+            ));
+        }
         let mut names: BTreeSet<String> = self.exported.unwrap_or_default().into_iter().collect();
+        names.extend(values.keys().cloned());
         for (name, value) in [
             ("HOME", &self.home),
             ("PATH", &self.path),
@@ -264,6 +277,7 @@ impl ContextToml {
             cdpath: self.cdpath,
             project_dir: self.workspace,
             tmpdir: self.tmpdir,
+            values,
             names,
         };
         let mut fixture = Fixture::default();

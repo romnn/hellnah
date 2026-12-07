@@ -16,9 +16,12 @@
 //! - no `--jq` that reads the environment, which holds the token;
 //! - no endpoint that names another host, or that a placeholder could turn into one.
 
+use std::sync::Arc;
+
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse};
-use super::{Behavior, Child, fallback, leading_words, literal};
-use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
+use super::{Behavior, Child, fallback, git, leading_words, literal};
+use crate::execution::{Arg, EffectKind, GhEnvironment, Recursion, Subcommand};
+use crate::repo::PushState;
 use crate::truth::Truth;
 
 /// Returns the facts a gh command defines.
@@ -64,7 +67,12 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
     let (Subcommand::Known(words) | Subcommand::Partial(words)) = &subcommand;
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     behavior.options = match words.as_slice() {
-        ["pr", "merge", ..] => Reading::Known(vec![read_options(args, PR_MERGE)]),
+        ["pr", "merge", ..] => {
+            // Without a repository named in the argv or the environment, gh reads it from the
+            // checkout it runs in.
+            behavior.repository = Some(literal("."));
+            Reading::Known(vec![read_options(args, PR_MERGE)])
+        }
         ["pr", "checks", ..] => Reading::Known(vec![read_options(args, PR_CHECKS)]),
         ["workflow", "run", ..] => {
             let (reading, files) = workflow_run(args);
@@ -99,6 +107,115 @@ const PR_MERGE: &[Opt] = &[
     both('R', "repo", Takes::Value),
     long("help", Takes::Nothing),
 ];
+
+/// Returns the github.com repository `gh pr merge` acts on, as `owner/name`, or `None` where
+/// gh's choice is not certain, with the settings of the repository it runs in from `local`.
+///
+/// gh takes the first of:
+///
+/// - the repository of a pull request URL, which this leaves unknown, as it does any selector
+///   that may be one;
+/// - `--repo`, unless its last value is empty, and then `GH_REPO`, unless it is empty;
+/// - the remote that `gh repo set-default` marked with `gh-resolved`;
+/// - when it cannot prompt, the remote `upstream`, `github` or `origin`, in that order, or else
+///   the only remote; gh that can prompt asks the network instead.
+///
+/// gh drops each remote it cannot read and reads a marker's remote only up to a dot, so every
+/// remote must be one plain github.com repository, with no dot in its name, for the choice to
+/// be certain.
+pub(crate) fn repository(
+    parsed: &Parsed,
+    environment: &GhEnvironment,
+    local: impl FnOnce() -> Option<Arc<PushState>>,
+) -> Option<String> {
+    let operands = parsed.operands();
+    let [pr, merge, selector @ ..] = operands.as_slice() else {
+        return None;
+    };
+    if parsed.uncertain() || pr.literal() != Some("pr") || merge.literal() != Some("merge") {
+        return None;
+    }
+    // A URL holds a scheme, and so a colon.
+    match selector {
+        [] => {}
+        [selector] if selector.literal().is_some_and(|text| !text.contains(':')) => {}
+        _ => return None,
+    }
+    let flag = match parsed.values("repo").last() {
+        Some(value) => Some(value.literal()?),
+        None => None,
+    };
+    if let Some(named) = flag
+        .filter(|named| !named.is_empty())
+        .or(environment.repo.as_deref())
+    {
+        return named_repository(named, environment.host.as_deref());
+    }
+    let state = local()?;
+    let mut remotes = Vec::new();
+    for name in git::remotes(&state) {
+        if !name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_".contains(character))
+        {
+            return None;
+        }
+        remotes.push((name, git::github_remote(&state, name)?));
+    }
+    let marked: Vec<(&String, &str)> = remotes
+        .iter()
+        .filter_map(|(name, repository)| {
+            Some((
+                repository,
+                state.value(&format!("remote.{name}.gh-resolved"))?,
+            ))
+        })
+        .collect();
+    match marked.as_slice() {
+        [] => {}
+        [(repository, "base")] => return Some((*repository).clone()),
+        [(_, named)] => {
+            let (owner, name) = named.split_once('/')?;
+            return git::github_name(owner, name);
+        }
+        _ => return None,
+    }
+    if !environment.prompt_disabled {
+        return None;
+    }
+    let rank = |name: &str| match name.to_ascii_lowercase().as_str() {
+        "upstream" => 3,
+        "github" => 2,
+        "origin" => 1,
+        _ => 0,
+    };
+    let best = remotes.iter().map(|(name, _)| rank(name)).max()?;
+    match remotes
+        .iter()
+        .filter(|(name, _)| rank(name) == best)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [(_, repository)] => Some(repository.clone()),
+        _ => None,
+    }
+}
+
+/// Returns the github.com repository `--repo` or `GH_REPO` names: a URL, `github.com/owner/name`,
+/// or `owner/name`, which is on `GH_HOST`.
+///
+/// Without `GH_HOST`, gh puts a bare name on the only host its config names, if there is one,
+/// which hellnah does not read, so such a name is unknown.
+fn named_repository(named: &str, host: Option<&str>) -> Option<String> {
+    if let Some(repository) = git::github_url(named) {
+        return Some(repository);
+    }
+    match named.split('/').collect::<Vec<_>>().as_slice() {
+        ["github.com", owner, name] => git::github_name(owner, name),
+        [owner, name] if host == Some("github.com") => git::github_name(owner, name),
+        _ => None,
+    }
+}
 
 /// The options of `gh pr checks`, and those every `gh pr` command takes.
 const PR_CHECKS: &[Opt] = &[

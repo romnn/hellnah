@@ -39,6 +39,7 @@ mod codex;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -47,7 +48,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand, ValueEnum};
 use hellnah_engine::{
     Action, Context, CorpusFile, Decision, Dialect, Environment, Mode, Policy, PolicyFiles,
-    RealFilesystem, Reason, Request, Settings, Verdict,
+    REPORTED, RealFilesystem, Reason, Request, Settings, Verdict,
 };
 use serde_json::json;
 
@@ -191,6 +192,7 @@ fn main() -> ExitCode {
                 cdpath: std::env::var("CDPATH").ok(),
                 project_dir,
                 tmpdir: std::env::var("TMPDIR").ok(),
+                values: reported_values(),
                 names: std::env::vars_os()
                     .map(|(name, _)| name.to_string_lossy().into_owned())
                     .collect(),
@@ -202,6 +204,14 @@ fn main() -> ExitCode {
             )
         }
     }
+}
+
+/// Returns the values of the variables of [`REPORTED`] that are set to text.
+fn reported_values() -> BTreeMap<String, String> {
+    REPORTED
+        .iter()
+        .filter_map(|name| Some(((*name).to_owned(), std::env::var(name).ok()?)))
+        .collect()
 }
 
 /// Returns where the policy is: `--policy`, or else `HELLNAH_POLICY` unless it is empty, when
@@ -413,6 +423,7 @@ fn explain(
             Some(Err(_)) | None => cwd.clone(),
         }),
         tmpdir: std::env::var("TMPDIR").ok(),
+        values: reported_values(),
         names: std::env::vars_os()
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect(),

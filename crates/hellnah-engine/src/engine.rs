@@ -99,6 +99,7 @@ pub(crate) fn decide_outcome(
                     .collect(),
                 transparent: false,
                 repository: None,
+                gh: None,
             };
             let mut evaluator = new_evaluator();
             evaluator.observe(&Execution::Run(Box::new(run)), view);

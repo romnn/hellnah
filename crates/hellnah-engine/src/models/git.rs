@@ -1290,6 +1290,9 @@ pub(crate) struct Push {
     pub(crate) deleted: Option<Vec<String>>,
     /// The default branch of the remote it pushes to, as git last saw it, as a full name.
     pub(crate) remote_default: Option<String>,
+    /// The github.com repository it pushes to, as `owner/name`: only for a remote the push
+    /// names whose one URL is on github.com, and no submodule push.
+    pub(crate) repository: Option<String>,
     /// Whether it may overwrite a ref without a fast-forward, a lease included.
     pub(crate) force: Option<bool>,
     /// Whether it forces only through leases pinned to a full object id.
@@ -1368,6 +1371,10 @@ pub(crate) fn resolve_push(parsed: &Parsed, state: Option<&PushState>) -> Push {
         remote_default: remote
             .as_deref()
             .and_then(|remote| remote_default(state, remote)),
+        repository: remote
+            .as_deref()
+            .filter(|_| repository.is_some() && !recurses(parsed, state))
+            .and_then(|remote| github_remote(state, remote)),
         // Only the settings of a receiver hellnah recognises can show it is not forced.
         force: match (argv, remote.as_deref()) {
             (Some(true), _) => Some(true),
@@ -1470,6 +1477,14 @@ fn default_remote(state: &PushState) -> Option<String> {
         return is_remote(state, name).then(|| name.to_owned());
     }
     // git counts every remote it knows, those without a URL in the config included.
+    match remotes(state).as_slice() {
+        [only] if is_remote(state, only) => Some((*only).to_owned()),
+        _ => None,
+    }
+}
+
+/// Returns every remote the settings name, each once.
+pub(crate) fn remotes(state: &PushState) -> Vec<&str> {
     let mut remotes: Vec<&str> = state
         .config
         .iter()
@@ -1480,20 +1495,61 @@ fn default_remote(state: &PushState) -> Option<String> {
         .collect();
     remotes.sort_unstable();
     remotes.dedup();
-    match remotes.as_slice() {
-        [only] if is_remote(state, only) => Some((*only).to_owned()),
-        _ => None,
+    remotes
+}
+
+/// Returns whether a URL rewrite may change where a remote's URL leads.
+fn rewritten(state: &PushState) -> bool {
+    state.config.iter().any(|(key, _)| {
+        let key = key.to_ascii_lowercase();
+        matches!(setting(&key, "url"), Some("insteadof" | "pushinsteadof"))
+    })
+}
+
+/// Returns the github.com repository a remote's one URL names, as `owner/name`, unless a
+/// `pushurl`, a URL rewrite or a remote helper may lead git or gh elsewhere.
+pub(crate) fn github_remote(state: &PushState, remote: &str) -> Option<String> {
+    let setting = |key: &str| state.values(&format!("remote.{remote}.{key}"));
+    if rewritten(state) || !setting("pushurl").is_empty() || !setting("vcs").is_empty() {
+        return None;
     }
+    let [url] = setting("url")[..] else {
+        return None;
+    };
+    github_url(url)
+}
+
+/// Returns the github.com repository a URL names, as `owner/name`, for the plain HTTPS and SSH
+/// forms only.
+pub(crate) fn github_url(url: &str) -> Option<String> {
+    let path = [
+        "https://github.com/",
+        "ssh://git@github.com/",
+        "git@github.com:",
+    ]
+    .iter()
+    .find_map(|prefix| url.strip_prefix(prefix))?;
+    let (owner, name) = path.strip_suffix(".git").unwrap_or(path).split_once('/')?;
+    github_name(owner, name)
+}
+
+/// Returns a github.com repository's name as `owner/name` in lowercase, which GitHub compares
+/// without regard to case, or `None` when either part holds anything but letters, digits, `-`,
+/// `_` and `.`.
+pub(crate) fn github_name(owner: &str, name: &str) -> Option<String> {
+    let plain = |part: &str| {
+        !matches!(part, "" | "." | "..")
+            && part
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character))
+    };
+    (plain(owner) && plain(name)).then(|| format!("{owner}/{name}").to_ascii_lowercase())
 }
 
 /// Returns a remote's default branch as git last saw it, from its remote-tracking `HEAD`, or
 /// `None` when a push to it may reach another URL than the one that `HEAD` came from.
 fn remote_default(state: &PushState, remote: &str) -> Option<String> {
-    let rewritten = state.config.iter().any(|(key, _)| {
-        let key = key.to_ascii_lowercase();
-        matches!(setting(&key, "url"), Some("insteadof" | "pushinsteadof"))
-    });
-    if rewritten
+    if rewritten(state)
         || state.values(&format!("remote.{remote}.url")).len() != 1
         || !state.values(&format!("remote.{remote}.pushurl")).is_empty()
     {

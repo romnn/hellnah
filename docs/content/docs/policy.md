@@ -200,6 +200,10 @@ Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Wr
   variable points git elsewhere;
 - `git.config`, the config keys a git call sets, and `git.env`, the variables the command line sets
   for it, both lists of strings, which [Commands]({{< ref "commands.md#facts" >}}) describes;
+- `repo.name`, the github.com repository a gh or git call requests, as `owner/name` in lowercase,
+  for `gh pr merge` and for a `git push` to a remote it names. It is known only where the host is
+  surely github.com; the [commands]({{< ref "commands.md#the-repository-a-call-requests" >}}) say
+  how each program chooses it and where it stays unknown;
 - `args`, the call's words after the program and the words the rule's `command` names. It is
   unknown when any word is, or when `hellnah` cannot tell those words apart, as in
   `git -C . reset --hard`;

@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use googletest::prelude::*;
 use hellnah_engine::{
-    AbsPath, Action, Context, Decision, Dialect, Entry, FileAccess, Filesystem, Mode, Policy,
-    PolicyFiles, Request, Truth,
+    AbsPath, Action, Context, CorpusFile, Decision, Dialect, Entry, FileAccess, Filesystem, Mode,
+    Policy, PolicyFiles, Request, Truth,
 };
 use indoc::{formatdoc, indoc};
 
@@ -989,6 +989,168 @@ fn a_push_has_one_force() -> Result<()> {
             .decision,
         eq(Decision::Allow)
     );
+    Ok(())
+}
+
+/// `repo.name` is the github.com repository a call requests.
+/// gh takes a pull request URL, then `--repo`, then `GH_REPO`, then the remote
+/// `gh repo set-default` marked, then `upstream`, `github` or `origin` when it cannot prompt.
+/// Each step here names another repository than the next, so a step out of order changes the
+/// decision.
+/// git names the repository of the remote a push names.
+#[gtest]
+fn calls_name_the_repository_they_request() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [[rule]]
+        command = ["gh pr merge", "git push"]
+        when = 'repo.name == "acme/app"'
+        then = "allow"
+
+        [[rule]]
+        command = ["gh pr merge", "git push"]
+        when = 'repo.name == "acme/other"'
+        then = "deny"
+    "#})?;
+    // Each worktree's remotes lead gh to the repository its name says, or to none it can be
+    // sure of.
+    let fixture = indoc! {r#"
+        fixture.executables = ["/usr/bin/gh", "/usr/bin/git", "/opt/bin/git", "/usr/bin/cargo"]
+        fixture.repositories = [
+          { worktree = "/other", config = { "remote.origin.url" = "git@github.com:acme/other.git" } },
+          { worktree = "/upstream", config = { "remote.origin.url" = "git@github.com:acme/origin.git", "remote.upstream.url" = "https://github.com/acme/app.git", "remote.fork.url" = "ssh://git@github.com/acme/fork" } },
+          { worktree = "/base", config = { "remote.origin.url" = "https://github.com/acme/app", "remote.origin.gh-resolved" = "base", "remote.upstream.url" = "https://github.com/acme/other" } },
+          { worktree = "/named", config = { "remote.origin.url" = "https://github.com/acme/origin", "remote.origin.gh-resolved" = "Acme/App" } },
+          { worktree = "/none" },
+          { worktree = "/path", config = { "remote.origin.url" = "/srv/app.git", "remote.upstream.url" = "https://github.com/acme/app" } },
+          { worktree = "/alias", config = { "remote.origin.url" = "https://github.com/acme/other", "remote.upstream.url" = "git@work:acme/app.git" } },
+          { worktree = "/dotted", config = { "remote.origin.url" = "https://github.com/acme/app", "remote.a.b.url" = "https://github.com/acme/other" } },
+          { worktree = "/tie", config = { "remote.fork.url" = "https://github.com/acme/app", "remote.mine.url" = "https://github.com/acme/other" } },
+          { worktree = "/rewrite", config = { "remote.upstream.url" = "https://github.com/acme/app", "url.https://github.com/acme/other.insteadOf" = "https://github.com/acme/app" } },
+          { worktree = "/marks", config = { "remote.origin.url" = "https://github.com/acme/app", "remote.origin.gh-resolved" = "base", "remote.upstream.url" = "https://github.com/acme/other", "remote.upstream.gh-resolved" = "base" } },
+          { worktree = "/bad-mark", config = { "remote.upstream.url" = "https://github.com/acme/app", "remote.origin.url" = "https://github.com/acme/other", "remote.origin.gh-resolved" = "github.com/acme/app" } },
+          { worktree = "/pushurl", config = { "remote.origin.url" = "https://github.com/acme/app", "remote.origin.pushurl" = "https://github.com/acme/other" } },
+          { worktree = "/group", config = { "remote.origin.url" = "https://github.com/acme/app", "remotes.origin" = "origin backup", "remote.backup.url" = "https://github.com/acme/other" } },
+        ]
+    "#};
+    let corpus = CorpusFile::parse(
+        "repo-name.toml",
+        &formatdoc! {r#"
+            [[scenario]]
+            cwd = "/other"
+            path = "/usr/bin:/bin"
+            environment = {{ GH_PROMPT_DISABLED = "1" }}
+            {fixture}
+            examples = [
+              # The checkout's remote, which the argv overrides with a name on github.com.
+              {{ command = "gh pr merge 7 --squash", expect = "deny" }},
+              {{ command = "gh pr merge 7 -R github.com/acme/app", expect = "allow" }},
+              {{ command = "gh pr merge 7 --repo=https://github.com/ACME/App.git", expect = "allow" }},
+              {{ command = "gh pr merge 7 -R git@github.com:acme/app.git", expect = "allow" }},
+              {{ command = "gh pr merge feat/x -R github.com/acme/app", expect = "allow" }},
+              # An empty last `--repo` names none.
+              {{ command = "gh pr merge 7 -R github.com/acme/app -R ''", expect = "deny" }},
+              # A bare name is on a host only `GH_HOST` proves, and a pull request URL, or a
+              # selector that may be one, chooses its own repository.
+              {{ command = "gh pr merge 7 -R acme/app", expect = "ask" }},
+              {{ command = "gh pr merge https://github.com/acme/other/pull/7 -R github.com/acme/app", expect = "ask" }},
+              {{ command = "gh pr merge \"$pr\" -R github.com/acme/app", expect = "ask" }},
+              # The remote gh prefers, a marked one before it, and a marker naming a repository.
+              {{ command = "gh pr merge 7", expect = "allow", cwd = "/upstream" }},
+              {{ command = "gh pr merge 7", expect = "allow", cwd = "/base" }},
+              {{ command = "gh pr merge 7", expect = "allow", cwd = "/named" }},
+              # No remote, one gh does not read as github.com, a dotted name, a tie, a rewrite,
+              # two markers and a malformed one.
+              {{ command = "gh pr merge 7", expect = "ask", cwd = "/none" }},
+              {{ command = "gh pr merge 7", expect = "ask", cwd = "/path" }},
+              {{ command = "gh pr merge 7", expect = "ask", cwd = "/alias" }},
+              {{ command = "gh pr merge 7", expect = "ask", cwd = "/dotted" }},
+              {{ command = "gh pr merge 7", expect = "ask", cwd = "/tie" }},
+              {{ command = "gh pr merge 7", expect = "ask", cwd = "/rewrite" }},
+              {{ command = "gh pr merge 7", expect = "ask", cwd = "/marks" }},
+              {{ command = "gh pr merge 7", expect = "ask", cwd = "/bad-mark" }},
+              # The repository's state is unknown after a program that may change it.
+              {{ command = "cargo build && gh pr merge 7", expect = "ask", cwd = "/upstream" }},
+              # git pushes to the remote it names, unless it may push elsewhere.
+              {{ command = "git push upstream feat", expect = "allow", cwd = "/upstream" }},
+              {{ command = "git push origin feat", expect = "harness", cwd = "/upstream" }},
+              {{ command = "git push", expect = "ask", cwd = "/upstream" }},
+              {{ command = "git push --recurse-submodules=on-demand upstream feat", expect = "ask", cwd = "/upstream" }},
+              {{ command = "git push origin feat", expect = "ask", cwd = "/pushurl" }},
+              {{ command = "git push origin feat", expect = "ask", cwd = "/group" }},
+              {{ command = "git push upstream feat", expect = "ask", cwd = "/rewrite" }},
+              {{ command = "git push upstream feat", expect = "ask", cwd = "/alias" }},
+            ]
+
+            # `GH_REPO` comes after `--repo`, and an empty `--repo` falls through to it.
+            [[scenario]]
+            cwd = "/other"
+            path = "/usr/bin:/bin"
+            environment = {{ GH_PROMPT_DISABLED = "1", GH_REPO = "https://github.com/acme/app" }}
+            {fixture}
+            examples = [
+              {{ command = "gh pr merge 7", expect = "allow" }},
+              {{ command = "gh pr merge 7 -R github.com/acme/other", expect = "deny" }},
+              {{ command = "gh pr merge 7 -R ''", expect = "allow" }},
+              {{ command = "export GH_REPO=github.com/acme/other; gh pr merge 7", expect = "ask" }},
+            ]
+
+            # `GH_REPO` comes before a marker, and `GH_HOST` puts a bare name on github.com.
+            [[scenario]]
+            cwd = "/base"
+            path = "/usr/bin:/bin"
+            environment = {{ GH_HOST = "github.com", GH_REPO = "acme/other" }}
+            {fixture}
+            examples = [
+              {{ command = "gh pr merge 7", expect = "deny" }},
+              {{ command = "gh pr merge 7 -R acme/app", expect = "allow" }},
+            ]
+
+            # Another host's bare name is unknown, and a full one is not.
+            [[scenario]]
+            cwd = "/other"
+            path = "/usr/bin:/bin"
+            environment = {{ GH_HOST = "ghe.example" }}
+            {fixture}
+            examples = [
+              {{ command = "gh pr merge 7 -R acme/app", expect = "ask" }},
+              {{ command = "gh pr merge 7 -R github.com/acme/app", expect = "allow" }},
+            ]
+
+            # gh that may prompt may ask the network instead of taking `upstream`, while it
+            # takes a marked remote.
+            [[scenario]]
+            cwd = "/upstream"
+            path = "/usr/bin:/bin"
+            {fixture}
+            examples = [
+              {{ command = "gh pr merge 7", expect = "ask" }},
+              {{ command = "gh pr merge 7", expect = "allow", cwd = "/base" }},
+            ]
+
+            # gh runs the git on its `PATH`, which only runs to ask when `programs` trusts it.
+            [[scenario]]
+            cwd = "/upstream"
+            path = "/opt/bin:/usr/bin"
+            environment = {{ GH_PROMPT_DISABLED = "1" }}
+            {fixture}
+            examples = [
+              {{ command = "gh pr merge 7", expect = "ask" }},
+            ]
+        "#},
+    )?;
+    for case in corpus.cases() {
+        expect_that!(
+            case.decide(&policy, &case.action).decision,
+            eq(case.expect),
+            "line {}: {:?}",
+            case.line,
+            case.action
+        );
+    }
+    expect_that!(corpus.cases().len(), eq(40));
     Ok(())
 }
 

@@ -44,6 +44,8 @@ pub(crate) enum Name {
     Checkout,
     /// Whether a rebase is in progress in the worktree a git call acts on.
     Rebasing,
+    /// The github.com repository a gh or git call requests, as `owner/name`.
+    Repository,
     /// What a `git push` asks for.
     Push(PushName),
 }
@@ -197,6 +199,18 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
                 "git.remote_default" => (Name::Push(PushName::RemoteDefault), Type::String),
                 _ => (Name::Push(PushName::PinnedLease), Type::Bool),
             })
+        }
+        "repo.name" => {
+            let known = matches!(subject, Subject::Commands(commands)
+                if commands.iter().all(|named| matches!(named.program.as_str(), "gh" | "git")));
+            if !known {
+                return Err(
+                    "`repo.name` is known only for gh and git calls; name them in the rule's \
+                     `command`"
+                        .to_owned(),
+                );
+            }
+            Ok((Name::Repository, Type::String))
         }
         "repo.checkout" | "repo.rebasing" | "git.config" | "git.env" => {
             let git = matches!(subject, Subject::Commands(commands)
