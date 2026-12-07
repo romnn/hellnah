@@ -12,9 +12,10 @@
 //! a socket path or another label may lead to the default socket. So a call to an agent's own
 //! server, such as `tmux -L agent-x kill-server`, is left to the harness.
 //!
-//! Every call but one that names its socket with `-S` makes its socket directory first,
-//! `tmux-<uid>` in `$TMUX_TMPDIR` or `/tmp`: a path below `/tmp`, since the uid is unknown, or
-//! anywhere when `TMUX_TMPDIR` may be set.
+//! A call may make its socket directory, `tmux-<uid>` in `$TMUX_TMPDIR` or `/tmp`, before it
+//! reaches a server: a path below `/tmp`, since the uid is unknown, or anywhere when
+//! `TMUX_TMPDIR` may be set. Only a call that names its socket with `-S`, or asks for the
+//! version or usage with `-V` or `-h`, surely makes none.
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, parse, short};
 use super::{Behavior, Invocation, Leading, fallback};
@@ -77,7 +78,8 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     };
     let mut behavior = fallback(args);
     behavior.facts = vec![(KILLS_DEFAULT_SERVER, kills)];
-    if parsed.uncertain() || parsed.values("S").is_empty() {
+    let no_directory = Truth::any(["-S", "-V", "-h"].map(|spelling| parsed.gives(spelling)));
+    if no_directory != Truth::Yes {
         let tmpdir = |name: &String| name == "TMUX_TMPDIR";
         let directory = if invocation.environment_changed
             || invocation.assigned.iter().any(tmpdir)
@@ -89,7 +91,9 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Behavior {
                 root: "/tmp".to_owned(),
             }
         };
-        behavior = behavior.on_each(EffectKind::Write, [&directory], Recursion::No);
+        // tmux checks with `lstat` that what it made is a directory, so a link there is not
+        // followed.
+        behavior = behavior.on_each_link(EffectKind::Write, [&directory], Recursion::No);
     }
     // The global options come before the first command, which a rule names as the subcommand;
     // the command's own options are left to the policy's `[options]` table.
@@ -158,7 +162,7 @@ fn names_kill_server(words: &[&Arg]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::behavior;
-    use crate::execution::{Arg, Stream};
+    use crate::execution::{Arg, EffectKind, Stream};
     use crate::models::{Behavior, Invocation};
     use crate::truth::Truth;
 
@@ -182,26 +186,34 @@ mod tests {
         run(words, &[]).facts[0].1
     }
 
-    /// Every call makes its socket directory below `/tmp`, anywhere with `TMUX_TMPDIR`, unless
-    /// `-S` names the socket.
+    /// A call makes its socket directory below `/tmp`, anywhere with `TMUX_TMPDIR`, unless
+    /// `-S` names the socket or `-V` or `-h` ends tmux first.
     #[test]
     fn makes_its_socket_directory() {
-        let written = |words: &[&str], exported: &[&str]| -> Vec<Arg> {
+        // The socket directory's write, the last effect when there is one.
+        let directory = |words: &[&str], exported: &[&str]| {
             run(words, exported)
                 .effects
-                .into_iter()
-                .map(|effect| effect.path)
-                .collect()
+                .pop()
+                .filter(|effect| matches!(effect.path, Arg::Below { .. } | Arg::Unknown { .. }))
         };
-        let below_tmp = Arg::Below {
-            root: "/tmp".to_owned(),
-        };
-        assert!(written(&["kill-server"], &[]).contains(&below_tmp));
-        assert!(written(&["-L", "agent-x", "ls"], &[]).contains(&below_tmp));
-        let anywhere = written(&["kill-server"], &["TMUX_TMPDIR"]);
-        assert!(anywhere.contains(&Arg::unknown()) && !anywhere.contains(&below_tmp));
-        let socket = written(&["-S", "/w/s", "ls"], &[]);
-        assert!(!socket.contains(&below_tmp) && !socket.contains(&Arg::unknown()));
+        let made = directory(&["-L", "agent-x", "ls"], &[]).unwrap();
+        assert_eq!(made.kind, EffectKind::Write);
+        assert_eq!(
+            made.path,
+            Arg::Below {
+                root: "/tmp".to_owned()
+            }
+        );
+        assert!(!made.follow);
+        assert!(directory(&["kill-server"], &[]).is_some());
+        assert_eq!(
+            directory(&["kill-server"], &["TMUX_TMPDIR"]).unwrap().path,
+            Arg::unknown()
+        );
+        assert!(directory(&["-S", "/w/s", "ls"], &[]).is_none());
+        assert!(directory(&["-V"], &[]).is_none());
+        assert!(directory(&["-2", "-h"], &[]).is_none());
     }
 
     /// A named `kill-server` on the default server is a kill; nothing else is known either way.

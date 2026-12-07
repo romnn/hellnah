@@ -2764,6 +2764,39 @@ fn triggers_say_what_matched() -> Result<()> {
     Ok(())
 }
 
+/// tmux's socket directory is a write below `/tmp`, which keeps an allowed tmux call allowed
+/// under a rule on writes outside the workspace.
+#[gtest]
+fn tmux_makes_its_socket_directory_in_tmp() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/tmux", "/usr/bin/rm"]
+
+        [[rule]]
+        command = "tmux"
+        then = "allow"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
+    "#})?;
+    for (command, decision) in [
+        ("tmux -L agent-x new-session -d", Decision::Allow),
+        ("tmux -V", Decision::Allow),
+    ] {
+        expect_that!(
+            policy.decide_example(command).decision,
+            eq(decision),
+            "{command}"
+        );
+    }
+    Ok(())
+}
+
 /// `value()` and `flags` read the options as `flag()` does: from a model's parse, the policy's
 /// option table, or words that cannot be options, and are unknown wherever a word may be one.
 #[gtest]
