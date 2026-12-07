@@ -211,13 +211,14 @@ with `access = ["unknown"]` covers.
   command. A script the model stops reading early, at a character GNU sed may accept, is unknown;
 - `find` without an action other than `-print`, `-print0`, `-ls` and `-printf`. With `-exec`,
   `-ok`, `-delete`, `-fprint` or `-fls` it is `no` or unknown;
-- `timeout`, `nice`, `stdbuf`, `watch`, `xargs`, `env` that leaves the environment alone, and
-  `time` and `strace` without `-o`, which pass on what the command they run does;
+- `timeout`, `nice`, `stdbuf`, `watch`, `xargs`, `nohup`, `env` that leaves the environment alone,
+  `time` and `strace`, whose own output files the access rules judge;
 - git: `log`, `show`, `diff`, `status`, `rev-parse` and `ls-files` with the options that shape
   what they print, `branch` when it lists, `remote` alone or with `-v`, and the `config` reads.
-  `--output`, `--ext-diff`, `--textconv`, `--show-signature`, a format with `%G`, and `git -p`
-  leave it unknown, and so does `-c`, which makes the call opaque. A partial clone's lazy fetch is
-  trusted as bookkeeping;
+  `--output`, `--ext-diff`, `--textconv`, `--show-signature`, a format other than a built-in one
+  such as `oneline`, `branch --format`, a `branch --sort` key other than a name, date or object
+  id, and `git -p` leave it unknown, and so does `-c`, which makes the call opaque. A partial
+  clone's lazy fetch is trusted as bookkeeping;
 - gh: `pr view`, `pr list`, `pr status`, `pr checks`, `pr diff`, `issue view`, `issue list`,
   `run view`, `run list` and `repo view`, without `--web`, and `gh api` with a request it proves
   only reads, without `--cache`. A merge, a new pull request or issue, a comment, an edit, a

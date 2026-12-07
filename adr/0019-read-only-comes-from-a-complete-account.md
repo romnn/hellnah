@@ -24,16 +24,19 @@ alone cannot say that a call only reads.
     nothing, opaque code included;
   - unknown otherwise, which a program without a model always is.
 - Bookkeeping is no change: state a tool keeps for itself and rebuilds on its own, such as
-  kubectl's discovery cache, gh's log cache and git's refresh of the index's stat data. File
-  content, refs, config, the object store, the worktree and anything remote are changes.
-- Programs the user's own configuration names, such as a credential helper, a textconv driver or a
-  pager, are trusted. Options on the command line that turn one on, such as `--show-signature`,
-  `--ext-diff` or a format with `%G`, leave the account open.
+  kubectl's discovery cache, gh's log cache, git's refresh of the index's stat data, git's textconv
+  cache, the objects a partial clone fetches on demand, and a client refreshing its own
+  credentials. File content, refs, config, the object store otherwise, the worktree and anything
+  remote are changes.
+- The user's own configuration is trusted: the programs it names, such as a credential helper, a
+  textconv driver or a pager, and the defaults it sets, such as a kuberc or `log.showSignature`.
+  Options on the command line that turn such a program on, such as `--show-signature`, `--ext-diff`
+  or a format other than a built-in one, leave the account open.
 - hellnah assumes a command an agent runs writes to no terminal, so no pager starts. An option that
   opens something regardless, such as `--web` or `git --paginate`, leaves the account open.
-- The walk caps each run's `read_only` by the redirections and wrappers around it, so a reader whose
-  output a redirection or `nohup` sends to a file does not only read. A variable the command line
-  sets for a program leaves its `read_only` unknown.
+- `read_only` describes the program a run starts. What the shell writes through a redirection, and
+  what a wrapper such as `nohup` writes itself, is judged by the access rules, as it is for every
+  allow. A variable the command line sets for a program leaves its `read_only` unknown.
 - `read_only` is a built-in name. A `"*"` rule may use it, and a rule that names programs may use
   it only when hellnah models each of them, so `command = "tailscale"` fails to load.
 
@@ -43,8 +46,9 @@ alone cannot say that a call only reads.
   leaves a call to the harness rather than allowing it.
 - The gh api and kubectl facts are gone; their request guards now decide whether the account is
   complete.
-- `cat a > b`, `{ cat a; } > b` and `nohup cat a` are not read-only, while `cat a 2>/dev/null` is.
-- `LC_ALL=C sort file` is unknown, and so is a command that `exec` sends to a file.
+- `cat a > b` and `nohup cat a` are allowed by the one rule when the access rules allow the write,
+  and `cat a > ~/b` asks under an access rule on writes outside the workspace.
+- `LC_ALL=C sort file` is unknown.
 
 ## References
 

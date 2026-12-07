@@ -1033,6 +1033,17 @@ const BRANCH: &[Opt] = &[
     long("format", Takes::Value),
 ];
 
+/// The `git branch --sort` keys that verify no signature: names, dates and object ids.
+const SORTS: &[&str] = &[
+    "refname",
+    "version:refname",
+    "v:refname",
+    "committerdate",
+    "creatordate",
+    "authordate",
+    "objectname",
+];
+
 /// `git branch`, whose operands get the fallback's effects unless it only lists branches.
 fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let parsed = git_parse(args, BRANCH);
@@ -1041,12 +1052,13 @@ fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     } else {
         branch_changes(&parsed)
     };
-    // A ref format's `%(signature)` runs gpg to verify a signature.
-    let verifies = parsed.values("format").iter().any(|format| {
-        format
-            .literal()
-            .is_none_or(|format| format.contains("%(signature"))
-    });
+    // A ref format or sort key may verify a signature, which runs gpg, so only the sort keys
+    // in `SORTS` and no format leave the account complete.
+    let verifies = !parsed.values("format").is_empty()
+        || parsed.values("sort").iter().any(|key| {
+            key.literal()
+                .is_none_or(|key| !SORTS.contains(&key.strip_prefix('-').unwrap_or(key)))
+        });
     let base = if other_changes == Truth::No && !verifies {
         Behavior::complete()
     } else {
@@ -1129,15 +1141,26 @@ fn branch_changes(parsed: &Parsed) -> (Truth, Truth) {
 
 /// A command that only reads the repository and the files its words name, with the options
 /// `options` lists, none of which writes or runs a program; any other option, a word the parse
-/// cannot place, or a format that verifies signatures, which runs gpg, leaves the fallback's
-/// effects.
+/// cannot place, or a format other than a built-in one, which may verify signatures and so run
+/// gpg, leaves the fallback's effects.
 fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
+    const FORMATS: &[&str] = &[
+        "oneline",
+        "short",
+        "medium",
+        "full",
+        "fuller",
+        "reference",
+        "email",
+        "raw",
+    ];
     let parsed = git_parse(args, options);
     let verifies = ["format", "pretty"].iter().any(|name| {
-        parsed
-            .values(name)
-            .iter()
-            .any(|format| format.literal().is_none_or(|format| format.contains("%G")))
+        parsed.values(name).iter().any(|format| {
+            format
+                .literal()
+                .is_none_or(|format| !FORMATS.contains(&format))
+        })
     });
     if parsed.uncertain() || verifies {
         return read_with(args, options);

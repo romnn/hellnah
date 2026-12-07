@@ -3812,6 +3812,11 @@ fn read_only_allows_only_readers() -> Result<()> {
         command = "*"
         when = "read_only"
         then = "allow"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         // Chains of readers.
@@ -3830,9 +3835,9 @@ fn read_only_allows_only_readers() -> Result<()> {
         // A reader with an option that writes or runs code.
         ("sed -i s/a/b/ a", Defer),
         ("sort -o f a", Defer),
-        ("rg --pre ./p x", Defer),
+        ("rg --pre ./p x", Unknown),
         // rg 16 searches when a search mode comes after `--files`.
-        ("rg --files --count --pre ./p x", Defer),
+        ("rg --files --count --pre ./p x", Unknown),
         ("find . -delete", Defer),
         ("find . -exec cat {} ';'", Defer),
         ("git diff --output=f", Defer),
@@ -3850,16 +3855,29 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("LC_ALL=C sort a", Defer),
         // A sed script read only up to a carriage return, which GNU sed reads on past.
         ("sed -n 'p\rw out' a", Defer),
-        // Output sent to a file by a redirection or a wrapper.
-        ("cat a > b", Defer),
-        ("{ cat a; } > b", Defer),
-        ("f() { cat a; } > b; f", Defer),
-        ("f() { cat a; }; f > b", Defer),
-        ("nohup cat a", Defer),
+        // `read_only` describes the program, and the access rules judge what the shell or a
+        // wrapper writes, as for every allow.
+        ("cat a > b", Allow),
+        ("> b; cat a", Allow),
+        ("{ cat a; } > b", Allow),
+        ("f() { cat a; }; f > b", Allow),
+        ("nohup cat a", Allow),
         // `time` alone is the shell's keyword.
-        ("/usr/bin/time -o f cat a", Defer),
-        ("strace -o f cat a", Defer),
-        ("exec > b; cat a", Unknown),
+        ("/usr/bin/time -o f cat a", Allow),
+        ("strace -o f cat a", Allow),
+        ("exec > b; cat a", Allow),
+        ("cat a > ~/b", Ask),
+        ("> ~/b; cat a", Ask),
+        ("strace -o ~/f cat a", Ask),
+        // Forms that may run code, or that hellnah does not read.
+        ("test -v 'a[$(cmd)]'", Defer),
+        ("uniq +1 a b", Defer),
+        ("git log --pretty='format:% G?'", Defer),
+        ("git log --pretty=oneline", Allow),
+        ("git branch --sort=-committerdate", Allow),
+        ("git branch --sort=signature", Defer),
+        ("git branch --format='%(refname)'", Defer),
+        ("IFS=, cat a", Unknown),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(

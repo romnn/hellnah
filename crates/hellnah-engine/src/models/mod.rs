@@ -152,9 +152,8 @@ impl Behavior {
             })
     }
 
-    /// Returns whether the call only reads when the children it runs are left out, which is
-    /// how far a wrapper lets its children read only.
-    pub(crate) fn reads_alone(&self) -> Truth {
+    /// Returns whether the call only reads when the children it runs are left out.
+    fn reads_alone(&self) -> Truth {
         let changes = |effect: &EffectSpec| {
             matches!(
                 effect.kind,

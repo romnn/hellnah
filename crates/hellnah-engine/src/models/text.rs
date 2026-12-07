@@ -195,6 +195,13 @@ fn uniq(args: &[Arg]) -> Behavior {
         None => return fallback(args),
     };
     let operands = parsed.operands();
+    // GNU uniq may read a leading `+N` as an option, which shifts the files the others name.
+    if operands
+        .iter()
+        .any(|operand| operand.literal().is_none_or(|word| word.starts_with('+')))
+    {
+        return fallback(args);
+    }
     let named = |index: usize| {
         operands
             .get(index)

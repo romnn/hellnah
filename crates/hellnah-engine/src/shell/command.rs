@@ -168,21 +168,19 @@ impl Walker<'_, '_> {
         // The shell performs redirections itself, before and whatever the command does.
         let redirected = self.redirects(&mut state, &redirects);
         let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
-        let (state, scope) = self.apply_redirects(state, &redirected);
+        let state = self.apply_redirects(state, &redirected);
         let (Some(readings), Some(argvs)) = (product(assignments), product(words)) else {
             return self.stop(state, "a command with too many possible readings");
         };
         let mut outcomes = Outcomes::default();
         let mut streams = Vec::new();
-        self.within(scope, |walker| {
-            for argv in &argvs {
-                for chosen in &readings {
-                    let ran = walker.dispatch(state.clone(), argv, chosen, &input);
-                    outcomes.add(ran.outcomes);
-                    streams.push(ran.stdout);
-                }
+        for argv in &argvs {
+            for chosen in &readings {
+                let ran = self.dispatch(state.clone(), argv, chosen, &input);
+                outcomes.add(ran.outcomes);
+                streams.push(ran.stdout);
             }
-        });
+        }
         if command.word_or_name.is_none() && redirects.is_empty() && assignments_succeed {
             outcomes.fail.clear();
         }
@@ -406,18 +404,12 @@ impl Walker<'_, '_> {
         redirected
     }
 
-    /// Emits and records the effects of redirections, which the shell performs itself, and
-    /// returns the state after them and whether they only read.
-    pub(super) fn apply_redirects(
-        &mut self,
-        mut state: State,
-        redirected: &Redirected,
-    ) -> (State, Truth) {
+    /// Emits and records the effects of redirections, which the shell performs itself.
+    pub(super) fn apply_redirects(&mut self, mut state: State, redirected: &Redirected) -> State {
         if redirected.effects.is_empty() {
-            return (state, Truth::Yes);
+            return state;
         }
         let effects = self.resolve_all(&state, &redirected.effects);
-        let reads = effects.iter().all(|effect| effect.kind == EffectKind::Read);
         let run = Run {
             program: None,
             facts: Vec::new(),
@@ -429,7 +421,7 @@ impl Walker<'_, '_> {
         };
         self.emit(&state, &Execution::Run(Box::new(run.clone())));
         self.record_changes(&mut state, &run.effects, true);
-        (state, Truth::from_bool(reads))
+        state
     }
 
     /// Returns the outcomes of a command that ran after its redirections left `redirected`: a
@@ -626,11 +618,7 @@ impl Walker<'_, '_> {
                 _ => {}
             }
             let Some((first, tail)) = args.split_first() else {
-                // `exec` without a command only applies its redirections to the shell, where
-                // one that writes reaches every later command, which the walk does not follow.
-                if replaces && self.read_only_scope != Truth::Yes {
-                    return self.stop(state, "exec sends the shell's own output to a file");
-                }
+                // `exec` without a command only applies its redirections to the shell.
                 return Ran::both(vec![state]);
             };
             let Arg::Literal(next) = first else {
@@ -734,10 +722,8 @@ impl Walker<'_, '_> {
                 let redirected =
                     self.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
                 let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
-                let (entry, scope) = self.apply_redirects(state, &redirected);
-                let outcomes = self.within(scope, |walker| {
-                    walker.compound(body, vec![entry.clone()], &input)
-                });
+                let entry = self.apply_redirects(state, &redirected);
+                let outcomes = self.compound(body, vec![entry.clone()], &input);
                 self.after_redirects(outcomes, entry)
             }
             None => self.compound(body, vec![state], stdin),
@@ -800,8 +786,6 @@ impl Walker<'_, '_> {
         });
         let mut specs = behavior.effects.clone();
         let mut facts = behavior.facts.clone();
-        let mut read_only = behavior.read_only().and(self.read_only_scope);
-        let scope = behavior.reads_alone();
         let mut identity = if builtin {
             Identity::Builtin
         } else if word.contains('/') {
@@ -823,7 +807,6 @@ impl Walker<'_, '_> {
             // what the argv proves still holds, and a value may name a file it uses.
             let produced = assigned.iter().any(|(_, value)| *value == Value::Unknown);
             facts = open_facts(name, &behavior.subcommand, &facts, produced);
-            read_only = read_only.and(Truth::Unknown);
             identity = Identity::File(Place::Unknown);
             let values: Vec<Arg> = assigned
                 .iter()
@@ -835,7 +818,9 @@ impl Walker<'_, '_> {
                 .collect();
             specs.extend(fallback(&values).effects);
         }
-        facts.push((models::READ_ONLY, read_only));
+        // A variable set for the program alone may change what it does.
+        let unset = Truth::from_bool(assigned.is_empty()).or(Truth::Unknown);
+        facts.push((models::READ_ONLY, behavior.read_only().and(unset)));
         let effects = self.resolve_all(&state, &specs);
         if !builtin {
             state.changes.ran_program();
@@ -894,18 +879,10 @@ impl Walker<'_, '_> {
         let Behavior {
             children, stdout, ..
         } = behavior;
-        self.run_children(&mut state, children, scope);
+        for child in children {
+            self.run_child(&mut state, child);
+        }
         ProgramRun::new(state, stdout, &made)
-    }
-
-    /// Runs the children a program starts, each read-only at most as far as the program itself
-    /// only reads, `scope`.
-    fn run_children(&mut self, state: &mut State, children: Vec<Child>, scope: Truth) {
-        self.within(scope, |walker| {
-            for child in children {
-                walker.run_child(state, child);
-            }
-        });
     }
 
     /// Returns where a symlink a program is about to make lands, when nothing it would keep or

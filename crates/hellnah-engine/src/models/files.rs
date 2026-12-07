@@ -15,6 +15,14 @@ use crate::truth::Truth;
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
     let args = invocation.args;
     let behavior = match invocation.name {
+        // bash's `test -v` evaluates an array subscript, which may run code.
+        "test" | "["
+            if args
+                .iter()
+                .any(|arg| arg.literal().is_none_or(|word| word == "-v")) =>
+        {
+            Behavior::nothing()
+        }
         name if is_plain_builtin(name) => Behavior::complete(),
         // `printf -v` and `%n` set variables, and `exit` and `shift` change the shell.
         "printf" | "exit" | "shift" => Behavior::nothing(),

@@ -216,15 +216,18 @@ of them, so `command = "tailscale"` with `when = "read_only"` fails to load.
 read.
 
 Bookkeeping is state a tool keeps for itself and rebuilds on its own: kubectl's discovery cache,
-gh's log cache, git's refresh of the index's stat data, and the temporary files a large `sort`
-spills to. File content, refs, config, git's object store, the worktree and anything remote are
-changes. Programs your own configuration names, such as a credential helper, a textconv driver or a
-pager, are trusted, while an option on the command line that turns one on, such as
-`--show-signature`, leaves `read_only` unknown.
+gh's log cache, git's refresh of the index's stat data and its textconv cache, the objects a
+partial clone fetches on demand, a client refreshing its own credentials, and the temporary files a
+large `sort` spills to. File content, refs, config, the worktree and anything remote are changes.
+Your own configuration is trusted: the programs it names, such as a credential helper, a textconv
+driver or a pager, and the defaults it sets, such as a kuberc. An option on the command line that
+turns such a program on, such as `--show-signature`, leaves `read_only` unknown.
 
-Where a reader's output goes counts too: `cat a > b`, `{ cat a; } > b` and `nohup cat a` do not
-only read, while `cat a 2>/dev/null` does. A variable the command line sets for a program, as in
-`LC_ALL=C sort a`, leaves `read_only` unknown, since it can change what the program does.
+`read_only` describes the program. What the shell writes through a redirection, as in
+`cat a > notes.txt`, and what a wrapper such as `nohup` writes, is judged by your access rules, as
+for every allow, so an access rule on writes outside the workspace still asks for `cat a > ~/b`. A
+variable the command line sets for a program, as in `LC_ALL=C sort a`, leaves `read_only` unknown,
+since it can change what the program does.
 
 `hellnah` assumes the agent's command writes to no terminal, so a pager such as git's never starts.
 An option that opens something regardless, such as `--web` or `git --paginate`, is not read-only.
