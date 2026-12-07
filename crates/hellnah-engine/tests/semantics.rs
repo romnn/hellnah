@@ -453,7 +453,9 @@ fn changes_invalidate_later_resolution() -> Result<()> {
 fn words_after_end_of_options_are_paths() -> Result<()> {
     assert_decisions(&[
         ("git checkout -- --a/../.git/HEAD", Unknown),
-        ("git checkout -- --a/../build/out.o", Defer),
+        // A word that climbs out of a name is unknown, since the program may make that name.
+        ("git checkout -- --a/../build/out.o", Unknown),
+        ("git checkout -- build/out.o", Defer),
         // Without `--` a dash word is an option.
         ("git -C .git log --oneline", Defer),
         ("git -C .git log -- --oneline", Unknown),
@@ -606,6 +608,7 @@ fn steps_that_run_at_once() -> Result<()> {
         // `mkdir -p` may make the missing directory a step beside it looks for.
         "{ cd ./fresh && cat x; } | mkdir -p ./fresh/child",
         "{ cd ./fresh && cat x; } | mkdir -p ./fresh/../out",
+        "{ cd ./fresh && cat x; } | mkdir -p -Z ./fresh/../out",
         // A write may make a name that a glob beside it lists.
         "cat ./*.txt | tee new.txt",
         // zsh puts only `:` in the background, so `cd` moves this shell.

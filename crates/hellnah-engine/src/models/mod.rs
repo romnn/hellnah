@@ -327,7 +327,18 @@ pub(crate) fn fallback(args: &[Arg]) -> Behavior {
                         paths.push(text);
                     }
                     after_end |= text == "--";
-                    paths.into_iter().map(literal).collect()
+                    // A path that climbs out of a name may make that name on the way, as
+                    // `mkdir -p a/../b` makes `a`, which the resolved path leaves out.
+                    paths
+                        .into_iter()
+                        .map(|path| {
+                            if climbs_after_a_name(path) {
+                                Arg::unknown()
+                            } else {
+                                literal(path)
+                            }
+                        })
+                        .collect()
                 }
                 None => vec![Arg::unknown()],
             },
@@ -358,6 +369,19 @@ pub(crate) fn fallback_tree(args: &[Arg]) -> Behavior {
         effect.recursion = Recursion::Unknown;
     }
     behavior
+}
+
+/// Returns whether a path has a `..` component after a name, as `a/../b` does.
+pub(crate) fn climbs_after_a_name(path: &str) -> bool {
+    let mut named = false;
+    path.split('/').any(|component| match component {
+        ".." => named,
+        "" | "." => false,
+        _ => {
+            named = true;
+            false
+        }
+    })
 }
 
 /// How many parts of one word the fallback takes as separate possible paths.
