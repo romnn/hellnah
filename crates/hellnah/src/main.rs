@@ -390,13 +390,7 @@ fn explain(
     workspace: Option<&Path>,
     home: Option<String>,
 ) -> ExitCode {
-    let loaded = load(path).and_then(|policy| {
-        policy
-            .check_branches()
-            .map_err(|err| format!("the policy does not load: {err}"))?;
-        Ok(policy)
-    });
-    let policy = match loaded {
+    let policy = match compiled(parsed(path)) {
         Ok(policy) => policy,
         Err(message) => {
             eprintln!("hellnah: {message}");
@@ -631,7 +625,7 @@ impl Call {
 
 /// What one call asks the engine: where it runs and what it does, which the log records so that
 /// `hellnah replay` decides the call again as the hook did.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Asked {
     pub(crate) context: Context,
     /// What the call does, never empty.

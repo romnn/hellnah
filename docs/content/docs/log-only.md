@@ -17,7 +17,7 @@ Set `log` under `[settings]` and `mode = "log_only"` under the harness's `[setti
 how to register the hook, whose command stays the same in either mode. While `log` is set,
 `hellnah` logs every call it decides, the calls it answers included.
 
-`hellnah` creates the file and its directory, on Unix readable only by you; on Windows the file
+`hellnah` creates the file and its directory. On Unix only you can read the file; on Windows it
 takes its directory's permissions. An error, a rule that does not load included, goes into the log
 instead of stopping the call.
 
@@ -75,7 +75,7 @@ List the calls `hellnah` would have stopped:
 
 ```bash
 jq -Rr 'fromjson? | select(.decision == "always_deny" or .decision == "ask_user")
-  | .decision as $decision | .actions[]
+  | .decision as $decision | (.actions // [.action])[]
   | "\($decision)\t\(.command // "\(.access) \(.path)")"' \
   ~/.local/state/hellnah/decisions.jsonl
 ```
