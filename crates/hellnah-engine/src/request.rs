@@ -82,7 +82,8 @@ pub struct Context {
     /// reports unset.
     ///
     /// `HOME` gives `~` and the `home` location, `PATH` finds programs and `CDPATH` steers
-    /// `cd`; every variable not listed is unknown.
+    /// `cd`, and the variables of [`REPORTED`] choose a repository; every variable not listed
+    /// is unknown.
     pub environment: BTreeMap<String, Option<String>>,
     /// The names of the variables in the environment the shell starts with, which every
     /// program it runs inherits.
@@ -113,10 +114,21 @@ pub struct Environment {
     pub project_dir: Option<String>,
     /// `$TMPDIR`, a temporary directory besides `/tmp`.
     pub tmpdir: Option<String>,
+    /// The values of the variables of [`REPORTED`] that are set.
+    pub values: BTreeMap<String, String>,
     /// The name of every variable in the environment the shell starts with, whose values are
     /// unknown but for the ones above.
     pub names: BTreeSet<String>,
 }
+
+/// The variables besides `HOME`, `PATH`, `CDPATH` and `TMPDIR` whose values a harness reports:
+/// those that choose the repository gh acts on and where git reads its user config.
+pub const REPORTED: &[&str] = &[
+    "GH_HOST",
+    "GH_PROMPT_DISABLED",
+    "GH_REPO",
+    "XDG_CONFIG_HOME",
+];
 
 impl Context {
     /// Returns the context of a call that runs in `cwd`, in the environment a harness reports.
@@ -141,6 +153,9 @@ impl Context {
             values.insert("PATH".to_owned(), Some(path.clone()));
         }
         values.insert("CDPATH".to_owned(), environment.cdpath.clone());
+        for (name, value) in &environment.values {
+            values.insert(name.clone(), Some(value.clone()));
+        }
         Self {
             cwd,
             workspace: environment.project_dir.iter().cloned().collect(),

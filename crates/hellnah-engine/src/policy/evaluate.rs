@@ -14,7 +14,7 @@
 use super::{Locations, Named, Policy, Rule};
 use crate::condition::{Subject, View};
 use crate::decision::{Decision, Reason, Verdict};
-use crate::execution::{EffectKind, Execution, Identity, Program, Run, Subcommand};
+use crate::execution::{EffectKind, Execution, Identity, Run, Subcommand};
 use crate::fs::FsView;
 use crate::models;
 use crate::request::Dialect;
@@ -238,7 +238,7 @@ impl<'policy> Evaluator<'policy> {
         let trusted = run
             .program
             .as_ref()
-            .is_none_or(|program| self.trusted(program));
+            .is_none_or(|program| self.trusted(&program.identity));
         if !run.transparent {
             self.runs += 1;
             self.all_allowed &= allowed && run.program.is_some();
@@ -262,9 +262,9 @@ impl<'policy> Evaluator<'policy> {
         }
     }
 
-    /// Returns whether a program is a builtin or a file the policy trusts.
-    pub(crate) fn trusted(&self, program: &Program) -> bool {
-        match &program.identity {
+    /// Returns whether what runs is a builtin or a file the policy trusts.
+    pub(crate) fn trusted(&self, identity: &Identity) -> bool {
+        match identity {
             Identity::Builtin => true,
             Identity::File(place) => self.locations.trusts_program(place),
         }

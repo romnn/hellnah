@@ -211,6 +211,56 @@ fn answers_claude_code() -> Result<()> {
     Ok(())
 }
 
+/// The hook carries the value of `GH_REPO`, so a rule reads the repository gh acts on from it;
+/// without it, gh would look in a checkout the hook cannot read.
+#[gtest]
+fn reads_the_repository_gh_acts_on_from_the_environment() -> Result<()> {
+    let policy = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policies/gh-repo.toml");
+    std::fs::create_dir_all(policy.parent().or_fail()?)?;
+    std::fs::write(
+        &policy,
+        indoc! {r#"
+            [[rule]]
+            command = "gh pr merge"
+            when = 'repo.name == "acme/app"'
+            then = "deny"
+            reason = "Not acme/app."
+            examples = [{ command = "gh pr merge 7 -R github.com/acme/app", expect = "deny" }]
+        "#},
+    )?;
+    for (repo, expected) in [
+        (Some("github.com/acme/app"), Some("deny")),
+        (Some("github.com/acme/other"), None),
+        (None, Some("ask")),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hellnah"));
+        command
+            .args(["hook", "claude", "--policy"])
+            .arg(&policy)
+            .env("HOME", "/h")
+            .env("CLAUDE_PROJECT_DIR", "/w")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        match repo {
+            Some(repo) => command.env("GH_REPO", repo),
+            None => command.env_remove("GH_REPO"),
+        };
+        let mut child = command.spawn()?;
+        child
+            .stdin
+            .take()
+            .or_fail()?
+            .write_all(bash_payload("gh pr merge 7 --squash").as_bytes())?;
+        let output = child.wait_with_output()?;
+        let answer = (!output.stdout.is_empty())
+            .then(|| decision(&output))
+            .transpose()?;
+        expect_that!(answer.as_deref(), eq(expected), "GH_REPO={repo:?}");
+    }
+    Ok(())
+}
+
 /// File tools go through the same policy.
 #[gtest]
 fn answers_file_tools() -> Result<()> {

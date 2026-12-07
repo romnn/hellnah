@@ -98,6 +98,20 @@ pub(crate) struct Run {
     pub(crate) transparent: bool,
     /// Where git would look up the repository the run acts on, or `None` when that is unknown.
     pub(crate) repository: Option<Probe>,
+    /// What a gh run reads from the environment to choose its repository, or `None` when that
+    /// is unknown or the run is no gh call.
+    pub(crate) gh: Option<GhEnvironment>,
+}
+
+/// What gh reads from the environment to choose the repository it acts on.
+#[derive(Clone, Debug)]
+pub(crate) struct GhEnvironment {
+    /// `GH_REPO`, unless it is unset or empty.
+    pub(crate) repo: Option<String>,
+    /// `GH_HOST`, unless it is unset or empty.
+    pub(crate) host: Option<String>,
+    /// Whether `GH_PROMPT_DISABLED` is set, which keeps gh from prompting whatever its value.
+    pub(crate) prompt_disabled: bool,
 }
 
 /// How to ask which repository a git run acts on.

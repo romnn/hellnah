@@ -47,8 +47,9 @@ One JSON object per call of a tool `hellnah` reads:
 - `actions`: what the call does, each a shell `command` with the `shells` that may run it, or a
   file-tool call's `access` and `path`. A patch has one for each file it changes.
 - `context`: where the call runs, as the decision read it: the working directory, the workspace
-  and temporary directories, the values of `HOME`, `PATH` and `CDPATH`, and the names of the
-  exported variables and of the shell's startup functions and aliases. With `actions`, it is all
+  and temporary directories, the values of `HOME`, `PATH`, `CDPATH`, `GH_REPO`, `GH_HOST`,
+  `GH_PROMPT_DISABLED` and `XDG_CONFIG_HOME`, and the names of the exported variables and of the
+  shell's startup functions and aliases. With `actions`, it is all
   a decision reads besides the policy and the filesystem, so
   [`hellnah replay`](#check-a-policy-change) can decide the call again. The values of other
   variables, and what a file tool writes, are never logged.

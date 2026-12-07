@@ -9,8 +9,8 @@ use super::state::{Cwd, Function, Outcomes, State, Value, shell_reads};
 use super::walk::{MAX_DEPTH, Part, Ran, Walker, merge_streams};
 use super::words::Mode;
 use crate::execution::{
-    Arg, Effect, EffectKind, Execution, Identity, Operation, Probe, Program, Recursion, Run,
-    Stream, Subcommand, Target,
+    Arg, Effect, EffectKind, Execution, GhEnvironment, Identity, Operation, Probe, Program,
+    Recursion, Run, Stream, Subcommand, Target,
 };
 use crate::fs::{Entry, FsView, Touched};
 use crate::models::options::{Leading, Reading};
@@ -417,6 +417,7 @@ impl Walker<'_, '_> {
             effects,
             transparent: true,
             repository: None,
+            gh: None,
         };
         self.emit(&state, &Execution::Run(Box::new(run.clone())));
         self.record_changes(&mut state, &run.effects, true);
@@ -830,11 +831,12 @@ impl Walker<'_, '_> {
             identity,
         };
         // A model describes the program it is named after, which only a trusted file is.
-        let vouched = self.trusted(&program);
-        // The lookup runs the program, which it may only when the policy trusts it.
+        let vouched = self.trusted(&program.identity);
+        // Only the program a model describes looks its repository up as the model says.
         let repository = behavior.repository.as_ref().filter(|_| vouched);
         let run = Run {
-            repository: self.repository_lookup(&state, repository, &program.identity),
+            repository: self.repository_lookup(&state, repository, name, &program.identity),
+            gh: self.gh_environment(&state, name, assigned),
             program: Some(program),
             facts,
             lists: behavior.lists,
@@ -933,12 +935,14 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Returns how to ask which repository a git run acts on: in the directory its model names,
-    /// with the git that runs, and only where nothing in the environment points git elsewhere.
+    /// Returns how to ask which repository a run of `program` acts on: in the directory its
+    /// model names, with the git it runs, and only where the policy trusts that git and nothing
+    /// in the environment points it elsewhere.
     fn repository_lookup(
         &self,
         state: &State,
         directory: Option<&Arg>,
+        program: &str,
         identity: &Identity,
     ) -> Option<Probe> {
         /// The variables git reads that leave which repository it acts on, and its config, alone.
@@ -949,6 +953,24 @@ impl Walker<'_, '_> {
             "GIT_TERMINAL_PROMPT",
         ];
         let directory = directory?.literal()?;
+        // gh looks its repository up with the git its `PATH` finds, and refuses one found
+        // through a relative entry. The lookup runs that git, which it may only when the policy
+        // trusts it.
+        let located = (program == "gh").then(|| {
+            let absolute = matches!(
+                self.var(state, "PATH"),
+                Value::Literal(path) if path.split(':').all(|entry| entry.starts_with('/'))
+            );
+            Identity::File(if absolute {
+                self.locate(state, "git")
+            } else {
+                Place::Unknown
+            })
+        });
+        let identity = located.as_ref().unwrap_or(identity);
+        if !self.trusted(identity) {
+            return None;
+        }
         let Identity::File(Place::Exact(git)) = identity else {
             return None;
         };
@@ -965,23 +987,55 @@ impl Walker<'_, '_> {
         else {
             return None;
         };
-        // git reads its user config where `XDG_CONFIG_HOME` says, which must be known if set.
-        let config_home = if self.context.exported.contains("XDG_CONFIG_HOME") {
-            Some(
+        // git reads its user config under `HOME` and `XDG_CONFIG_HOME`, which must be known if
+        // set.
+        let value = |name: &str| {
+            if self.context.exported.contains(name) {
                 self.context
                     .environment
-                    .get("XDG_CONFIG_HOME")
+                    .get(name)
                     .cloned()
-                    .flatten()?,
-            )
-        } else {
-            None
+                    .flatten()
+                    .map(Some)
+            } else {
+                Some(None)
+            }
         };
         Some(Probe {
             dir,
             git: git.clone(),
-            home: self.context.environment.get("HOME").cloned().flatten(),
-            config_home,
+            home: value("HOME")?,
+            config_home: value("XDG_CONFIG_HOME")?,
+        })
+    }
+
+    /// Returns what a gh run reads from the environment the shell started with, or `None` for
+    /// another `program`, or when the command line sets variables for it, may have changed the
+    /// environment, or the harness did not report a value.
+    fn gh_environment(
+        &self,
+        state: &State,
+        program: &str,
+        assigned: &[(String, Value)],
+    ) -> Option<GhEnvironment> {
+        if program != "gh"
+            || !assigned.is_empty()
+            || state.environment_changed(&self.context.exported)
+        {
+            return None;
+        }
+        // gh takes an empty value as unset.
+        let value = |name: &str| {
+            if !self.context.exported.contains(name) {
+                return Some(None);
+            }
+            let value = self.context.environment.get(name).cloned().flatten()?;
+            Some((!value.is_empty()).then_some(value))
+        };
+        Some(GhEnvironment {
+            repo: value("GH_REPO")?,
+            host: value("GH_HOST")?,
+            prompt_disabled: self.context.exported.contains("GH_PROMPT_DISABLED"),
         })
     }
 
@@ -1120,6 +1174,7 @@ impl Walker<'_, '_> {
             effects,
             transparent: false,
             repository: None,
+            gh: None,
         };
         self.emit(state, &Execution::Run(Box::new(run)));
     }

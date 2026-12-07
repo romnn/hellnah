@@ -410,6 +410,14 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
                 PushName::PinnedLease => push.pinned_lease.map(Value::Bool),
             }
         }
+        Name::Repository => {
+            let name = match run.program.as_ref()?.name.as_str() {
+                "git" if is_push(run) => push(run, fs)?.repository,
+                "gh" => gh_repository(run, fs),
+                _ => None,
+            };
+            name.map(|name| Value::String(Arc::new(name)))
+        }
         // A push's force comes from what the push requests, whatever else the rule names.
         Name::Fact("force") if is_push(run) => push(run, fs)?.force.map(Value::Bool),
         // A run whose model reports no dynamic code runs none.
@@ -490,6 +498,20 @@ fn push(run: &Run, fs: &FsView<'_>) -> Option<models::git::Push> {
         .as_ref()
         .and_then(|probe| fs.push(probe, &sources));
     Some(models::git::resolve_push(parsed, state.as_deref()))
+}
+
+/// Works out the repository a gh run acts on, from its parsed argv, its environment and, for a
+/// git the policy trusts, the settings of the repository it runs in.
+fn gh_repository(run: &Run, fs: &FsView<'_>) -> Option<String> {
+    let Reading::Known(readings) = &run.program.as_ref()?.options else {
+        return None;
+    };
+    let [parsed] = readings.as_slice() else {
+        return None;
+    };
+    models::gh::repository(parsed, run.gh.as_ref()?, || {
+        fs.push(run.repository.as_ref()?, &[])
+    })
 }
 
 /// Returns whether a rebase is in progress in a worktree, as git tells: `rebase-apply` in its

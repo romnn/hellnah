@@ -44,10 +44,14 @@ examples = [
 
 - **The scenario's fields** are the hook's inputs: `cwd`, the call's working directory; `workspace`,
   the directory the session started in; `home`, `path`, `cdpath` and `tmpdir`, the values of
-  `HOME`, `PATH`, `CDPATH` and `TMPDIR`; `exported`, the names of other environment variables; and
-  `fixture`, the files that exist (`paths`, `executables`, `links`, `devices`) and the git
-  `repositories`, each a `worktree` with its `git_dir` when it is not `<worktree>/.git` and its
-  main `checkout` when it is not the worktree. A directory in no repository is in none.
+  `HOME`, `PATH`, `CDPATH` and `TMPDIR`; `environment`, the values of `GH_REPO`, `GH_HOST`,
+  `GH_PROMPT_DISABLED` and `XDG_CONFIG_HOME`, such as `environment = { GH_PROMPT_DISABLED = "1" }`;
+  `exported`, the names of other environment variables; and `fixture`, the files that exist
+  (`paths`, `executables`, `links`, `devices`) and the git `repositories`. Each repository is a
+  `worktree` with its `git_dir` when it is not `<worktree>/.git`, its main `checkout` when it is
+  not the worktree, and the `head`, `config` and `refs` git reports, such as
+  `config = { "remote.origin.url" = "git@github.com:me/app.git" }`.
+  A directory in no repository is in none.
 - **Nothing is assumed.** A field left out is one the harness did not report: `HOME` and `PATH` are
   unknown, the workspace has no root, and the filesystem holds only the working directory, the
   workspace, `/tmp` and home. Nothing runs, so the paths need not exist on your machine.

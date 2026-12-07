@@ -179,6 +179,7 @@ mod tests {
             }],
             transparent: false,
             repository: None,
+            gh: None,
         }))
     }
 
