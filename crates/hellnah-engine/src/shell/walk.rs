@@ -358,8 +358,8 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     ///
     /// The last stage runs in the current shell under zsh, where it may end the shell, and in
     /// a subshell under dash. Under bash it runs in a subshell unless `lastpipe` is on, which
-    /// the shell may inherit through `BASHOPTS`, so the walk stops where running it in the
-    /// current shell would leave that shell otherwise.
+    /// the shell may inherit through `BASHOPTS`, and `sh` may be bash, so outside zsh the walk
+    /// stops where running it in the current shell would leave that shell otherwise.
     /// With `pipefail` any stage decides the status, so a pipeline that returns may succeed or
     /// fail.
     fn pipeline(&mut self, pipeline: &ast::Pipeline, states: Vec<State>, stdin: &Stream) -> Ran {
@@ -387,7 +387,8 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         let ran = self.command(last, current.clone(), &input);
         let mut outcomes = match self.dialect {
             Dialect::Zsh => ran.outcomes,
-            Dialect::Bash => {
+            // `sh` may be bash, which `BASHOPTS` can put in POSIX mode with `lastpipe`.
+            Dialect::Bash | Dialect::Sh | Dialect::Unmodeled(_) => {
                 let placement_matters = ran.outcomes.ended.any()
                     || ran
                         .outcomes
@@ -396,12 +397,11 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 let mut outcomes = ran.outcomes.in_parent(&current);
                 if placement_matters {
                     let returning = outcomes.take_returning();
-                    let reason = "a pipeline's last stage, which bash may run in this shell";
+                    let reason = "a pipeline's last stage, which the shell may run in itself";
                     outcomes.add(self.stop_all(returning, reason));
                 }
                 outcomes
             }
-            Dialect::Sh | Dialect::Unmodeled(_) => ran.outcomes.in_parent(&current),
         };
         let mut decided = std::mem::take(&mut outcomes.ok);
         decided.append(&mut outcomes.fail);
