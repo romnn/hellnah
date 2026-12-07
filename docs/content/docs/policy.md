@@ -130,12 +130,13 @@ examples = [
 
 - **`command`** is a program and its subcommand, or a list of them. `hellnah` skips global options
   before the subcommand, so `git -C repo reset --hard` matches too. The subcommand is the one the
-  program's model reads: `git stash push` is `git stash`, so a rule names `git stash`. `"*"`,
-  alone, names every program, and file-tool calls too.
+  program's model reads: `git stash push` is `git stash`, so a rule names `git stash`, and a git
+  command with words after the subcommand, such as `git reset HEAD`, fails the load, since `arg()`
+  reads those. `"*"`, alone, names every program, and file-tool calls too.
 - **`when`** is one expression over what the call does, such as `git.hard`, `flag("--patch")`,
   `args == ["--help"]` or `read_only`, joined with `&&`, `||` and `!`.
-  [Commands `hellnah` reads]({{< ref "commands.md" >}}) lists what each program reports; a name
-  the program does not report fails the load. Without `when`, the rule covers every call of its
+  [Commands `hellnah` reads]({{< ref "commands.md" >}}) lists what each program provides; a name
+  the command does not provide fails the load, and the message lists those it does. Without `when`, the rule covers every call of its
   `command`.
 - **`reason`** is what the agent and the permission prompt read, after what the rule matched. Keep
   it to one short clause, and put any longer explanation in a TOML comment above the rule.
@@ -191,19 +192,21 @@ Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Wr
 
 - `&&`, `||`, `!` and parentheses;
 - a program's facts, such as `git.force`, and `read_only` and `dynamic_code`. A rule may read a
-  fact only when every command it names reports it;
-- `repo.checkout`, the main checkout of the repository a git call acts on, a linked worktree's
-  included, and `repo.rebasing`, whether a rebase is in progress in its worktree. git itself
-  reports them, read-only, and only a git that `programs` covers is asked. They are unknown after
-  any change, git call or program without a model earlier in the command, as in
-  `cargo test && git push`, for `git init` and `git clone`, and when an option or a `GIT_*`
-  variable points git elsewhere;
+  name in a program's namespace, such as `git.force`, only when every command it names provides
+  it;
+- `git.checkout`, the main checkout of the repository a git call acts on, a linked worktree's
+  included, and `git.rebasing`, whether a rebase is in progress in its worktree, for every git
+  subcommand but `init`, `clone`, `version` and `help`, which act on no repository they find. git
+  itself reports them, read-only, and only a git that `programs` covers is asked. They are unknown
+  after any change, git call or program without a model earlier in the command, as in
+  `cargo test && git push`, and when an option or a `GIT_*` variable points git elsewhere;
 - `git.config`, the config keys a git call sets, and `git.env`, the variables the command line sets
   for it, both lists of strings, which [Commands]({{< ref "commands.md#facts" >}}) describes;
-- `repo.name`, the github.com repository a gh or git call requests, as `owner/name` in lowercase,
-  for `gh pr merge` and for a `git push` to a remote it names. It is known only where the host is
-  surely github.com; the [commands]({{< ref "commands.md#the-repository-a-call-requests" >}}) say
-  how each program chooses it and where it stays unknown;
+- `gh.repo` for `gh pr merge` and `git.repo` for `git push`, the github.com repository the call
+  requests, as `owner/name` in lowercase; for a push, only to a remote it names. It is known only
+  where the host is surely github.com; the
+  [commands]({{< ref "commands.md#the-repository-a-call-requests" >}}) say how each program
+  chooses it and where it stays unknown;
 - `args`, the call's words after the program and the words the rule's `command` names. It is
   unknown when any word is, or when `hellnah` cannot tell those words apart, as in
   `git -C . reset --hard`;

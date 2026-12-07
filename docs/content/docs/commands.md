@@ -16,7 +16,8 @@ A fact is a yes-or-no question about a call that a rule's `when` reads by name. 
 facts carry its name, as `git.force` for the `force` of `git push`; `read_only` and
 `dynamic_code` need none. Each answer is `yes`, `no` or unknown, and a rule `hellnah` cannot settle
 asks when it restricts a command it names, and otherwise gives no answer and keeps the call from
-being allowed. A rule may read only the facts every command it names reports, or the load fails.
+being allowed. A rule may read only the names every command it names provides, or the load fails
+and lists the names the command does provide.
 
 Every program has one fact:
 
@@ -31,10 +32,14 @@ These programs have their own:
 | `git reset`                        | `git.hard`                           |
 | `git checkout`, `git restore`      | `git.discards_changes`               |
 | `git switch`, `git checkout-index` | `git.discards_changes`               |
-| `git clean`                        | `git.force`                          |
+| `git clean`                        | `git.clean_deletes`                  |
 | `git branch`                       | `git.changes_branches`               |
 | `gh api`                           | `read_only`                          |
 | `kubectl`                          | `read_only`, `kubectl.reads_secrets` |
+| a kubectl plugin                   | `read_only`                          |
+
+`git.clean_deletes` is `yes` with `-f`, `no` with `--dry-run`, and unknown otherwise, since
+`clean.requireForce` decides.
 
 A fact is `no` only where the command itself settles it, whatever the program's configuration says.
 Where configuration can decide it, the fact is unknown.
@@ -74,7 +79,7 @@ cannot see it.
 
 A rule on `git push` alone can also read what the push asks the remote for. hellnah works these
 out from the command and, for a git the policy trusts, from the repository's own settings and refs,
-read as `repo.*` are:
+read as `git.checkout` is:
 
 - `git.pushed`, the remote refs it updates, as full names such as `refs/heads/feat/x`;
 - `git.deleted`, the remote refs it deletes, through `--delete` or `:ref`;
@@ -122,14 +127,15 @@ repository a rule that denies an unpinned lease asks.
 
 ## The repository a call requests
 
-`repo.name` is the github.com repository a gh or git call requests, as `owner/name` in lowercase.
+`gh.repo`, on `gh pr merge`, and `git.repo`, on `git push`, are the github.com repository the call
+requests, as `owner/name` in lowercase.
 GitHub may redirect a renamed or transferred repository, and `hellnah` trusts it to. The name is
 known only where the host is surely github.com, so a GitHub Enterprise repository, and any choice
 `hellnah` cannot be sure of, is unknown.
 
 `gh pr merge` acts on the first of:
 
-1. a pull request URL, which leaves `repo.name` unknown, as does a selector that may be one;
+1. a pull request URL, which leaves `gh.repo` unknown, as does a selector that may be one;
 2. `--repo`, unless its last value is empty, and then `GH_REPO`, unless it is empty. Each may be a
    URL such as `https://github.com/owner/name`, `github.com/owner/name`, or `owner/name`, which
    counts only when `GH_HOST` is `github.com`, since gh otherwise puts it on the only host its
@@ -142,11 +148,11 @@ The last two read the checkout's remotes with the git gh finds on its `PATH`, an
 `programs` trusts it. Every remote must have one plain github.com URL, over HTTPS or SSH, and a name
 without a dot, with no `pushurl` and no URL rewrite. Any other remote, such as one through an SSH
 host alias, a local path or another host, leaves the name unknown, since gh may read it
-differently. Other gh commands leave it unknown too.
+differently.
 
 `git push` requests the repository of the remote it names, when that remote has one github.com URL,
 no `pushurl` and no URL rewrite, is no remote group, and the push sends no submodules. A push that
-names no remote, and every other git command, leave it unknown.
+names no remote leaves it unknown.
 
 The hook reports the values of `GH_REPO`, `GH_HOST` and `GH_PROMPT_DISABLED`, and the log records
 them. A rule can then allow squash merges in the repositories it lists:
@@ -157,7 +163,7 @@ squash_merge_repos = ["me/cooldown", "me/agentmux"]
 
 [[rule]]
 command = "gh pr merge"
-when = 'flag("--squash") && flags.all(f, f in ["--squash", "--repo"]) && repo.name in squash_merge_repos'
+when = 'flag("--squash") && flags.all(f, f in ["--squash", "--repo"]) && gh.repo in squash_merge_repos'
 then = "allow"
 examples = [
   { command = "gh pr merge 12 --squash --repo github.com/me/cooldown", expect = "allow" },

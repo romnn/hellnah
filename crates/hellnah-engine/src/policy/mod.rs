@@ -760,6 +760,16 @@ fn command_subject(label: &str, commands: &[String]) -> Result<Subject, Problem>
                 format!("{command:?} names the option {option:?}; test it with `flag()` in `when`"),
             ));
         }
+        // git's model reads one subcommand word, so a rule naming more would never match.
+        if program == "git" && subcommand.len() > 1 {
+            return Err(invalid(
+                label.to_owned(),
+                format!(
+                    "{command:?} names words after git's subcommand; test them with `arg()` in \
+                     `when`"
+                ),
+            ));
+        }
         named.push(Named {
             program,
             subcommand,
@@ -810,6 +820,15 @@ mod tests {
                     "command = [\"git push\", \"git status\"]\nwhen = \"git.force\"\nthen = \"deny\"",
                 ),
                 "git status",
+            ),
+            // git's model reads one subcommand word, so a rule naming more would never match.
+            (
+                rule("command = \"git reset HEAD\"\nthen = \"deny\""),
+                "\"git reset HEAD\" names words after git's subcommand; test them with `arg()`",
+            ),
+            (
+                rule("command = [\"git status\", \"git push origin\"]\nthen = \"deny\""),
+                "\"git push origin\" names words after git's subcommand",
             ),
             (
                 "[let]\nworkspace = [\"/w/**\"]\n".to_owned(),

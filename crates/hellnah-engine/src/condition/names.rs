@@ -44,8 +44,8 @@ pub(crate) enum Name {
     Checkout,
     /// Whether a rebase is in progress in the worktree a git call acts on.
     Rebasing,
-    /// The github.com repository a gh or git call requests, as `owner/name`.
-    Repository,
+    /// The github.com repository a `gh pr merge` requests, as `owner/name`.
+    GhRepository,
     /// What a `git push` asks for.
     Push(PushName),
 }
@@ -61,6 +61,8 @@ pub(crate) enum PushName {
     RemoteDefault,
     /// Whether it forces only through pinned leases.
     PinnedLease,
+    /// The github.com repository it pushes to, as `owner/name`.
+    Repository,
 }
 
 /// A predicate a condition may call, each taking strings or `[let]` lists and meaning "any of".
@@ -126,10 +128,11 @@ impl Predicate {
     }
 }
 
-/// The programs whose models report facts, whose names a condition writes `<program>.<fact>`.
+/// The programs whose models provide names of their own, which a condition writes
+/// `<program>.<name>`.
 const NAMESPACES: &[&str] = &["git", "gh", "kubectl"];
 
-/// The facts hellnah no longer reports, each with what a rule writes instead.
+/// The names hellnah no longer knows, each with what a rule writes instead.
 const RETIRED: &[(&str, &str)] = &[
     ("gh.delete_branch", "`flag(\"--delete-branch\")`"),
     (
@@ -148,7 +151,49 @@ const RETIRED: &[(&str, &str)] = &[
         "`\"user.name\" in git.config`, with `git.env` for `GIT_AUTHOR_*` variables and \
          `flag(\"--author\")` for `git commit`",
     ),
+    ("repo.checkout", "`git.checkout`"),
+    ("repo.rebasing", "`git.rebasing`"),
+    (
+        "repo.name",
+        "`git.repo` for `git push`, or `gh.repo` for `gh pr merge`",
+    ),
 ];
+
+/// A name a command provides beyond those every call has: how its program's namespace spells
+/// it, what it stands for and its type.
+type Provided = (&'static str, Name, Type);
+
+/// The names every git call provides.
+const GIT: &[Provided] = &[
+    ("config", Name::List(models::git::CONFIG), Type::Strings),
+    ("env", Name::List(models::git::ENV), Type::Strings),
+];
+
+/// The names of a git call that acts on the repository it finds.
+const GIT_REPOSITORY: &[Provided] = &[
+    ("checkout", Name::Checkout, Type::String),
+    ("rebasing", Name::Rebasing, Type::Bool),
+];
+
+/// The names of `git push`, which hellnah works out from the repository.
+const GIT_PUSH: &[Provided] = &[
+    ("pushed", Name::Push(PushName::Pushed), Type::Strings),
+    ("deleted", Name::Push(PushName::Deleted), Type::Strings),
+    (
+        "remote_default",
+        Name::Push(PushName::RemoteDefault),
+        Type::String,
+    ),
+    (
+        "pinned_lease",
+        Name::Push(PushName::PinnedLease),
+        Type::Bool,
+    ),
+    ("repo", Name::Push(PushName::Repository), Type::String),
+];
+
+/// The names of `gh pr merge`.
+const GH_PR_MERGE: &[Provided] = &[("repo", Name::GhRepository, Type::String)];
 
 /// The location of the writable roots of the harness's sandbox, which #106 promises but hellnah
 /// cannot know yet, since it reads no harness settings; the name is reserved.
@@ -164,7 +209,7 @@ pub(crate) fn is_location(name: &str) -> bool {
 pub(crate) fn is_built_in(name: &str) -> bool {
     matches!(
         name,
-        "dynamic_code" | "args" | "flags" | "read_only" | "repo" | WRITABLE
+        "dynamic_code" | "args" | "flags" | "read_only" | WRITABLE
     ) || NAMESPACES.contains(&name)
         || is_location(name)
         || Predicate::named(name).is_some()
@@ -173,6 +218,9 @@ pub(crate) fn is_built_in(name: &str) -> bool {
 /// Returns the name a spelling such as `git.force` stands for and its type, or why the subject
 /// cannot use it, with the fix.
 pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type), String> {
+    if let Some((_, replacement)) = RETIRED.iter().find(|(name, _)| *name == spelling) {
+        return Err(format!("`{spelling}` is retired; write {replacement}"));
+    }
     match spelling {
         "dynamic_code" | "args" | "flags" => {
             if matches!(subject, Subject::Access(_)) {
@@ -186,114 +234,81 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
                 _ => (Name::DynamicCode, Type::Bool),
             })
         }
-        "read_only" => fact(subject, None, "read_only").map(|fact| (Name::Fact(fact), Type::Bool)),
-        "git.pushed" | "git.deleted" | "git.remote_default" | "git.pinned_lease" => {
-            if !pushes(subject) {
-                return Err(format!(
-                    "`{spelling}` is known only for `git push`; name it in the rule's `command`"
-                ));
-            }
-            Ok(match spelling {
-                "git.pushed" => (Name::Push(PushName::Pushed), Type::Strings),
-                "git.deleted" => (Name::Push(PushName::Deleted), Type::Strings),
-                "git.remote_default" => (Name::Push(PushName::RemoteDefault), Type::String),
-                _ => (Name::Push(PushName::PinnedLease), Type::Bool),
-            })
-        }
-        "repo.name" => {
-            let known = matches!(subject, Subject::Commands(commands)
-                if commands.iter().all(|named| matches!(named.program.as_str(), "gh" | "git")));
-            if !known {
-                return Err(
-                    "`repo.name` is known only for gh and git calls; name them in the rule's \
-                     `command`"
-                        .to_owned(),
-                );
-            }
-            Ok((Name::Repository, Type::String))
-        }
-        "repo.checkout" | "repo.rebasing" | "git.config" | "git.env" => {
-            let git = matches!(subject, Subject::Commands(commands)
-                if commands.iter().all(|named| named.program == "git"));
-            if !git {
-                return Err(format!(
-                    "`{spelling}` is known only for git calls; name them in the rule's `command`"
-                ));
-            }
-            Ok(match spelling {
-                "repo.checkout" => (Name::Checkout, Type::String),
-                "repo.rebasing" => (Name::Rebasing, Type::Bool),
-                "git.config" => (Name::List(models::git::CONFIG), Type::Strings),
-                _ => (Name::List(models::git::ENV), Type::Strings),
-            })
-        }
-        _ if RETIRED.iter().any(|(name, _)| *name == spelling) => {
-            let replacement = RETIRED
-                .iter()
-                .find(|(name, _)| *name == spelling)
-                .map_or("", |(_, replacement)| *replacement);
-            Err(format!("`{spelling}` is retired; write {replacement}"))
-        }
+        "read_only" => provided_by_all(spelling, subject),
         _ => match spelling.split_once('.') {
-            Some((program, wanted)) if NAMESPACES.contains(&program) => {
-                if wanted == "read_only" {
-                    return Err(format!("write `read_only`, not `{spelling}`"));
-                }
-                fact(subject, Some(program), wanted).map(|fact| (Name::Fact(fact), Type::Bool))
+            Some((program, "read_only")) if NAMESPACES.contains(&program) => {
+                Err(format!("write `read_only`, not `{spelling}`"))
+            }
+            Some((program, _)) if NAMESPACES.contains(&program) => {
+                provided_by_all(spelling, subject)
             }
             _ => Err(format!("hellnah knows no name `{spelling}`")),
         },
     }
 }
 
-/// Returns whether every command of a subject is `git push`, whose push facts the resolver
-/// works out from the repository.
-fn pushes(subject: &Subject) -> bool {
-    matches!(subject, Subject::Commands(commands) if commands.iter().all(|named| {
-        named.program == "git" && named.subcommand.first().is_some_and(|word| word == "push")
-    }))
-}
-
-/// Returns a fact every command of the subject reports, or why one does not, with the facts it
-/// does report.
-fn fact(subject: &Subject, program: Option<&str>, wanted: &str) -> Result<&'static str, String> {
-    let spelling = program.map_or_else(
-        || wanted.to_owned(),
-        |program| format!("{program}.{wanted}"),
-    );
+/// Returns what a name stands for and its type when every command of the subject provides it,
+/// or why one does not, with the names it provides.
+fn provided_by_all(spelling: &str, subject: &Subject) -> Result<(Name, Type), String> {
     let Subject::Commands(commands) = subject else {
         return Err(format!(
-            "`{spelling}` is reported only for some programs; name them in the rule's `command`"
+            "`{spelling}` is known only for some commands; name them in the rule's `command`"
         ));
     };
     let mut found = None;
     for named in commands {
-        let reported = models::declared_facts(&named.program, &named.subcommand);
-        let fact = reported
-            .iter()
-            .find(|fact| **fact == wanted)
-            .filter(|_| program.is_none_or(|program| program == named.program));
-        let Some(fact) = fact else {
-            let spelled: Vec<String> = reported
+        let names = provided(named);
+        let Some(&(_, name, ty)) = names.iter().find(|(provided, ..)| provided == spelling) else {
+            let spelled: Vec<&str> = names
                 .iter()
-                .map(|fact| match *fact {
-                    "read_only" => "read_only".to_owned(),
-                    fact => format!("{}.{fact}", named.program),
-                })
+                .map(|(provided, ..)| provided.as_str())
                 .collect();
-            let reports = if spelled.is_empty() {
-                "reports no facts".to_owned()
+            let provides = if spelled.is_empty() {
+                "provides only the names every call has".to_owned()
             } else {
-                format!("reports {}", spelled.join(", "))
+                format!("provides {}", spelled.join(", "))
             };
             return Err(format!(
-                "`{}` does not report `{spelling}`; it {reports}",
+                "`{}` does not provide `{spelling}`; it {provides}",
                 command(named)
             ));
         };
-        found = Some(*fact);
+        found = Some((name, ty));
     }
-    found.ok_or_else(|| format!("`{spelling}` needs a command that reports it"))
+    found.ok_or_else(|| format!("`{spelling}` needs a command that provides it"))
+}
+
+/// Returns every name a command a rule names provides beyond those every call has, by spelling:
+/// the facts its model declares, and the values hellnah works out for it.
+///
+/// It is the one list of which commands provide which names: the load checks a condition
+/// against it, and each name it gives decides what the evaluation reads.
+fn provided(named: &Named) -> Vec<(String, Name, Type)> {
+    let program = named.program.as_str();
+    let words: Vec<&str> = named.subcommand.iter().map(String::as_str).collect();
+    let values: &[&[Provided]] = match (program, words.as_slice()) {
+        ("git", ["push"]) => &[GIT, GIT_REPOSITORY, GIT_PUSH],
+        ("git", [subcommand]) if models::git::acts_on_repository(subcommand) => {
+            &[GIT, GIT_REPOSITORY]
+        }
+        ("git", _) => &[GIT],
+        ("gh", ["pr", "merge", ..]) => &[GH_PR_MERGE],
+        _ => &[],
+    };
+    let facts = models::declared_facts(program, &named.subcommand)
+        .iter()
+        .map(|&fact| (fact, Name::Fact(fact), Type::Bool));
+    facts
+        .chain(values.iter().flat_map(|table| table.iter().copied()))
+        .map(|(name, provided, ty)| {
+            let spelling = if name == "read_only" {
+                name.to_owned()
+            } else {
+                format!("{program}.{name}")
+            };
+            (spelling, provided, ty)
+        })
+        .collect()
 }
 
 /// Returns a command as a rule names it.

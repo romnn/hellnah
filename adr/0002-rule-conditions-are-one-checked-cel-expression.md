@@ -40,9 +40,9 @@ these bad forms", so an option nobody listed falls to `else`.
 - `&&`, `||`, `!` and parentheses;
 - hellnah's predicates, each taking strings or a `[let]` list and meaning "any of": `flag()` and
   `value()`, `arg()`, `runs_in()`, `inside()` for an `access` rule's path, `says()` and `check()`;
-- typed names: those every call has, such as `flags`, `args`, `read_only`, `dynamic_code` and
-  `repo.*`, and names in a namespace of the program that provides them, such as `git.force` and
-  `git.pushed`;
+- typed names: those every call has, such as `flags`, `args`, `read_only` and `dynamic_code`, and
+  names in a namespace of the program that provides them, such as `git.force`, `git.pushed` and
+  `git.checkout`;
 - `in` against a list, `==` and `!=` between a name and a value of its type, `.all()` and
   `.exists()` over a list name, and `startsWith`, `endsWith` and `matches` with a literal argument.
 
@@ -60,7 +60,10 @@ The load rejects, naming the file, the line and the fix:
 - a name or predicate hellnah does not know, and a `[let]` name that clashes with a built-in one;
 - a name the subject does not provide: every command a rule names must provide every name it
   uses, so `git.pushed` loads only for `git push` and `read_only` only for programs whose model
-  reports it, while a `"*"` rule may use only names every call has;
+  reports it, while a `"*"` rule may use only names every call has. One list says which commands
+  provide each name, and the load checks against it;
+- a git command with words after its subcommand, which git's model never matches, so a rule tests
+  them with `arg()`;
 - a comparison with a value of the wrong type, and a pattern that does not compile;
 - a rule without an example that reaches `then`, or with `else` but no example that reaches it.
 
@@ -106,6 +109,9 @@ There is no compatibility layer. Examples, in rules and corpus files alike, take
   error from reaching evaluation.
 - Rules about one program ask more often than today's rules, which leave every undecided call to
   the harness; rules about every call never do.
+
+#174 renamed `repo.checkout`, `repo.rebasing` and `repo.name` into the git and gh namespaces, and
+made each name load only on the commands that provide it.
 
 ## References
 

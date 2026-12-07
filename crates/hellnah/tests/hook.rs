@@ -222,7 +222,7 @@ fn reads_the_repository_gh_acts_on_from_the_environment() -> Result<()> {
         indoc! {r#"
             [[rule]]
             command = "gh pr merge"
-            when = 'repo.name == "acme/app"'
+            when = 'gh.repo == "acme/app"'
             then = "deny"
             reason = "Not acme/app."
             examples = [{ command = "gh pr merge 7 -R github.com/acme/app", expect = "deny" }]

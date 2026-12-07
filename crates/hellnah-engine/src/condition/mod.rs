@@ -408,17 +408,12 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
                     .remote_default
                     .map(|name| Value::String(Arc::new(name))),
                 PushName::PinnedLease => push.pinned_lease.map(Value::Bool),
+                PushName::Repository => push.repository.map(|name| Value::String(Arc::new(name))),
             }
         }
-        Name::Repository => {
-            let name = match run.program.as_ref()?.name.as_str() {
-                "git" if is_push(run) => push(run, fs)?.repository,
-                "gh" => gh_repository(run, fs),
-                _ => None,
-            };
-            name.map(|name| Value::String(Arc::new(name)))
-        }
-        // A push's force comes from what the push requests, whatever else the rule names.
+        Name::GhRepository => gh_repository(run, fs).map(|name| Value::String(Arc::new(name))),
+        // A push's force comes from what the push requests, which its model reads with the
+        // repository.
         Name::Fact("force") if is_push(run) => push(run, fs)?.force.map(Value::Bool),
         // A run whose model reports no dynamic code runs none.
         Name::DynamicCode => match fact(run, models::DYNAMIC_CODE) {
