@@ -953,9 +953,20 @@ impl Walker<'_, '_> {
             "GIT_TERMINAL_PROMPT",
         ];
         let directory = directory?.literal()?;
-        // gh looks its repository up with the git its `PATH` finds.
-        // The lookup runs that git, which it may only when the policy trusts it.
-        let located = (program == "gh").then(|| Identity::File(self.locate(state, "git")));
+        // gh looks its repository up with the git its `PATH` finds, and refuses one found
+        // through a relative entry. The lookup runs that git, which it may only when the policy
+        // trusts it.
+        let located = (program == "gh").then(|| {
+            let absolute = matches!(
+                self.var(state, "PATH"),
+                Value::Literal(path) if path.split(':').all(|entry| entry.starts_with('/'))
+            );
+            Identity::File(if absolute {
+                self.locate(state, "git")
+            } else {
+                Place::Unknown
+            })
+        });
         let identity = located.as_ref().unwrap_or(identity);
         if !self.trusted(identity) {
             return None;
@@ -976,23 +987,20 @@ impl Walker<'_, '_> {
         else {
             return None;
         };
-        // git reads its user config where `XDG_CONFIG_HOME` says, which must be known if set.
-        let config_home = if self.context.exported.contains("XDG_CONFIG_HOME") {
-            Some(
-                self.context
-                    .environment
-                    .get("XDG_CONFIG_HOME")
-                    .cloned()
-                    .flatten()?,
-            )
-        } else {
-            None
+        // git reads its user config under `HOME` and `XDG_CONFIG_HOME`, which must be known if
+        // set.
+        let value = |name: &str| {
+            if self.context.exported.contains(name) {
+                self.context.environment.get(name).cloned().flatten().map(Some)
+            } else {
+                Some(None)
+            }
         };
         Some(Probe {
             dir,
             git: git.clone(),
-            home: self.context.environment.get("HOME").cloned().flatten(),
-            config_home,
+            home: value("HOME")?,
+            config_home: value("XDG_CONFIG_HOME")?,
         })
     }
 

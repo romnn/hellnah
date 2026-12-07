@@ -151,6 +151,14 @@ pub(crate) fn repository(
     {
         return named_repository(named, environment.host.as_deref());
     }
+    // gh drops every remote off the host `GH_HOST` names.
+    if environment
+        .host
+        .as_deref()
+        .is_some_and(|host| !host.eq_ignore_ascii_case("github.com"))
+    {
+        return None;
+    }
     let state = local()?;
     let mut remotes = Vec::new();
     for name in git::remotes(&state) {
@@ -211,8 +219,12 @@ fn named_repository(named: &str, host: Option<&str>) -> Option<String> {
         return Some(repository);
     }
     match named.split('/').collect::<Vec<_>>().as_slice() {
-        ["github.com", owner, name] => git::github_name(owner, name),
-        [owner, name] if host == Some("github.com") => git::github_name(owner, name),
+        [host, owner, name] if host.eq_ignore_ascii_case("github.com") => {
+            git::github_name(owner, name)
+        }
+        [owner, name] if host.is_some_and(|host| host.eq_ignore_ascii_case("github.com")) => {
+            git::github_name(owner, name)
+        }
         _ => None,
     }
 }

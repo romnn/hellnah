@@ -1033,6 +1033,7 @@ fn calls_name_the_repository_they_request() -> Result<()> {
           { worktree = "/bad-mark", config = { "remote.upstream.url" = "https://github.com/acme/app", "remote.origin.url" = "https://github.com/acme/other", "remote.origin.gh-resolved" = "github.com/acme/app" } },
           { worktree = "/pushurl", config = { "remote.origin.url" = "https://github.com/acme/app", "remote.origin.pushurl" = "https://github.com/acme/other" } },
           { worktree = "/group", config = { "remote.origin.url" = "https://github.com/acme/app", "remotes.origin" = "origin backup", "remote.backup.url" = "https://github.com/acme/other" } },
+          { worktree = "/slash", config = { "remote./srv/app.git.url" = "https://github.com/acme/app" } },
         ]
     "#};
     let corpus = CorpusFile::parse(
@@ -1082,6 +1083,10 @@ fn calls_name_the_repository_they_request() -> Result<()> {
               {{ command = "git push origin feat", expect = "ask", cwd = "/group" }},
               {{ command = "git push upstream feat", expect = "ask", cwd = "/rewrite" }},
               {{ command = "git push upstream feat", expect = "ask", cwd = "/alias" }},
+              # git reads an operand with a slash as a path, whatever the config says of it.
+              {{ command = "git push /srv/app.git HEAD", expect = "ask", cwd = "/slash" }},
+              # gh compares hosts without regard to case.
+              {{ command = "gh pr merge 7 -R GitHub.com/acme/app", expect = "allow" }},
             ]
 
             # `GH_REPO` comes after `--repo`, and an empty `--repo` falls through to it.
@@ -1117,6 +1122,8 @@ fn calls_name_the_repository_they_request() -> Result<()> {
             examples = [
               {{ command = "gh pr merge 7 -R acme/app", expect = "ask" }},
               {{ command = "gh pr merge 7 -R github.com/acme/app", expect = "allow" }},
+              # gh drops every remote off `GH_HOST`, marked or not.
+              {{ command = "gh pr merge 7", expect = "ask", cwd = "/base" }},
             ]
 
             # gh that may prompt may ask the network instead of taking `upstream`, while it
@@ -1139,6 +1146,16 @@ fn calls_name_the_repository_they_request() -> Result<()> {
             examples = [
               {{ command = "gh pr merge 7", expect = "ask" }},
             ]
+
+            # gh refuses a git that a relative `PATH` entry may find.
+            [[scenario]]
+            cwd = "/upstream"
+            path = "bin:/usr/bin"
+            environment = {{ GH_PROMPT_DISABLED = "1" }}
+            {fixture}
+            examples = [
+              {{ command = "gh pr merge 7", expect = "ask" }},
+            ]
         "#},
     )?;
     for case in corpus.cases() {
@@ -1150,7 +1167,7 @@ fn calls_name_the_repository_they_request() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(40));
+    expect_that!(corpus.cases().len(), eq(44));
     Ok(())
 }
 
