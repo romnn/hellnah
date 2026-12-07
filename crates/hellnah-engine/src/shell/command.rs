@@ -846,7 +846,10 @@ impl Walker<'_, '_> {
             .filter_map(|link| self.new_link(&state, link))
             .collect();
         self.record_changes(&mut state, &effects, vouched);
-        self.note_repositories(&mut state, builtin || vouched && behavior.keeps_repositories);
+        self.note_repositories(
+            &mut state,
+            builtin || vouched && behavior.keeps_repositories,
+        );
         self.note_scripts(&mut state, &behavior.effects);
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {

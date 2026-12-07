@@ -13,10 +13,10 @@ use std::rc::Rc;
 
 use crate::execution::{Effect, Stream};
 use crate::fs::{Changes, Filesystem, FsView};
-use crate::repo::Lookups;
 use crate::models::EffectSpec;
 use crate::path::Place;
 use crate::policy::Evaluator;
+use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
 
 use state::{Cwd, Function, State};

@@ -10,9 +10,7 @@
 //! Codex lets a call run when its hook times out or crashes, and `write_stdin` reaches no
 //! hook, so here hellnah adds denies to Codex's own rules and sandbox and replaces neither.
 
-use hellnah_engine::{
-    Action, Context, Decision, Dialect, Environment, FileAccess,
-};
+use hellnah_engine::{Action, Context, Decision, Dialect, Environment, FileAccess};
 use serde::Deserialize;
 
 use crate::{Asked, Call, Read};
@@ -224,7 +222,10 @@ mod tests {
             reasons: vec![Reason::plain("Because.")],
         };
         assert_eq!(answer(crate::Told::of(&verdict(Decision::Allow))), None);
-        assert_eq!(answer(crate::Told::of(&verdict(Decision::LetHarnessDecide))), None);
+        assert_eq!(
+            answer(crate::Told::of(&verdict(Decision::LetHarnessDecide))),
+            None
+        );
         for decision in [Decision::AlwaysDeny, Decision::AskUser] {
             let text = answer(crate::Told::of(&verdict(decision))).unwrap();
             let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();

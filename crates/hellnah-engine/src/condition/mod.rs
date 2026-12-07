@@ -33,8 +33,8 @@ use crate::models::{
     options::{Given, Occurrence, Reading},
 };
 use crate::path::{AbsPath, Place};
-use crate::repo::Repo;
 use crate::policy::{Locations, Named, Policy};
+use crate::repo::Repo;
 use crate::truth::Truth;
 
 /// What a rule is about, which decides the names its condition may read.
@@ -389,7 +389,9 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
         Name::Checkout | Name::Rebasing => {
             let repository = fs.repository(run.repository.as_ref()?)?;
             Some(match name {
-                Name::Checkout => Value::String(Arc::new(repository.checkout.as_ref()?.as_str().to_owned())),
+                Name::Checkout => {
+                    Value::String(Arc::new(repository.checkout.as_ref()?.as_str().to_owned()))
+                }
                 _ => Value::Bool(rebasing(fs, &repository)?),
             })
         }
@@ -466,7 +468,12 @@ fn answer(
     view: &View<'_>,
 ) -> Option<Value> {
     match (call.predicate, view) {
-        (Predicate::Flag, View::Run { run, named, policy, .. }) => {
+        (
+            Predicate::Flag,
+            View::Run {
+                run, named, policy, ..
+            },
+        ) => {
             let whole_program = named.is_none_or(|named| named.subcommand.is_empty());
             known(placed(policy, run, whole_program, spelled))
         }

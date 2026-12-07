@@ -12,8 +12,8 @@ later step reads it, as `git checkout main && git push` or `echo x > .git/HEAD; 
 
 ## Decision
 
-- hellnah asks git, and does not read `.git` itself. Read-only `git rev-parse`, and for a linked
-  worktree `git worktree list`, run with a cleared environment except `HOME`, with trace2 off,
+- hellnah asks git, and does not read `.git` itself. Read-only `git rev-parse` runs with a
+  cleared environment except `HOME`, with trace2 off,
   `--no-optional-locks` and `core.fsmonitor=false`. They run only the git program the walk
   resolved, and only when the policy's `programs` trust it, since the lookup runs it before the
   call is decided. Output that is not exact absolute UTF-8 paths gives no answer.
@@ -23,8 +23,9 @@ later step reads it, as `git checkout main && git push` or `echo x > .git/HEAD; 
 - Only the filesystem view the walk reads through answers a lookup, once per git program,
   directory and decision. It is unknown when a step before it changed any path, since a path may
   be a config file or a symlink to one, or ran a program not known to leave repository state
-  alone. Only the file and text models are known to; every git call may run helpers from its
-  config, and so may any program without a model. So `cargo test && git push` and
+  alone. Only the file and text models and plain wrappers are known to; every git call may run
+  helpers from its config, `uv run` may build the project first, and any program without a
+  model may do anything. So `cargo test && git push` and
   `git status && git push` leave the push's repository unknown: an allow rests on that state as a
   certainty.
 - A step that runs beside the lookup, in a pipeline or in the background, makes the call opaque
@@ -32,6 +33,10 @@ later step reads it, as `git checkout main && git push` or `echo x > .git/HEAD; 
 - An option or variable that points git elsewhere (`--git-dir`, `--work-tree`, `-c`, a `GIT_*`
   variable other than an editor or pager) leaves the repository unknown, and so do `git init` and
   `git clone`, which act on the repository they name.
+- A linked worktree's main checkout is the worktree git finds for the shared git directory,
+  which `rev-parse` run beside that directory confirms, following `core.worktree`. A
+  repository kept apart with `--separate-git-dir` and no `core.worktree` records no other, so
+  its main checkout is the directory holding the git directory, as git itself takes it.
 - A rebase is in progress as git tells it: `rebase-apply` without `applying`, or else
   `rebase-merge`. A marker that is a symlink leaves it unknown.
 - Policy examples and the corpus declare repositories by value in their fixture, with a rebase in

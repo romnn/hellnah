@@ -11,9 +11,7 @@
 //! `reason` and nothing else.
 //! It blocks a call whose hook fails in any way, a non-zero exit included.
 
-use hellnah_engine::{
-    Action, Context, Decision, Dialect, Environment, FileAccess,
-};
+use hellnah_engine::{Action, Context, Decision, Dialect, Environment, FileAccess};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -97,9 +95,10 @@ pub(crate) fn answer(told: crate::Told) -> Option<String> {
         Decision::Allow => "auto_approve",
         Decision::LetHarnessDecide => return None,
     };
-    Some(crate::bounded(told, |reason| {
-        json!({ "decision": decision, "reason": reason })
-    }))
+    Some(crate::bounded(
+        told,
+        |reason| json!({ "decision": decision, "reason": reason }),
+    ))
 }
 
 #[cfg(test)]
@@ -173,7 +172,10 @@ mod tests {
             decision,
             reasons: vec![Reason::plain("Because.")],
         };
-        assert_eq!(answer(crate::Told::of(&verdict(Decision::LetHarnessDecide))), None);
+        assert_eq!(
+            answer(crate::Told::of(&verdict(Decision::LetHarnessDecide))),
+            None
+        );
         for (decision, native) in [
             (Decision::AlwaysDeny, "deny"),
             (Decision::AskUser, "force_ask"),

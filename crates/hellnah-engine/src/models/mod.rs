@@ -278,6 +278,7 @@ fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
             "gh" => Some(gh::behavior(args)),
             "kubectl" => Some(kubectl::behavior(args, invocation.assigned)),
             "tmux" => Some(tmux::behavior(args)),
+            "uv" => Some(wrappers::uv(args, invocation.stdin)),
             _ => None,
         })
 }

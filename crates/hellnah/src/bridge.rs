@@ -126,7 +126,10 @@ fn requests(
 /// Returns the answer to print for what a verdict tells, with its final newline.
 pub(crate) fn answer(told: crate::Told) -> String {
     let decision = told.decision.name();
-    crate::bounded(told, |reason| json!({ "decision": decision, "reason": reason }))
+    crate::bounded(
+        told,
+        |reason| json!({ "decision": decision, "reason": reason }),
+    )
 }
 
 #[cfg(test)]
@@ -261,7 +264,8 @@ mod tests {
                 decision,
                 reasons: Vec::new(),
             };
-            let parsed: serde_json::Value = serde_json::from_str(&answer(crate::Told::of(&verdict))).unwrap();
+            let parsed: serde_json::Value =
+                serde_json::from_str(&answer(crate::Told::of(&verdict))).unwrap();
             assert_eq!(parsed["decision"], decision.name());
             assert_eq!(parsed["reason"], format!("hellnah: {}", decision.name()));
         }

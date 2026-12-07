@@ -58,6 +58,30 @@ impl Lookups {
 
 /// Asks git which repository a directory is in, and gives up at `deadline`.
 pub(crate) fn probe(probe: &Probe, deadline: Instant) -> Option<Arc<Repo>> {
+    let [worktree, git_dir, common_dir] = locate(probe, deadline)?;
+    // A linked worktree's main checkout is the worktree whose own git directory is the shared
+    // one, which git confirms for the directory that holds it; a bare repository has none.
+    let checkout = if git_dir == common_dir {
+        Some(worktree.clone())
+    } else {
+        let holder = Probe {
+            dir: common_dir.parent(),
+            ..probe.clone()
+        };
+        locate(&holder, deadline).and_then(|[main, main_git_dir, main_common_dir]| {
+            (main_git_dir == common_dir && main_common_dir == common_dir).then_some(main)
+        })
+    };
+    Some(Arc::new(Repo {
+        worktree,
+        git_dir,
+        checkout,
+    }))
+}
+
+/// Returns the worktree a probe's directory is in, its git directory and the one its
+/// repository's worktrees share.
+fn locate(probe: &Probe, deadline: Instant) -> Option<[AbsPath; 3]> {
     let output = run(
         probe,
         &[
@@ -69,22 +93,11 @@ pub(crate) fn probe(probe: &Probe, deadline: Instant) -> Option<Arc<Repo>> {
         ],
         deadline,
     )?;
-    let [worktree, git_dir, common_dir] = paths(&output, b'\n')?.try_into().ok()?;
-    let checkout = if git_dir == common_dir {
-        Some(worktree.clone())
-    } else {
-        run(probe, &["worktree", "list", "--porcelain", "-z"], deadline)
-            .and_then(|output| main_worktree(&output))
-    };
-    Some(Arc::new(Repo {
-        worktree,
-        git_dir,
-        checkout,
-    }))
+    paths(&output).try_into().ok()
 }
 
-/// Runs read-only git in the probe's directory and returns its output, or `None` when it fails
-/// or is still running at `deadline`, when it is left to end on its own.
+/// Runs read-only git in the probe's directory and returns its output, which a few paths keep
+/// well within a pipe's capacity, or `None` when it fails or is still running at `deadline`.
 ///
 /// git sees only `HOME` and a fixed `PATH` from the environment, and writes no trace or lock.
 fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
@@ -118,9 +131,11 @@ fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(2)),
-            // Waiting on a child stuck in the kernel could outlast the hook's own deadline.
+            // Waiting on a child stuck in the kernel could outlast the hook's own deadline, so
+            // another thread reaps it.
             Ok(None) => {
                 child.kill().ok();
+                std::thread::spawn(move || child.wait());
                 return None;
             }
             Ok(Some(_)) | Err(_) => return None,
@@ -129,32 +144,23 @@ fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
     child.wait_with_output().ok().map(|output| output.stdout)
 }
 
-/// Splits git's output into the absolute paths it holds, each ended by `end`, or `None` unless
-/// every one is valid UTF-8 and absolute.
-fn paths(output: &[u8], end: u8) -> Option<Vec<AbsPath>> {
-    let body = output.strip_suffix(&[end])?;
-    body.split(|&byte| byte == end)
+/// Splits git's output into the absolute paths it holds, one per line, or none unless every
+/// one is valid UTF-8 and absolute.
+fn paths(output: &[u8]) -> Vec<AbsPath> {
+    let Some(body) = output.strip_suffix(b"\n") else {
+        return Vec::new();
+    };
+    body.split(|&byte| byte == b'\n')
         .map(|field| AbsPath::parse(std::str::from_utf8(field).ok()?))
-        .collect()
-}
-
-/// Returns the main worktree from `git worktree list --porcelain -z`, the first record, unless
-/// the repository is bare.
-fn main_worktree(output: &[u8]) -> Option<AbsPath> {
-    let mut fields = output.split(|&byte| byte == 0);
-    let path = fields.next()?.strip_prefix(b"worktree ")?;
-    let path = AbsPath::parse(std::str::from_utf8(path).ok()?)?;
-    let bare = fields
-        .take_while(|field| !field.is_empty())
-        .any(|field| field == b"bare");
-    (!bare).then_some(path)
+        .collect::<Option<_>>()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{main_worktree, paths, probe};
+    use super::{paths, probe};
     use crate::execution::Probe;
     use crate::path::AbsPath;
 
@@ -165,26 +171,11 @@ mod tests {
     /// Output that holds anything but whole absolute UTF-8 paths is no answer.
     #[test]
     fn reads_paths_exactly() {
-        assert_eq!(
-            paths(b"/w\n/w/.git\n", b'\n'),
-            Some(vec![path("/w"), path("/w/.git")])
-        );
-        assert_ne!(
-            paths(b"/w/project\r\n", b'\n'),
-            Some(vec![path("/w/project")])
-        );
-        assert_eq!(paths(b"/w/\xff\n", b'\n'), None);
-        assert_eq!(paths(b"/w", b'\n'), None);
-        assert_eq!(paths(b"w\n", b'\n'), None);
-    }
-
-    /// The first worktree git lists is the main one, unless it is bare.
-    #[test]
-    fn finds_the_main_worktree() {
-        let listed = b"worktree /w\0HEAD 0123\0branch refs/heads/main\0\0worktree /wt/x\0HEAD 0123\0detached\0\0";
-        assert_eq!(main_worktree(listed), Some(path("/w")));
-        assert_eq!(main_worktree(b"worktree /g\0bare\0\0worktree /wt/x\0\0"), None);
-        assert_eq!(main_worktree(b""), None);
+        assert_eq!(paths(b"/w\n/w/.git\n"), vec![path("/w"), path("/w/.git")]);
+        assert_ne!(paths(b"/w/project\r\n"), vec![path("/w/project")]);
+        assert_eq!(paths(b"/w/\xff\n"), Vec::new());
+        assert_eq!(paths(b"/w"), Vec::new());
+        assert_eq!(paths(b"w\n"), Vec::new());
     }
 
     /// git itself says which repository a directory is in, and a directory outside any, or a
@@ -224,8 +215,68 @@ mod tests {
         assert_eq!(repository.git_dir, checkout.child(".git"));
         assert_eq!(repository.checkout, Some(checkout.clone()));
         assert_eq!(probe(&at(&checkout), Instant::now()), None);
-        let outside = probe(&at(&absolute(&root)), later);
+        assert_eq!(probe(&at(&absolute(&root)), later), None);
+        // A linked worktree's main checkout is the worktree of the git directory it shares, even
+        // when that directory is kept apart; git older than 2.42 cannot add one without a
+        // commit.
+        let git_in = |args: &[&str]| {
+            std::process::Command::new(git.as_str())
+                .args(args)
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        let text = |path: &std::path::Path| path.to_string_lossy().into_owned();
+        let separate = root.join("separate");
+        let store = root.join("store");
+        let linked = root.join("linked");
+        let separate_linked = root.join("separate-linked");
+        std::fs::create_dir_all(&store).unwrap();
+        let steps: [&[&str]; 4] = [
+            &[
+                "-C",
+                &text(&root.join("main")),
+                "worktree",
+                "add",
+                "-q",
+                "--orphan",
+                "-b",
+                "a",
+                &text(&linked),
+            ],
+            &[
+                "init",
+                "-q",
+                "--separate-git-dir",
+                &text(&store.join(".git")),
+                &text(&separate),
+            ],
+            &[
+                "--git-dir",
+                &text(&store.join(".git")),
+                "config",
+                "core.worktree",
+                &text(&separate),
+            ],
+            &[
+                "-C",
+                &text(&separate),
+                "worktree",
+                "add",
+                "-q",
+                "--orphan",
+                "-b",
+                "b",
+                &text(&separate_linked),
+            ],
+        ];
+        if steps.iter().all(|args| git_in(args)) {
+            let main_of = |dir: &std::path::Path| {
+                probe(&at(&absolute(dir)), later).and_then(|repository| repository.checkout.clone())
+            };
+            assert_eq!(main_of(&linked), Some(checkout.clone()));
+            assert_eq!(main_of(&separate_linked), Some(absolute(&separate)));
+        }
         std::fs::remove_dir_all(&root).ok();
-        assert_eq!(outside, None);
     }
 }

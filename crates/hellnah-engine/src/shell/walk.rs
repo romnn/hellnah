@@ -17,9 +17,9 @@ use super::state::{Function, Outcomes, State, Value, dedup};
 use super::words::Mode;
 use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
 use crate::fs::{Changes, Filesystem, FsView, Touched, Trace};
-use crate::repo::Lookups;
 use crate::path::AbsPath;
 use crate::policy::Evaluator;
+use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
 
 /// How many simple commands one decision may analyze, counting each path separately.

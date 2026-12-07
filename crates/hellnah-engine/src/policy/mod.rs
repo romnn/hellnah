@@ -22,10 +22,10 @@ use crate::condition::{self, Condition, Subject};
 use crate::decision::Decision;
 use crate::execution::EffectKind;
 use crate::fs::Fixture;
-use crate::path::AbsPath;
-use crate::repo::Repo;
 use crate::models;
+use crate::path::AbsPath;
 use crate::pattern::PathPattern;
+use crate::repo::Repo;
 use crate::request::Action;
 
 #[cfg(test)]
