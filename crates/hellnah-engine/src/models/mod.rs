@@ -8,7 +8,7 @@
 mod files;
 mod find;
 mod gh;
-mod git;
+pub(crate) mod git;
 mod kubectl;
 pub(crate) mod options;
 mod readers;

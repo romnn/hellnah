@@ -18,3 +18,4 @@
 | [14](0014-every-failure-is-a-deny.md) | Every failure hellnah can reach is a deny |
 | [15](0015-the-hook-command-never-changes.md) | The hook command never changes |
 | [16](0016-repository-state-from-read-only-git.md) | Repository state comes from read-only git, and is unknown on doubt |
+| [17](0017-a-push-is-the-refs-it-requests.md) | A push is the refs it requests, and the remote is trusted |

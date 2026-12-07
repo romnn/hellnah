@@ -850,6 +850,148 @@ fn arg_matches_arguments() -> Result<()> {
     Ok(())
 }
 
+/// A push's refs, deletions and the remote's default come from its refspecs and the
+/// repository's settings, and are unknown wherever those do not settle them.
+#[gtest]
+fn git_push_says_what_it_updates() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.fork.url" = "f", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/heads/main", "refs/tags/v1", "refs/remotes/origin/HEAD -> refs/remotes/origin/main", "refs/remotes/fork/HEAD -> refs/remotes/fork/feat"] },
+          { worktree = "/n", head = "refs/heads/feat", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feat"] },
+          { worktree = "/m", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+refs/heads/feat:refs/heads/main" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/u", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/main", "push.default" = "upstream" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/g", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.fleet.url" = "f", "remotes.fleet" = "origin" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main", "refs/remotes/fleet/HEAD -> refs/remotes/fleet/feat"] },
+          { worktree = "/c", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.backup.url" = "b", "branch.feat.remote" = "origin", "branch.Feat.pushRemote" = "backup", "push.default" = "current" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/feat", "refs/remotes/backup/HEAD -> refs/remotes/backup/main"] },
+          { worktree = "/l", head = "refs/heads/feat", config = { "remote.backup.url" = "b", "remote.origin.push" = "+refs/heads/feat:refs/heads/main", "push.default" = "current" }, refs = ["refs/heads/feat", "refs/remotes/backup/HEAD -> refs/remotes/backup/main"] },
+          { worktree = "/s", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "submodule.recurse" = "true" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+        ]
+
+        [[rule]]
+        command = "git push"
+        when = '!git.force && git.deleted == [] && git.pushed.all(r, r.startsWith("refs/heads/") && r != git.remote_default)'
+        then = "allow"
+        else = "ask"
+
+        [[rule]]
+        command = "git push"
+        when = "git.force && !git.pinned_lease"
+        then = "deny"
+    "#})?;
+    let oid = "0123456789abcdef0123456789abcdef01234567";
+    for (command, decision) in [
+        // A pull request branch.
+        ("git push", Decision::Allow),
+        ("git push origin feat", Decision::Allow),
+        ("git push -u origin HEAD", Decision::Allow),
+        ("git push origin HEAD:refs/heads/feat", Decision::Allow),
+        // The default branch, and a second remote whose default is the branch.
+        ("git push origin main", Decision::AskUser),
+        ("git push origin HEAD:refs/heads/main", Decision::AskUser),
+        ("git push fork feat", Decision::AskUser),
+        // Tags, deletions and pushes that name no refs.
+        ("git push origin v1", Decision::AskUser),
+        ("git push --tags origin", Decision::AskUser),
+        ("git push origin --delete refs/heads/old", Decision::AskUser),
+        ("git push origin :refs/heads/old", Decision::AskUser),
+        ("git push --mirror origin", Decision::AlwaysDeny),
+        // A short destination is matched against the remote's refs.
+        ("git push origin HEAD:feat", Decision::AskUser),
+        // A source that is no ref may be the all-zero id, which deletes.
+        (
+            "git push origin 0000000000000000000000000000000000000000:refs/heads/old",
+            Decision::AskUser,
+        ),
+        // Forces and leases.
+        ("git push -f origin feat", Decision::AlwaysDeny),
+        (
+            &format!("git push --force-with-lease=feat:{oid} origin feat"),
+            Decision::AskUser,
+        ),
+        (
+            "git push --force-with-lease origin feat",
+            Decision::AlwaysDeny,
+        ),
+        // A remote whose default is unknown, and a push mapping that forces the default.
+        ("git -C /n push origin feat", Decision::AskUser),
+        ("git -C /m push origin feat", Decision::AlwaysDeny),
+        // `upstream` sends a branch named alone to its upstream.
+        ("git -C /u push origin feat", Decision::AskUser),
+        // git looks a name up as a group first.
+        (
+            "git -C /g push fleet HEAD:refs/heads/main",
+            Decision::AskUser,
+        ),
+        // A branch's settings are its own, whatever another branch's case.
+        ("git -C /c push", Decision::AskUser),
+        // A push that may push submodules is no plain branch push, and its lease pins nothing
+        // they push.
+        ("git -C /s push origin feat", Decision::AskUser),
+        (
+            &format!("git -C /s push --force-with-lease=feat:{oid} origin feat"),
+            Decision::AskUser,
+        ),
+        // `@` is `HEAD`, and `--delete` keeps a `+` in the name.
+        ("git push origin @", Decision::AskUser),
+        (
+            "git push --delete origin +refs/heads/old",
+            Decision::AskUser,
+        ),
+        // A receiver hellnah does not know may have settings it cannot read.
+        ("git push legacy", Decision::AskUser),
+        // git counts a remote without a URL in the config when it picks the only one.
+        ("git -C /l push", Decision::AskUser),
+        // git splits a refspec at its last colon.
+        (
+            "git push origin refs/heads/feat:refs/heads/link:refs/heads/main",
+            Decision::AskUser,
+        ),
+    ] {
+        expect_that!(
+            policy.decide_example(command).decision,
+            eq(decision),
+            "{command}"
+        );
+    }
+    Ok(())
+}
+
+/// A push's force is what the push requests, in a rule that names other commands too.
+#[gtest]
+fn a_push_has_one_force() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+
+        [[rule]]
+        command = ["git push", "git clean"]
+        when = "!git.force"
+        then = "allow"
+    "#})?;
+    let oid = "0123456789abcdef0123456789abcdef01234567";
+    let leased = format!(
+        "git push --recurse-submodules=no --force-with-lease=feat:{oid} origin HEAD:refs/heads/feat"
+    );
+    expect_that!(
+        policy.decide_example(&leased).decision,
+        eq(Decision::LetHarnessDecide)
+    );
+    expect_that!(
+        policy
+            .decide_example("git push --recurse-submodules=no origin HEAD:refs/heads/feat")
+            .decision,
+        eq(Decision::Allow)
+    );
+    Ok(())
+}
+
 /// Exceeding a budget is opaque.
 #[gtest]
 fn bounds_are_opaque() -> Result<()> {
@@ -1809,9 +1951,9 @@ fn receive_pack_runs_a_program() -> Result<()> {
     Ok(())
 }
 
-/// A lease that expects an id, full or abbreviated, may pin what a push overwrites, unless a
-/// ref has that name, while any other lease does not; the first operand names the repository
-/// even after `--repo`.
+/// Only a lease that expects a full object id, at the repository's hash width, pins what a
+/// push overwrites; without the repository, whether one is full is unknown, and any other lease
+/// is unpinned. The first operand names the repository even after `--repo`.
 #[gtest]
 fn only_an_object_id_pins_a_lease() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -1829,7 +1971,7 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
 
         [[rule]]
         command = "git push"
-        when = "git.force || git.unpinned_lease"
+        when = "git.force && !git.pinned_lease"
         then = "deny"
     "#})?;
     let oid = "0123456789abcdef0123456789abcdef01234567";
@@ -1850,20 +1992,20 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
         ),
         (
             format!("{push} --force-with-lease=x:c9b2915 origin HEAD:x"),
-            Ask,
+            Deny,
         ),
         (
             format!("{push} --force-with-lease=x:{} origin HEAD:x", &oid[..39]),
-            Ask,
+            Deny,
         ),
-        // git abbreviates an id to at least four digits, which may all be zero.
+        // An abbreviated id is no pin, whatever it abbreviates.
         (
             format!("{push} --force-with-lease=x:abc origin HEAD:x"),
             Deny,
         ),
         (
             format!("{push} --force-with-lease=x:0000 origin HEAD:x"),
-            Ask,
+            Deny,
         ),
         (
             format!("{push} --force-with-lease=x:0123abg origin HEAD:x"),
@@ -2959,7 +3101,8 @@ fn explain_says_why() -> Result<()> {
     );
     let denied = explain("git push --force")?;
     expect_that!(denied, starts_with("deny\n"));
-    expect_that!(denied, contains_substring("facts: git.force yes"));
+    expect_that!(denied, contains_substring("facts: git.unpinned_lease no"));
+    expect_that!(denied, contains_substring("(git push): then yes"));
     Ok(())
 }
 

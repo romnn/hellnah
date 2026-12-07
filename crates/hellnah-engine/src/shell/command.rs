@@ -963,10 +963,23 @@ impl Walker<'_, '_> {
         else {
             return None;
         };
+        // git reads its user config where `XDG_CONFIG_HOME` says, which must be known if set.
+        let config_home = if self.context.exported.contains("XDG_CONFIG_HOME") {
+            Some(
+                self.context
+                    .environment
+                    .get("XDG_CONFIG_HOME")
+                    .cloned()
+                    .flatten()?,
+            )
+        } else {
+            None
+        };
         Some(Probe {
             dir,
             git: git.clone(),
             home: self.context.environment.get("HOME").cloned().flatten(),
+            config_home,
         })
     }
 
