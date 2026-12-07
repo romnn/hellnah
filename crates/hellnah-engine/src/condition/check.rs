@@ -190,6 +190,31 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Checks that each entry of the `[let]` list `name` is what `predicate` takes.
+    fn check_list(
+        &self,
+        argument: &IdedExpr,
+        predicate: Predicate,
+        name: &str,
+    ) -> Result<(), Rejected> {
+        let check: Check = match predicate {
+            Predicate::Flag => check_spelling,
+            Predicate::Arg => check_glob,
+            Predicate::Inside | Predicate::Outside => crate::policy::check_pattern,
+            Predicate::Value => return Ok(()),
+        };
+        let holds = match predicate {
+            Predicate::Flag => "holds options",
+            Predicate::Arg => "holds globs",
+            Predicate::Inside | Predicate::Outside | Predicate::Value => "is a location",
+        };
+        for entry in self.lets.get(name).into_iter().flatten() {
+            check(entry)
+                .map_err(|problem| reject(argument, format!("`{name}` {holds} here: {problem}")))?;
+        }
+        Ok(())
+    }
+
     fn predicate(
         &mut self,
         node: &IdedExpr,
@@ -226,6 +251,10 @@ impl<'a> Walk<'a> {
                     check_spelling(text).map_err(|problem| reject(argument, problem))?;
                     written.push(Argument::Text(text.to_string()));
                 }
+                Expr::Literal(LiteralValue::String(text)) if predicate == Predicate::Arg => {
+                    check_glob(text).map_err(|problem| reject(argument, problem))?;
+                    written.push(Argument::Text(text.to_string()));
+                }
                 // The option alone, whose value the call returns.
                 Expr::Literal(LiteralValue::String(text))
                     if predicate == Predicate::Value && !text.contains('=') =>
@@ -236,20 +265,7 @@ impl<'a> Walk<'a> {
                 Expr::Ident(name)
                     if self.lets.contains_key(name) && predicate != Predicate::Value =>
                 {
-                    if predicate == Predicate::Flag {
-                        for spelling in self.lets.get(name).into_iter().flatten() {
-                            check_spelling(spelling).map_err(|problem| {
-                                reject(argument, format!("`{name}` holds options here: {problem}"))
-                            })?;
-                        }
-                    }
-                    if predicate.takes_locations() {
-                        for pattern in self.lets.get(name).into_iter().flatten() {
-                            crate::policy::check_pattern(pattern).map_err(|problem| {
-                                reject(argument, format!("`{name}` is a location here: {problem}"))
-                            })?;
-                        }
-                    }
+                    self.check_list(argument, predicate, name)?;
                     self.ident(argument, name)?;
                     written.push(Argument::Let(name.clone()));
                 }
@@ -267,6 +283,7 @@ impl<'a> Walk<'a> {
                     let takes = match predicate {
                         Predicate::Flag => "options in quotes or `[let]` lists",
                         Predicate::Value => "one option in quotes, without a value",
+                        Predicate::Arg => "globs in quotes or `[let]` lists",
                         Predicate::Inside | Predicate::Outside => {
                             "locations: `[let]` lists or built-in locations"
                         }
@@ -366,6 +383,16 @@ fn macro_body(comprehension: &ComprehensionExpr) -> Option<&IdedExpr> {
 }
 
 /// Returns why a word is not an option spelling `flag()` can find, such as `-f`, `--force` or
+/// Checks one entry of a `[let]` list a predicate takes, returning why it is wrong.
+type Check = fn(&str) -> Result<(), String>;
+
+/// Returns why a text is no glob an argument can match, if it is not.
+fn check_glob(text: &str) -> Result<(), String> {
+    crate::pattern::Glob::parse(text)
+        .map(|_| ())
+        .ok_or_else(|| format!("{text:?} is no glob hellnah can read"))
+}
+
 /// `--chmod=+x`, if it is not. A value after `=` may hold anything.
 fn check_spelling(spelling: &str) -> Result<(), String> {
     let name = spelling.split_once('=').map_or(spelling, |(name, _)| name);

@@ -210,6 +210,13 @@ Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Wr
   and `""` when the call does not give it, or gives it without its optional value. It is unknown
   when any word of the call may give the option, when the call gives it twice with different
   values, and for a switch, which takes no value, so use `flag()` for that;
+- `arg()`, true when one of the call's arguments, its words that are neither options nor their
+  values, after the words the rule's `command` names, matches one of the globs it names, such as
+  `arg("main", "release/*")`. It takes globs in quotes or `[let]` lists. It is false when no
+  argument can match, and unknown when an argument hellnah cannot read could, or when a word may
+  be an option it cannot place. An allow states which arguments it allows, as in
+  `command = "gh workflow run"`, `when = "arg(ci_workflows)"`, since a workflow also goes by its
+  name and its ID;
 - `flags`, every option the call gives, global options such as git's `-C` included, each once by
   its long name where the program has one, so `-s` is `--squash`, and a negation such as
   `--no-verify` as written. It is unknown when any word may be an option `hellnah` cannot place,
@@ -227,7 +234,7 @@ Arithmetic, `?:`, `has()`, indexing such as `args[0]` and building strings fail 
 name the subject does not provide, a value of the wrong type and a pattern that does not compile.
 A misspelled or misplaced name therefore never leaves a rule silently unable to answer.
 
-On a file-tool call, a `"*"` rule's `flag()` and `dynamic_code` are false, `flags` is empty,
+On a file-tool call, a `"*"` rule's `flag()`, `arg()` and `dynamic_code` are false, `flags` is empty,
 `value()` is `""` and `args` is unknown.
 
 When `hellnah` cannot work out a value, such as whether `git push "$branch"` forces, the value is

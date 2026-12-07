@@ -746,6 +746,61 @@ fn git_calls_know_their_repository() -> Result<()> {
     Ok(())
 }
 
+/// `arg()` matches a call's arguments, its words that are neither options nor their values,
+/// against globs: true when one matches, false when none can, unknown when one is unknown.
+#[gtest]
+fn arg_matches_arguments() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/deploy"]
+
+        [let]
+        ci_workflows = ["ci.yml", "lint*"]
+
+        [options]
+        "deploy run" = { "--ref" = 1, "-f" = 1 }
+
+        [[rule]]
+        command = ["gh workflow run", "deploy run"]
+        when = "arg(ci_workflows)"
+        then = "allow"
+
+        [[rule]]
+        command = "git push"
+        when = 'arg("main")'
+        then = "ask"
+    "#})?;
+    for (command, decision) in [
+        ("gh workflow run ci.yml", Decision::Allow),
+        ("gh workflow run lint-go.yml", Decision::Allow),
+        ("gh workflow run release.yml", Decision::LetHarnessDecide),
+        ("gh workflow run \"$workflow\"", Decision::LetHarnessDecide),
+        // gh's model reads no options of `workflow run`, so a word may be an option's value.
+        ("gh workflow run --ref main ci.yml", Decision::LetHarnessDecide),
+        // An option's value is no argument.
+        ("deploy run --ref main ci.yml", Decision::Allow),
+        ("deploy run --ref ci.yml release.yml", Decision::LetHarnessDecide),
+        ("deploy run -f ci.yml release.yml", Decision::LetHarnessDecide),
+        ("git push origin main", Decision::AskUser),
+        ("git push origin feat", Decision::LetHarnessDecide),
+        // The command word is not an argument, but a word spelled like it is.
+        ("git push push main", Decision::AskUser),
+        ("git -C push push origin feat", Decision::LetHarnessDecide),
+        // One argument known to match is enough.
+        ("git push \"$remote\" main", Decision::AskUser),
+    ] {
+        expect_that!(
+            policy.decide_example(command).decision,
+            eq(decision),
+            "{command}"
+        );
+    }
+    Ok(())
+}
+
 /// Exceeding a budget is opaque.
 #[gtest]
 fn bounds_are_opaque() -> Result<()> {

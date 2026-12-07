@@ -33,6 +33,7 @@ use crate::models::{
     options::{Given, Occurrence, Reading},
 };
 use crate::path::{AbsPath, Place};
+use crate::pattern::Glob;
 use crate::policy::{Locations, Named, Policy};
 use crate::repo::Repo;
 use crate::truth::Truth;
@@ -202,8 +203,11 @@ impl Condition {
             else {
                 return self.read(result);
             };
-            // Only `flag()` and `value()` read their arguments as option spellings.
-            let spelled = if matches!(call.predicate, Predicate::Flag | Predicate::Value) {
+            // `flag()` and `value()` read their arguments as option spellings, `arg()` as globs.
+            let spelled = if matches!(
+                call.predicate,
+                Predicate::Flag | Predicate::Value | Predicate::Arg
+            ) {
                 self.spelled(&call.arguments)
             } else {
                 Vec::new()
@@ -559,7 +563,17 @@ fn answer(
                 known(location.outside(effect, &own))
             }
         }
-        (Predicate::Flag | Predicate::Value, View::Access { .. })
+        (
+            Predicate::Arg,
+            View::Run {
+                run, named, policy, ..
+            },
+        ) => {
+            let command = named.map_or(&[][..], |named| named.subcommand.as_slice());
+            let globs: Vec<Glob> = spelled.iter().filter_map(|text| Glob::parse(text)).collect();
+            matched(&arguments(policy, run, command)?, &globs).map(Value::Bool)
+        }
+        (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
         | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => None,
     }
 }
@@ -596,11 +610,94 @@ fn occurrences(policy: &Policy, run: &Run) -> Option<Vec<Vec<Occurrence>>> {
     )
 }
 
-/// Answers a question about the options of each reading of a run, or `None` unless every
-/// reading gives the same answer.
-fn agreed<T: PartialEq>(
-    readings: &[Vec<Occurrence>],
-    question: impl Fn(&[Occurrence]) -> Option<T>,
+/// Returns whether one of the arguments matches one of the globs in every reading: true when one
+/// does, false when none can, and `None` when an argument whose text is unknown decides it.
+fn matched(readings: &[Vec<Option<String>>], globs: &[Glob]) -> Option<bool> {
+    agreed(readings, |arguments| {
+        let matches = |argument: &Option<String>| {
+            argument
+                .as_ref()
+                .map(|text| globs.iter().any(|glob| glob.matches(text, false)))
+        };
+        if arguments.iter().any(|argument| matches(argument) == Some(true)) {
+            Some(true)
+        } else if arguments.iter().all(|argument| matches(argument) == Some(false)) {
+            Some(false)
+        } else {
+            None
+        }
+    })
+}
+
+/// Returns the run's arguments, its words that are neither options nor their values, after the
+/// `command` words a rule names, once for each reading of its options, each `None` where its
+/// text is unknown; or `None` when a word may be an option no reading places.
+fn arguments(policy: &Policy, run: &Run, command: &[String]) -> Option<Vec<Vec<Option<String>>>> {
+    let Some(program) = &run.program else {
+        return Some(vec![Vec::new()]);
+    };
+    let readings: Vec<Vec<Option<String>>> = match &program.options {
+        Reading::Known(readings) => readings
+            .iter()
+            .map(|parsed| {
+                (!parsed.uncertain()).then(|| {
+                    parsed
+                        .operands()
+                        .into_iter()
+                        .map(|arg| arg.literal().map(str::to_owned))
+                        .collect()
+                })
+            })
+            .collect::<Option<_>>()?,
+        Reading::Unknown => return None,
+        Reading::Raw => {
+            let args = program.args.get(program.leading.words..)?;
+            let arities = policy.arities();
+            let words = if arities.lists(&program.name) {
+                arities.operands(&program.name, args)?
+            } else if raw_absent(args) == Truth::No {
+                args.iter()
+                    .map(|arg| arg.literal().map(str::to_owned))
+                    .collect::<Option<_>>()?
+            } else {
+                return None;
+            };
+            vec![words.into_iter().map(Some).collect()]
+        }
+    };
+    // The command words a model reads before its own options are not among the arguments; the
+    // others start them, and must be there.
+    let mut consumed = 0;
+    for arg in program.args.get(..program.leading.words).unwrap_or_default() {
+        if command
+            .get(consumed)
+            .is_some_and(|word| arg.literal() == Some(word.as_str()))
+        {
+            consumed += 1;
+        }
+    }
+    let rest = command.get(consumed..)?;
+    readings
+        .into_iter()
+        .map(|mut words| {
+            let starts = words.len() >= rest.len()
+                && words
+                    .iter()
+                    .zip(rest)
+                    .all(|(word, wanted)| word.as_deref() == Some(wanted.as_str()));
+            starts.then(|| {
+                words.drain(..rest.len());
+                words
+            })
+        })
+        .collect()
+}
+
+/// Answers a question about each reading of a run, its options or its arguments, or `None`
+/// unless every reading gives the same answer.
+fn agreed<Item, T: PartialEq>(
+    readings: &[Vec<Item>],
+    question: impl Fn(&[Item]) -> Option<T>,
 ) -> Option<T> {
     let mut answers = readings.iter().map(|given| question(given));
     let first = answers.next()??;

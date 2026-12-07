@@ -139,6 +139,16 @@ impl Arities {
         Some(occurrences)
     }
 
+    /// Returns the words of `args` that are neither listed options nor their values, the
+    /// command words included, or `None` when a word the table cannot read may be either.
+    pub(crate) fn operands(&self, program: &str, args: &[Arg]) -> Option<Vec<String>> {
+        let reading = self.read(program, args);
+        reading
+            .rest
+            .is_empty()
+            .then(|| reading.words.into_iter().map(str::to_owned).collect())
+    }
+
     /// Returns whether the table lists options at some prefix of `program`.
     pub(crate) fn lists(&self, program: &str) -> bool {
         self.by_prefix
