@@ -1435,11 +1435,9 @@ mod tests {
                 .map(|digit| char::from(u8::try_from(n >> (5 * digit) & 31).unwrap()))
                 .collect::<String>()
         };
-        let longest = verdict(
-            (0..3000)
-                .map(|n| triggered(escaped(n), &"\u{1}".repeat(MAX_REASONS_BYTES)))
-                .collect(),
-        );
+        let mut longest: Vec<_> = (0..3000).map(|n| triggered(escaped(n), "")).collect();
+        longest[0].1 = "\u{1}".repeat(MAX_REASONS_BYTES);
+        let longest = verdict(longest);
         let told = Told::of(&longest).cut();
         let printed = serde_json::json!({
             "decision": told.decision.name(),
