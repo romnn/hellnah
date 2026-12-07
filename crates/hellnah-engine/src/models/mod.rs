@@ -62,6 +62,13 @@ pub(crate) struct Behavior {
     pub(crate) options: Reading,
     /// The options before the subcommand, which `options` leaves out.
     pub(crate) leading: Leading,
+    /// The directory, relative to the working directory, whose repository a git call acts on,
+    /// or `None` when the call names its repository otherwise or is no git call.
+    pub(crate) repository: Option<Arg>,
+    /// Whether the program changes the state of a git repository only through the effects it
+    /// reports, as the file and text models do, and no git call does, since one may run helpers
+    /// from its config.
+    pub(crate) keeps_repositories: bool,
 }
 
 /// A symlink a program makes.
@@ -94,6 +101,8 @@ impl Behavior {
                 },
                 words: 0,
             },
+            repository: None,
+            keeps_repositories: false,
         }
     }
 
@@ -259,6 +268,24 @@ pub(crate) fn has_model(program: &str) -> bool {
 /// Returns what a program's model says an invocation does, or `None` without a model.
 fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
     let args = invocation.args;
+    reporting(invocation)
+        .map(|behavior| Behavior {
+            keeps_repositories: true,
+            ..behavior
+        })
+        .or_else(|| match invocation.name {
+            "git" => Some(git::behavior(args, invocation.assigned)),
+            "gh" => Some(gh::behavior(args)),
+            "kubectl" => Some(kubectl::behavior(args, invocation.assigned)),
+            "tmux" => Some(tmux::behavior(args)),
+            "uv" => Some(wrappers::uv(args, invocation.stdin)),
+            _ => None,
+        })
+}
+
+/// Returns what a file or text program's model says an invocation does: models that report
+/// every change their program makes, and run other programs only as children the walk reads.
+fn reporting(invocation: &Invocation<'_>) -> Option<Behavior> {
     wrappers::behavior(invocation)
         .or_else(|| shells::behavior(invocation))
         .or_else(|| files::behavior(invocation))
@@ -266,14 +293,7 @@ fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
         .or_else(|| sed::behavior(invocation))
         .or_else(|| find::behavior(invocation))
         .or_else(|| text::behavior(invocation))
-        .or_else(|| readers::behavior(invocation.name, args))
-        .or_else(|| match invocation.name {
-            "git" => Some(git::behavior(args, invocation.assigned)),
-            "gh" => Some(gh::behavior(args)),
-            "kubectl" => Some(kubectl::behavior(args, invocation.assigned)),
-            "tmux" => Some(tmux::behavior(args)),
-            _ => None,
-        })
+        .or_else(|| readers::behavior(invocation.name, invocation.args))
 }
 
 /// Returns the words an argv starts with, before its first option or word whose text is

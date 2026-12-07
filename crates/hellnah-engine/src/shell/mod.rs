@@ -9,11 +9,14 @@ mod state;
 mod walk;
 mod words;
 
+use std::rc::Rc;
+
 use crate::execution::{Effect, Stream};
 use crate::fs::{Changes, Filesystem, FsView};
 use crate::models::EffectSpec;
 use crate::path::Place;
 use crate::policy::Evaluator;
+use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
 
 use state::{Cwd, Function, State};
@@ -70,8 +73,9 @@ pub(crate) fn analyze(
     context: &Context,
     fs: &dyn Filesystem,
     evaluator: &mut Evaluator<'_>,
+    lookups: &Rc<Lookups>,
 ) {
-    let mut walker = Walker::new(fs, context, evaluator, dialect.clone());
+    let mut walker = Walker::new(fs, context, evaluator, dialect.clone(), Rc::clone(lookups));
     let changes = Changes::default();
     let cwd = start_cwd(
         cwd,

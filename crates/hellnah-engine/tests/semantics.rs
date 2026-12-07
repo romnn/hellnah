@@ -663,6 +663,89 @@ fn recording_writes_spends_no_budget() -> Result<()> {
     Ok(())
 }
 
+/// A git call the policy trusts knows the repository it acts on, a linked worktree's main
+/// checkout and whether a rebase is in progress, unless a step before it may have changed what
+/// git would report.
+#[gtest]
+fn git_calls_know_their_repository() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = [
+          "/w/src/main.rs", "/wt/x/README.md", "/r/.git/rebase-merge/", "/tmp/",
+          "/a/.git/rebase-apply/applying", "/a/.git/rebase-merge/", "/d/.git/",
+        ]
+        executables = ["/usr/bin/git", "/usr/bin/cat", "/usr/bin/cargo", "/w/tools/git"]
+        links = { "/d/.git/rebase-merge" = "/gone" }
+        repositories = [
+          { worktree = "/w" },
+          { worktree = "/wt/x", git_dir = "/w/.git/worktrees/x", checkout = "/w" },
+          { worktree = "/r" },
+          { worktree = "/a" },
+          { worktree = "/d" },
+        ]
+
+        [[rule]]
+        command = ["git push", "git init"]
+        when = 'repo.checkout == "/w"'
+        then = "allow"
+
+        [[rule]]
+        command = "git checkout"
+        when = "repo.rebasing"
+        then = "deny"
+
+        [[rule]]
+        command = ["git status", "git checkout", "cat", "cargo", "echo"]
+        then = "allow"
+    "#})?;
+    for (command, decision) in [
+        ("git push", Decision::Allow),
+        ("git -C /wt/x push", Decision::Allow),
+        ("git -C /r push", Decision::LetHarnessDecide),
+        ("cd /tmp && git push", Decision::LetHarnessDecide),
+        ("git -C /r checkout x", Decision::AlwaysDeny),
+        ("git checkout x", Decision::Allow),
+        // As git does, `rebase-apply` with `applying` is `git am`, and a marker is followed.
+        ("git -C /a checkout x", Decision::Allow),
+        ("git -C /d checkout x", Decision::AskUser),
+        // A git the policy does not trust is never run to ask.
+        ("./tools/git push", Decision::LetHarnessDecide),
+        // `init` acts on the repository it names.
+        ("git init /r", Decision::LetHarnessDecide),
+        // A program known to change nothing keeps the answer.
+        ("cat src/main.rs && git push", Decision::Allow),
+        // Any change, any git call, or a program that may do anything, does not.
+        ("git status && git push", Decision::LetHarnessDecide),
+        ("git checkout main && git push", Decision::LetHarnessDecide),
+        ("cargo build && git push", Decision::LetHarnessDecide),
+        ("echo x > notes.txt; git push", Decision::LetHarnessDecide),
+        ("git push | cat > notes.txt", Decision::LetHarnessDecide),
+        // Something that points git elsewhere leaves the repository unknown.
+        ("git --git-dir=/r/.git push", Decision::LetHarnessDecide),
+        ("GIT_DIR=/r/.git git push", Decision::LetHarnessDecide),
+    ] {
+        expect_that!(
+            policy.decide_example(command).decision,
+            eq(decision),
+            "{command}"
+        );
+    }
+    // Only a git call has a repository to ask about.
+    let error = Policy::parse(indoc! {r#"
+        [[rule]]
+        command = "ls"
+        when = "repo.rebasing"
+        then = "deny"
+    "#})
+    .err()
+    .map(|err| err.to_string());
+    expect_that!(error, some(contains_substring("known only for git calls")));
+    Ok(())
+}
+
 /// Exceeding a budget is opaque.
 #[gtest]
 fn bounds_are_opaque() -> Result<()> {

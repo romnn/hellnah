@@ -9,8 +9,8 @@ use super::state::{Cwd, Function, Outcomes, State, Value, shell_reads};
 use super::walk::{MAX_DEPTH, Part, Ran, Walker, merge_streams};
 use super::words::Mode;
 use crate::execution::{
-    Arg, Effect, EffectKind, Execution, Identity, Operation, Program, Recursion, Run, Stream,
-    Subcommand, Target,
+    Arg, Effect, EffectKind, Execution, Identity, Operation, Probe, Program, Recursion, Run,
+    Stream, Subcommand, Target,
 };
 use crate::fs::{Entry, FsView, Touched};
 use crate::models::options::{Leading, Reading};
@@ -415,6 +415,7 @@ impl Walker<'_, '_> {
             facts: Vec::new(),
             effects,
             transparent: true,
+            repository: None,
         };
         self.emit(&state, &Execution::Run(Box::new(run.clone())));
         self.record_changes(&mut state, &run.effects, true);
@@ -829,7 +830,10 @@ impl Walker<'_, '_> {
         };
         // A model describes the program it is named after, which only a trusted file is.
         let vouched = self.trusted(&program);
+        // The lookup runs the program, which it may only when the policy trusts it.
+        let repository = behavior.repository.as_ref().filter(|_| vouched);
         let run = Run {
+            repository: self.repository_lookup(&state, repository, &program.identity),
             program: Some(program),
             facts,
             effects: effects.clone(),
@@ -842,16 +846,11 @@ impl Walker<'_, '_> {
             .filter_map(|link| self.new_link(&state, link))
             .collect();
         self.record_changes(&mut state, &effects, vouched);
-        // A script the model says it runs is code the walk does not read, wherever the script
-        // is, and may change any file.
-        if behavior
-            .effects
-            .iter()
-            .any(|spec| spec.kind == EffectKind::Execute)
-        {
-            state.changes.record_everything();
-            self.trace.touch(Touched::Everything);
-        }
+        self.note_repositories(
+            &mut state,
+            builtin || vouched && behavior.keeps_repositories,
+        );
+        self.note_scripts(&mut state, &behavior.effects);
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
             state.changes.link(path, target);
@@ -912,6 +911,63 @@ impl Walker<'_, '_> {
             }
             Place::Exact(_) | Place::Below(_) | Place::Unknown => Place::Unknown,
         }
+    }
+
+    /// Records that a script a model says its program runs may have changed any file: it is
+    /// code the walk does not read, wherever the script is.
+    fn note_scripts(&self, state: &mut State, specs: &[EffectSpec]) {
+        if specs.iter().any(|spec| spec.kind == EffectKind::Execute) {
+            state.changes.record_everything();
+            self.trace.touch(Touched::Everything);
+        }
+    }
+
+    /// Records that a program ran that may have changed a git repository's state, unless it
+    /// `keeps` it.
+    fn note_repositories(&self, state: &mut State, keeps: bool) {
+        if !keeps {
+            state.changes.change_repositories();
+            self.trace.touch(Touched::Repositories);
+        }
+    }
+
+    /// Returns how to ask which repository a git run acts on: in the directory its model names,
+    /// with the git that runs, and only where nothing in the environment points git elsewhere.
+    fn repository_lookup(
+        &self,
+        state: &State,
+        directory: Option<&Arg>,
+        identity: &Identity,
+    ) -> Option<Probe> {
+        /// The variables git reads that leave which repository it acts on, and its config, alone.
+        const HARMLESS: &[&str] = &[
+            "GIT_EDITOR",
+            "GIT_PAGER",
+            "GIT_SEQUENCE_EDITOR",
+            "GIT_TERMINAL_PROMPT",
+        ];
+        let directory = directory?.literal()?;
+        let Identity::File(Place::Exact(git)) = identity else {
+            return None;
+        };
+        let moved = state.environment_changed(&self.context.exported)
+            || self
+                .context
+                .exported
+                .iter()
+                .any(|name| name.starts_with("GIT_") && !HARMLESS.contains(&name.as_str()));
+        if moved {
+            return None;
+        }
+        let Place::Exact(dir) = physical_place(&self.view(state), &state.cwd, directory, true)
+        else {
+            return None;
+        };
+        Some(Probe {
+            dir,
+            git: git.clone(),
+            home: self.context.environment.get("HOME").cloned().flatten(),
+        })
     }
 
     /// Looks a command name up in `PATH` as the shell does, returning the object of the first
@@ -1047,6 +1103,7 @@ impl Walker<'_, '_> {
             facts: Vec::new(),
             effects,
             transparent: false,
+            repository: None,
         };
         self.emit(state, &Execution::Run(Box::new(run)));
     }

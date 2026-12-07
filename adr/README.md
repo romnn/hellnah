@@ -17,3 +17,4 @@
 | [13](0013-hellnah-test-validates-a-policy.md) | `hellnah test` validates a policy, and every load runs the same checks |
 | [14](0014-every-failure-is-a-deny.md) | Every failure hellnah can reach is a deny |
 | [15](0015-the-hook-command-never-changes.md) | The hook command never changes |
+| [16](0016-repository-state-from-read-only-git.md) | Repository state comes from read-only git, and is unknown on doubt |

@@ -240,6 +240,17 @@ const COMMANDS: &str = "\
     sparse-checkout stash status submodule switch symbolic-ref tag update-index update-ref \
     var version worktree write-tree";
 
+/// Returns whether one of git's own options points it at a repository or config other than the
+/// one it finds.
+fn points_elsewhere(globals: &[Item]) -> bool {
+    globals.iter().any(|item| {
+        matches!(item, Item::Flag { option, .. }
+            if ["git-dir", "work-tree", "namespace", "bare", "c", "config-env"]
+                .iter()
+                .any(|name| option.is(name)))
+    })
+}
+
 /// git's own options before the subcommand that the model reads, which git reads by their exact
 /// spelling.
 const GLOBAL: &[Opt] = &[
@@ -362,6 +373,10 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         opaque = Some("git push may run a program from its command line or push submodules");
     }
     let mut behavior = place(behavior, &command, repository_paths, cwd.as_ref());
+    let elsewhere = points_elsewhere(&behavior.leading.options.items);
+    // `init` and `clone` act on the repository their operand names.
+    let named = matches!(command.as_str(), "init" | "clone");
+    behavior.repository = (!elsewhere && !named).then(|| cwd.unwrap_or_else(|| literal(".")));
     if let Some(reason) = opaque {
         behavior.children.push(Child::Opaque(reason));
     }

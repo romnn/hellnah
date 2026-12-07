@@ -23,7 +23,9 @@ use crate::decision::Decision;
 use crate::execution::EffectKind;
 use crate::fs::Fixture;
 use crate::models;
+use crate::path::AbsPath;
 use crate::pattern::PathPattern;
+use crate::repo::Repo;
 use crate::request::Action;
 
 #[cfg(test)]
@@ -160,6 +162,20 @@ struct FixtureFile {
     /// Character devices, such as `/dev/null`.
     #[serde(default)]
     devices: Vec<String>,
+    /// The git repositories in it, as git reports them; a directory in none is in no
+    /// repository.
+    #[serde(default)]
+    repositories: Vec<RepositoryFile>,
+}
+
+/// A repository a fixture declares, whose git directory is `<worktree>/.git` and whose main
+/// checkout is the worktree unless it says otherwise, as a linked worktree does.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepositoryFile {
+    worktree: String,
+    git_dir: Option<String>,
+    checkout: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -546,6 +562,23 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
         fixture
             .add_device(device)
             .ok_or_else(|| absolute("device", device))?;
+    }
+    for repository in &file.repositories {
+        let path = |text: &str| AbsPath::parse(text).ok_or_else(|| absolute("repository", text));
+        let worktree = path(&repository.worktree)?;
+        let git_dir = match &repository.git_dir {
+            Some(text) => path(text)?,
+            None => worktree.child(".git"),
+        };
+        let checkout = match &repository.checkout {
+            Some(text) => path(text)?,
+            None => worktree.clone(),
+        };
+        fixture.add_repository(Repo {
+            worktree,
+            git_dir,
+            checkout: Some(checkout),
+        });
     }
     Ok(())
 }

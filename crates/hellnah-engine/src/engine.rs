@@ -39,6 +39,7 @@ pub(crate) fn decide_outcome(
     let changes = Changes::default();
     let work = Cell::new(0);
     let trace = crate::fs::Trace::default();
+    let lookups = &trace.lookups;
     let view = FsView {
         fs,
         changes: &changes,
@@ -62,7 +63,7 @@ pub(crate) fn decide_outcome(
                     evaluator.observe(&Execution::Opaque { reason }, view);
                 } else {
                     let context = &request.context;
-                    shell::analyze(command, dialect, &cwd, context, fs, &mut evaluator);
+                    shell::analyze(command, dialect, &cwd, context, fs, &mut evaluator, lookups);
                 }
                 let mut outcome = evaluator.finish();
                 for step in outcome.trace.iter_mut().flatten() {
@@ -96,6 +97,7 @@ pub(crate) fn decide_outcome(
                     .into_iter()
                     .collect(),
                 transparent: false,
+                repository: None,
             };
             let mut evaluator = new_evaluator();
             evaluator.observe(&Execution::Run(Box::new(run)), view);

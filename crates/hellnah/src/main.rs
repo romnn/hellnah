@@ -557,12 +557,14 @@ fn replay(path: Result<&Path, &str>, log: &Path) -> ExitCode {
         if line.trim_ascii().is_empty() {
             continue;
         }
-        let logged = serde_json::from_slice::<Logged>(&line).ok().and_then(|logged| {
-            Some((
-                Asked::new(logged.context, logged.actions)?,
-                Decision::from_name(&logged.decision)?,
-            ))
-        });
+        let logged = serde_json::from_slice::<Logged>(&line)
+            .ok()
+            .and_then(|logged| {
+                Some((
+                    Asked::new(logged.context, logged.actions)?,
+                    Decision::from_name(&logged.decision)?,
+                ))
+            });
         let Some((asked, before)) = logged else {
             skipped += 1;
             continue;
@@ -1459,8 +1461,14 @@ mod tests {
             read(r#"{"decision":"ask_user","triggers":["git push"],"reason":"why"}"#),
             Some(Decision::AskUser)
         );
-        assert_eq!(read(r#"{"decision":"ask","triggers":[],"reason":""}"#), None);
-        assert_eq!(read(r#"{"decision":"allow","triggers":[null],"reason":""}"#), None);
+        assert_eq!(
+            read(r#"{"decision":"ask","triggers":[],"reason":""}"#),
+            None
+        );
+        assert_eq!(
+            read(r#"{"decision":"allow","triggers":[null],"reason":""}"#),
+            None
+        );
         assert_eq!(
             read(r#"{"decision":"allow","triggers":[],"reason":"","extra":1}"#),
             None
@@ -1491,7 +1499,10 @@ mod tests {
         for verdict in [
             // A first trigger too long for any answer, before a short one.
             verdict(vec![
-                triggered(write(MAX_REASONS_BYTES), "This changes files outside the workspace."),
+                triggered(
+                    write(MAX_REASONS_BYTES),
+                    "This changes files outside the workspace.",
+                ),
                 triggered("git reset".to_owned(), "This discards work."),
             ]),
             verdict(vec![triggered(write(2 * MAX_REASONS_BYTES), "Why.")]),

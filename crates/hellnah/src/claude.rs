@@ -15,9 +15,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use hellnah_engine::{
-    Action, Context, Decision, Dialect, Environment, FileAccess,
-};
+use hellnah_engine::{Action, Context, Decision, Dialect, Environment, FileAccess};
 use serde::Deserialize;
 use serde_json::json;
 

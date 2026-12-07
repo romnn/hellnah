@@ -24,15 +24,21 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
         "watch" => watch(args),
         "strace" => strace(args, stdin),
         "time" => time(args, stdin),
-        // Only `uv run` runs a command; the model owns every other form too, which the
-        // fallback describes.
-        "uv" if args.first().and_then(Arg::literal) == Some("run") => {
-            uv_run(args.get(1..).unwrap_or_default(), stdin)
-        }
-        "uv" => super::fallback(args),
         _ => return None,
     };
     Some(behavior)
+}
+
+/// Returns the behavior of `uv`, which may build and run project code of its own before the
+/// command it runs, so it is no plain wrapper.
+pub(super) fn uv(args: &[Arg], stdin: &Stream) -> Behavior {
+    // Only `uv run` runs a command; the model owns every other form too, which the fallback
+    // describes.
+    if args.first().and_then(Arg::literal) == Some("run") {
+        uv_run(args.get(1..).unwrap_or_default(), stdin)
+    } else {
+        super::fallback(args)
+    }
 }
 
 const HELP: Opt = long("help", Takes::Nothing);

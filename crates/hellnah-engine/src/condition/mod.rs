@@ -32,8 +32,9 @@ use crate::models::{
     self,
     options::{Given, Occurrence, Reading},
 };
-use crate::path::Place;
+use crate::path::{AbsPath, Place};
 use crate::policy::{Locations, Named, Policy};
+use crate::repo::Repo;
 use crate::truth::Truth;
 
 /// What a rule is about, which decides the names its condition may read.
@@ -86,6 +87,8 @@ pub(crate) enum View<'a> {
         run: &'a Run,
         named: Option<&'a Named>,
         policy: &'a Policy,
+        /// The filesystem as the run sees it, which holds its repository.
+        fs: &'a FsView<'a>,
     },
     /// One path an execution acts on.
     Access {
@@ -379,10 +382,19 @@ fn answered(node: &mut IdedExpr, calls: &[Call]) {
 
 /// Returns a name's value for the view, or `None` when hellnah cannot work it out.
 fn value(name: Name, view: &View<'_>) -> Option<Value> {
-    let View::Run { run, named, .. } = view else {
+    let View::Run { run, named, fs, .. } = view else {
         return None;
     };
     match name {
+        Name::Checkout | Name::Rebasing => {
+            let repository = fs.repository(run.repository.as_ref()?)?;
+            Some(match name {
+                Name::Checkout => {
+                    Value::String(Arc::new(repository.checkout.as_ref()?.as_str().to_owned()))
+                }
+                _ => Value::Bool(rebasing(fs, &repository)?),
+            })
+        }
         // A run whose model reports no dynamic code runs none.
         Name::DynamicCode => match fact(run, models::DYNAMIC_CODE) {
             Some(truth) => known(truth),
@@ -431,6 +443,22 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
     }
 }
 
+/// Returns whether a rebase is in progress in a worktree, as git tells: `rebase-apply` in its
+/// git directory without `applying`, which `git am` leaves, or else `rebase-merge`; unknown
+/// when the filesystem cannot tell, or a marker is a symlink, which git follows.
+fn rebasing(fs: &FsView<'_>, repository: &Repo) -> Option<bool> {
+    let exists = |path: &AbsPath| match fs.entry_of(path)? {
+        Entry::Missing => Some(false),
+        Entry::Directory | Entry::File { .. } | Entry::Device => Some(true),
+        Entry::Symlink(_) => None,
+    };
+    let apply = repository.git_dir.child("rebase-apply");
+    if exists(&apply)? {
+        return Some(!exists(&apply.child("applying"))?);
+    }
+    exists(&repository.git_dir.child("rebase-merge"))
+}
+
 /// Returns a predicate call's answer for the view, given the strings its arguments stand for,
 /// or `None` when hellnah cannot work it out.
 fn answer(
@@ -440,7 +468,12 @@ fn answer(
     view: &View<'_>,
 ) -> Option<Value> {
     match (call.predicate, view) {
-        (Predicate::Flag, View::Run { run, named, policy }) => {
+        (
+            Predicate::Flag,
+            View::Run {
+                run, named, policy, ..
+            },
+        ) => {
             let whole_program = named.is_none_or(|named| named.subcommand.is_empty());
             known(placed(policy, run, whole_program, spelled))
         }
