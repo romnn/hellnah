@@ -64,10 +64,13 @@ Where a question is about an option, a rule reads the option itself with `flag()
 `flag("--abort")` for `git rebase`, `merge`, `cherry-pick`, `revert` and `am`,
 `flag("--interactive", "--patch")` for the git commands that prompt, and `flag("--delete-branch")`
 for `gh pr merge`. `flag()` reads the option a call gives, whatever it does there, so
-`git stash show -p`, which prints a patch, gives `--patch` too, and `git add --edit` prompts without
-either. A rule names a command, such as `command = "gh run watch"` or `command = "tmux kill-server"`,
-and a tmux command is unknown when a call may run another through a prefix, such as `kill-serv`, or
-a sequence.
+`git add -p --no-patch` gives `--patch` too, and `git add --edit` prompts without either;
+`git stash show` and `list` hand their options to diff and log, so `flag()` is unknown there. A rule
+names a command, such as `command = "gh run watch"` or `command = "tmux kill-server"`. A tmux
+command is unknown when a call may run another through a prefix, such as `kill-serv`, or a
+sequence, and a call that runs commands it does not spell out, as `run-shell`, `source-file` and
+`if-shell` do, is opaque. A command alias in tmux's own configuration is trusted, since hellnah
+cannot see it.
 
 A rule on `git push` alone can also read what the push asks the remote for. hellnah works these
 out from the command and, for a git the policy trusts, from the repository's own settings and refs,

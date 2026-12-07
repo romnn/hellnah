@@ -14,6 +14,7 @@
 use super::options::{
     Item, Leading, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short,
 };
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::repo::PushState;
@@ -64,39 +65,13 @@ static STASH_PUSH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     [STASH_SAVE, &pathspec].concat()
 });
 
-/// The options of `git stash show`, from git 2.56: its own, and those of diff's options that
-/// shape the output, so that another diff option leaves the reading uncertain.
-const STASH_SHOW: &[Opt] = &[
-    both('u', "include-untracked", Takes::Nothing),
-    long("only-untracked", Takes::Nothing),
-    both('p', "patch", Takes::Nothing),
-    long("stat", Takes::Optional),
-    long("numstat", Takes::Nothing),
-    long("shortstat", Takes::Nothing),
-    long("name-only", Takes::Nothing),
-    long("name-status", Takes::Nothing),
-    long("summary", Takes::Nothing),
-];
-
-/// The options of `git stash list` the model reads, those of log's options that shape the
-/// output, so that another log option leaves the reading uncertain.
-const STASH_LIST: &[Opt] = &[
-    both('p', "patch", Takes::Nothing),
-    long("stat", Takes::Optional),
-    long("oneline", Takes::Nothing),
-    long("name-only", Takes::Nothing),
-    long("name-status", Takes::Nothing),
-];
-
-/// Returns the options of a `git stash` subcommand other than `push` and `save`, from git 2.56;
-/// `branch`, `clear`, `create` and `import` take none.
+/// Returns the options of a `git stash` subcommand other than `push`, `save`, `show` and
+/// `list`, from git 2.56; `branch`, `clear`, `create` and `import` take none.
 fn stash_options(subcommand: &str) -> &'static [Opt] {
     const POP: &[Opt] = &[long("index", Takes::Nothing), QUIET];
     const STORE: &[Opt] = &[both('m', "message", Takes::Value), QUIET];
     const EXPORT: &[Opt] = &[long("print", Takes::Nothing), long("to-ref", Takes::Value)];
     match subcommand {
-        "show" => STASH_SHOW,
-        "list" => STASH_LIST,
         "pop" | "apply" => POP,
         "drop" => &[QUIET],
         "store" => STORE,
@@ -117,6 +92,9 @@ fn stash(args: &[Arg]) -> Behavior {
         Some((Arg::Literal(word), _)) if word.starts_with('-') => {
             (args, STASH_PUSH.as_slice(), true)
         }
+        // `show` and `list` hand their words to diff and log, whose options the model does not
+        // read in full.
+        Some((Arg::Literal(word), _)) if word == "show" || word == "list" => return fallback(args),
         Some((Arg::Literal(word), rest)) => {
             return Behavior {
                 options: Reading::Known(vec![git_parse(rest, stash_options(word))]),
@@ -269,19 +247,29 @@ const GLOBAL: &[Opt] = &[
     long("icase-pathspecs", Takes::Nothing),
 ];
 
-pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
+pub(super) fn behavior(args: &[Arg], assigned: &[String], exported: &BTreeSet<String>) -> Behavior {
     let mut behavior = call(args);
-    let config = keys_set(&behavior, args, assigned);
+    let config = keys_set(&behavior, args, assigned, exported);
     behavior.lists = vec![(CONFIG, config), (ENV, Some(assigned.to_vec()))];
     behavior
 }
 
 /// Returns the config keys a call sets, from its options before the subcommand and a
 /// `git config` write, or `None` when that is unknown.
-fn keys_set(behavior: &Behavior, args: &[Arg], assigned: &[String]) -> Option<Vec<String>> {
+fn keys_set(
+    behavior: &Behavior,
+    args: &[Arg],
+    assigned: &[String],
+    exported: &BTreeSet<String>,
+) -> Option<Vec<String>> {
     // A variable whose name starts with `GIT_CONFIG` may pass settings, as
-    // `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` do, or name a file git reads them from.
-    if assigned.iter().any(|name| name.starts_with("GIT_CONFIG")) {
+    // `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` do, or name a file git reads them from,
+    // whether the command sets it or the environment already holds it.
+    if assigned
+        .iter()
+        .chain(exported)
+        .any(|name| name.starts_with("GIT_CONFIG"))
+    {
         return None;
     }
     // A call whose options before the subcommand are unread may set any key.
@@ -300,8 +288,23 @@ fn keys_set(behavior: &Behavior, args: &[Arg], assigned: &[String]) -> Option<Ve
             keys.push(setting_key(option, setting.literal()?));
         }
     }
-    if command.first().map(String::as_str) == Some("config") {
-        keys.extend(config_keys(args.get(behavior.leading.words..)?)?);
+    let rest = args.get(behavior.leading.words..)?;
+    match command.first().map(String::as_str) {
+        Some("config") => keys.extend(config_keys(rest)?),
+        // A new repository takes the settings `--config` and a template give it.
+        Some("clone" | "init") => {
+            let sets = rest.iter().any(|word| {
+                word.literal().is_none_or(|text| {
+                    text.starts_with("-c")
+                        || text.starts_with("--config")
+                        || text.starts_with("--template")
+                })
+            });
+            if sets {
+                return None;
+            }
+        }
+        _ => {}
     }
     // An include reads a file whose settings no key here names.
     let includes = keys.iter().any(|key| {
@@ -1663,4 +1666,41 @@ fn pinned_lease(parsed: &Parsed, state: Option<&PushState>, remote: Option<&str>
         return None;
     }
     Some(!forced_by_config(state, remote) && ids.iter().all(|length| *length == state.id_length))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::{CONFIG, behavior};
+    use crate::execution::Arg;
+
+    /// Returns the keys a git argv sets, as `git.config` lists them.
+    fn config(words: &[&str], exported: &[&str]) -> Option<Vec<String>> {
+        let args: Vec<Arg> = words
+            .iter()
+            .map(|word| Arg::Literal((*word).to_owned()))
+            .collect();
+        let exported: BTreeSet<String> = exported.iter().map(|name| (*name).to_owned()).collect();
+        behavior(&args, &[], &exported)
+            .lists
+            .into_iter()
+            .find(|(name, _)| *name == CONFIG)
+            .and_then(|(_, keys)| keys)
+    }
+
+    /// Settings from the environment, a new repository's options or an include leave the keys a
+    /// call sets unknown.
+    #[test]
+    fn config_keys_are_unknown_where_settings_come_from_elsewhere() {
+        assert_eq!(config(&["commit"], &[]), Some(Vec::new()));
+        assert_eq!(config(&["commit"], &["GIT_CONFIG_COUNT"]), None);
+        assert_eq!(
+            config(&["clone", "--config", "user.name=x", "u"], &[]),
+            None
+        );
+        assert_eq!(config(&["clone", "-cuser.name=x", "u"], &[]), None);
+        assert_eq!(config(&["init", "--template=/t"], &[]), None);
+        assert_eq!(config(&["clone", "u"], &[]), Some(Vec::new()));
+    }
 }

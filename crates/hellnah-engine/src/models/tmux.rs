@@ -9,7 +9,7 @@
 //! runs other commands or types into a pane, or the end of the last session can stop a server.
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, parse, short};
-use super::{Behavior, Leading, fallback};
+use super::{Behavior, Child, Leading, fallback};
 use crate::execution::{Arg, Subcommand};
 
 /// tmux's global options, before its first command: `2c:CDdf:hlL:NqS:T:uUvV`.
@@ -56,6 +56,24 @@ const COMMANDS: &str = "\
     suspend-client suspendc swap-pane swapp swap-window swapw switch-client switchc \
     switch-mode unbind-key unbind unlink-window unlinkw wait-for wait";
 
+/// The commands that run other tmux commands, from a file, a shell's output, a key or a prompt,
+/// with their built-in aliases.
+const DELEGATES: &[&str] = &[
+    "source-file",
+    "source",
+    "run-shell",
+    "run",
+    "if-shell",
+    "if",
+    "confirm-before",
+    "confirm",
+    "command-prompt",
+    "display-menu",
+    "menu",
+    "display-popup",
+    "popup",
+];
+
 /// What a tmux call does.
 pub(super) fn behavior(args: &[Arg]) -> Behavior {
     let parsed = parse(
@@ -77,7 +95,18 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         Some(first) if !parsed.uncertain() => {
             // Every word from the first command on is an operand of its own.
             let command = args.len() - (parsed.items.len() - first);
-            behavior.subcommand = subcommand(&parsed.operands());
+            let words = parsed.operands();
+            behavior.subcommand = subcommand(&words);
+            // These run tmux commands the call does not spell out.
+            if let Subcommand::Known(name) = &behavior.subcommand
+                && name
+                    .first()
+                    .is_some_and(|name| DELEGATES.contains(&name.as_str()))
+            {
+                behavior.children.push(Child::Opaque(
+                    "tmux runs commands the call does not spell out",
+                ));
+            }
             let items = parsed.items.get(..first).unwrap_or_default().to_vec();
             behavior.leading = Leading {
                 options: Parsed {

@@ -280,7 +280,11 @@ fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
             ..behavior
         })
         .or_else(|| match invocation.name {
-            "git" => Some(git::behavior(args, invocation.assigned)),
+            "git" => Some(git::behavior(
+                args,
+                invocation.assigned,
+                invocation.exported,
+            )),
             "gh" => Some(gh::behavior(args)),
             "kubectl" => Some(kubectl::behavior(args, invocation.assigned)),
             "tmux" => Some(tmux::behavior(args)),

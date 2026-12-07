@@ -518,12 +518,12 @@ fn flag_reads_aborts_and_prompts() {
             "git stash pop --index",
             Truth::No,
         ),
-        // `show` takes diff's `-p`, which prints a patch.
+        // `show` and `list` hand their options to diff and log, which the model does not read.
         (
             "flag(\"--patch\")",
             "git stash",
             "git stash show -p",
-            Truth::Yes,
+            Truth::Unknown,
         ),
         (
             "flag(\"--patch\")",

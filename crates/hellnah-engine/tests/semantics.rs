@@ -2498,9 +2498,10 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
             Unknown,
         ),
         ("git stash -p", Ask),
-        // `show` takes diff's `-p`, which `flag()` reads as given.
+        // `show` hands its options to diff, which the model does not read, so the rule asks.
         ("git stash show -p", Ask),
-        ("git stash show --stat", Defer),
+        ("git stash show --stat", Ask),
+        ("git stash show", Defer),
         ("git rebase --abort", Ask),
         ("git merge --abort", Ask),
         ("git rebase --continue", Defer),
@@ -2721,6 +2722,10 @@ fn tmux_default_server() -> Result<()> {
         ("tmux -L agent-fix ls", Defer),
         ("tmux ls", Defer),
         ("tmux send-keys -t x \"$cmd\" Enter", Defer),
+        // A command that runs other tmux commands is opaque.
+        ("tmux run-shell 'tmux kill-server'", Unknown),
+        ("tmux source-file /tmp/x.conf", Unknown),
+        ("tmux if-shell true kill-server", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

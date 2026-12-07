@@ -213,7 +213,11 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
                 _ => (Name::List(models::git::ENV), Type::Strings),
             })
         }
-        _ if let Some((_, replacement)) = RETIRED.iter().find(|(name, _)| *name == spelling) => {
+        _ if RETIRED.iter().any(|(name, _)| *name == spelling) => {
+            let replacement = RETIRED
+                .iter()
+                .find(|(name, _)| *name == spelling)
+                .map_or("", |(_, replacement)| *replacement);
             Err(format!("`{spelling}` is retired; write {replacement}"))
         }
         _ => match spelling.split_once('.') {
