@@ -756,7 +756,9 @@ fn arg_matches_arguments() -> Result<()> {
 
         [fixture]
         paths = ["/w/.env"]
-        executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/deploy", "/usr/bin/tar"]
+        executables = [
+          "/usr/bin/gh", "/usr/bin/git", "/usr/bin/deploy", "/usr/bin/tar", "/usr/bin/docker",
+        ]
 
         [let]
         ci_workflows = ["ci.yml", "lint*"]
@@ -764,7 +766,8 @@ fn arg_matches_arguments() -> Result<()> {
 
         [options]
         "deploy run" = { "--ref" = 1, "-f" = 1 }
-        tar = { "--exclude" = 1 }
+        "tar tf" = { "--exclude" = 1 }
+        "docker compose" = { "-f" = 1 }
 
         [[rule]]
         command = ["gh workflow run", "deploy run"]
@@ -779,6 +782,15 @@ fn arg_matches_arguments() -> Result<()> {
         [[rule]]
         command = "tar"
         when = '!arg("sample.txt")'
+        then = "allow"
+
+        [[rule]]
+        command = "docker compose up"
+        when = 'arg("db")'
+        then = "ask"
+
+        [[rule]]
+        command = "docker compose up"
         then = "allow"
 
         [[rule]]
@@ -808,6 +820,9 @@ fn arg_matches_arguments() -> Result<()> {
         // `tar tf` takes `--exclude` as its archive, so `sample.txt` may be a member.
         ("tar tf --exclude sample.txt", Decision::LetHarnessDecide),
         ("tar tf archive.tar other.txt", Decision::Allow),
+        // A word between the command words leaves every word a candidate.
+        ("docker compose -f compose.yml up web", Decision::Allow),
+        ("docker compose -f compose.yml up db", Decision::AskUser),
         // Only a model places arguments; a table cannot rule a word out.
         ("deploy run --ref main ci.yml", Decision::LetHarnessDecide),
         (

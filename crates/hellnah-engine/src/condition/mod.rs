@@ -712,7 +712,12 @@ fn arguments(run: &Run, command: &[String]) -> Option<Vec<Vec<Word>>> {
                 .iter()
                 .zip(command)
                 .all(|(word, wanted)| word.text.as_deref() == Some(wanted.as_str()));
-            starts.then(|| words.get(command.len()..).unwrap_or_default().to_vec())
+            if starts {
+                return words.get(command.len()..).map(<[Word]>::to_vec);
+            }
+            // Options may come between the command words of a program the walk does not model,
+            // as in `docker compose -f x up`, and then every word stays a candidate.
+            (!words.iter().any(|word| word.placed)).then_some(words)
         })
         .collect()
 }
