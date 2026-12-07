@@ -112,10 +112,11 @@ examples = [
   { command = "git push --no-force origin main", expect = "ask" },
   # The remote's push mapping can force `main`, so the force of the plain push is unknown.
   { command = "git push origin main", expect = "ask" },
-  # A lease that names the commit it expects overwrites nothing else, as after a rebase, unless
-  # a ref has the name of an abbreviated one; a later `--no-force-with-lease` drops an earlier
-  # lease. Configuration may still push submodules, so each asks.
+  # A lease that names the full commit it expects overwrites nothing else, as after a rebase;
+  # without the repository's object format, whether 40 digits are a full id is unknown, so it
+  # asks. An abbreviated id is no pin, and a later `--no-force-with-lease` drops an earlier
+  # lease, which leaves configuration that may push submodules, so that asks.
   { command = "git push --force-with-lease=main:0123456789abcdef0123456789abcdef01234567 origin main:main", expect = "ask" },
-  { command = "git push --force-with-lease=main:c9b2915 origin main:main", expect = "ask" },
+  { command = "git push --force-with-lease=main:c9b2915 origin main:main", expect = "deny" },
   { command = "git push --force-with-lease --no-force-with-lease origin main:main", expect = "ask" },
 ]

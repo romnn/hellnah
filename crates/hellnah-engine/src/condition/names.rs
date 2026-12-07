@@ -42,6 +42,23 @@ pub(crate) enum Name {
     Checkout,
     /// Whether a rebase is in progress in the worktree a git call acts on.
     Rebasing,
+    /// What a `git push` asks for.
+    Push(PushName),
+}
+
+/// What a `git push` asks for, as `git.<name>` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PushName {
+    /// The remote refs it updates.
+    Pushed,
+    /// The remote refs it deletes.
+    Deleted,
+    /// The default branch of the remote it pushes to.
+    RemoteDefault,
+    /// Whether it may overwrite a ref without a fast-forward.
+    Force,
+    /// Whether it forces only through pinned leases.
+    PinnedLease,
 }
 
 /// A predicate a condition may call, each taking strings or `[let]` lists and meaning "any of".
@@ -147,6 +164,22 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
             })
         }
         "read_only" => fact(subject, None, "read_only").map(|fact| (Name::Fact(fact), Type::Bool)),
+        "git.pushed" | "git.deleted" | "git.remote_default" | "git.pinned_lease" | "git.force"
+            if pushes(subject) || spelling != "git.force" =>
+        {
+            if !pushes(subject) {
+                return Err(format!(
+                    "`{spelling}` is known only for `git push`; name it in the rule's `command`"
+                ));
+            }
+            Ok(match spelling {
+                "git.pushed" => (Name::Push(PushName::Pushed), Type::Strings),
+                "git.deleted" => (Name::Push(PushName::Deleted), Type::Strings),
+                "git.remote_default" => (Name::Push(PushName::RemoteDefault), Type::String),
+                "git.force" => (Name::Push(PushName::Force), Type::Bool),
+                _ => (Name::Push(PushName::PinnedLease), Type::Bool),
+            })
+        }
         "repo.checkout" | "repo.rebasing" => {
             let git = matches!(subject, Subject::Commands(commands)
                 if commands.iter().all(|named| named.program == "git"));
@@ -170,6 +203,14 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
             _ => Err(format!("hellnah knows no name `{spelling}`")),
         },
     }
+}
+
+/// Returns whether every command of a subject is `git push`, whose push facts the resolver
+/// works out from the repository.
+fn pushes(subject: &Subject) -> bool {
+    matches!(subject, Subject::Commands(commands) if commands.iter().all(|named| {
+        named.program == "git" && named.subcommand.first().is_some_and(|word| word == "push")
+    }))
 }
 
 /// Returns a fact every command of the subject reports, or why one does not, with the facts it

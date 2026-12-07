@@ -78,13 +78,14 @@ executables = [
 links = { "/w/etc-link" = "/etc", "/w/ssh-link" = "/h/.ssh" }
 devices = ["/dev/null"]
 
-# A refspec without a colon goes through the remote's push mapping, which can force it, and
-# configuration can make any push also push submodules, which can go through their own mappings,
-# so only an explicit `src:dst` without `+` that pushes no submodule is surely not a force push;
-# hellnah asks about a plain `git push origin main`, since it cannot tell.
+# A lease is a force push too, unless every lease is pinned to a full commit id. A refspec
+# without a colon goes through the remote's push mapping, which can force it, and configuration
+# can make any push also push submodules, so without the repository's settings only an explicit
+# `src:dst` without `+` that pushes no submodule is surely not a force push; hellnah asks about
+# a plain `git push origin main` it cannot read the repository for.
 [[rule]]
 command = "git push"
-when = "git.force || git.unpinned_lease"
+when = "git.force && !git.pinned_lease"
 then = "deny"
 reason = "Force pushes rewrite shared history."
 examples = [

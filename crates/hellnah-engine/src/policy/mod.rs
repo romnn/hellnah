@@ -25,7 +25,7 @@ use crate::fs::Fixture;
 use crate::models;
 use crate::path::AbsPath;
 use crate::pattern::PathPattern;
-use crate::repo::Repo;
+use crate::repo::{PushState, Repo};
 use crate::request::Action;
 
 #[cfg(test)]
@@ -176,6 +176,14 @@ struct RepositoryFile {
     worktree: String,
     git_dir: Option<String>,
     checkout: Option<String>,
+    /// The branch `HEAD` names, as a full ref; `HEAD` is detached without one.
+    head: Option<String>,
+    /// The settings a push reads, by key.
+    #[serde(default)]
+    config: BTreeMap<String, String>,
+    /// Local refs as full names, a symbolic one written `<name> -> <target>`.
+    #[serde(default)]
+    refs: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -574,11 +582,27 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
             Some(text) => path(text)?,
             None => worktree.clone(),
         };
-        fixture.add_repository(Repo {
-            worktree,
-            git_dir,
-            checkout: Some(checkout),
-        });
+        let refs = repository
+            .refs
+            .iter()
+            .map(|text| match text.split_once(" -> ") {
+                Some((name, target)) => (name.to_owned(), Some(target.to_owned())),
+                None => (text.clone(), None),
+            })
+            .collect();
+        let push = PushState {
+            head: repository.head.clone(),
+            config: repository.config.clone().into_iter().collect(),
+            refs,
+        };
+        fixture.add_repository(
+            Repo {
+                worktree,
+                git_dir,
+                checkout: Some(checkout),
+            },
+            push,
+        );
     }
     Ok(())
 }

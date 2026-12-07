@@ -12,7 +12,7 @@ use std::time::Instant;
 use crate::execution::Probe;
 use crate::path::AbsPath;
 use crate::pattern::{Glob, PathPattern};
-use crate::repo::{self, Lookups, Repo};
+use crate::repo::{self, Lookups, PushState, Repo};
 use crate::truth::Truth;
 
 /// What a path names, without following a final symlink.
@@ -54,6 +54,17 @@ pub trait Filesystem {
     fn repository(&self, _probe: &Probe, _deadline: Instant) -> Option<Arc<Repo>> {
         None
     }
+
+    /// Returns what a push from a git run's directory reads, with the local refs its sources
+    /// `names` may stand for, giving up at `deadline`: unknown unless the filesystem can tell.
+    fn push(
+        &self,
+        _probe: &Probe,
+        _names: &[String],
+        _deadline: Instant,
+    ) -> Option<Arc<PushState>> {
+        None
+    }
 }
 
 /// The host's filesystem.
@@ -67,6 +78,10 @@ impl Filesystem for RealFilesystem {
 
     fn repository(&self, probe: &Probe, deadline: Instant) -> Option<Arc<Repo>> {
         repo::probe(probe, deadline)
+    }
+
+    fn push(&self, probe: &Probe, names: &[String], deadline: Instant) -> Option<Arc<PushState>> {
+        repo::push(probe, names, deadline)
     }
 
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
@@ -149,13 +164,22 @@ const fn executable(_: &AbsPath) -> Truth {
 pub(crate) struct Fixture {
     entries: BTreeMap<AbsPath, Entry>,
     /// The repositories it declares; a directory in none is in no repository.
-    repositories: Vec<Arc<Repo>>,
+    repositories: Vec<(Arc<Repo>, Arc<PushState>)>,
 }
 
 impl Fixture {
-    /// Declares a repository.
-    pub(crate) fn add_repository(&mut self, repository: Repo) {
-        self.repositories.push(Arc::new(repository));
+    /// Declares a repository, with what a push from it reads.
+    pub(crate) fn add_repository(&mut self, repository: Repo, push: PushState) {
+        self.repositories
+            .push((Arc::new(repository), Arc::new(push)));
+    }
+
+    /// Returns the innermost declared repository whose worktree holds a probe's directory.
+    fn declared(&self, probe: &Probe) -> Option<&(Arc<Repo>, Arc<PushState>)> {
+        self.repositories
+            .iter()
+            .filter(|(repository, _)| probe.dir.is_at_or_below(&repository.worktree))
+            .max_by_key(|(repository, _)| repository.worktree.as_str().len())
     }
 
     /// Adds a file the shell may not execute, or a directory when the text ends with `/`.
@@ -248,11 +272,13 @@ impl Filesystem for Fixture {
 
     /// The innermost declared repository whose worktree holds the directory.
     fn repository(&self, probe: &Probe, _deadline: Instant) -> Option<Arc<Repo>> {
-        self.repositories
-            .iter()
-            .filter(|repository| probe.dir.is_at_or_below(&repository.worktree))
-            .max_by_key(|repository| repository.worktree.as_str().len())
-            .cloned()
+        self.declared(probe)
+            .map(|(repository, _)| Arc::clone(repository))
+    }
+
+    /// Every ref the repository declares, of which the push reads those it needs.
+    fn push(&self, probe: &Probe, _names: &[String], _deadline: Instant) -> Option<Arc<PushState>> {
+        self.declared(probe).map(|(_, push)| Arc::clone(push))
     }
 
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
@@ -530,6 +556,17 @@ impl FsView<'_> {
         let repository = self.trace.lookups.repository(self.fs, probe)?;
         self.trace.touch(Touched::Repository);
         Some(repository)
+    }
+
+    /// Returns what a push from a git run's directory reads, with the local refs its sources
+    /// `names` may stand for, under the same conditions as [`Self::repository`].
+    pub(crate) fn push(&self, probe: &Probe, names: &[String]) -> Option<Arc<PushState>> {
+        if self.changes.reach_repositories() {
+            return None;
+        }
+        let push = self.trace.lookups.push(self.fs, probe, names)?;
+        self.trace.touch(Touched::Repository);
+        Some(push)
     }
 
     /// Returns what a resolved path names, or `None` when that is unknown or changed.

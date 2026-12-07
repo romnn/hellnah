@@ -25,14 +25,48 @@ pub struct Repo {
     pub(crate) checkout: Option<AbsPath>,
 }
 
+/// What git reads to work out what a push asks for, from one repository.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PushState {
+    /// The branch `HEAD` names, as a full ref, or `None` when it is detached.
+    pub(crate) head: Option<String>,
+    /// The settings that bear on a push, in the order git reads them, repeated keys included.
+    pub(crate) config: Vec<(String, String)>,
+    /// Local refs, each with the ref it points to when it is symbolic: at least those a source
+    /// of the push may name and every remote's `HEAD`.
+    pub(crate) refs: Vec<(String, Option<String>)>,
+}
+
+impl PushState {
+    /// Returns every value of a setting, in order; git compares section and key names without
+    /// regard to case.
+    pub(crate) fn values(&self, key: &str) -> Vec<&str> {
+        self.config
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(key))
+            .map(|(_, value)| value.as_str())
+            .collect()
+    }
+
+    /// Returns the last value of a setting, which is the one git uses.
+    pub(crate) fn value(&self, key: &str) -> Option<&str> {
+        self.values(key).last().copied()
+    }
+}
+
 /// How long all of a decision's lookups may take together, after which each gives no answer.
 const BUDGET: Duration = Duration::from_secs(1);
+
+/// A push lookup: where git starts, and the names the push's sources give.
+type PushQuery = (Probe, Vec<String>);
 
 /// The repositories a decision has looked up, across every shell reading of its command, so
 /// that each is asked once and all of them within one budget.
 #[derive(Default)]
 pub(crate) struct Lookups {
     answers: RefCell<BTreeMap<Probe, Option<Arc<Repo>>>>,
+    /// What a push reads, by probe and the names its sources give.
+    pushes: RefCell<BTreeMap<PushQuery, Option<Arc<PushState>>>>,
     /// When the lookups give up, set by the first.
     deadline: Cell<Option<Instant>>,
 }
@@ -43,17 +77,114 @@ impl Lookups {
         if let Some(answer) = self.answers.borrow().get(probe) {
             return answer.clone();
         }
-        let deadline = self
-            .deadline
-            .get()
-            .unwrap_or_else(|| Instant::now() + BUDGET);
-        self.deadline.set(Some(deadline));
-        let answer = fs.repository(probe, deadline);
+        let answer = fs.repository(probe, self.deadline());
         self.answers
             .borrow_mut()
             .insert(probe.clone(), answer.clone());
         answer
     }
+
+    /// Returns what a push from a probe's directory reads, with the local refs its sources
+    /// `names` may stand for, asking `fs` the first time.
+    pub(crate) fn push(
+        &self,
+        fs: &dyn Filesystem,
+        probe: &Probe,
+        names: &[String],
+    ) -> Option<Arc<PushState>> {
+        let key = (probe.clone(), names.to_vec());
+        if let Some(answer) = self.pushes.borrow().get(&key) {
+            return answer.clone();
+        }
+        let answer = fs.push(probe, names, self.deadline());
+        self.pushes.borrow_mut().insert(key, answer.clone());
+        answer
+    }
+
+    /// Returns when the decision's lookups give up, which the first sets.
+    fn deadline(&self) -> Instant {
+        let deadline = self
+            .deadline
+            .get()
+            .unwrap_or_else(|| Instant::now() + BUDGET);
+        self.deadline.set(Some(deadline));
+        deadline
+    }
+}
+
+/// The settings a push reads: its defaults, remotes, branches' upstreams, URL rewrites and the
+/// object format, which fixes how long a full object id is.
+const PUSH_SETTINGS: &str = r"^(push|remote|remotes|branch|url)\.|^extensions\.objectformat$";
+
+/// Asks git what a push from a probe's directory reads, with the local refs `names` may stand
+/// for, and gives up at `deadline`. A name that is no plain ref name gives no answer.
+pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option<Arc<PushState>> {
+    let plain = |name: &String| {
+        !name.is_empty()
+            && !name.starts_with('-')
+            && !name.contains(['*', '?', '[', '\\', ' ', '\0'])
+    };
+    if !names.iter().all(plain) {
+        return None;
+    }
+    let head = match run(probe, &["symbolic-ref", "-q", "HEAD"], deadline)? {
+        (0, output) => Some(line(&output)?),
+        (1, _) => None,
+        _ => return None,
+    };
+    let config = match run(
+        probe,
+        &["config", "-z", "--get-regexp", PUSH_SETTINGS],
+        deadline,
+    )? {
+        (0, output) => settings(&output)?,
+        (1, _) => Vec::new(),
+        _ => return None,
+    };
+    let mut args = vec![
+        "for-each-ref".to_owned(),
+        "--format=%(refname)%00%(symref)".to_owned(),
+        "refs/remotes/*/HEAD".to_owned(),
+    ];
+    for name in names {
+        for prefix in ["refs/", "refs/tags/", "refs/heads/", "refs/remotes/"] {
+            args.push(format!("{prefix}{name}"));
+        }
+        args.push(format!("refs/remotes/{name}/HEAD"));
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let refs = query(probe, &args, deadline)?
+        .split(|&byte| byte == b'\n')
+        .filter(|record| !record.is_empty())
+        .map(|record| {
+            let text = std::str::from_utf8(record).ok()?;
+            let (name, target) = text.split_once('\0')?;
+            Some((
+                name.to_owned(),
+                (!target.is_empty()).then(|| target.to_owned()),
+            ))
+        })
+        .collect::<Option<_>>()?;
+    Some(Arc::new(PushState { head, config, refs }))
+}
+
+/// Returns the one line of git's output, without its newline.
+fn line(output: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(output.strip_suffix(b"\n")?).ok()?;
+    (!text.contains('\n')).then(|| text.to_owned())
+}
+
+/// Reads `git config -z` output: each setting is its key, a newline, its value and a NUL.
+fn settings(output: &[u8]) -> Option<Vec<(String, String)>> {
+    output
+        .strip_suffix(b"\0")?
+        .split(|&byte| byte == 0)
+        .map(|record| {
+            let text = std::str::from_utf8(record).ok()?;
+            let (key, value) = text.split_once('\n').unwrap_or((text, ""));
+            Some((key.to_owned(), value.to_owned()))
+        })
+        .collect()
 }
 
 /// Asks git which repository a directory is in, and gives up at `deadline`.
@@ -82,7 +213,7 @@ pub(crate) fn probe(probe: &Probe, deadline: Instant) -> Option<Arc<Repo>> {
 /// Returns the worktree a probe's directory is in, its git directory and the one its
 /// repository's worktrees share.
 fn locate(probe: &Probe, deadline: Instant) -> Option<[AbsPath; 3]> {
-    let output = run(
+    let output = query(
         probe,
         &[
             "rev-parse",
@@ -96,11 +227,15 @@ fn locate(probe: &Probe, deadline: Instant) -> Option<[AbsPath; 3]> {
     paths(&output).try_into().ok()
 }
 
-/// Runs read-only git in the probe's directory and returns its output, which a few paths keep
-/// well within a pipe's capacity, or `None` when it fails or is still running at `deadline`.
+/// The most output a query may give, past which it gives no answer.
+const OUTPUT_CAP: u64 = 1 << 20;
+
+/// Runs read-only git in the probe's directory and returns its exit code and output, or `None`
+/// when it cannot start, gives more than [`OUTPUT_CAP`], or is still running at `deadline`.
 ///
 /// git sees only `HOME` and a fixed `PATH` from the environment, and writes no trace or lock.
-fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
+/// A thread reads the output while git runs, so a full pipe cannot stall it.
+fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<(i32, Vec<u8>)> {
     if Instant::now() >= deadline {
         return None;
     }
@@ -127,9 +262,19 @@ fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
         command.env("HOME", home);
     }
     let mut child = command.spawn().ok()?;
-    loop {
+    let stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut output = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(stdout, OUTPUT_CAP + 1),
+            &mut output,
+        )
+        .ok()
+        .map(|_| output)
+    });
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
+            Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(2)),
             // Waiting on a child stuck in the kernel could outlast the hook's own deadline, so
             // another thread reaps it.
@@ -138,10 +283,18 @@ fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
                 std::thread::spawn(move || child.wait());
                 return None;
             }
-            Ok(Some(_)) | Err(_) => return None,
+            Err(_) => return None,
         }
-    }
-    child.wait_with_output().ok().map(|output| output.stdout)
+    };
+    let output = reader.join().ok()??;
+    let within = u64::try_from(output.len()).is_ok_and(|length| length <= OUTPUT_CAP);
+    let code = status.code()?;
+    within.then_some((code, output))
+}
+
+/// Runs a query that must succeed, and returns its output.
+fn query(probe: &Probe, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
+    run(probe, args, deadline).and_then(|(code, output)| (code == 0).then_some(output))
 }
 
 /// Splits git's output into the absolute paths it holds, one per line, or none unless every
@@ -215,6 +368,21 @@ mod tests {
         assert_eq!(repository.git_dir, checkout.child(".git"));
         assert_eq!(repository.checkout, Some(checkout.clone()));
         assert_eq!(probe(&at(&checkout), Instant::now()), None);
+        // A push reads the current branch, its settings and the refs it may name.
+        let configured = std::process::Command::new(git.as_str())
+            .args(["-C", checkout.as_str(), "config", "remote.origin.url", "o"])
+            .status()
+            .unwrap();
+        assert!(configured.success());
+        let push = super::push(&at(&checkout), &["HEAD".to_owned()], later).expect("push state");
+        assert!(
+            push.head
+                .as_deref()
+                .is_some_and(|head| head.starts_with("refs/heads/"))
+        );
+        assert_eq!(push.value("remote.origin.url"), Some("o"));
+        assert_eq!(push.refs, Vec::new());
+        assert_eq!(super::push(&at(&checkout), &["-x".to_owned()], later), None);
         assert_eq!(probe(&at(&absolute(&root)), later), None);
         // A linked worktree's main checkout is the worktree of the git directory it shares, even
         // when that directory is kept apart; git older than 2.42 cannot add one without a

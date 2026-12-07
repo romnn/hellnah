@@ -23,7 +23,7 @@ use cel::{Context, ExecutionError, IdedExpr, Program, Value};
 
 use check::{Argument, Walk};
 pub(crate) use names::is_built_in;
-use names::{Name, Predicate};
+use names::{Name, Predicate, PushName};
 
 use crate::execution::{Arg, Effect, EffectKind, Run};
 use crate::fs::Entry;
@@ -398,6 +398,30 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
                 }
                 _ => Value::Bool(rebasing(fs, &repository)?),
             })
+        }
+        Name::Push(wanted) => {
+            let program = run.program.as_ref()?;
+            let Reading::Known(readings) = &program.options else {
+                return None;
+            };
+            let [parsed] = readings.as_slice() else {
+                return None;
+            };
+            let sources = models::git::push_sources(parsed);
+            let state = run
+                .repository
+                .as_ref()
+                .and_then(|probe| fs.push(probe, &sources));
+            let push = models::git::resolve_push(parsed, state.as_deref());
+            match wanted {
+                PushName::Pushed => push.pushed.as_deref().map(strings),
+                PushName::Deleted => push.deleted.as_deref().map(strings),
+                PushName::RemoteDefault => push
+                    .remote_default
+                    .map(|name| Value::String(Arc::new(name))),
+                PushName::Force => push.force.map(Value::Bool),
+                PushName::PinnedLease => push.pinned_lease.map(Value::Bool),
+            }
         }
         // A run whose model reports no dynamic code runs none.
         Name::DynamicCode => match fact(run, models::DYNAMIC_CODE) {

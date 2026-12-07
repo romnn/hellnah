@@ -16,6 +16,8 @@ use super::options::{
     parse, short,
 };
 use std::rc::Rc;
+
+use crate::repo::PushState;
 use std::sync::LazyLock;
 
 use super::{Behavior, Child, fallback, join, literal};
@@ -1159,4 +1161,376 @@ fn commit(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     };
     let interactive = parsed.has("interactive") || parsed.has("patch");
     vec![("interactive", Truth::from_bool(interactive))]
+}
+
+/// What a `git push` asks the remote for, as far as the local repository settles it; each is
+/// `None` where it does not. These are the refs the client requests: the remote's own aliases
+/// and hooks are trusted (ADR 17).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Push {
+    /// The remote refs it updates, as full names.
+    pub(crate) pushed: Option<Vec<String>>,
+    /// The remote refs it deletes, as full names.
+    pub(crate) deleted: Option<Vec<String>>,
+    /// The default branch of the remote it pushes to, as git last saw it, as a full name.
+    pub(crate) remote_default: Option<String>,
+    /// Whether it may overwrite a ref without a fast-forward, a lease included.
+    pub(crate) force: Option<bool>,
+    /// Whether it forces only through leases pinned to a full object id.
+    pub(crate) pinned_lease: Option<bool>,
+}
+
+/// Returns the sources a push's refspecs name, which the repository must resolve.
+pub(crate) fn push_sources(parsed: &Parsed) -> Vec<String> {
+    let operands = parsed.operands();
+    operands
+        .get(1..)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|refspec| refspec.literal())
+        .map(|text| text.trim_start_matches('+'))
+        .map(|text| text.split_once(':').map_or(text, |(source, _)| source))
+        .filter(|source| !source.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Works out what a push asks for from its parsed argv and what the repository holds, which
+/// only the answers the argv settles alone do without.
+pub(crate) fn resolve_push(parsed: &Parsed, state: Option<&PushState>) -> Push {
+    if parsed.uncertain() {
+        return Push::default();
+    }
+    // A dry run updates nothing.
+    if parsed.has("dry-run") {
+        return Push {
+            pushed: Some(Vec::new()),
+            deleted: Some(Vec::new()),
+            force: Some(false),
+            pinned_lease: Some(false),
+            ..Push::default()
+        };
+    }
+    let argv = forced_by_argv(parsed);
+    // An explicit `src:dst` bypasses the push mappings, and git refuses a mirror with one.
+    let operands = parsed.operands();
+    let refspecs = operands.get(1..).unwrap_or_default();
+    let explicit = !refspecs.is_empty()
+        && refspecs
+            .iter()
+            .all(|refspec| refspec.literal().is_some_and(|text| text.contains(':')))
+        && parsed
+            .values("recurse-submodules")
+            .last()
+            .is_some_and(|mode| pushes_no_submodule(mode));
+    let Some(state) = state else {
+        return Push {
+            force: argv.filter(|forced| *forced || explicit),
+            pinned_lease: pinned_lease(parsed, None),
+            ..Push::default()
+        };
+    };
+    let operands = parsed.operands();
+    let (repository, refspecs) = match operands.split_first() {
+        Some((repository, refspecs)) => (Some(*repository), refspecs),
+        // `--repo` names the repository only when no operand does.
+        None => (parsed.values("repo").last().copied(), &[][..]),
+    };
+    let remote = match repository {
+        Some(repository) => repository
+            .literal()
+            .filter(|name| is_remote(state, name))
+            .map(str::to_owned),
+        None => default_remote(state),
+    };
+    let requested = remote
+        .as_deref()
+        .and_then(|remote| requested(parsed, refspecs, remote, state));
+    let (pushed, deleted) = requested.unzip();
+    Push {
+        pushed,
+        deleted,
+        remote_default: remote
+            .as_deref()
+            .and_then(|remote| remote_default(state, remote)),
+        force: match argv {
+            Some(true) => Some(true),
+            Some(false) if forced_by_config(state) => Some(true),
+            Some(false) if !recurses(parsed, state) => Some(false),
+            Some(false) | None => None,
+        },
+        pinned_lease: pinned_lease(parsed, Some(state)),
+    }
+}
+
+/// Returns whether the argv forces a push: `-f`, `--mirror`, a `+` refspec or a lease; `None`
+/// when a refspec's text is unknown.
+fn forced_by_argv(parsed: &Parsed) -> Option<bool> {
+    if parsed.has("force") || parsed.has("mirror") || !leases(parsed).is_empty() {
+        return Some(true);
+    }
+    let operands = parsed.operands();
+    let mut plus = false;
+    for refspec in operands.get(1..).unwrap_or_default() {
+        plus |= refspec.literal()?.starts_with('+');
+    }
+    Some(plus)
+}
+
+/// Returns whether the repository's config forces a push: a mirror, or a push mapping with `+`.
+fn forced_by_config(state: &PushState) -> bool {
+    state.config.iter().any(|(key, value)| {
+        let key = key.to_ascii_lowercase();
+        match setting(&key, "remote") {
+            Some("push") => value.starts_with('+'),
+            Some("mirror") => !matches!(value.as_str(), "false" | "no" | "off" | "0"),
+            _ => false,
+        }
+    })
+}
+
+/// Returns the name of a lowercase setting in a section with a subsection, such as `push` for
+/// `remote.origin.push` in `remote`.
+fn setting<'a>(key: &'a str, section: &str) -> Option<&'a str> {
+    let rest = key.strip_prefix(section)?.strip_prefix('.')?;
+    Some(rest.rsplit_once('.')?.1)
+}
+
+/// Returns whether a push may also push submodules, which push through their own config.
+fn recurses(parsed: &Parsed, state: &PushState) -> bool {
+    match parsed.values("recurse-submodules").last() {
+        Some(mode) => !pushes_no_submodule(mode),
+        None => [
+            state.value("push.recurseSubmodules"),
+            state.value("submodule.recurse"),
+        ]
+        .into_iter()
+        .any(|mode| {
+            mode.is_some_and(|mode| !matches!(mode, "check" | "no" | "false" | "off" | "0"))
+        }),
+    }
+}
+
+/// Returns the values of the leases a push gives, in order, `None` for one without a value; a
+/// `--no-force-with-lease` drops those before it.
+fn leases(parsed: &Parsed) -> Vec<Option<&Arg>> {
+    let mut leases = Vec::new();
+    for item in &parsed.items {
+        if let Item::Flag {
+            option,
+            value,
+            negated,
+            ..
+        } = item
+            && option.is("force-with-lease")
+        {
+            if *negated {
+                leases.clear();
+            } else {
+                leases.push(value.as_ref());
+            }
+        }
+    }
+    leases
+}
+
+/// Returns whether a name is a configured remote, rather than a URL, a path or a group.
+fn is_remote(state: &PushState, name: &str) -> bool {
+    !state.values(&format!("remote.{name}.url")).is_empty()
+}
+
+/// Returns the remote a push without one goes to: the branch's push remote, the default push
+/// remote, the branch's remote, or the only remote there is.
+fn default_remote(state: &PushState) -> Option<String> {
+    let branch = state.head.as_deref()?.strip_prefix("refs/heads/")?;
+    let named = state
+        .value(&format!("branch.{branch}.pushRemote"))
+        .or_else(|| state.value("remote.pushDefault"))
+        .or_else(|| state.value(&format!("branch.{branch}.remote")));
+    if let Some(name) = named {
+        return is_remote(state, name).then(|| name.to_owned());
+    }
+    let mut remotes: Vec<&str> = state
+        .config
+        .iter()
+        .filter_map(|(key, _)| {
+            let rest = key.strip_prefix("remote.")?;
+            rest.strip_suffix(".url")
+        })
+        .collect();
+    remotes.dedup();
+    match remotes.as_slice() {
+        [only] => Some((*only).to_owned()),
+        _ => None,
+    }
+}
+
+/// Returns a remote's default branch as git last saw it, from its remote-tracking `HEAD`, or
+/// `None` when a push to it may reach another URL than the one that `HEAD` came from.
+fn remote_default(state: &PushState, remote: &str) -> Option<String> {
+    let rewritten = state.config.iter().any(|(key, _)| {
+        let key = key.to_ascii_lowercase();
+        matches!(setting(&key, "url"), Some("insteadof" | "pushinsteadof"))
+    });
+    if rewritten
+        || state.values(&format!("remote.{remote}.url")).len() != 1
+        || !state.values(&format!("remote.{remote}.pushurl")).is_empty()
+    {
+        return None;
+    }
+    let head = format!("refs/remotes/{remote}/HEAD");
+    let tracking = format!("refs/remotes/{remote}/");
+    state
+        .refs
+        .iter()
+        .find(|(name, _)| *name == head)
+        .and_then(|(_, target)| target.as_deref()?.strip_prefix(tracking.as_str()))
+        .map(|branch| format!("refs/heads/{branch}"))
+}
+
+/// Returns the remote refs a push updates and deletes, or `None` when the local repository does
+/// not settle them.
+fn requested(
+    parsed: &Parsed,
+    refspecs: &[&Arg],
+    remote: &str,
+    state: &PushState,
+) -> Option<(Vec<String>, Vec<String>)> {
+    let enabled = |value: Option<&str>| {
+        value.is_some_and(|value| !matches!(value, "false" | "no" | "off" | "0"))
+    };
+    // These push refs the command does not name, or map the ones it does.
+    let enumerates = ["all", "mirror", "tags", "prune", "follow-tags"]
+        .iter()
+        .any(|name| parsed.has(name));
+    let configured = enabled(state.value(&format!("remote.{remote}.mirror")))
+        || enabled(state.value("push.followTags"))
+        || !state.values(&format!("remote.{remote}.push")).is_empty();
+    if enumerates || configured || recurses(parsed, state) {
+        return None;
+    }
+    if refspecs.is_empty() {
+        return (!parsed.has("delete")).then(|| default_push(state, remote))?;
+    }
+    let mut pushed = Vec::new();
+    let mut deleted = Vec::new();
+    for refspec in refspecs {
+        let text = refspec.literal()?.trim_start_matches('+');
+        if text.contains('*') || text == ":" {
+            return None;
+        }
+        // A destination is the name git asks the remote for only when it is a full one.
+        let full = |name: &str| name.starts_with("refs/").then(|| name.to_owned());
+        if parsed.has("delete") {
+            deleted.push(full(text)?);
+            continue;
+        }
+        match text.split_once(':') {
+            Some(("", destination)) => deleted.push(full(destination)?),
+            Some((source, destination)) => {
+                source_ref(state, source)?;
+                pushed.push(full(destination)?);
+            }
+            None => match source_ref(state, text)? {
+                Source::Ref(name)
+                    if name.starts_with("refs/heads/") || name.starts_with("refs/tags/") =>
+                {
+                    pushed.push(name);
+                }
+                Source::Ref(_) | Source::Object => return None,
+            },
+        }
+    }
+    Some((pushed, deleted))
+}
+
+/// Returns what a push without a refspec updates, as `push.default` says, or `None` when that
+/// is not one branch named in the repository.
+fn default_push(state: &PushState, remote: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let current = state.head.clone()?;
+    let branch = current.strip_prefix("refs/heads/")?;
+    let upstream_remote = state.value(&format!("branch.{branch}.remote"));
+    let upstream = state.value(&format!("branch.{branch}.merge"));
+    let mode = state
+        .value("push.default")
+        .unwrap_or("simple")
+        .to_ascii_lowercase();
+    let pushed = match mode.as_str() {
+        "nothing" => Vec::new(),
+        "current" => vec![current],
+        // `simple` pushes the branch to the same name, and to its upstream only when that is
+        // the same name.
+        "simple" if upstream_remote != Some(remote) => vec![current],
+        "simple" if upstream == Some(current.as_str()) => vec![current],
+        "upstream" | "tracking" if upstream_remote == Some(remote) => vec![upstream?.to_owned()],
+        _ => return None,
+    };
+    Some((pushed, Vec::new()))
+}
+
+/// What a refspec's source resolves to.
+enum Source {
+    /// A ref, by its full name.
+    Ref(String),
+    /// A commit that no branch holds, as a detached `HEAD` is.
+    Object,
+}
+
+/// Returns what a refspec's source resolves to, or `None` when the repository does not settle
+/// it: no ref or several, which may be an object id, the all-zero one included, which deletes.
+fn source_ref(state: &PushState, source: &str) -> Option<Source> {
+    let candidates = [
+        format!("refs/{source}"),
+        format!("refs/tags/{source}"),
+        format!("refs/heads/{source}"),
+        format!("refs/remotes/{source}"),
+        format!("refs/remotes/{source}/HEAD"),
+    ];
+    let mut found = state.refs.iter().filter(|(name, _)| {
+        candidates.contains(name) || (source.starts_with("refs/") && name == source)
+    });
+    match (found.next(), found.next()) {
+        (Some((name, None)), None) => Some(Source::Ref(name.clone())),
+        (None, None) if source == "HEAD" => {
+            Some(state.head.clone().map_or(Source::Object, Source::Ref))
+        }
+        _ => None,
+    }
+}
+
+/// Returns whether a push forces only through leases pinned to a full object id, at the
+/// repository's hash width and not all zero; without the repository, only whether it surely
+/// does not.
+fn pinned_lease(parsed: &Parsed, state: Option<&PushState>) -> Option<bool> {
+    let leases = leases(parsed);
+    let operands = parsed.operands();
+    let plus = operands
+        .get(1..)
+        .unwrap_or_default()
+        .iter()
+        .any(|refspec| refspec.literal().is_none_or(|text| text.starts_with('+')));
+    // The id each lease expects, if it is one of a full length, which one of the repository's
+    // object format is; any other lease follows what a ref resolves to when the push runs.
+    let ids: Option<Vec<usize>> = leases
+        .iter()
+        .map(|lease| {
+            let (_, expected) = (*lease)?.literal()?.split_once(':')?;
+            let id = matches!(expected.len(), 40 | 64)
+                && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && expected.bytes().any(|byte| byte != b'0');
+            id.then_some(expected.len())
+        })
+        .collect();
+    let Some(ids) = ids else {
+        return Some(false);
+    };
+    if leases.is_empty() || parsed.has("force") || parsed.has("mirror") || plus {
+        return Some(false);
+    }
+    let state = state?;
+    let width = match state.value("extensions.objectFormat") {
+        Some("sha256") => 64,
+        _ => 40,
+    };
+    Some(!forced_by_config(state) && ids.iter().all(|length| *length == width))
 }

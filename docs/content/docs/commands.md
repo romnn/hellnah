@@ -43,17 +43,54 @@ These programs have their own:
 | `tmux`                                               | `tmux.kills_default_server`               |
 
 A fact is `no` only where the command itself settles it, whatever the program's configuration says.
-Where configuration can decide it, the fact is unknown. Two examples from git:
+Where configuration can decide it, the fact is unknown.
 
-- `git push origin main` has an unknown `git.force`, since the remote's push mapping can force it.
-  `git push origin main:main` names its destination, but `push.recurseSubmodules` can push
-  submodules through their own mappings, so it is unknown too; with `--recurse-submodules=no` it is
-  `no`.
-- `git.unpinned_lease` is `yes` for a `--force-with-lease` whose expected value can move, as the
-  remote-tracking branch does when a background fetch updates it. A lease that names a commit id,
-  in full or abbreviated as `--force-with-lease=main:c9b2915` does after a rebase, is unknown, since
-  a ref with an abbreviation's name would win and a full id's length depends on the repository's
-  hash, so a rule that denies it asks instead.
+A rule on `git push` alone can also read what the push asks the remote for. hellnah works these
+out from the command and, for a git the policy trusts, from the repository's own settings and refs,
+read as `repo.*` are:
+
+- `git.pushed`, the remote refs it updates, as full names such as `refs/heads/feat/x`;
+- `git.deleted`, the remote refs it deletes, through `--delete` or `:ref`;
+- `git.remote_default`, the default branch of the remote it pushes to, as a full name, from that
+  remote's `HEAD` as git last fetched it;
+- `git.force`, whether it may overwrite a ref without a fast-forward: `-f`, `--mirror`, a `+`
+  refspec, a lease, or a forcing push mapping or mirror in the settings;
+- `git.pinned_lease`, whether it forces only through leases that name a full commit id, at the
+  repository's hash width.
+
+These are the refs the push requests. A remote can alias refs or run hooks that change others, and
+hellnah trusts it not to. Each is unknown wherever the command and the repository do not settle it:
+
+- a destination that is no full name, such as `HEAD:feat`, which git matches against the remote's
+  own refs;
+- a source that is no single local ref, which may be an object id, the all-zero one included,
+  which deletes;
+- `--all`, `--tags`, `--mirror`, `--prune`, `--follow-tags`, wildcards, submodule pushes, and a
+  remote with a push mapping;
+- a remote reached through `pushurl`, several URLs or a URL rewrite, whose default is unknown.
+
+`git push` follows `push.default` and the branch's upstream, so with `simple` it pushes the current
+branch to the same name. A policy can then allow pull request branches positively:
+
+```toml
+[[rule]]
+command = "git push"
+when = '!git.force && git.deleted == [] && git.pushed.all(r, r.startsWith("refs/heads/") && r != git.remote_default)'
+then = "allow"
+else = "ask"
+
+[[rule]]
+command = "git push"
+when = "git.force && !git.pinned_lease"
+then = "deny"
+```
+
+Without the repository, `git push origin main` has an unknown `git.force`, since the remote's push
+mapping can force it, and `git push origin main:main` names its destination but
+`push.recurseSubmodules` can push submodules through their own mappings; with
+`--recurse-submodules=no` it is `no`. An abbreviated lease such as `--force-with-lease=main:c9b2915`
+pins nothing. Whether 40 digits are a full id depends on the repository's hash, so without the
+repository a rule that denies an unpinned lease asks.
 
 ## Files
 
