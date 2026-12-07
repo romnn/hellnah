@@ -110,7 +110,8 @@ examples = [
 ]
 
 # An agent runs tmux on a server of its own, `tmux -L agent-<name>`, so that killing it leaves
-# yours alone.
+# yours alone. The `agent-` label and an explicit `-S` socket are conventions this rule trusts:
+# a socket can still be your own server's.
 [[rule]]
 command = "tmux kill-server"
 when = '!value("-L").startsWith("agent-") && value("-S") == ""'

@@ -198,6 +198,8 @@ Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Wr
   any change, git call or program without a model earlier in the command, as in
   `cargo test && git push`, for `git init` and `git clone`, and when an option or a `GIT_*`
   variable points git elsewhere;
+- `git.config`, the config keys a git call sets, and `git.env`, the variables the command line sets
+  for it, both lists of strings, which [Commands]({{< ref "commands.md#facts" >}}) describes;
 - `args`, the call's words after the program and the words the rule's `command` names. It is
   unknown when any word is, or when `hellnah` cannot tell those words apart, as in
   `git -C . reset --hard`;

@@ -167,6 +167,7 @@ mod tests {
                 identity: Identity::File(Place::Exact(absolute("/usr/bin/rm"))),
             }),
             facts: Vec::new(),
+            lists: Vec::new(),
             effects: vec![Effect {
                 kind,
                 target: Target {

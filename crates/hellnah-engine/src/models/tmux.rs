@@ -1,29 +1,16 @@
-//! tmux: whether a call asks to kill the default server.
+//! tmux: the command a call runs, after tmux's global options, such as `-L`.
 //!
-//! `kills_default_server` is yes when the call reaches the default server, through `-L default`
-//! or neither `-L` nor `-S`, and some command of its sequence is `kill-server` or an unambiguous
-//! prefix of it, and unknown for every other call. Commands are separated by a `;` word or a
-//! word that ends in an unescaped `;`. Inside a tmux session, `TMUX` picks that session's
-//! server, which may be an agent's own; the fact still reads such a call as reaching the
-//! default server, so it is denied rather than let through.
-//!
-//! No call is known not to kill it: a configured alias, a config file, a command that runs
-//! other commands or types into a pane, or the end of the last session can stop a server, and
-//! a socket path or another label may lead to the default socket. So a call to an agent's own
-//! server, such as `tmux -L agent-x kill-server`, is left to the harness.
+//! A call runs a sequence of commands, separated by a `;` word or a word that ends in an
+//! unescaped `;`, and tmux expands a prefix of a command's name, as `kill-ser` names
+//! `kill-server`.
+//! So the call's command is known only when it is the one command the call may run, written as
+//! its name or an alias, and otherwise a rule's command matches it as unknown.
+//! Configuration can still change what any call does: an alias, a config file, a command that
+//! runs other commands or types into a pane, or the end of the last session can stop a server.
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, parse, short};
-use super::{Behavior, Leading, fallback};
+use super::{Behavior, Child, Leading, fallback};
 use crate::execution::{Arg, Subcommand};
-use crate::truth::Truth;
-
-/// The fact the model defines.
-const KILLS_DEFAULT_SERVER: &str = "kills_default_server";
-
-/// The facts the model defines.
-pub(super) fn facts(_subcommand: &[String]) -> &'static [&'static str] {
-    &[KILLS_DEFAULT_SERVER]
-}
 
 /// tmux's global options, before its first command: `2c:CDdf:hlL:NqS:T:uUvV`.
 const GLOBAL: &[Opt] = &[
@@ -46,10 +33,48 @@ const GLOBAL: &[Opt] = &[
     short('T', Takes::Value),
 ];
 
-/// The shortest prefix of `kill-server` no other command shares, past `kill-session`.
-const KILL_SERVER_PREFIX: &str = "kill-ser";
+/// tmux's commands and their aliases, from tmux 3.6, each of which names its command exactly.
+const COMMANDS: &str = "\
+    attach-session attach bind-key bind break-pane breakp capture-pane capturep choose-buffer \
+    choose-client choose-tree clear-history clearhist clear-prompt-history clearphist \
+    clock-mode command-prompt confirm-before confirm copy-mode customize-mode delete-buffer \
+    deleteb detach-client detach display-menu menu display-message display display-popup \
+    popup display-panes displayp find-window findw has-session has if-shell if join-pane \
+    joinp kill-pane killp kill-server kill-session kill-window killw last-pane lastp \
+    last-window last link-window linkw list-buffers lsb list-clients lsc list-commands lscm \
+    list-keys lsk list-panes lsp list-sessions ls list-windows lsw load-buffer loadb \
+    lock-client lockc lock-server lock lock-session locks move-pane movep move-window movew \
+    new-pane newp new-session new new-window neww next-layout nextl next-window next \
+    paste-buffer pasteb pipe-pane pipep previous-layout prevl previous-window prev \
+    refresh-client refresh rename-session rename rename-window renamew resize-pane resizep \
+    resize-window resizew respawn-pane respawnp respawn-window respawnw rotate-window rotatew \
+    run-shell run save-buffer saveb select-layout selectl select-pane selectp select-window \
+    selectw send-keys send send-prefix server-access set-buffer setb set-environment setenv \
+    set-hook set-option set set-window-option setw show-buffer showb show-environment showenv \
+    show-hooks show-messages showmsgs show-options show show-prompt-history showphist \
+    show-window-options showw source-file source split-window splitw start-server start \
+    suspend-client suspendc swap-pane swapp swap-window swapw switch-client switchc \
+    switch-mode unbind-key unbind unlink-window unlinkw wait-for wait";
 
-/// What a tmux call does, with whether it asks to kill the default server.
+/// The commands that run other tmux commands, from a file, a shell's output, a key or a prompt,
+/// with their built-in aliases.
+const DELEGATES: &[&str] = &[
+    "source-file",
+    "source",
+    "run-shell",
+    "run",
+    "if-shell",
+    "if",
+    "confirm-before",
+    "confirm",
+    "command-prompt",
+    "display-menu",
+    "menu",
+    "display-popup",
+    "popup",
+];
+
+/// What a tmux call does.
 pub(super) fn behavior(args: &[Arg]) -> Behavior {
     let parsed = parse(
         args,
@@ -59,19 +84,7 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             stop_at_operand: true,
         },
     );
-    let default_server = !parsed.uncertain()
-        && parsed.values("S").is_empty()
-        && parsed
-            .values("L")
-            .last()
-            .is_none_or(|label| label.literal() == Some("default"));
-    let kills = if default_server && names_kill_server(&parsed.operands()) {
-        Truth::Yes
-    } else {
-        Truth::Unknown
-    };
     let mut behavior = fallback(args);
-    behavior.facts = vec![(KILLS_DEFAULT_SERVER, kills)];
     // The global options come before the first command, which a rule names as the subcommand;
     // the command's own options are left to the policy's `[options]` table.
     let first = parsed
@@ -82,13 +95,8 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         Some(first) if !parsed.uncertain() => {
             // Every word from the first command on is an operand of its own.
             let command = args.len() - (parsed.items.len() - first);
-            behavior.subcommand = Subcommand::Known(
-                args.get(command)
-                    .and_then(Arg::literal)
-                    .map(str::to_owned)
-                    .into_iter()
-                    .collect(),
-            );
+            let words = parsed.operands();
+            behavior.subcommand = subcommand(&words);
             let items = parsed.items.get(..first).unwrap_or_default().to_vec();
             behavior.leading = Leading {
                 options: Parsed {
@@ -109,29 +117,63 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             behavior.options = Reading::Known(vec![parsed]);
         }
     }
+    // A call that may run a command it does not name, through a word the walk cannot read, a
+    // sequence, or a command that runs others, is opaque.
+    let named = match &behavior.subcommand {
+        Subcommand::Known(name) => name
+            .first()
+            .is_none_or(|name| !DELEGATES.contains(&name.as_str())),
+        Subcommand::Partial(_) => false,
+    };
+    if !named {
+        behavior.children.push(Child::Opaque(
+            "tmux runs commands the call does not spell out",
+        ));
+    }
     behavior
 }
 
-/// Returns whether some command of a sequence is `kill-server`, by name or unambiguous prefix.
+/// Returns the command a call runs from its first command on, as a rule matches it: its name,
+/// unless the call may run another command.
+fn subcommand(words: &[&Arg]) -> Subcommand {
+    let Some(name) = words.first().and_then(|word| word.literal()) else {
+        return Subcommand::Partial(Vec::new());
+    };
+    let exact = COMMANDS.split_whitespace().any(|known| known == name);
+    if (!exact && may_name_command(name)) || name.ends_with(';') || runs_more(words) {
+        Subcommand::Partial(Vec::new())
+    } else {
+        Subcommand::Known(vec![name.to_owned()])
+    }
+}
+
+/// Returns whether tmux may read a word as a command: a command's name or alias, or a prefix of
+/// a name, which tmux expands.
+fn may_name_command(name: &str) -> bool {
+    !name.is_empty()
+        && COMMANDS
+            .split_whitespace()
+            .any(|known| known.starts_with(name))
+}
+
+/// Returns whether a sequence of command words may run a command after its first, where a word
+/// whose text is unknown may be `;` or hold several words.
 ///
-/// A word whose text is unknown may end a command, so the word after it is not read as one.
-fn names_kill_server(words: &[&Arg]) -> bool {
-    let mut at_command = true;
+/// A word after a separator that names no command makes tmux refuse the whole sequence.
+fn runs_more(words: &[&Arg]) -> bool {
+    let mut separated = false;
     for word in words {
         let Some(text) = word.literal() else {
-            at_command = false;
+            if separated || !word.is_one_word() {
+                return true;
+            }
+            separated = true;
             continue;
         };
-        let ends_command = text.ends_with(';') && !text.ends_with("\\;");
-        let name = if ends_command {
-            &text[..text.len() - 1]
-        } else {
-            text
-        };
-        if at_command && name.len() >= KILL_SERVER_PREFIX.len() && "kill-server".starts_with(name) {
+        if separated && may_name_command(text.strip_suffix(';').unwrap_or(text)) {
             return true;
         }
-        at_command = ends_command;
+        separated = text.ends_with(';') && !text.ends_with("\\;");
     }
     false
 }
@@ -139,51 +181,115 @@ fn names_kill_server(words: &[&Arg]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::behavior;
-    use crate::execution::Arg;
-    use crate::truth::Truth;
+    use crate::execution::{Arg, Subcommand};
+    use crate::models::Child;
 
-    fn kills(words: &[&str]) -> Truth {
+    fn subcommand(words: &[&str]) -> Subcommand {
         let args: Vec<Arg> = words
             .iter()
             .map(|word| Arg::Literal((*word).to_owned()))
             .collect();
-        behavior(&args).facts[0].1
+        behavior(&args).subcommand
     }
 
-    /// A named `kill-server` on the default server is a kill; nothing else is known either way.
+    /// Returns whether a call is opaque, given its words, where `None` is a word of unknown text.
+    fn opaque(words: &[Option<&str>]) -> bool {
+        let args: Vec<Arg> = words
+            .iter()
+            .map(|word| match word {
+                Some(text) => Arg::Literal((*text).to_owned()),
+                None => Arg::Unknown {
+                    prefix: String::new(),
+                    one_word: true,
+                },
+            })
+            .collect();
+        behavior(&args)
+            .children
+            .iter()
+            .any(|child| matches!(child, Child::Opaque(_)))
+    }
+
+    /// Only a call that names one command, which runs no other, is not opaque.
     #[test]
-    fn kills_the_default_server() {
-        assert_eq!(kills(&["kill-server"]), Truth::Yes);
-        assert_eq!(kills(&["-NLdefault", "--", "kill-ser"]), Truth::Yes);
+    fn a_call_that_may_run_another_command_is_opaque() {
+        assert!(!opaque(&[Some("kill-server")]));
+        assert!(!opaque(&[Some("-L"), Some("agent-x"), Some("ls")]));
+        assert!(!opaque(&[Some("-V")]));
+        assert!(opaque(&[Some("run-shell"), Some("tmux kill-server")]));
+        assert!(opaque(&[Some("-L"), Some("agent-x"), None]));
+        assert!(opaque(&[
+            Some("display-message"),
+            Some("ready;"),
+            Some("run")
+        ]));
+        assert!(opaque(&[Some("kill-serv")]));
+    }
+
+    fn known(name: &str) -> Subcommand {
+        Subcommand::Known(vec![name.to_owned()])
+    }
+
+    /// A call's command is the one it runs, after the global options, and unknown wherever the
+    /// call may run another: through a prefix tmux expands, or a sequence.
+    #[test]
+    fn reads_the_command_a_call_runs() {
+        let unknown = Subcommand::Partial(Vec::new());
+        // One command, by its name or an alias
+        assert_eq!(subcommand(&["kill-server"]), known("kill-server"));
         assert_eq!(
-            kills(&["-L", "agent-x", "-L", "default", "kill-server"]),
-            Truth::Yes
+            subcommand(&["-L", "agent-x", "kill-server"]),
+            known("kill-server")
+        );
+        assert_eq!(subcommand(&["ls"]), known("ls"));
+        assert_eq!(subcommand(&["new", "-d"]), known("new"));
+        assert_eq!(
+            subcommand(&["send-keys", "-t", "x", "a;b", "Enter"]),
+            known("send-keys")
         );
         assert_eq!(
-            kills(&["display-message", "ready", ";", "kill-server"]),
-            Truth::Yes
+            subcommand(&["display-message", "ready\\;", "kill-server"]),
+            known("display-message")
+        );
+        // A word after a separator that is no command
+        assert_eq!(
+            subcommand(&["display-message", "ready;", "Enter"]),
+            known("display-message")
+        );
+        // A prefix, which tmux expands
+        assert_eq!(subcommand(&["-NLdefault", "--", "kill-ser"]), unknown);
+        assert_eq!(subcommand(&["kill-server;"]), unknown);
+        // A sequence
+        assert_eq!(
+            subcommand(&["display-message", "ready", ";", "kill-server"]),
+            unknown
         );
         assert_eq!(
-            kills(&["display-message", "ready;", "kill-server"]),
-            Truth::Yes
+            subcommand(&["display-message", "ready;", "kill-ser"]),
+            unknown
         );
+        assert_eq!(subcommand(&["-x", "kill-server"]), unknown);
+    }
+
+    /// A word of unknown text may be `;`, so a command after it may run, or hold several words.
+    #[test]
+    fn an_unknown_word_may_separate() {
+        let args = |middle: Arg, last: &str| {
+            vec![
+                Arg::Literal("send-keys".to_owned()),
+                middle,
+                Arg::Literal(last.to_owned()),
+            ]
+        };
+        let unknown = Subcommand::Partial(Vec::new());
+        let one = Arg::Unknown {
+            prefix: String::new(),
+            one_word: true,
+        };
         assert_eq!(
-            kills(&["display-message", "ready\\;", "kill-server"]),
-            Truth::Unknown
+            behavior(&args(one.clone(), "Enter")).subcommand,
+            known("send-keys")
         );
-        assert_eq!(kills(&["display-message", "kill-server"]), Truth::Unknown);
-        assert_eq!(kills(&["kill-se"]), Truth::Unknown);
-        assert_eq!(kills(&["-L", "agent-x", "kill-server"]), Truth::Unknown);
-        assert_eq!(
-            kills(&["-L", "default", "-L", "agent-x", "kill-server"]),
-            Truth::Unknown
-        );
-        assert_eq!(
-            kills(&["-S", "/tmp/s", "-L", "default", "kill-server"]),
-            Truth::Unknown
-        );
-        assert_eq!(kills(&["-L", "./default", "kill-server"]), Truth::Unknown);
-        assert_eq!(kills(&["source-file", "x.conf"]), Truth::Unknown);
-        assert_eq!(kills(&["-x", "kill-server"]), Truth::Unknown);
+        assert_eq!(behavior(&args(one, "kill-server")).subcommand, unknown);
     }
 }

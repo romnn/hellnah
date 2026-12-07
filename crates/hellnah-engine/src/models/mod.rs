@@ -51,6 +51,9 @@ pub(crate) struct Invocation<'a> {
 pub(crate) struct Behavior {
     pub(crate) subcommand: Subcommand,
     pub(crate) facts: Vec<(&'static str, Truth)>,
+    /// The lists of strings the model reports by name, such as the config keys a git call
+    /// sets, each `None` where the model cannot tell.
+    pub(crate) lists: Vec<(&'static str, Option<Vec<String>>)>,
     pub(crate) effects: Vec<EffectSpec>,
     pub(crate) children: Vec<Child>,
     /// Whether the program only wraps its children, like `timeout`.
@@ -88,6 +91,7 @@ impl Behavior {
         Self {
             subcommand: Subcommand::Known(Vec::new()),
             facts: Vec::new(),
+            lists: Vec::new(),
             effects: Vec::new(),
             children: Vec::new(),
             transparent: false,
@@ -276,7 +280,11 @@ fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
             ..behavior
         })
         .or_else(|| match invocation.name {
-            "git" => Some(git::behavior(args, invocation.assigned)),
+            "git" => Some(git::behavior(
+                args,
+                invocation.assigned,
+                invocation.exported,
+            )),
             "gh" => Some(gh::behavior(args)),
             "kubectl" => Some(kubectl::behavior(args, invocation.assigned)),
             "tmux" => Some(tmux::behavior(args)),
@@ -323,7 +331,6 @@ pub(crate) fn declared_facts(program: &str, subcommand: &[String]) -> &'static [
         "git" => git::facts(subcommand),
         "gh" => gh::facts(subcommand),
         "kubectl" => kubectl::facts(subcommand),
-        "tmux" => tmux::facts(subcommand),
         _ => &[],
     }
 }

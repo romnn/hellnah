@@ -288,6 +288,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 identity: Identity::Builtin,
             }),
             facts: vec![(crate::models::DYNAMIC_CODE, crate::truth::Truth::Yes)],
+            lists: Vec::new(),
             effects: Vec::new(),
             transparent: true,
             repository: None,

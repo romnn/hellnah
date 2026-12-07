@@ -419,6 +419,13 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
         },
         // A fact the model does not report is unknown: knowing the program says nothing of it.
         Name::Fact(wanted) => fact(run, wanted).and_then(known),
+        Name::List(wanted) => run
+            .lists
+            .iter()
+            .find(|(list, _)| *list == wanted)?
+            .1
+            .as_deref()
+            .map(strings),
         Name::Args => {
             let program = run.program.as_ref()?;
             let skip = named.map_or(&[][..], |named| named.subcommand.as_slice());
