@@ -755,10 +755,12 @@ fn arg_matches_arguments() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
+        paths = ["/w/.env"]
         executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/deploy"]
 
         [let]
         ci_workflows = ["ci.yml", "lint*"]
+        secrets = ["/w/.env"]
 
         [options]
         "deploy run" = { "--ref" = 1, "-f" = 1 }
@@ -772,6 +774,11 @@ fn arg_matches_arguments() -> Result<()> {
         command = "git push"
         when = 'arg("main")'
         then = "ask"
+
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "deny"
     "#})?;
     for (command, decision) in [
         ("gh workflow run ci.yml", Decision::Allow),
@@ -783,8 +790,17 @@ fn arg_matches_arguments() -> Result<()> {
             "gh workflow run --ref ci.yml release.yml",
             Decision::LetHarnessDecide,
         ),
-        // An option's value is no argument.
-        ("deploy run --ref main ci.yml", Decision::Allow),
+        // gh runs the first workflow named, and reads a field's `@file`.
+        (
+            "gh workflow run release.yml ci.yml",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "gh workflow run ci.yml -F key=@/w/.env",
+            Decision::AlwaysDeny,
+        ),
+        // A table names options, but only a model places arguments.
+        ("deploy run --ref main ci.yml", Decision::LetHarnessDecide),
         (
             "deploy run --ref ci.yml release.yml",
             Decision::LetHarnessDecide,

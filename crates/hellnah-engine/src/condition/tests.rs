@@ -691,6 +691,13 @@ fn arg_reads_placed_arguments() {
             "gh workflow run --ref main ci.yml",
             Truth::Yes,
         ),
+        // gh runs only the first workflow named.
+        (
+            r#"arg("ci.yml")"#,
+            "gh workflow run",
+            "gh workflow run --ref main release.yml ci.yml",
+            Truth::Unknown,
+        ),
         // Without a reading, a word may be a value, as `f`'s is in `tar tf`.
         (
             r#"arg("sample.tar")"#,

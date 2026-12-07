@@ -703,16 +703,18 @@ fn arguments(policy: &Policy, run: &Run, command: &[String]) -> Option<Vec<Vec<W
         Reading::Raw => {
             let rest = args.get(leading..)?;
             let arities = policy.arities();
-            let (found, placed): (Vec<usize>, bool) = if arities.lists(&program.name) {
-                (arities.operands(&program.name, rest)?, true)
+            // A table names options, but cannot say that a word without a dash is no option, as
+            // `f`'s value is in `tar tf x`, so only a model places arguments.
+            let found: Vec<usize> = if arities.lists(&program.name) {
+                arities.operands(&program.name, rest)?
             } else {
-                ((0..rest.len()).collect(), false)
+                (0..rest.len()).collect()
             };
             let at = subcommand
                 .into_iter()
                 .chain(found.into_iter().map(|at| leading + at))
                 .collect();
-            vec![place(at, placed, leading)?]
+            vec![place(at, false, leading)?]
         }
     };
     readings
