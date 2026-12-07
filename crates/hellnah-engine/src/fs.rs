@@ -5,13 +5,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use crate::execution::Probe;
 use crate::path::AbsPath;
 use crate::pattern::{Glob, PathPattern};
-use crate::repo::{self, Found, Repo};
+use crate::repo::{self, Lookups, Repo};
 use crate::truth::Truth;
 
 /// What a path names, without following a final symlink.
@@ -50,8 +51,8 @@ pub trait Filesystem {
 
     /// Returns which repository a git run would act on, giving up at `deadline`: unknown
     /// unless the filesystem can tell.
-    fn repository(&self, _probe: &Probe, _deadline: Instant) -> Found {
-        Found::Unknown
+    fn repository(&self, _probe: &Probe, _deadline: Instant) -> Option<Arc<Repo>> {
+        None
     }
 }
 
@@ -64,8 +65,8 @@ impl Filesystem for RealFilesystem {
         executable(path)
     }
 
-    fn repository(&self, probe: &Probe, deadline: Instant) -> Found {
-        repo::probe(&probe.git, &probe.dir, probe.home.as_deref(), deadline)
+    fn repository(&self, probe: &Probe, deadline: Instant) -> Option<Arc<Repo>> {
+        repo::probe(probe, deadline)
     }
 
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
@@ -246,14 +247,12 @@ impl Filesystem for Fixture {
     }
 
     /// The innermost declared repository whose worktree holds the directory.
-    fn repository(&self, probe: &Probe, _deadline: Instant) -> Found {
+    fn repository(&self, probe: &Probe, _deadline: Instant) -> Option<Arc<Repo>> {
         self.repositories
             .iter()
             .filter(|repository| probe.dir.is_at_or_below(&repository.worktree))
             .max_by_key(|repository| repository.worktree.as_str().len())
-            .map_or(Found::Outside, |repository| {
-                Found::Inside(Arc::clone(repository))
-            })
+            .cloned()
     }
 
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
@@ -330,17 +329,17 @@ impl Changes {
         self.repositories = true;
     }
 
-    /// Returns whether a recorded change may change what git reports of `repository`.
-    fn reach(&self, repository: &Repo) -> bool {
+    /// Returns whether the command may have changed what git reports of any repository: it
+    /// changed a path, which may be a config file or a symlink to one, or ran a program not
+    /// known to leave repository state alone.
+    fn reach_repositories(&self) -> bool {
         self.everything
             || self.repositories
-            || self
-                .paths
-                .iter()
-                .chain(&self.written)
-                .chain(self.links.keys())
-                .any(|path| repository.reaches(path))
+            || !self.paths.is_empty()
+            || !self.written.is_empty()
+            || !self.links.is_empty()
     }
+
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
         if !self.everything {
@@ -438,8 +437,8 @@ pub(crate) enum Touched {
     Names(AbsPath),
     /// May have changed any path.
     Everything,
-    /// Read which repository a git run acts on, and found this one.
-    Repository(Arc<Repo>),
+    /// Read which repository a git run acts on.
+    Repository,
     /// May have changed a git repository's state beyond the paths it reports.
     Repositories,
 }
@@ -452,10 +451,8 @@ pub(crate) struct Trace {
     /// The part of the command the walk is in, which the walk numbers.
     pub(crate) part: Cell<usize>,
     pub(crate) touched: RefCell<Vec<(usize, Touched)>>,
-    /// The repository of each directory a lookup asked about, so that each is asked once.
-    repositories: RefCell<BTreeMap<AbsPath, Found>>,
-    /// When the decision's lookups give up, set by the first.
-    deadline: Cell<Option<Instant>>,
+    /// The decision's repository lookups, which every shell reading shares.
+    pub(crate) lookups: Rc<Lookups>,
 }
 
 impl Trace {
@@ -524,31 +521,15 @@ impl FsView<'_> {
             )
     }
 
-    /// Returns which repository a git run acts on, or unknown when a step before it may have
+    /// Returns which repository a git run acts on, or `None` when a step before it may have
     /// changed what git would report, and records the read.
-    pub(crate) fn repository(&self, probe: &Probe) -> Found {
-        let known = self.trace.repositories.borrow().get(&probe.dir).cloned();
-        let found = known.unwrap_or_else(|| {
-            let deadline = self
-                .trace
-                .deadline
-                .get()
-                .unwrap_or_else(|| Instant::now() + repo::BUDGET);
-            self.trace.deadline.set(Some(deadline));
-            let found = self.fs.repository(probe, deadline);
-            self.trace
-                .repositories
-                .borrow_mut()
-                .insert(probe.dir.clone(), found.clone());
-            found
-        });
-        if let Found::Inside(repository) = &found {
-            if self.changes.reach(repository) {
-                return Found::Unknown;
-            }
-            self.trace.touch(Touched::Repository(Arc::clone(repository)));
+    pub(crate) fn repository(&self, probe: &Probe) -> Option<Arc<Repo>> {
+        if self.changes.reach_repositories() {
+            return None;
         }
-        found
+        let repository = self.trace.lookups.repository(self.fs, probe)?;
+        self.trace.touch(Touched::Repository);
+        Some(repository)
     }
 
     /// Returns what a resolved path names, or `None` when that is unknown or changed.

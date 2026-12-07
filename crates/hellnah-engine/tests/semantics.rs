@@ -663,8 +663,9 @@ fn recording_writes_spends_no_budget() -> Result<()> {
     Ok(())
 }
 
-/// A git call knows the repository it acts on, a linked worktree's main checkout and whether a
-/// rebase is in progress, unless a step before it may have changed what git would report.
+/// A git call the policy trusts knows the repository it acts on, a linked worktree's main
+/// checkout and whether a rebase is in progress, unless a step before it may have changed what
+/// git would report.
 #[gtest]
 fn git_calls_know_their_repository() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -672,16 +673,22 @@ fn git_calls_know_their_repository() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        paths = ["/w/src/main.rs", "/wt/x/README.md", "/r/.git/rebase-merge/", "/tmp/"]
-        executables = ["/usr/bin/git", "/usr/bin/cat", "/usr/bin/cargo"]
+        paths = [
+          "/w/src/main.rs", "/wt/x/README.md", "/r/.git/rebase-merge/", "/tmp/",
+          "/a/.git/rebase-apply/applying", "/a/.git/rebase-merge/", "/d/.git/",
+        ]
+        executables = ["/usr/bin/git", "/usr/bin/cat", "/usr/bin/cargo", "/w/tools/git"]
+        links = { "/d/.git/rebase-merge" = "/gone" }
         repositories = [
           { worktree = "/w" },
-          { worktree = "/wt/x", git_dir = "/w/.git/worktrees/x", common_dir = "/w/.git" },
+          { worktree = "/wt/x", git_dir = "/w/.git/worktrees/x", checkout = "/w" },
           { worktree = "/r" },
+          { worktree = "/a" },
+          { worktree = "/d" },
         ]
 
         [[rule]]
-        command = "git push"
+        command = ["git push", "git init"]
         when = 'repo.checkout == "/w"'
         then = "allow"
 
@@ -701,14 +708,21 @@ fn git_calls_know_their_repository() -> Result<()> {
         ("cd /tmp && git push", Decision::LetHarnessDecide),
         ("git -C /r checkout x", Decision::AlwaysDeny),
         ("git checkout x", Decision::Allow),
-        // A step that leaves repository state alone keeps the answer.
-        ("git status && git push", Decision::Allow),
+        // As git does, `rebase-apply` with `applying` is `git am`, and a marker is followed.
+        ("git -C /a checkout x", Decision::Allow),
+        ("git -C /d checkout x", Decision::AskUser),
+        // A git the policy does not trust is never run to ask.
+        ("./tools/git push", Decision::LetHarnessDecide),
+        // `init` acts on the repository it names.
+        ("git init /r", Decision::LetHarnessDecide),
+        // A program known to change nothing keeps the answer.
         ("cat src/main.rs && git push", Decision::Allow),
-        // A step that may change it, or a program that may do anything, does not.
+        // Any change, any git call, or a program that may do anything, does not.
+        ("git status && git push", Decision::LetHarnessDecide),
         ("git checkout main && git push", Decision::LetHarnessDecide),
         ("cargo build && git push", Decision::LetHarnessDecide),
-        ("echo x > .git/HEAD; git push", Decision::LetHarnessDecide),
-        ("git push | cat > .git/HEAD", Decision::LetHarnessDecide),
+        ("echo x > notes.txt; git push", Decision::LetHarnessDecide),
+        ("git push | cat > notes.txt", Decision::LetHarnessDecide),
         // Something that points git elsewhere leaves the repository unknown.
         ("git --git-dir=/r/.git push", Decision::LetHarnessDecide),
         ("GIT_DIR=/r/.git git push", Decision::LetHarnessDecide),

@@ -32,8 +32,8 @@ use crate::models::{
     self,
     options::{Given, Occurrence, Reading},
 };
-use crate::path::Place;
-use crate::repo::{Found, Repo};
+use crate::path::{AbsPath, Place};
+use crate::repo::Repo;
 use crate::policy::{Locations, Named, Policy};
 use crate::truth::Truth;
 
@@ -387,11 +387,9 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
     };
     match name {
         Name::Checkout | Name::Rebasing => {
-            let Found::Inside(repository) = fs.repository(run.repository.as_ref()?) else {
-                return None;
-            };
+            let repository = fs.repository(run.repository.as_ref()?)?;
             Some(match name {
-                Name::Checkout => Value::String(repository.checkout()?.as_str().to_owned().into()),
+                Name::Checkout => Value::String(Arc::new(repository.checkout.as_ref()?.as_str().to_owned())),
                 _ => Value::Bool(rebasing(fs, &repository)?),
             })
         }
@@ -443,20 +441,20 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
     }
 }
 
-/// Returns whether a rebase is in progress in a worktree: `rebase-merge` or `rebase-apply` in
-/// its git directory, the latter without `applying`, which `git am` leaves; unknown when the
-/// filesystem cannot tell.
+/// Returns whether a rebase is in progress in a worktree, as git tells: `rebase-apply` in its
+/// git directory without `applying`, which `git am` leaves, or else `rebase-merge`; unknown
+/// when the filesystem cannot tell, or a marker is a symlink, which git follows.
 fn rebasing(fs: &FsView<'_>, repository: &Repo) -> Option<bool> {
-    let exists = |name: &str| match fs.entry_of(&repository.git_dir.child(name))? {
+    let exists = |path: &AbsPath| match fs.entry_of(path)? {
         Entry::Missing => Some(false),
-        Entry::Directory | Entry::File { .. } | Entry::Device | Entry::Symlink(_) => Some(true),
+        Entry::Directory | Entry::File { .. } | Entry::Device => Some(true),
+        Entry::Symlink(_) => None,
     };
     let apply = repository.git_dir.child("rebase-apply");
-    let applying = match fs.entry_of(&apply.child("applying"))? {
-        Entry::Missing => false,
-        Entry::Directory | Entry::File { .. } | Entry::Device | Entry::Symlink(_) => true,
-    };
-    Some(exists("rebase-merge")? || (exists("rebase-apply")? && !applying))
+    if exists(&apply)? {
+        return Some(!exists(&apply.child("applying"))?);
+    }
+    exists(&repository.git_dir.child("rebase-merge"))
 }
 
 /// Returns a predicate call's answer for the view, given the strings its arguments stand for,

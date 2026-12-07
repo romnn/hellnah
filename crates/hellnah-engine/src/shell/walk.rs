@@ -17,6 +17,7 @@ use super::state::{Function, Outcomes, State, Value, dedup};
 use super::words::Mode;
 use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
 use crate::fs::{Changes, Filesystem, FsView, Touched, Trace};
+use crate::repo::Lookups;
 use crate::path::AbsPath;
 use crate::policy::Evaluator;
 use crate::request::{Context, Dialect};
@@ -106,6 +107,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         context: &'run Context,
         evaluator: &'run mut Evaluator<'policy>,
         dialect: Dialect,
+        lookups: Rc<Lookups>,
     ) -> Self {
         Self {
             fs,
@@ -119,7 +121,10 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             dialect,
             source: Rc::from(""),
             functions: Vec::new(),
-            trace: Trace::default(),
+            trace: Trace {
+                lookups,
+                ..Trace::default()
+            },
             parts: vec![Vec::new()],
             pipelines: 0,
         }
@@ -832,7 +837,10 @@ fn affects(change: &Touched, other: &Touched) -> bool {
     match (change, other) {
         (Touched::Everything, _)
         | (_, Touched::Everything)
-        | (Touched::Repositories, Touched::Repository(_)) => true,
+        | (
+            Touched::Repositories | Touched::Names(_) | Touched::Content { .. },
+            Touched::Repository,
+        ) => true,
         (Touched::Names(changed), Touched::Entry(path) | Touched::Content { path, .. }) => {
             path.is_at_or_below(changed)
         }
@@ -847,9 +855,6 @@ fn affects(change: &Touched, other: &Touched) -> bool {
             *creates && path.parent() == *directory
         }
         (Touched::Content { path, .. }, Touched::Names(changed)) => path.is_at_or_below(changed),
-        (Touched::Names(path) | Touched::Content { path, .. }, Touched::Repository(repository)) => {
-            repository.reaches(path)
-        }
         (Touched::Content { .. } | Touched::Names(_), Touched::Repositories)
         | (Touched::Content { .. }, Touched::Content { .. })
         | (
@@ -857,7 +862,7 @@ fn affects(change: &Touched, other: &Touched) -> bool {
             | Touched::Entry(_)
             | Touched::Missing(_)
             | Touched::Listing(_)
-            | Touched::Repository(_),
+            | Touched::Repository,
             _,
         ) => false,
     }

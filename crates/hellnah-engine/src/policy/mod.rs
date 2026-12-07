@@ -168,14 +168,14 @@ struct FixtureFile {
     repositories: Vec<RepositoryFile>,
 }
 
-/// A repository a fixture declares, whose git directories are `<worktree>/.git` unless it says
-/// otherwise, as a linked worktree does.
+/// A repository a fixture declares, whose git directory is `<worktree>/.git` and whose main
+/// checkout is the worktree unless it says otherwise, as a linked worktree does.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RepositoryFile {
     worktree: String,
     git_dir: Option<String>,
-    common_dir: Option<String>,
+    checkout: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -570,14 +570,14 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
             Some(text) => path(text)?,
             None => worktree.child(".git"),
         };
-        let common_dir = match &repository.common_dir {
+        let checkout = match &repository.checkout {
             Some(text) => path(text)?,
-            None => git_dir.clone(),
+            None => worktree.clone(),
         };
         fixture.add_repository(Repo {
             worktree,
             git_dir,
-            common_dir,
+            checkout: Some(checkout),
         });
     }
     Ok(())

@@ -251,11 +251,6 @@ fn points_elsewhere(globals: &[Item]) -> bool {
     })
 }
 
-/// The subcommands that change no repository state beyond the files they report: no ref, no
-/// `HEAD`, no config and no operation in progress. `commit` is not among them, since its hooks
-/// run code.
-const KEEPS_REPOSITORIES: &[&str] = &["add", "diff", "log", "show", "status"];
-
 /// git's own options before the subcommand that the model reads, which git reads by their exact
 /// spelling.
 const GLOBAL: &[Opt] = &[
@@ -379,8 +374,9 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     }
     let mut behavior = place(behavior, &command, repository_paths, cwd.as_ref());
     let elsewhere = points_elsewhere(&behavior.leading.options.items);
-    behavior.repository = (!elsewhere).then(|| cwd.unwrap_or_else(|| literal(".")));
-    behavior.keeps_repositories = KEEPS_REPOSITORIES.contains(&command.as_str());
+    // `init` and `clone` act on the repository their operand names.
+    let named = matches!(command.as_str(), "init" | "clone");
+    behavior.repository = (!elsewhere && !named).then(|| cwd.unwrap_or_else(|| literal(".")));
     if let Some(reason) = opaque {
         behavior.children.push(Child::Opaque(reason));
     }

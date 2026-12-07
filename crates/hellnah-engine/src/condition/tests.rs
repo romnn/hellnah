@@ -71,6 +71,7 @@ fn runs_in(policy: &Policy, command: &str) -> Vec<Run> {
         &world.context,
         &world.filesystem,
         &mut evaluator,
+        &std::rc::Rc::default(),
     );
     evaluator
         .trace
@@ -628,4 +629,23 @@ fn calls_behind_an_unknown_are_answered() {
             "{source}"
         );
     }
+}
+
+/// Only a git the policy trusts is run to look its repository up, since the lookup runs it
+/// before the call is decided.
+#[gtest]
+fn probes_only_a_trusted_git() {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/w/tools/git"]
+    "#})
+    .unwrap();
+    let probed: Vec<bool> = runs_in(&policy, "./tools/git push; git push")
+        .iter()
+        .map(|run| run.repository.is_some())
+        .collect();
+    expect_that!(probed, elements_are![eq(&false), eq(&true)]);
 }

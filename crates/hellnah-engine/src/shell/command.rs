@@ -830,12 +830,10 @@ impl Walker<'_, '_> {
         };
         // A model describes the program it is named after, which only a trusted file is.
         let vouched = self.trusted(&program);
+        // The lookup runs the program, which it may only when the policy trusts it.
+        let repository = behavior.repository.as_ref().filter(|_| vouched);
         let run = Run {
-            repository: self.repository_lookup(
-                &state,
-                behavior.repository.as_ref(),
-                &program.identity,
-            ),
+            repository: self.repository_lookup(&state, repository, &program.identity),
             program: Some(program),
             facts,
             effects: effects.clone(),

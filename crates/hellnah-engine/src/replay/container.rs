@@ -355,6 +355,7 @@ fn predict(replay: &Replay) -> Vec<Execution> {
         context,
         &RealFilesystem,
         &mut evaluator,
+        &std::rc::Rc::default(),
     );
     evaluator
         .trace

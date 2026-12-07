@@ -66,7 +66,8 @@ pub(crate) struct Behavior {
     /// or `None` when the call names its repository otherwise or is no git call.
     pub(crate) repository: Option<Arg>,
     /// Whether the program changes the state of a git repository only through the effects it
-    /// reports, which every model but git's own is sure of.
+    /// reports, as the file and text models do, and no git call does, since one may run helpers
+    /// from its config.
     pub(crate) keeps_repositories: bool,
 }
 
@@ -244,11 +245,6 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     let Some(mut behavior) = modeled(invocation) else {
         return fallback(invocation.args);
     };
-    // A model reports every effect of its program, so only git's own state changes go unseen,
-    // which git's model says itself.
-    if invocation.name != "git" {
-        behavior.keeps_repositories = true;
-    }
     if !reads_own_options(invocation.name) {
         behavior.subcommand = leading_words(invocation.args);
     }
@@ -272,14 +268,11 @@ pub(crate) fn has_model(program: &str) -> bool {
 /// Returns what a program's model says an invocation does, or `None` without a model.
 fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
     let args = invocation.args;
-    wrappers::behavior(invocation)
-        .or_else(|| shells::behavior(invocation))
-        .or_else(|| files::behavior(invocation))
-        .or_else(|| search::behavior(invocation))
-        .or_else(|| sed::behavior(invocation))
-        .or_else(|| find::behavior(invocation))
-        .or_else(|| text::behavior(invocation))
-        .or_else(|| readers::behavior(invocation.name, args))
+    reporting(invocation)
+        .map(|behavior| Behavior {
+            keeps_repositories: true,
+            ..behavior
+        })
         .or_else(|| match invocation.name {
             "git" => Some(git::behavior(args, invocation.assigned)),
             "gh" => Some(gh::behavior(args)),
@@ -287,6 +280,19 @@ fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
             "tmux" => Some(tmux::behavior(args)),
             _ => None,
         })
+}
+
+/// Returns what a file or text program's model says an invocation does: models that report
+/// every change their program makes, and run other programs only as children the walk reads.
+fn reporting(invocation: &Invocation<'_>) -> Option<Behavior> {
+    wrappers::behavior(invocation)
+        .or_else(|| shells::behavior(invocation))
+        .or_else(|| files::behavior(invocation))
+        .or_else(|| search::behavior(invocation))
+        .or_else(|| sed::behavior(invocation))
+        .or_else(|| find::behavior(invocation))
+        .or_else(|| text::behavior(invocation))
+        .or_else(|| readers::behavior(invocation.name, invocation.args))
 }
 
 /// Returns the words an argv starts with, before its first option or word whose text is

@@ -98,7 +98,7 @@ pub(crate) struct Run {
 }
 
 /// How to ask which repository a git run acts on.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Probe {
     /// The directory git starts in, after `-C`.
     pub(crate) dir: AbsPath,
