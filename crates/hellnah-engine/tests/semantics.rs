@@ -547,6 +547,22 @@ fn programs_on_stdin() -> Result<()> {
     Ok(())
 }
 
+/// A command whose redirection fails does not run: it fails, and writes nothing.
+#[gtest]
+fn failed_redirections_fail_the_command() -> Result<()> {
+    assert_decisions(&[
+        (
+            "if eval 'x=after' </w/x/in; then echo success; else git push -f; fi",
+            Deny,
+        ),
+        ("true </w/x/in || git push -f", Deny),
+        ("echo 'git push -f' 2>/dev/null | sh", Deny),
+        ("echo 'git push -f' 2>/w/x/err | sh", Unknown),
+        ("echo 'git push -f' 2>/w/x/err |& sh", Unknown),
+    ])?;
+    Ok(())
+}
+
 /// Exceeding a budget is opaque.
 #[gtest]
 fn bounds_are_opaque() -> Result<()> {

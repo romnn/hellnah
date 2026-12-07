@@ -187,7 +187,13 @@ impl Walker<'_, '_> {
         if !redirects.is_empty() {
             outcomes = self.after_redirects(outcomes, state);
         }
-        let stdout = if redirected.stdout_moved {
+        // A redirection that fails keeps the command from running, so that it writes nothing;
+        // only a duplicated descriptor, which opens no file, and `/dev/null` never fail.
+        let may_fail = redirected
+            .effects
+            .iter()
+            .any(|effect| effect.path.literal() != Some("/dev/null"));
+        let stdout = if redirected.stdout_moved || may_fail {
             Stream::Unknown
         } else {
             merge_streams(streams)
