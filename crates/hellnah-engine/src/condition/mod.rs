@@ -430,10 +430,13 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
         Name::Args => {
             let program = run.program.as_ref()?;
             let skip = named.map_or(&[][..], |named| named.subcommand.as_slice());
+            // The words the rule's command names end where the program's own options before its
+            // subcommand do, which stay among the arguments.
+            let start = program.leading.words.saturating_sub(skip.len());
             let mut words = Vec::new();
             for (index, arg) in program.args.iter().enumerate() {
                 let text = arg.literal()?;
-                match skip.get(index) {
+                match index.checked_sub(start).and_then(|at| skip.get(at)) {
                     Some(expected) if expected == text => {}
                     Some(_) => return None,
                     None => words.push(text.to_owned()),
@@ -524,15 +527,8 @@ fn answer(
     view: &View<'_>,
 ) -> Option<Value> {
     match (call.predicate, view) {
-        (
-            Predicate::Flag,
-            View::Run {
-                run, named, policy, ..
-            },
-        ) => {
-            let whole_program = named.is_none_or(|named| named.subcommand.is_empty());
-            known(placed(policy, run, whole_program, spelled))
-        }
+        // Like `flags` and `value()`, every option of the call, those before its command too.
+        (Predicate::Flag, View::Run { run, policy, .. }) => known(placed(policy, run, spelled)),
         // Like `flags`, every option of the call, as tmux's `-L` comes before its command.
         (Predicate::Value, View::Run { run, policy, .. }) => {
             let spelling = spelled.first()?;
@@ -793,16 +789,12 @@ fn agreed<Item, T: PartialEq>(
 /// Returns whether the run gives one of the options, as its program's parse places them: a
 /// model's reading, or the policy's option table. A word a raw scan finds may be another
 /// option's value, so it leaves the answer unknown.
-fn placed(policy: &Policy, run: &Run, whole_program: bool, spellings: &[String]) -> Truth {
+fn placed(policy: &Policy, run: &Run, spellings: &[String]) -> Truth {
     let Some(program) = &run.program else {
         return Truth::No;
     };
-    let leading = if whole_program {
-        let options = &program.leading.options;
-        Truth::any(spellings.iter().map(|spelling| options.gives(spelling)))
-    } else {
-        Truth::No
-    };
+    let options = &program.leading.options;
+    let leading = Truth::any(spellings.iter().map(|spelling| options.gives(spelling)));
     let own = match &program.options {
         // Readings that disagree leave the answer unknown.
         Reading::Known(readings) => {

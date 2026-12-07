@@ -288,6 +288,33 @@ fn prefix_assignments_keep_the_run() -> Result<()> {
     Ok(())
 }
 
+/// `flag("--name=value")` asks for an option an `[options]` table reads with that value, however
+/// the value is attached.
+#[gtest]
+fn a_listed_option_matches_its_value() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [options]
+        "docker compose" = { "--file" = 1 }
+
+        [[rule]]
+        command = "docker compose"
+        when = 'flag("--file=compose.yml")'
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("docker compose --file compose.yml config", Ask),
+        ("docker compose --file=compose.yml config", Ask),
+        ("docker compose --file other.yml config", Defer),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A program without a model, or one that runs a command its model does not spell out, may run
 /// the text the command makes as code, so `dynamic_code` is unknown there and never `no`.
 #[gtest]
@@ -3106,9 +3133,9 @@ fn a_rule_on_git_reads_its_own_options() -> Result<()> {
         ("git --git-dir=.git branch --show-current", Deny),
         ("git --git-dir .git status --short", Deny),
         ("git --work-tree . status --short", Ask),
-        // A rule on a subcommand reads only its options, so `-C` before it is none of them.
-        ("git -C ../other branch", Allow),
-        ("git -C ../other status", Allow),
+        // `flag()` reads every option of the call, those before the subcommand too.
+        ("git -C ../other branch", Ask),
+        ("git -C ../other status", Ask),
         ("git branch -C a b", Ask),
         // `-C` takes `--` as its directory, so `--hard` is an option.
         ("git -C -- reset --hard", Ask),
@@ -3211,16 +3238,21 @@ fn models_read_their_own_options() -> Result<()> {
         then = "ask"
 
         [[rule]]
-        command = ["git branch", "git switch"]
+        command = "git branch"
         when = 'flag("-C")'
+        then = "ask"
+
+        [[rule]]
+        command = "git switch"
+        when = 'flag("--force-create")'
         then = "ask"
 
     "#})?;
     for (command, expected) in [
-        // git's own options before the subcommand are not the subcommand's, whether the model
-        // reads the subcommand's options or a rule scans its words.
-        ("git -C ../other branch --show-current", Allow),
-        ("git -C ../other branch -r --contains abc123", Allow),
+        // `flag()` reads every option of the call, so a short spelling git also has before the
+        // subcommand reads both, while a long one names the subcommand's own.
+        ("git -C ../other branch --show-current", Ask),
+        ("git -C ../other branch -r --contains abc123", Ask),
         ("git -C ../other switch main", Allow),
         ("git -C ../other switch -C topic", Ask),
         // After `--end-of-options` or `--`, `--patch` is a path, and so it is after `-C`.

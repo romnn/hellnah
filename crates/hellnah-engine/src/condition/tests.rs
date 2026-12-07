@@ -346,6 +346,27 @@ fn git_clean_deletes_with_force() {
     }
 }
 
+/// `flag()`, `value()`, `flags` and `args` read every option of a call, those before its
+/// subcommand too.
+#[gtest]
+fn options_read_one_scope() {
+    let none = BTreeMap::new();
+    let shell = "git -C . reset --soft";
+    for (source, expected) in [
+        ("flag(\"-C\")", Truth::Yes),
+        ("value(\"-C\") == \".\"", Truth::Yes),
+        ("\"-C\" in flags", Truth::Yes),
+        ("args == [\"-C\", \".\", \"--soft\"]", Truth::Yes),
+        ("args == [\"--soft\"]", Truth::No),
+    ] {
+        expect_that!(
+            truth(source, "git reset", &none, shell),
+            ok(eq(&expected)),
+            "{source}"
+        );
+    }
+}
+
 /// `dynamic_code` is unknown for a program without a model, or one that runs something its
 /// model does not spell out, when it gets text the command makes, and `no` otherwise.
 #[gtest]

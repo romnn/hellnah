@@ -262,14 +262,17 @@ Whether a harness gives a command a terminal:
   where the host is surely github.com; the
   [commands]({{< ref "commands.md#the-repository-a-call-requests" >}}) say how each program
   chooses it and where it stays unknown;
-- `args`, the call's words after the program and the words the rule's `command` names. It is
-  unknown when any word is, or when `hellnah` cannot tell those words apart, as in
-  `git -C . reset --hard`;
+- `args`, the call's words after the program, but for the words the rule's `command` names, so
+  options before a subcommand stay: under `command = "git reset"`, `git -C . reset --hard` gives
+  `["-C", ".", "--hard"]`. It is unknown when any word is;
 - `flag()`, true when the call gives any of the options it names, as the program's model or an
   `[options]` table places them, such as `flag("-f", "--force")`, and unknown where it cannot
   place them. It takes strings or `[let]` lists, and `flag("--git-dir=/tmp")` asks for that
   option with that value. An option placed before a word `hellnah` cannot read stays given, as
-  `-p` does in `git add -p "$f"`;
+  `-p` does in `git add -p "$f"`. Like `value()` and `flags`, it reads every option of the call,
+  those before a subcommand too, so under `command = "git switch"`, `flag("-C")` holds for git's
+  `-C <dir>` as well as for switch's own. A long name, such as `--force-create`, names only the
+  subcommand's option;
 - `value()`, the value the call gives one option, such as `value("-L")` for `tmux -L agent-x`,
   and `""` when the call does not give it, or gives it without its optional value. It is unknown
   when any word of the call may give the option, when the call gives it twice with different
