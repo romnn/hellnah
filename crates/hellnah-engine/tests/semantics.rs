@@ -1147,6 +1147,18 @@ fn calls_name_the_repository_they_request() -> Result<()> {
               {{ command = "gh pr merge 7", expect = "ask" }},
             ]
 
+            # git reads its user config under `HOME`, whose value must be known.
+            [[scenario]]
+            cwd = "/upstream"
+            path = "/usr/bin:/bin"
+            exported = ["HOME"]
+            environment = {{ GH_PROMPT_DISABLED = "1" }}
+            {fixture}
+            examples = [
+              {{ command = "gh pr merge 7", expect = "ask" }},
+              {{ command = "git push upstream feat", expect = "ask" }},
+            ]
+
             # gh refuses a git that a relative `PATH` entry may find.
             [[scenario]]
             cwd = "/upstream"
@@ -1167,7 +1179,7 @@ fn calls_name_the_repository_they_request() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(44));
+    expect_that!(corpus.cases().len(), eq(46));
     Ok(())
 }
 

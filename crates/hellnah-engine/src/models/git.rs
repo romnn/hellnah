@@ -1461,7 +1461,7 @@ fn leases(parsed: &Parsed) -> Vec<Option<&Arg>> {
 /// Returns whether a name is a configured remote, rather than a URL, a path or a group, which
 /// git looks for first.
 fn is_remote(state: &PushState, name: &str) -> bool {
-    // git reads an operand with a slash as a path, never as a remote.
+    // git may read an operand with a slash as a path, so such a name is never taken as a remote.
     !matches!(name, "" | "." | "..")
         && !name.contains(['/', '\\'])
         && !state.values(&format!("remote.{name}.url")).is_empty()

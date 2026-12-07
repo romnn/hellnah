@@ -991,7 +991,12 @@ impl Walker<'_, '_> {
         // set.
         let value = |name: &str| {
             if self.context.exported.contains(name) {
-                self.context.environment.get(name).cloned().flatten().map(Some)
+                self.context
+                    .environment
+                    .get(name)
+                    .cloned()
+                    .flatten()
+                    .map(Some)
             } else {
                 Some(None)
             }
