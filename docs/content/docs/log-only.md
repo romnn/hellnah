@@ -102,6 +102,9 @@ status 2 when it cannot compare: the policy does not load, the log cannot be rea
 it can be decided again. A line written before `hellnah` logged the `context`, an error, or a line
 a hook left unfinished is not replayable, and only counted.
 
+It prints the commands and paths the log holds, so keep its output as private as the log, also
+when it runs as a check.
+
 `replay` reads the filesystem as it is now. A path that changed since the call, such as a symlink
 that now leads elsewhere, can change a decision too, so check a policy change against a log from
 the same machine and checkout.
