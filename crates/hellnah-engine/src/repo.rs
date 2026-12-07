@@ -413,7 +413,13 @@ mod tests {
             .output()
             .unwrap();
         let blob = String::from_utf8(blob.stdout).unwrap();
-        assert!(git_in(&["-C", &text, "update-ref", "refs/tags/t", blob.trim()]));
+        assert!(git_in(&[
+            "-C",
+            &text,
+            "update-ref",
+            "refs/tags/t",
+            blob.trim()
+        ]));
         let later = Instant::now() + Duration::from_secs(10);
         let full = super::push(&at, &["refs/tags/t".to_owned()], later);
         let short = super::push(&at, &["t".to_owned()], later);

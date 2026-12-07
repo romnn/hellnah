@@ -1317,17 +1317,19 @@ fn default_remote(state: &PushState) -> Option<String> {
     if let Some(name) = named {
         return is_remote(state, name).then(|| name.to_owned());
     }
+    // git counts every remote it knows, those without a URL in the config included.
     let mut remotes: Vec<&str> = state
         .config
         .iter()
         .filter_map(|(key, _)| {
             let rest = key.strip_prefix("remote.")?;
-            rest.strip_suffix(".url")
+            Some(rest.rsplit_once('.')?.0)
         })
         .collect();
+    remotes.sort_unstable();
     remotes.dedup();
     match remotes.as_slice() {
-        [only] => Some((*only).to_owned()),
+        [only] if is_remote(state, only) => Some((*only).to_owned()),
         _ => None,
     }
 }
@@ -1388,7 +1390,13 @@ fn requested(
             return None;
         }
         let text = written.trim_start_matches('+');
-        if text.contains('*') || text == ":" || text == "@" || text.starts_with("@:") {
+        // git splits at the last colon, where a source may name a path in a tree.
+        if text.contains('*')
+            || text == ":"
+            || text == "@"
+            || text.starts_with("@:")
+            || text.matches(':').count() > 1
+        {
             return None;
         }
         // A destination is the name git asks the remote for only when it is a full one.

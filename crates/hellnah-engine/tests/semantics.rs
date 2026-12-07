@@ -867,6 +867,7 @@ fn git_push_says_what_it_updates() -> Result<()> {
           { worktree = "/u", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/main", "push.default" = "upstream" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
           { worktree = "/g", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.fleet.url" = "f", "remotes.fleet" = "origin" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main", "refs/remotes/fleet/HEAD -> refs/remotes/fleet/feat"] },
           { worktree = "/c", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.backup.url" = "b", "branch.feat.remote" = "origin", "branch.Feat.pushRemote" = "backup", "push.default" = "current" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/feat", "refs/remotes/backup/HEAD -> refs/remotes/backup/main"] },
+          { worktree = "/l", head = "refs/heads/feat", config = { "remote.backup.url" = "b", "remote.origin.push" = "+refs/heads/feat:refs/heads/main", "push.default" = "current" }, refs = ["refs/heads/feat", "refs/remotes/backup/HEAD -> refs/remotes/backup/main"] },
           { worktree = "/s", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "submodule.recurse" = "true" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
         ]
 
@@ -942,6 +943,13 @@ fn git_push_says_what_it_updates() -> Result<()> {
         ),
         // A receiver hellnah does not know may have settings it cannot read.
         ("git push legacy", Decision::AskUser),
+        // git counts a remote without a URL in the config when it picks the only one.
+        ("git -C /l push", Decision::AskUser),
+        // git splits a refspec at its last colon.
+        (
+            "git push origin refs/heads/feat:refs/heads/link:refs/heads/main",
+            Decision::AskUser,
+        ),
     ] {
         expect_that!(
             policy.decide_example(command).decision,
