@@ -61,6 +61,8 @@ pub(crate) enum PushName {
     RemoteDefault,
     /// Whether it forces only through pinned leases.
     PinnedLease,
+    /// Whether it may overwrite a remote ref without a fast-forward.
+    Force,
     /// The github.com repository it pushes to, as `owner/name`.
     Repository,
 }
@@ -177,6 +179,7 @@ const GIT_REPOSITORY: &[Provided] = &[
 
 /// The names of `git push`, which hellnah works out from the repository.
 const GIT_PUSH: &[Provided] = &[
+    ("force", Name::Push(PushName::Force), Type::Bool),
     ("pushed", Name::Push(PushName::Pushed), Type::Strings),
     ("deleted", Name::Push(PushName::Deleted), Type::Strings),
     (

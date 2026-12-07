@@ -20,14 +20,40 @@ use crate::truth::Truth;
 /// model cannot tell.
 pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
     match subcommand.first() {
-        Some(verb) if is_plugin(verb) => &["read_only"],
+        Some(verb)
+            if is_plugin(
+                verb,
+                subcommand
+                    .get(1)
+                    .map(|word| Arg::Literal(word.clone()))
+                    .as_ref(),
+            ) =>
+        {
+            &["read_only"]
+        }
         Some(_) | None => &["read_only", "reads_secrets"],
     }
 }
 
-/// Returns whether a verb is a plugin rather than one of kubectl's own commands.
-fn is_plugin(verb: &str) -> bool {
-    !COMMANDS.split_whitespace().any(|known| known == verb)
+/// The subcommands of `kubectl create` and their aliases; another word after `create` may name a
+/// plugin, as `kubectl create foo` runs `kubectl-create-foo`.
+const CREATE: &str = "\
+    clusterrole clusterrolebinding configmap cm cronjob cj deployment deploy ingress ing job \
+    namespace ns poddisruptionbudget pdb priorityclass pc quota resourcequota role rolebinding \
+    secret service svc serviceaccount sa token";
+
+/// Returns whether a call is a plugin rather than one of kubectl's own commands, from its verb
+/// and the word after it, if any.
+fn is_plugin(verb: &str, next: Option<&Arg>) -> bool {
+    if !COMMANDS.split_whitespace().any(|known| known == verb) {
+        return true;
+    }
+    verb == "create"
+        && next.is_some_and(|word| {
+            word.literal().is_none_or(|word| {
+                !word.starts_with('-') && !CREATE.split_whitespace().any(|known| known == word)
+            })
+        })
 }
 
 /// kubectl's own commands; any other verb is a plugin, a program on `PATH`.
@@ -350,7 +376,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         behavior.children.push(Child::Opaque(CREDENTIALS));
         return behavior;
     };
-    let plugin = is_plugin(verb);
+    let plugin = is_plugin(verb, rest.first());
     if plugin {
         behavior.children.push(Child::Opaque("a kubectl plugin"));
     }

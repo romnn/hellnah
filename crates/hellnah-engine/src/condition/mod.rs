@@ -25,7 +25,7 @@ use check::{Argument, Walk};
 pub(crate) use names::is_built_in;
 use names::{Name, Predicate, PushName};
 
-use crate::execution::{Arg, Effect, EffectKind, Run, Subcommand};
+use crate::execution::{Arg, Effect, EffectKind, Run};
 use crate::fs::Entry;
 use crate::fs::FsView;
 use crate::models::{
@@ -408,13 +408,11 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
                     .remote_default
                     .map(|name| Value::String(Arc::new(name))),
                 PushName::PinnedLease => push.pinned_lease.map(Value::Bool),
+                PushName::Force => push.force.map(Value::Bool),
                 PushName::Repository => push.repository.map(|name| Value::String(Arc::new(name))),
             }
         }
         Name::GhRepository => gh_repository(run, fs).map(|name| Value::String(Arc::new(name))),
-        // A push's force comes from what the push requests, which its model reads with the
-        // repository.
-        Name::Fact("force") if is_push(run) => push(run, fs)?.force.map(Value::Bool),
         // A run whose model reports no dynamic code runs none.
         Name::DynamicCode => match fact(run, models::DYNAMIC_CODE) {
             Some(truth) => known(truth),
@@ -468,14 +466,6 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
             Some(strings(&flags))
         }
     }
-}
-
-/// Returns whether a run is `git push`.
-fn is_push(run: &Run) -> bool {
-    run.program.as_ref().is_some_and(|program| {
-        program.name == "git"
-            && matches!(&program.subcommand, Subcommand::Known(words) if words.first().is_some_and(|word| word == "push"))
-    })
 }
 
 /// Works out what a `git push` run asks for, from its parsed argv and, for a git the policy

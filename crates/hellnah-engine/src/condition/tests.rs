@@ -141,7 +141,7 @@ fn conditions_outside_the_subset_do_not_load() {
         (
             "git.forced",
             &push,
-            "does not provide `git.forced`; it provides git.force, git.config",
+            "does not provide `git.forced`; it provides git.config, git.env, git.checkout, git.rebasing, git.force,",
         ),
         (
             "git.force",
@@ -274,8 +274,8 @@ fn names_load_only_where_they_are_provided() {
     let none = BTreeMap::new();
     for (name, provider, other) in [
         ("git.checkout", "git status", "git clone"),
-        // An alias may run any subcommand, so it may act on the repository it finds.
-        ("git.checkout", "git co", "git init"),
+        // An alias may run anything, so only git's own subcommands provide repository state.
+        ("git.checkout", "git status", "git co"),
         ("git.rebasing", "git checkout", "git version"),
         ("git.rebasing", "git push", "git help"),
         // A rule on `git` itself covers `git clone` too.
@@ -293,6 +293,12 @@ fn names_load_only_where_they_are_provided() {
             "kubectl.reads_secrets",
             "kubectl get",
             "kubectl view-secret",
+        ),
+        // `kubectl create foo` runs the plugin `kubectl-create-foo`.
+        (
+            "kubectl.reads_secrets",
+            "kubectl create secret",
+            "kubectl create example",
         ),
         ("read_only", "kubectl view-secret", "git push"),
     ] {
@@ -326,6 +332,8 @@ fn git_clean_deletes_with_force() {
         ("git clean -fd", Truth::Yes),
         ("git clean -fn", Truth::No),
         ("git clean -d", Truth::Unknown),
+        // The prompt decides what an interactive clean deletes.
+        ("git clean -fi", Truth::Unknown),
     ] {
         expect_that!(
             truth("git.clean_deletes", "git clean", &none, shell),

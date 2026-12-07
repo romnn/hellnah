@@ -688,7 +688,7 @@ fn git_calls_know_their_repository() -> Result<()> {
         ]
 
         [[rule]]
-        command = "git push"
+        command = ["git push", "git config"]
         when = 'git.checkout == "/w"'
         then = "allow"
 
@@ -724,6 +724,13 @@ fn git_calls_know_their_repository() -> Result<()> {
         // Something that points git elsewhere leaves the repository unknown.
         ("git --git-dir=/r/.git push", Decision::LetHarnessDecide),
         ("GIT_DIR=/r/.git git push", Decision::LetHarnessDecide),
+        // A config call may act on a file other than the repository's own.
+        ("git config --get a.b", Decision::Allow),
+        ("git config --global --get a.b", Decision::LetHarnessDecide),
+        (
+            "git config --file ~/x --get a.b",
+            Decision::LetHarnessDecide,
+        ),
     ] {
         expect_that!(
             policy.decide_example(command).decision,

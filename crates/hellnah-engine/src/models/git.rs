@@ -27,7 +27,6 @@ use crate::truth::Truth;
 /// Returns the facts a git subcommand defines.
 pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
     match subcommand.first().map(String::as_str) {
-        Some("push") => &["force"],
         Some("clean") => &["clean_deletes"],
         Some("reset") => &["hard"],
         Some("checkout" | "restore" | "checkout-index" | "switch") => &["discards_changes"],
@@ -327,10 +326,23 @@ fn keys_set(
 }
 
 /// Returns whether a subcommand acts on the repository git finds from its working directory:
-/// every one but `init` and `clone`, which act on the one their operand names, and `version`
-/// and `help`, which need none.
+/// every one of git's own but `init` and `clone`, which act on the one their operand names, and
+/// `version` and `help`, which need none. An alias may run anything.
 pub(crate) fn acts_on_repository(subcommand: &str) -> bool {
-    !matches!(subcommand, "init" | "clone" | "version" | "help")
+    COMMANDS.split_whitespace().any(|known| known == subcommand)
+        && !matches!(subcommand, "init" | "clone" | "version" | "help")
+}
+
+/// Returns whether a `git config` call may act on a file other than the repository's own: with
+/// `--global`, `--system`, `--file` or `--blob`, or a word the walk cannot read.
+fn config_elsewhere(rest: &[Arg]) -> bool {
+    rest.iter().any(|word| {
+        word.literal().is_none_or(|word| {
+            matches!(word, "--global" | "--system" | "--file" | "-f" | "--blob")
+                || word.starts_with("--file=")
+                || word.starts_with("--blob=")
+        })
+    })
 }
 
 /// What a git call does, its lists aside.
@@ -426,7 +438,8 @@ fn call(args: &[Arg]) -> Behavior {
         opaque = Some("git push may run a program from its command line or push submodules");
     }
     let mut behavior = place(behavior, &command, repository_paths, cwd.as_ref());
-    let elsewhere = points_elsewhere(&behavior.leading.options.items);
+    let elsewhere = points_elsewhere(&behavior.leading.options.items)
+        || (command == "config" && config_elsewhere(rest));
     behavior.repository =
         (!elsewhere && acts_on_repository(&command)).then(|| cwd.unwrap_or_else(|| literal(".")));
     if let Some(reason) = opaque {
@@ -922,12 +935,13 @@ fn clean(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     let Some(parsed) = git_options(args, CLEAN) else {
         return unknown(&["clean_deletes"]);
     };
+    // The interactive prompt decides what `-i` deletes, and `clean.requireForce` what a call
+    // without `-f` does.
     let deletes = if parsed.has("dry-run") {
         Truth::No
-    } else if parsed.has("force") {
+    } else if parsed.has("force") && !parsed.has("interactive") {
         Truth::Yes
     } else {
-        // `clean.requireForce` decides, or the interactive prompt.
         Truth::Unknown
     };
     vec![("clean_deletes", deletes)]
