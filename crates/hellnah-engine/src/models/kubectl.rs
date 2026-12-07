@@ -12,7 +12,7 @@
 use std::sync::LazyLock;
 
 use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, fallback, leading_words};
+use super::{Behavior, Child, fallback, leading_words, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
 use crate::truth::Truth;
 
@@ -29,9 +29,9 @@ pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
                     .as_ref(),
             ) =>
         {
-            &["read_only"]
+            &[]
         }
-        Some(_) | None => &["read_only", "reads_secrets"],
+        Some(_) | None => &["reads_secrets"],
     }
 }
 
@@ -363,16 +363,13 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         None if before.uncertain() => None,
         None => {
             behavior.subcommand = Subcommand::Known(Vec::new());
-            behavior.facts = vec![("read_only", Truth::No), ("reads_secrets", Truth::No)];
+            behavior.facts = vec![("reads_secrets", Truth::No)];
             return behavior;
         }
     };
     let Some((verb, rest)) = verb else {
         behavior.subcommand = Subcommand::Partial(Vec::new());
-        behavior.facts = vec![
-            ("read_only", Truth::Unknown),
-            ("reads_secrets", Truth::Unknown),
-        ];
+        behavior.facts = vec![("reads_secrets", Truth::Unknown)];
         behavior.children.push(Child::Opaque(CREDENTIALS));
         return behavior;
     };
@@ -403,18 +400,47 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         },
     );
     let certain = (!parsed.uncertain()).then_some(&parsed);
-    let mut only_reads = read_only(verb, second, certain);
+    let mut only_reads = only_reads(verb, second, certain);
     let mut secrets = reads_secrets(verb, second, certain);
     let kuberc = may_name_kuberc(args, assigned);
-    if kuberc {
-        // A kuberc can give an option the call leaves out a default, such as `--raw`, but
-        // cannot undo one the call gives.
+    // A kuberc can give an option the call leaves out a default, such as `--raw`, but cannot
+    // undo one the call gives, and a kustomization may fetch and build what it names.
+    let kustomizes = certain.is_some_and(|parsed| !parsed.values("kustomize").is_empty());
+    if kuberc || kustomizes {
         only_reads = only_reads.and(Truth::Unknown);
+    }
+    if kuberc {
         secrets = secrets.or(Truth::Unknown);
     }
-    behavior.facts = vec![("read_only", only_reads)];
-    if !plugin {
-        behavior.facts.push(("reads_secrets", secrets));
+    behavior.facts = if plugin {
+        Vec::new()
+    } else {
+        vec![("reads_secrets", secrets)]
+    };
+    behavior.other_changes = only_reads.not();
+    if let Some(parsed) = certain {
+        // A command that only reads may still read the files its words name, as `-f` does.
+        if only_reads == Truth::Yes {
+            for effect in &mut behavior.effects {
+                effect.kind = EffectKind::Read;
+            }
+        }
+        // `--profile` writes the profile, to `profile.pprof` unless `--profile-output` names
+        // another file.
+        let profile = parsed.values("profile").last().copied();
+        if profile.is_some_and(|profile| profile.literal() != Some("none")) {
+            let output = parsed
+                .values("profile-output")
+                .last()
+                .map_or_else(|| literal("profile.pprof"), |output| (*output).clone());
+            behavior = behavior.on_each(EffectKind::Write, [&output], Recursion::No);
+        }
+        // The discovery cache is bookkeeping, unless the call puts it elsewhere.
+        behavior = behavior.on_each(
+            EffectKind::Write,
+            parsed.values("cache-dir"),
+            Recursion::Physical,
+        );
     }
     // A kuberc can also give options that act locally, such as a profile's output file, on
     // every command; a plugin is opaque already.
@@ -535,14 +561,15 @@ fn may_name_kubeconfig(certain: Option<&Parsed>, assigned: &[String]) -> bool {
 }
 
 /// Returns whether a command only reads from the cluster: one of a fixed list, where `get`
-/// with `--raw` can send any request.
-fn read_only(verb: &str, second: Option<&str>, certain: Option<&Parsed>) -> Truth {
+/// with `--raw` can send any request, and whose options are read with certainty, since an
+/// option the parse cannot place may write, as `--profile` does.
+fn only_reads(verb: &str, second: Option<&str>, certain: Option<&Parsed>) -> Truth {
     let among = |names: &[&str]| {
         second.map_or(Truth::Unknown, |word| {
             Truth::from_bool(names.contains(&word))
         })
     };
-    match verb {
+    let listed = match verb {
         "get" => certain.map_or(Truth::Unknown, |parsed| {
             match parsed.values("raw").last().map(|path| path.literal()) {
                 None | Some(Some("")) => Truth::Yes,
@@ -556,6 +583,11 @@ fn read_only(verb: &str, second: Option<&str>, certain: Option<&Parsed>) -> Trut
         "config" => among(&["view", "get-contexts", "current-context"]),
         "rollout" => among(&["status", "history"]),
         _ => Truth::No,
+    };
+    if certain.is_some() {
+        listed
+    } else {
+        listed.and(Truth::Unknown)
     }
 }
 

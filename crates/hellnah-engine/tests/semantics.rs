@@ -457,8 +457,8 @@ fn words_after_end_of_options_are_paths() -> Result<()> {
         ("git checkout -- --a/../build/out.o", Unknown),
         ("git checkout -- build/out.o", Defer),
         // Without `--` a dash word is an option.
-        ("git -C .git log --oneline", Defer),
-        ("git -C .git log -- --oneline", Unknown),
+        ("git -C .git tag --list", Defer),
+        ("git -C .git tag -- --list", Unknown),
     ])
 }
 
@@ -3786,4 +3786,128 @@ fn settings_are_checked_as_the_policy_loads() -> Result<()> {
     expect_that!(files.settings().codex.mode, eq(Mode::LogOnly));
     expect_that!(files.settings().claude.mode, eq(Mode::Answer));
     Ok(())
+}
+
+/// One rule allows every call whose runs only read, a chain of readers and a service read
+/// included, and nothing that writes, runs code, or that hellnah cannot account for in full:
+/// a program without a model, a reader whose output a redirection or wrapper sends to a file,
+/// or a sed script the model stopped reading early.
+#[gtest]
+fn read_only_allows_only_readers() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/a", "/w/b"]
+        executables = [
+          "/usr/bin/cat", "/usr/bin/head", "/usr/bin/wc", "/usr/bin/rg", "/usr/bin/git",
+          "/usr/bin/gh", "/usr/bin/kubectl", "/usr/bin/sed", "/usr/bin/sort", "/usr/bin/find",
+          "/usr/bin/nohup", "/usr/bin/time", "/usr/bin/strace", "/usr/bin/timeout",
+          "/usr/bin/xargs", "/usr/bin/tailscale",
+        ]
+        devices = ["/dev/null"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        // Chains of readers.
+        ("rg x | head -5", Allow),
+        ("git log --oneline | head", Allow),
+        ("cat a && wc -l b", Allow),
+        ("git status && git diff --stat HEAD~1", Allow),
+        ("find . -name '*.rs' | sort", Allow),
+        ("sed -n 1,5p a", Allow),
+        ("rg -l x | xargs cat", Allow),
+        ("timeout 5 cat a 2>/dev/null", Allow),
+        // Service reads.
+        ("gh pr view 7", Allow),
+        ("gh api repos/o/r/pulls", Allow),
+        ("kubectl get pods", Allow),
+        // A reader with an option that writes or runs code.
+        ("sed -i s/a/b/ a", Defer),
+        ("sort -o f a", Defer),
+        ("rg --pre ./p x", Unknown),
+        // rg 16 searches when a search mode comes after `--files`.
+        ("rg --files --count --pre ./p x", Unknown),
+        ("find . -delete", Defer),
+        ("find . -exec cat {} ';'", Defer),
+        ("git diff --output=f", Defer),
+        ("git log --show-signature", Defer),
+        ("git log --format=%GS", Defer),
+        ("git -p log", Defer),
+        ("gh pr view 7 --web", Defer),
+        ("kubectl --profile=cpu get pods", Defer),
+        // A change no path effect shows.
+        ("git reset --hard", Defer),
+        ("gh pr merge 7", Defer),
+        ("gh api -X POST repos/o/r/issues", Defer),
+        // A program without a model, and one whose environment the command changes.
+        ("tailscale status", Defer),
+        ("LC_ALL=C sort a", Defer),
+        // A sed script read only up to a carriage return, which GNU sed reads on past.
+        ("sed -n 'p\rw out' a", Defer),
+        // `read_only` describes the program, and the access rules judge what the shell or a
+        // wrapper writes, as for every allow.
+        ("cat a > b", Allow),
+        ("> b; cat a", Allow),
+        ("{ cat a; } > b", Allow),
+        ("f() { cat a; }; f > b", Allow),
+        ("nohup cat a", Allow),
+        // `time` alone is the shell's keyword.
+        ("/usr/bin/time -o f cat a", Allow),
+        ("strace -o f cat a", Allow),
+        ("exec > b; cat a", Allow),
+        ("cat a > ~/b", Ask),
+        ("> ~/b; cat a", Ask),
+        ("strace -o ~/f cat a", Ask),
+        // Writes the walk cannot place, or a standard input it does not follow.
+        ("strace -ff -o f cat a", Unknown),
+        ("echo a | { exec <<<'b'; xargs cat; }", Unknown),
+        ("echo a | { command exec -- <<<'b'; xargs cat; }", Unknown),
+        // gh sends the last method, so a request that ends on GET is no known write.
+        ("gh api -X POST -X GET repos/o/r --cache 1h", Unknown),
+        ("gh api -X GET -X POST repos/o/r", Defer),
+        // Forms that may run code, or that hellnah does not read.
+        ("test -v 'a[$(cmd)]'", Defer),
+        ("uniq +1 a b", Defer),
+        ("git log --pretty='format:% G?'", Defer),
+        ("git log --pretty=oneline", Allow),
+        ("git branch --sort=-committerdate", Allow),
+        ("git branch --sort=signature", Defer),
+        ("git branch --format='%(refname)'", Defer),
+        ("IFS=, cat a", Unknown),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
+/// A rule that names a program without a model cannot use `read_only`, which only a model
+/// establishes, so the policy fails to load instead of never allowing it.
+#[gtest]
+fn read_only_needs_a_model() {
+    let error = Policy::parse(indoc! {r#"
+        [[rule]]
+        command = "tailscale"
+        when = "read_only"
+        then = "allow"
+    "#})
+    .err()
+    .map(|err| err.to_string());
+    expect_that!(error, some(contains_substring("`tailscale` has no model")));
 }

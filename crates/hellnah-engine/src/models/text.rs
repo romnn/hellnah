@@ -21,14 +21,14 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
         "uniq" => uniq(args),
         // Its operands are character sets, and it reads only its stdin.
         "tr" => match gnu(args, TR) {
-            Some(_) => Behavior::nothing(),
+            Some(_) => Behavior::complete(),
             None => fallback(args),
         },
         "diff" => diff(args),
         "jq" => jq(args),
         "mkdir" => mkdir(args),
         // Every operand is a duration.
-        "sleep" => Behavior::nothing(),
+        "sleep" => Behavior::complete(),
         _ => return None,
     };
     Some(behavior)
@@ -125,7 +125,7 @@ fn reads(args: &[Arg], options: &'static [Opt]) -> Behavior {
     match gnu(args, options) {
         Some(parsed) if informational(&parsed) => Behavior::nothing(),
         Some(parsed) => {
-            Behavior::nothing().on_each(EffectKind::Read, &files(&parsed, 0), Recursion::No)
+            Behavior::complete().on_each(EffectKind::Read, &files(&parsed, 0), Recursion::No)
         }
         None => fallback(args),
     }
@@ -166,7 +166,8 @@ fn sort(args: &[Arg]) -> Behavior {
         Some(parsed) => parsed,
         None => return fallback(args),
     };
-    Behavior::nothing()
+    // The temporary files a large sort spills to are bookkeeping.
+    Behavior::complete()
         .on_each(EffectKind::Read, &files(&parsed, 0), Recursion::No)
         .on_each(EffectKind::Write, parsed.values("output"), Recursion::No)
 }
@@ -194,12 +195,19 @@ fn uniq(args: &[Arg]) -> Behavior {
         None => return fallback(args),
     };
     let operands = parsed.operands();
+    // GNU uniq may read a leading `+N` as an option, which shifts the files the others name.
+    if operands
+        .iter()
+        .any(|operand| operand.literal().is_none_or(|word| word.starts_with('+')))
+    {
+        return fallback(args);
+    }
     let named = |index: usize| {
         operands
             .get(index)
             .filter(|operand| operand.literal() != Some("-"))
     };
-    Behavior::nothing()
+    Behavior::complete()
         .on_each(EffectKind::Read, named(0).copied(), Recursion::No)
         .on_each(EffectKind::Write, named(1).copied(), Recursion::No)
 }
@@ -258,7 +266,7 @@ fn diff(args: &[Arg]) -> Behavior {
     } else {
         Recursion::Following
     };
-    Behavior::nothing().on_each(EffectKind::Read, &files(&parsed, 0), recursion)
+    Behavior::complete().on_each(EffectKind::Read, &files(&parsed, 0), recursion)
 }
 
 /// `jq FILTER [FILE...]`, which reads its files, and those `--slurpfile` and `--rawfile` name.
@@ -311,7 +319,7 @@ fn jq(args: &[Arg]) -> Behavior {
         None => return fallback(args),
     };
     let skip = usize::from(!parsed.has("from-file"));
-    Behavior::nothing()
+    Behavior::complete()
         .on_each(EffectKind::Read, &files(&parsed, skip), Recursion::No)
         .on_each(EffectKind::Read, &named_files, Recursion::No)
 }

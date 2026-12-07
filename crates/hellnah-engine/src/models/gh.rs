@@ -1,5 +1,5 @@
-//! The gh model: its command path, such as `pr merge`, the options of a few commands, and the
-//! proof that a `gh api` call only reads.
+//! The gh model: its command path, such as `pr merge`, the options of a few commands, the
+//! commands that only read, and the proof that a `gh api` call only reads.
 //!
 //! The command path is the words before the first option, since gh's own options may stand
 //! anywhere after it.
@@ -16,22 +16,13 @@
 //! - no `--jq` that reads the environment, which holds the token;
 //! - no endpoint that names another host, or that a placeholder could turn into one.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse};
 use super::{Behavior, Child, fallback, git, leading_words, literal};
 use crate::execution::{Arg, EffectKind, GhEnvironment, Recursion, Subcommand};
 use crate::repo::PushState;
 use crate::truth::Truth;
-
-/// Returns the facts a gh command defines.
-pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
-    let words: Vec<&str> = subcommand.iter().map(String::as_str).collect();
-    match words.as_slice() {
-        ["api", ..] => &["read_only"],
-        _ => &[],
-    }
-}
 
 /// gh's own commands, which no alias can hide; any other name may be an alias or an
 /// extension, which can run anything.
@@ -73,14 +64,26 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             behavior.repository = Some(literal("."));
             Reading::Known(vec![read_options(args, PR_MERGE)])
         }
-        ["pr", "checks", ..] => Reading::Known(vec![read_options(args, PR_CHECKS)]),
         ["workflow", "run", ..] => {
             let (reading, files) = workflow_run(args);
             behavior = behavior.on_each(EffectKind::Read, &files, Recursion::No);
             reading
         }
-        _ => Reading::Raw,
+        words => match view_options(words) {
+            Some(options) => {
+                let parsed = read_options(args, options);
+                // `--web` opens a browser; the other options shape what gh prints.
+                if !parsed.uncertain() && !parsed.has("web") {
+                    behavior = Behavior::complete();
+                }
+                Reading::Known(vec![parsed])
+            }
+            None => Reading::Raw,
+        },
     };
+    if changes_github(&words) {
+        behavior.other_changes = Truth::Yes;
+    }
     behavior.subcommand = subcommand;
     if !COMMANDS.split_whitespace().any(|known| known == command) {
         behavior
@@ -229,19 +232,149 @@ fn named_repository(named: &str, host: Option<&str>) -> Option<String> {
     }
 }
 
-/// The options of `gh pr checks`, and those every `gh pr` command takes.
-const PR_CHECKS: &[Opt] = &[
-    long("fail-fast", Takes::Nothing),
-    both('i', "interval", Takes::Value),
-    both('q', "jq", Takes::Value),
-    long("json", Takes::Value),
-    long("required", Takes::Nothing),
-    both('t', "template", Takes::Value),
-    long("watch", Takes::Nothing),
-    both('w', "web", Takes::Nothing),
-    both('R', "repo", Takes::Value),
-    long("help", Takes::Nothing),
-];
+/// Returns whether a command changes something on GitHub, as merging a pull request does.
+fn changes_github(words: &[&str]) -> bool {
+    matches!(
+        words,
+        [
+            "pr",
+            "merge" | "create" | "close" | "reopen" | "comment" | "edit" | "review" | "ready",
+            ..
+        ] | [
+            "issue",
+            "create" | "close" | "reopen" | "comment" | "edit",
+            ..
+        ] | ["workflow", "run", ..]
+            | ["run", "rerun" | "cancel", ..]
+    )
+}
+
+/// Returns the options of a command that only reads from GitHub, and only writes gh's own
+/// caches, or `None` for any other command.
+fn view_options(words: &[&str]) -> Option<&'static [Opt]> {
+    Some(match words {
+        ["pr" | "issue", "view", ..] => &VIEW,
+        ["pr", "list", ..] => &PR_LIST,
+        ["pr", "status", ..] => &PR_STATUS,
+        ["pr", "checks", ..] => &PR_CHECKS,
+        ["pr", "diff", ..] => &PR_DIFF,
+        ["issue", "list", ..] => &ISSUE_LIST,
+        // `--log` keeps the logs in gh's cache.
+        ["run", "view", ..] => &RUN_VIEW,
+        ["run", "list", ..] => &RUN_LIST,
+        ["repo", "view", ..] => &REPO_VIEW,
+        _ => return None,
+    })
+}
+
+/// Returns a reading command's table: the options that shape its output, `--repo`, `--help`
+/// and its own.
+fn reading(own: &[Opt]) -> Vec<Opt> {
+    let shared = [
+        both('q', "jq", Takes::Value),
+        long("json", Takes::Value),
+        both('t', "template", Takes::Value),
+        both('R', "repo", Takes::Value),
+        both('h', "help", Takes::Nothing),
+    ];
+    [&shared, own].concat()
+}
+
+static VIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        both('c', "comments", Takes::Nothing),
+        both('w', "web", Takes::Nothing),
+    ])
+});
+
+static PR_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("app", Takes::Value),
+        both('a', "assignee", Takes::Value),
+        both('A', "author", Takes::Value),
+        both('B', "base", Takes::Value),
+        both('d', "draft", Takes::Nothing),
+        both('H', "head", Takes::Value),
+        both('l', "label", Takes::Value),
+        both('L', "limit", Takes::Value),
+        both('S', "search", Takes::Value),
+        both('s', "state", Takes::Value),
+        both('w', "web", Takes::Nothing),
+    ])
+});
+
+static PR_STATUS: LazyLock<Vec<Opt>> =
+    LazyLock::new(|| reading(&[both('c', "conflict-status", Takes::Nothing)]));
+
+/// The options of `gh pr checks`, where `--watch` only polls.
+static PR_CHECKS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("fail-fast", Takes::Nothing),
+        both('i', "interval", Takes::Value),
+        long("required", Takes::Nothing),
+        long("watch", Takes::Nothing),
+        both('w', "web", Takes::Nothing),
+    ])
+});
+
+static PR_DIFF: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("color", Takes::Value),
+        both('e', "exclude", Takes::Value),
+        long("name-only", Takes::Nothing),
+        long("patch", Takes::Nothing),
+        both('w', "web", Takes::Nothing),
+    ])
+});
+
+static ISSUE_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("app", Takes::Value),
+        both('a', "assignee", Takes::Value),
+        both('A', "author", Takes::Value),
+        both('l', "label", Takes::Value),
+        both('L', "limit", Takes::Value),
+        long("mention", Takes::Value),
+        both('m', "milestone", Takes::Value),
+        both('S', "search", Takes::Value),
+        both('s', "state", Takes::Value),
+        both('w', "web", Takes::Nothing),
+    ])
+});
+
+static RUN_VIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        both('a', "attempt", Takes::Value),
+        long("exit-status", Takes::Nothing),
+        both('j', "job", Takes::Value),
+        long("log", Takes::Nothing),
+        long("log-failed", Takes::Nothing),
+        both('v', "verbose", Takes::Nothing),
+        both('w', "web", Takes::Nothing),
+    ])
+});
+
+/// The options of `gh run list`, whose `-w` names a workflow.
+static RUN_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        both('a', "all", Takes::Nothing),
+        both('b', "branch", Takes::Value),
+        both('c', "commit", Takes::Value),
+        long("created", Takes::Value),
+        both('e', "event", Takes::Value),
+        both('L', "limit", Takes::Value),
+        both('s', "status", Takes::Value),
+        both('u', "user", Takes::Value),
+        both('w', "workflow", Takes::Value),
+    ])
+});
+
+static REPO_VIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        both('b', "branch", Takes::Value),
+        both('w', "web", Takes::Nothing),
+    ])
+});
 
 /// The options of `gh workflow run`, whose workflow `arg()` reads.
 const WORKFLOW_RUN: &[Opt] = &[
@@ -322,7 +455,7 @@ fn api(args: &[Arg]) -> Behavior {
         },
     );
     if parsed.uncertain() {
-        return Behavior::unknown(Subcommand::Known(Vec::new()), &["read_only"], args);
+        return Behavior::unknown(Subcommand::Known(Vec::new()), &[], args);
     }
     // `--cache` with a positive duration, or an `X-GH-CACHE-TTL` header, writes the response
     // into gh's cache directory.
@@ -354,8 +487,27 @@ fn api(args: &[Arg]) -> Behavior {
         };
         behavior = behavior.on_each(EffectKind::Read, [&path], Recursion::No);
     }
-    behavior.facts = vec![("read_only", only_reads(&parsed))];
+    // A request the guard cannot prove a read is a change only when it surely sends a method
+    // that writes; a header or a `--jq` the guard refuses leaves it unknown.
+    behavior.other_changes = match only_reads(&parsed) {
+        Truth::Yes => Truth::No,
+        Truth::No | Truth::Unknown if writes(&parsed) => Truth::Yes,
+        Truth::No | Truth::Unknown => Truth::Unknown,
+    };
     behavior
+}
+
+/// Returns whether a request surely sends a method other than GET, as gh picks it: the last
+/// `--method`, or without one a POST when a field or `--input` gives a body.
+fn writes(parsed: &Parsed) -> bool {
+    match parsed.values("method").last() {
+        Some(method) => method
+            .literal()
+            .is_some_and(|method| !method.eq_ignore_ascii_case("GET")),
+        None => ["field", "raw-field", "input"]
+            .iter()
+            .any(|name| !parsed.values(name).is_empty()),
+    }
 }
 
 /// Returns whether the parsed request can only send a GET.

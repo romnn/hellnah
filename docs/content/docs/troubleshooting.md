@@ -26,6 +26,7 @@ bash and zsh:
     default.toml: rule at line 209 (*): then no
   head -3
     runs /usr/bin/head
+    facts: read_only yes
     default.toml: rule at line 209 (*): then no
 ```
 

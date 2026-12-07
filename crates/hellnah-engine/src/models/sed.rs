@@ -12,6 +12,7 @@ use super::files::{HELP, VERSION, gnu, informational};
 use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, Invocation, literal};
 use crate::execution::{Arg, EffectKind, Recursion};
+use crate::truth::Truth;
 
 /// Returns the behavior of `sed`, or `None` for another name.
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
@@ -66,6 +67,7 @@ fn sed(args: &[Arg]) -> Behavior {
     let bsd = reading(bsd_parse.as_ref(), true);
     behavior.effects.extend(bsd.effects);
     behavior.children.extend(bsd.children);
+    behavior.other_changes = behavior.other_changes.or(bsd.other_changes);
     behavior.options = match (gnu_parse, bsd_parse) {
         (Some(gnu), Some(bsd)) => Reading::Known(vec![gnu, bsd]),
         _ => Reading::Unknown,
@@ -121,6 +123,10 @@ fn reading(parsed: Option<&Parsed>, bsd: bool) -> Behavior {
     };
     let reads: Vec<Arg> = script.reads.iter().map(|path| literal(path)).collect();
     let writes: Vec<Arg> = script.writes.iter().map(|path| literal(path)).collect();
+    // sed may read on past where the model stopped, which leaves the account open.
+    if !script.stopped {
+        behavior.other_changes = Truth::No;
+    }
     behavior
         .on_each(EffectKind::Read, &reads, Recursion::No)
         .on_each(EffectKind::Write, &writes, Recursion::No)
@@ -149,6 +155,9 @@ fn opaque() -> Behavior {
 struct Script {
     reads: Vec<String>,
     writes: Vec<String>,
+    /// Whether the model stopped at what it reads as an error, where sed, whose syntax differs
+    /// in details, may read on.
+    stopped: bool,
 }
 
 /// Why reading a script stopped early.
@@ -179,7 +188,11 @@ fn read_script(text: &str, bsd: bool) -> Option<Script> {
         script: Script::default(),
     };
     match reader.commands() {
-        Ok(()) | Err(Stop::Error) => Some(reader.script),
+        Ok(()) => Some(reader.script),
+        Err(Stop::Error) => Some(Script {
+            stopped: true,
+            ..reader.script
+        }),
         Err(Stop::Unknown) => None,
     }
 }
@@ -471,6 +484,15 @@ mod tests {
         Script {
             reads: reads.iter().map(|&path| path.to_owned()).collect(),
             writes: writes.iter().map(|&path| path.to_owned()).collect(),
+            stopped: false,
+        }
+    }
+
+    /// The files of a script the model stopped reading early.
+    fn stopped(reads: &[&str], writes: &[&str]) -> Script {
+        Script {
+            stopped: true,
+            ..files(reads, writes)
         }
     }
 
@@ -519,12 +541,12 @@ mod tests {
             assert_eq!(read_script(script, false), None, "{script}");
         }
         // BSD sed has no `e`, and a backslash in a bracket does not escape its `]`.
-        assert_eq!(read_script("example.txt", true), Some(files(&[], &[])));
+        assert_eq!(read_script("example.txt", true), Some(stopped(&[], &[])));
         assert_eq!(
             read_script("s/[x\\]/y/w out", false),
             Some(files(&[], &["out"]))
         );
-        assert_eq!(read_script("w out\nf", false), Some(files(&[], &["out"])));
-        assert_eq!(read_script("s/a/b", false), Some(files(&[], &[])));
+        assert_eq!(read_script("w out\nf", false), Some(stopped(&[], &["out"])));
+        assert_eq!(read_script("s/a/b", false), Some(stopped(&[], &[])));
     }
 }

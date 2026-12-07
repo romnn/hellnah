@@ -36,7 +36,8 @@ pub(crate) enum Name {
     Args,
     /// The options the execution gives, each once by its canonical name.
     Flags,
-    /// A fact a program's model reports, written `read_only` or `<program>.<fact>`.
+    /// A fact a program's model reports, written `<program>.<fact>`, or `read_only`, which
+    /// every run reports.
     Fact(&'static str),
     /// A list of strings a program's model reports, written `<program>.<list>`.
     List(&'static str),
@@ -225,19 +226,33 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
         return Err(format!("`{spelling}` is retired; write {replacement}"));
     }
     match spelling {
-        "dynamic_code" | "args" | "flags" => {
+        "dynamic_code" | "args" | "flags" | "read_only" => {
             if matches!(subject, Subject::Access(_)) {
                 return Err(format!(
                     "`{spelling}` is about the program that runs; an `access` rule is about a path"
                 ));
             }
+            // Only a model can say that a program only reads, so a rule that names a program
+            // without one could never allow it.
+            if spelling == "read_only"
+                && let Subject::Commands(commands) = subject
+                && let Some(named) = commands
+                    .iter()
+                    .find(|named| !models::has_model(&named.program))
+            {
+                return Err(format!(
+                    "`read_only` is known only for programs hellnah models, and `{}` has no \
+                     model; use `command = \"*\"` to allow every program that only reads",
+                    named.program
+                ));
+            }
             Ok(match spelling {
                 "args" => (Name::Args, Type::Strings),
                 "flags" => (Name::Flags, Type::Strings),
+                "read_only" => (Name::Fact(models::READ_ONLY), Type::Bool),
                 _ => (Name::DynamicCode, Type::Bool),
             })
         }
-        "read_only" => provided_by_all(spelling, subject),
         _ => match spelling.split_once('.') {
             Some((program, "read_only")) if NAMESPACES.contains(&program) => {
                 Err(format!("write `read_only`, not `{spelling}`"))
@@ -303,14 +318,7 @@ fn provided(named: &Named) -> Vec<(String, Name, Type)> {
         .map(|&fact| (fact, Name::Fact(fact), Type::Bool));
     facts
         .chain(values.iter().flat_map(|table| table.iter().copied()))
-        .map(|(name, provided, ty)| {
-            let spelling = if name == "read_only" {
-                name.to_owned()
-            } else {
-                format!("{program}.{name}")
-            };
-            (spelling, provided, ty)
-        })
+        .map(|(name, provided, ty)| (format!("{program}.{name}"), provided, ty))
         .collect()
 }
 

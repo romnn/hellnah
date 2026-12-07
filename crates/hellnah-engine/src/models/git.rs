@@ -249,6 +249,10 @@ const GLOBAL: &[Opt] = &[
 
 pub(super) fn behavior(args: &[Arg], assigned: &[String], exported: &BTreeSet<String>) -> Behavior {
     let mut behavior = call(args);
+    // `--paginate` starts a pager even where the output is no terminal.
+    if behavior.leading.options.has("paginate") {
+        behavior.other_changes = behavior.other_changes.or(Truth::Unknown);
+    }
     let config = keys_set(&behavior, args, assigned, exported);
     behavior.lists = vec![(CONFIG, config), (ENV, Some(assigned.to_vec()))];
     behavior
@@ -479,6 +483,12 @@ fn place(
 fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     match command {
         "config" => (config(rest), Vec::new()),
+        "log" | "show" => (inspect(rest, &LOG), Vec::new()),
+        "diff" => (inspect(rest, &DIFF), Vec::new()),
+        "status" => (inspect(rest, STATUS), Vec::new()),
+        "rev-parse" => (inspect(rest, REV_PARSE), Vec::new()),
+        "ls-files" => (inspect(rest, LS_FILES), Vec::new()),
+        "remote" => (remote(rest), Vec::new()),
         "checkout-index" => (read_with(rest, CHECKOUT_INDEX), checkout_index(rest)),
         "push" => (read_with(rest, PUSH), Vec::new()),
         "reset" => (read_with(rest, RESET), reset(rest)),
@@ -847,7 +857,7 @@ fn config(args: &[Arg]) -> Behavior {
         }
         _ => return fallback(args),
     };
-    Behavior::nothing().on_each(kind, &file, Recursion::No)
+    Behavior::complete().on_each(kind, &file, Recursion::No)
 }
 
 /// The options of `git restore`.
@@ -1023,31 +1033,57 @@ const BRANCH: &[Opt] = &[
     long("format", Takes::Value),
 ];
 
-/// `git branch`, whose operands get the fallback's effects.
+/// The `git branch --sort` keys that verify no signature: names, dates and object ids.
+const SORTS: &[&str] = &[
+    "refname",
+    "version:refname",
+    "v:refname",
+    "committerdate",
+    "creatordate",
+    "authordate",
+    "objectname",
+];
+
+/// `git branch`, whose operands get the fallback's effects unless it only lists branches.
 fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let parsed = git_parse(args, BRANCH);
-    let changes = if parsed.uncertain() {
-        Truth::Unknown
+    let (changes, other_changes) = if parsed.uncertain() {
+        (Truth::Unknown, Truth::Unknown)
     } else {
         branch_changes(&parsed)
     };
+    // A ref format or sort key may verify a signature, which runs gpg, so only the sort keys
+    // in `SORTS` and no format leave the account complete.
+    let verifies = !parsed.values("format").is_empty()
+        || parsed.values("sort").iter().any(|key| {
+            key.literal()
+                .is_none_or(|key| !SORTS.contains(&key.strip_prefix('-').unwrap_or(key)))
+        });
+    let base = if other_changes == Truth::No && !verifies {
+        Behavior::complete()
+    } else {
+        Behavior {
+            other_changes,
+            ..fallback(args)
+        }
+    };
     let behavior = Behavior {
         options: Reading::Known(vec![parsed]),
-        ..fallback(args)
+        ..base
     };
     (behavior, vec![("changes_branches", changes)])
 }
 
 /// Returns whether `git branch` deletes, renames, copies, overwrites or retracks a branch, as
-/// the one action its options select decides.
+/// the one action its options select decides, and whether it changes anything at all.
 ///
 /// Without an action it lists branches when given no operand, and otherwise creates one, which
 /// overwrites a branch only with `--force`.
-fn branch_changes(parsed: &Parsed) -> Truth {
+fn branch_changes(parsed: &Parsed) -> (Truth, Truth) {
     // A word that may be none or several leaves the number of operands unknown.
     let operands = parsed.operands();
     if !operands.iter().all(|operand| operand.is_one_word()) {
-        return Truth::Unknown;
+        return (Truth::Unknown, Truth::Unknown);
     }
     let valued = |name: &str| !parsed.values(name).is_empty();
     let filters = [
@@ -1060,35 +1096,295 @@ fn branch_changes(parsed: &Parsed) -> Truth {
         "points-at",
         "forked",
     ];
+    let deletes = Truth::from_bool(!parsed.has("dry-run"));
     let actions = [
-        (parsed.has("delete") || parsed.has("D"), Truth::Yes),
-        (parsed.has("move") || parsed.has("M"), Truth::Yes),
-        (parsed.has("copy") || parsed.has("C"), Truth::Yes),
-        (valued("set-upstream-to"), Truth::Yes),
-        (parsed.has("unset-upstream"), Truth::Yes),
         (
-            valued("delete-merged"),
-            Truth::from_bool(!parsed.has("dry-run")),
+            parsed.has("delete") || parsed.has("D"),
+            Truth::Yes,
+            Truth::Yes,
         ),
-        (parsed.has("show-current"), Truth::No),
-        (parsed.has("edit-description"), Truth::No),
+        (
+            parsed.has("move") || parsed.has("M"),
+            Truth::Yes,
+            Truth::Yes,
+        ),
+        (
+            parsed.has("copy") || parsed.has("C"),
+            Truth::Yes,
+            Truth::Yes,
+        ),
+        (valued("set-upstream-to"), Truth::Yes, Truth::Yes),
+        (parsed.has("unset-upstream"), Truth::Yes, Truth::Yes),
+        (valued("delete-merged"), deletes, deletes),
+        (parsed.has("show-current"), Truth::No, Truth::No),
+        // It opens an editor.
+        (parsed.has("edit-description"), Truth::No, Truth::Unknown),
         (
             parsed.has("list") || filters.iter().any(|name| valued(name)),
+            Truth::No,
             Truth::No,
         ),
     ];
     let mut selected = actions
         .iter()
-        .filter(|&&(selected, _)| selected)
-        .map(|&(_, changes)| changes);
+        .filter(|&&(selected, _, _)| selected)
+        .map(|&(_, changes, other)| (changes, other));
     match (selected.next(), selected.next()) {
         (Some(changes), None) => changes,
-        (None, _) if operands.is_empty() => Truth::No,
-        (None, _) if operands.len() <= 2 => Truth::from_bool(parsed.has("force")),
+        (None, _) if operands.is_empty() => (Truth::No, Truth::No),
+        // It creates a branch.
+        (None, _) if operands.len() <= 2 => (Truth::from_bool(parsed.has("force")), Truth::Yes),
         // git refuses more than one action, or more than two operands to create a branch from.
-        _ => Truth::Unknown,
+        _ => (Truth::Unknown, Truth::Unknown),
     }
 }
+
+/// A command that only reads the repository and the files its words name, with the options
+/// `options` lists, none of which writes or runs a program; any other option, a word the parse
+/// cannot place, or a format other than a built-in one, which may verify signatures and so run
+/// gpg, leaves the fallback's effects.
+fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
+    const FORMATS: &[&str] = &[
+        "oneline",
+        "short",
+        "medium",
+        "full",
+        "fuller",
+        "reference",
+        "email",
+        "raw",
+    ];
+    let parsed = git_parse(args, options);
+    let verifies = ["format", "pretty"].iter().any(|name| {
+        parsed.values(name).iter().any(|format| {
+            format
+                .literal()
+                .is_none_or(|format| !FORMATS.contains(&format))
+        })
+    });
+    if parsed.uncertain() || verifies {
+        return read_with(args, options);
+    }
+    let words: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
+    Behavior {
+        options: Reading::Known(vec![parsed]),
+        ..Behavior::complete().on_each(EffectKind::Read, &words, Recursion::No)
+    }
+}
+
+/// `git remote`, which only lists the remotes, with their URLs under `-v`, when it has no other
+/// word.
+fn remote(args: &[Arg]) -> Behavior {
+    let lists = args
+        .iter()
+        .all(|arg| matches!(arg.literal(), Some("-v" | "--verbose")));
+    if lists {
+        Behavior::complete()
+    } else {
+        fallback(args)
+    }
+}
+
+/// The options that shape the diffs `git diff`, `git log` and `git show` print.
+const DIFF_OPTIONS: &[Opt] = &[
+    both('p', "patch", Takes::Nothing),
+    short('u', Takes::Nothing),
+    both('s', "no-patch", Takes::Nothing),
+    both('U', "unified", Takes::Optional),
+    long("raw", Takes::Nothing),
+    long("patch-with-raw", Takes::Nothing),
+    long("patch-with-stat", Takes::Nothing),
+    long("stat", Takes::Optional),
+    long("stat-width", Takes::Value),
+    long("numstat", Takes::Nothing),
+    long("shortstat", Takes::Nothing),
+    long("dirstat", Takes::Optional),
+    long("summary", Takes::Nothing),
+    long("compact-summary", Takes::Nothing),
+    long("name-only", Takes::Nothing),
+    long("name-status", Takes::Nothing),
+    short('z', Takes::Nothing),
+    long("color", Takes::Optional),
+    long("color-moved", Takes::Optional),
+    long("word-diff", Takes::Optional),
+    long("color-words", Takes::Optional),
+    long("no-renames", Takes::Nothing),
+    long("check", Takes::Nothing),
+    long("full-index", Takes::Nothing),
+    long("binary", Takes::Nothing),
+    long("abbrev", Takes::Optional),
+    both('M', "find-renames", Takes::Optional),
+    both('C', "find-copies", Takes::Optional),
+    both('B', "break-rewrites", Takes::Optional),
+    long("diff-filter", Takes::Value),
+    short('S', Takes::Value),
+    short('G', Takes::Value),
+    long("pickaxe-all", Takes::Nothing),
+    long("pickaxe-regex", Takes::Nothing),
+    short('R', Takes::Nothing),
+    long("relative", Takes::Optional),
+    both('a', "text", Takes::Nothing),
+    both('w', "ignore-all-space", Takes::Nothing),
+    both('b', "ignore-space-change", Takes::Nothing),
+    long("ignore-space-at-eol", Takes::Nothing),
+    long("ignore-cr-at-eol", Takes::Nothing),
+    long("ignore-blank-lines", Takes::Nothing),
+    both('W', "function-context", Takes::Nothing),
+    long("inter-hunk-context", Takes::Value),
+    long("exit-code", Takes::Nothing),
+    long("quiet", Takes::Nothing),
+    long("minimal", Takes::Nothing),
+    long("patience", Takes::Nothing),
+    long("histogram", Takes::Nothing),
+    long("diff-algorithm", Takes::Value),
+    long("no-prefix", Takes::Nothing),
+    long("default-prefix", Takes::Nothing),
+    long("src-prefix", Takes::Value),
+    long("dst-prefix", Takes::Value),
+    long("ignore-submodules", Takes::Optional),
+    long("submodule", Takes::Optional),
+];
+
+/// The options of `git log` and `git show`: the diff options, and those that pick and print
+/// commits, `-5` among them.
+static LOG: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let revisions = [
+        both('n', "max-count", Takes::Value),
+        long("skip", Takes::Value),
+        long("since", Takes::Value),
+        long("after", Takes::Value),
+        long("until", Takes::Value),
+        long("before", Takes::Value),
+        long("author", Takes::Value),
+        long("committer", Takes::Value),
+        long("grep", Takes::Value),
+        both('i', "regexp-ignore-case", Takes::Nothing),
+        both('E', "extended-regexp", Takes::Nothing),
+        both('F', "fixed-strings", Takes::Nothing),
+        both('P', "perl-regexp", Takes::Nothing),
+        long("all-match", Takes::Nothing),
+        long("invert-grep", Takes::Nothing),
+        long("merges", Takes::Nothing),
+        long("first-parent", Takes::Nothing),
+        long("all", Takes::Nothing),
+        long("branches", Takes::Optional),
+        long("tags", Takes::Optional),
+        long("remotes", Takes::Optional),
+        long("follow", Takes::Nothing),
+        long("reverse", Takes::Nothing),
+        long("topo-order", Takes::Nothing),
+        long("date-order", Takes::Nothing),
+        long("author-date-order", Takes::Nothing),
+        long("graph", Takes::Nothing),
+        long("oneline", Takes::Nothing),
+        long("decorate", Takes::Optional),
+        long("abbrev-commit", Takes::Nothing),
+        long("format", Takes::Optional),
+        long("pretty", Takes::Optional),
+        long("date", Takes::Value),
+        long("relative-date", Takes::Nothing),
+        long("left-right", Takes::Nothing),
+        long("cherry-pick", Takes::Nothing),
+        long("cherry-mark", Takes::Nothing),
+        long("boundary", Takes::Nothing),
+        long("full-history", Takes::Nothing),
+        long("simplify-by-decoration", Takes::Nothing),
+        long("ancestry-path", Takes::Optional),
+        long("parents", Takes::Nothing),
+        long("children", Takes::Nothing),
+        long("source", Takes::Nothing),
+        long("use-mailmap", Takes::Nothing),
+        long("full-diff", Takes::Nothing),
+        long("cc", Takes::Nothing),
+        short('c', Takes::Nothing),
+        short('m', Takes::Nothing),
+        long("diff-merges", Takes::Value),
+        long("notes", Takes::Optional),
+    ];
+    let counts: Vec<Opt> = ('0'..='9')
+        .map(|digit| short(digit, Takes::Nothing))
+        .collect();
+    [DIFF_OPTIONS, &revisions, &counts].concat()
+});
+
+/// The options of `git diff`: the diff options, and those that pick what it compares.
+static DIFF: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let own = [
+        long("cached", Takes::Nothing),
+        long("staged", Takes::Nothing),
+        long("merge-base", Takes::Nothing),
+        long("no-index", Takes::Nothing),
+    ];
+    [DIFF_OPTIONS, &own].concat()
+});
+
+/// The options of `git status`, whose refresh of the index's stat data is bookkeeping.
+const STATUS: &[Opt] = &[
+    both('s', "short", Takes::Nothing),
+    both('b', "branch", Takes::Nothing),
+    long("show-stash", Takes::Nothing),
+    long("porcelain", Takes::Optional),
+    long("long", Takes::Nothing),
+    both('v', "verbose", Takes::Nothing),
+    both('u', "untracked-files", Takes::Optional),
+    long("ignore-submodules", Takes::Optional),
+    long("ignored", Takes::Optional),
+    short('z', Takes::Nothing),
+    long("column", Takes::Optional),
+    long("ahead-behind", Takes::Nothing),
+    long("renames", Takes::Nothing),
+    long("find-renames", Takes::Optional),
+];
+
+/// The options of `git rev-parse` that print what it finds.
+const REV_PARSE: &[Opt] = &[
+    long("show-toplevel", Takes::Nothing),
+    long("show-prefix", Takes::Nothing),
+    long("show-cdup", Takes::Nothing),
+    long("git-dir", Takes::Nothing),
+    long("git-common-dir", Takes::Nothing),
+    long("absolute-git-dir", Takes::Nothing),
+    long("is-inside-work-tree", Takes::Nothing),
+    long("is-inside-git-dir", Takes::Nothing),
+    long("is-bare-repository", Takes::Nothing),
+    long("is-shallow-repository", Takes::Nothing),
+    long("abbrev-ref", Takes::Optional),
+    long("short", Takes::Optional),
+    long("verify", Takes::Nothing),
+    QUIET,
+    long("symbolic", Takes::Nothing),
+    long("symbolic-full-name", Takes::Nothing),
+];
+
+/// The options of `git ls-files`, without `--exclude-from`, which reads a file.
+const LS_FILES: &[Opt] = &[
+    both('c', "cached", Takes::Nothing),
+    both('d', "deleted", Takes::Nothing),
+    both('m', "modified", Takes::Nothing),
+    both('o', "others", Takes::Nothing),
+    both('i', "ignored", Takes::Nothing),
+    both('s', "stage", Takes::Nothing),
+    both('u', "unmerged", Takes::Nothing),
+    both('k', "killed", Takes::Nothing),
+    short('z', Takes::Nothing),
+    short('t', Takes::Nothing),
+    short('v', Takes::Nothing),
+    short('f', Takes::Nothing),
+    long("directory", Takes::Nothing),
+    long("no-empty-directory", Takes::Nothing),
+    long("eol", Takes::Nothing),
+    long("deduplicate", Takes::Nothing),
+    long("exclude-standard", Takes::Nothing),
+    both('x', "exclude", Takes::Value),
+    long("exclude-per-directory", Takes::Value),
+    long("full-name", Takes::Nothing),
+    long("recurse-submodules", Takes::Nothing),
+    long("abbrev", Takes::Optional),
+    long("error-unmatch", Takes::Nothing),
+    long("sparse", Takes::Nothing),
+    long("format", Takes::Value),
+    long("with-tree", Takes::Value),
+];
 
 /// The options of `git commit`, from git 2.56, its hidden ones included.
 const COMMIT: &[Opt] = &[
