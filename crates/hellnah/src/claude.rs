@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use hellnah_engine::{
-    Action, Context, Decision, Dialect, Environment, FileAccess, Request, Verdict,
+    Action, Context, Decision, Dialect, Environment, FileAccess, Request,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -116,16 +116,16 @@ const fn file(access: FileAccess, path: String) -> Action {
     Action::File { access, path }
 }
 
-/// Returns the answer to print for a verdict, with its final newline, or `None` to stay
-/// silent.
-pub(crate) fn answer(verdict: &Verdict) -> Option<String> {
-    let decision = match verdict.decision {
+/// Returns the answer to print for what a verdict tells, with its final newline, or `None` to
+/// stay silent.
+pub(crate) fn answer(told: crate::Told) -> Option<String> {
+    let decision = match told.decision {
         Decision::AlwaysDeny => "deny",
         Decision::AskUser => "ask",
         Decision::Allow => "allow",
         Decision::LetHarnessDecide => return None,
     };
-    Some(pre_tool_use(decision, crate::Told::of(verdict, "")))
+    Some(pre_tool_use(decision, told))
 }
 
 /// Returns a `PreToolUse` answer with a permission decision and its reason, which Codex reads
@@ -397,12 +397,12 @@ mod tests {
             decision: Decision::LetHarnessDecide,
             reasons: Vec::new(),
         };
-        assert_eq!(answer(&silent), None);
+        assert_eq!(answer(crate::Told::of(&silent)), None);
         let deny = Verdict {
             decision: Decision::AlwaysDeny,
             reasons: vec![Reason::plain("No.")],
         };
-        let text = answer(&deny).unwrap();
+        let text = answer(crate::Told::of(&deny)).unwrap();
         assert!(text.ends_with('\n'));
         let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed["hookSpecificOutput"]["permissionDecision"], "deny");
@@ -416,7 +416,7 @@ mod tests {
                 decision: Decision::AskUser,
                 reasons: vec![Reason::plain(reason)],
             };
-            let text = answer(&long).unwrap();
+            let text = answer(crate::Told::of(&long)).unwrap();
             assert!(text.len() <= MAX_ANSWER_BYTES);
             assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok());
         }

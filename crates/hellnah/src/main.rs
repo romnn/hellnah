@@ -635,12 +635,13 @@ fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) 
             return ExitCode::from(BLOCKED);
         }
     };
-    let reasons: Vec<serde_json::Value> = shown(verdict.reasons)
-        .into_iter()
-        .map(|reason| json!({"trigger": reason.trigger, "text": reason.text}))
-        .collect();
-    let verdict = json!({"decision": verdict.decision.name(), "reasons": reasons});
-    if writeln!(std::io::stdout(), "{verdict}").is_ok() {
+    let told = Told::of(&verdict).cut();
+    let told = json!({
+        "decision": told.decision.name(),
+        "triggers": told.triggers,
+        "reason": told.reason,
+    });
+    if writeln!(std::io::stdout(), "{told}").is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(BLOCKED)
@@ -692,74 +693,19 @@ fn log_path(log: &str, home: Option<&str>) -> Result<PathBuf, String> {
     }
 }
 
-/// Returns what an answer reads of a verdict's reasons, as [`Told::of`] reads them, for the
-/// decision to print: the first reason, its text cut to [`MAX_REASONS_BYTES`], and each later
-/// distinct trigger, without a text, while the triggers, each charged for the JSON around it
-/// too, take at most as much again; without a trigger, the texts joined into one. Both are far
-/// more than an answer shows, so the cut never changes the answer, and the printed verdict stays
-/// bounded however many rules decided.
-fn shown(reasons: Vec<Reason>) -> Vec<Reason> {
-    /// What the JSON of one reason without a text adds to its trigger.
-    const OVERHEAD: usize = 32;
-    let cut = |mut text: String| {
-        let mut end = MAX_REASONS_BYTES.min(text.len());
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-        text
-    };
-    if reasons.iter().all(|reason| reason.trigger.is_none()) {
-        let texts: Vec<&str> = reasons.iter().map(|reason| reason.text.as_str()).collect();
-        let text = cut(texts.join(" "));
-        return if text.is_empty() {
-            Vec::new()
-        } else {
-            vec![Reason::plain(text)]
-        };
-    }
-    let mut left = MAX_REASONS_BYTES;
-    let mut kept: Vec<Reason> = Vec::new();
-    for (index, reason) in reasons.into_iter().enumerate() {
-        let text = if index == 0 {
-            cut(reason.text)
-        } else {
-            String::new()
-        };
-        let new = reason.trigger.filter(|trigger| {
-            kept.iter()
-                .all(|kept| kept.trigger.as_ref() != Some(trigger))
-        });
-        let fits = new
-            .as_ref()
-            .is_some_and(|trigger| trigger.len() + OVERHEAD <= left);
-        if fits {
-            left -= new.as_ref().map_or(0, |trigger| trigger.len() + OVERHEAD);
-        }
-        match (index, fits) {
-            (0, _) => kept.push(Reason {
-                trigger: new.filter(|_| fits),
-                text,
-            }),
-            (_, true) => kept.push(Reason { trigger: new, text }),
-            (_, false) => {}
-        }
-    }
-    kept
-}
-
 /// Returns a verdict's reasons as the log writes them, each after its trigger in brackets.
 fn written(verdict: &Verdict) -> Vec<String> {
     verdict.reasons.iter().map(ToString::to_string).collect()
 }
 
-/// Returns the answer a harness reads for a verdict, or `None` where it reads silence.
-fn answer(harness: Harness, verdict: &Verdict) -> Option<String> {
+/// Returns the answer a harness reads for what a verdict tells, or `None` where it reads
+/// silence.
+fn answer(harness: Harness, told: Told) -> Option<String> {
     match harness {
-        Harness::Claude => claude::answer(verdict),
-        Harness::Codex => codex::answer(verdict),
-        Harness::Agy => agy::answer(verdict),
-        Harness::Opencode | Harness::Pi => Some(bridge::answer(verdict)),
+        Harness::Claude => claude::answer(told),
+        Harness::Codex => codex::answer(told),
+        Harness::Agy => agy::answer(told),
+        Harness::Opencode | Harness::Pi => Some(bridge::answer(told)),
     }
 }
 
@@ -844,9 +790,9 @@ fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
     match status.code() {
         // A call in log-only mode goes on, as if the hook were not there.
         Some(0) if logging() => let_go(harness),
-        Some(0) => match after_mode(&stdout).and_then(printed_verdict) {
-            Some(verdict) => {
-                answer(harness, &verdict).map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
+        Some(0) => match after_mode(&stdout).and_then(printed_told) {
+            Some(told) => {
+                answer(harness, told).map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
             }
             None => fail(harness, logging(), "gave a verdict the hook cannot read"),
         },
@@ -930,24 +876,19 @@ fn after_mode(printed: &[u8]) -> Option<&[u8]> {
 /// The longest verdict the hook reads from its decision.
 const MAX_VERDICT_BYTES: usize = 64 << 10;
 
-/// The most of its reasons a decision prints, well within [`MAX_VERDICT_BYTES`] however JSON
-/// escapes them, and more than any answer shows.
+/// The most a decision prints of its triggers, and as much again of its reason: more than any
+/// answer shows, and within [`MAX_VERDICT_BYTES`] however JSON escapes them, at most six bytes
+/// for each byte and three for each trigger.
 const MAX_REASONS_BYTES: usize = 4 << 10;
 
-/// Returns the verdict the decision printed: none for no opinion, or one decision with its
-/// reasons, and `None` for anything else.
-fn printed_verdict(printed: &[u8]) -> Option<Verdict> {
+/// Returns what the decision printed that its verdict tells, and `None` for anything else.
+fn printed_told(printed: &[u8]) -> Option<Told> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Printed {
         decision: String,
-        reasons: Vec<PrintedReason>,
-    }
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct PrintedReason {
-        trigger: Option<String>,
-        text: String,
+        triggers: Vec<String>,
+        reason: String,
     }
     if printed.len() > MAX_VERDICT_BYTES {
         return None;
@@ -958,16 +899,10 @@ fn printed_verdict(printed: &[u8]) -> Option<Verdict> {
         return None;
     }
     let printed: Printed = serde_json::from_slice(printed).ok()?;
-    Some(Verdict {
+    Some(Told {
         decision: Decision::from_name(&printed.decision)?,
-        reasons: printed
-            .reasons
-            .into_iter()
-            .map(|reason| Reason {
-                trigger: reason.trigger,
-                text: reason.text,
-            })
-            .collect(),
+        triggers: printed.triggers,
+        reason: printed.reason,
     })
 }
 
@@ -994,11 +929,12 @@ fn fail(harness: Harness, log_only: bool, reason: &str) -> ExitCode {
 
 /// Denies the call with a reason, in the harness's own terms.
 fn deny(harness: Harness, reason: &str) -> ExitCode {
-    let verdict = Verdict {
+    let told = Told {
         decision: Decision::AlwaysDeny,
-        reasons: vec![Reason::plain(reason)],
+        triggers: Vec::new(),
+        reason: reason.to_owned(),
     };
-    if let Some(answer) = answer(harness, &verdict) {
+    if let Some(answer) = answer(harness, told) {
         write_answer(&answer)
     } else {
         report(&format!("hellnah: {reason}"));
@@ -1147,18 +1083,19 @@ fn verdict(files: Result<PolicyFiles, String>, requests: &[Request]) -> Verdict 
 /// hook's stdout pipe is atomic and the harness never reads part of it.
 pub(crate) const MAX_ANSWER_BYTES: usize = 512;
 
-/// What a verdict tells the agent: what the deciding rules matched, each in brackets, then a
-/// reason, which the answer's bound cuts first.
+/// What a verdict tells the agent: its decision, what the deciding rules matched, each in
+/// brackets, then a reason, which the answer's bound cuts first.
 pub(crate) struct Told {
+    decision: Decision,
     triggers: Vec<String>,
     reason: String,
 }
 
 impl Told {
-    /// Returns what a verdict tells the agent, with `preamble` before its reason: the first
-    /// reason of the deciding rules, since their triggers already say what the call does; other
-    /// reasons as they are, or the decision when there are none.
-    pub(crate) fn of(verdict: &Verdict, preamble: &str) -> Self {
+    /// Returns what a verdict tells the agent: the first reason of the deciding rules, since
+    /// their triggers already say what the call does; other reasons as they are, or the
+    /// decision when there are none.
+    pub(crate) fn of(verdict: &Verdict) -> Self {
         let mut triggers: Vec<String> = Vec::new();
         for trigger in verdict
             .reasons
@@ -1180,9 +1117,31 @@ impl Told {
             None => verdict.decision.to_string(),
         };
         Self {
+            decision: verdict.decision,
             triggers,
-            reason: format!("{preamble}{reason}"),
+            reason,
         }
+    }
+
+    /// Returns its start, as the decision prints it: the triggers in order up to
+    /// [`MAX_REASONS_BYTES`], the one that crosses that cut there, and the reason cut to as
+    /// much. An answer holds far less, so it shows the same triggers, or `[…]` where the first
+    /// is cut, and the same start of the reason.
+    fn cut(mut self) -> Self {
+        let mut left = MAX_REASONS_BYTES;
+        let mut triggers = Vec::new();
+        for mut trigger in self.triggers {
+            let whole = trigger.len() <= left;
+            truncate(&mut trigger, left);
+            left -= trigger.len();
+            triggers.push(trigger);
+            if !whole {
+                break;
+            }
+        }
+        self.triggers = triggers;
+        truncate(&mut self.reason, MAX_REASONS_BYTES);
+        self
     }
 
     /// Returns the text, such as `hellnah: [git push] - A push publishes commits.`
@@ -1200,6 +1159,15 @@ impl Told {
         text.push_str(&self.reason);
         text
     }
+}
+
+/// Cuts a text to at most `max` bytes, at a character boundary.
+fn truncate(text: &mut String, max: usize) {
+    let mut end = max.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
 }
 
 /// Returns the JSON that `render` makes of what a verdict tells the agent, with its final
@@ -1373,7 +1341,7 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 mod tests {
     use super::{
         Call, Decided, Decision, MAX_REASONS_BYTES, MAX_VERDICT_BYTES, Mode, Reason, Told, Verdict,
-        after_mode, bounded, log_line, printed_mode, printed_verdict, shown,
+        after_mode, bounded, log_line, printed_mode, printed_told,
     };
 
     /// The log reads a call's ids from its raw payload, and records a non-string id as null.
@@ -1391,83 +1359,97 @@ mod tests {
         assert_eq!(line["error"], "broken");
     }
 
-    /// The hook reads from its decision only a verdict in its own form, or nothing for no
-    /// opinion.
+    /// The hook reads from its decision only what a verdict tells, in its own form.
     #[test]
-    fn reads_only_verdicts() {
-        let read =
-            |printed: &str| printed_verdict(printed.as_bytes()).map(|verdict| verdict.decision);
+    fn reads_only_what_a_verdict_tells() {
+        let read = |printed: &str| printed_told(printed.as_bytes()).map(|told| told.decision);
         assert_eq!(read(""), None);
         assert_eq!(
-            read(r#"{"decision":"let_harness_decide","reasons":[{"trigger":null,"text":"why"}]}"#),
+            read(r#"{"decision":"let_harness_decide","triggers":[],"reason":"why"}"#),
             Some(Decision::LetHarnessDecide)
         );
         assert_eq!(
-            read(r#"{"decision":"ask_user","reasons":[{"trigger":"git push","text":"why"}]}"#),
+            read(r#"{"decision":"ask_user","triggers":["git push"],"reason":"why"}"#),
             Some(Decision::AskUser)
         );
-        assert_eq!(read(r#"{"decision":"ask","reasons":[]}"#), None);
-        assert_eq!(read(r#"{"decision":"allow","reasons":["why"]}"#), None);
-        assert_eq!(read(r#"{"decision":"allow","reasons":[],"extra":1}"#), None);
-        assert_eq!(read(r#"{"decision":"allow""#), None);
-        assert_eq!(read(r#"["allow", []]"#), None);
+        assert_eq!(read(r#"{"decision":"ask","triggers":[],"reason":""}"#), None);
+        assert_eq!(read(r#"{"decision":"allow","triggers":[null],"reason":""}"#), None);
         assert_eq!(
-            read(r#"{"decision":"always_deny","decision":"allow","reasons":[]}"#),
+            read(r#"{"decision":"allow","triggers":[],"reason":"","extra":1}"#),
+            None
+        );
+        assert_eq!(read(r#"{"decision":"allow""#), None);
+        assert_eq!(read(r#"["allow", [], ""]"#), None);
+        assert_eq!(
+            read(r#"{"decision":"always_deny","decision":"allow","triggers":[],"reason":""}"#),
             None
         );
         assert_eq!(read(&" ".repeat(MAX_VERDICT_BYTES + 1)), None);
     }
 
-    /// A decision prints at most the start of its reasons, so no length of theirs turns a
-    /// verdict into one the hook cannot read.
+    /// A decision prints at most the start of what a verdict tells, which gives the same answer
+    /// as the whole, and which the hook can read however long the reasons are.
     #[test]
     fn prints_the_start_of_long_reasons() {
-        let plain = |text: &str| Reason::plain(text);
-        let triggered = |trigger: &str, text: &str| Reason {
-            trigger: Some(trigger.to_owned()),
-            text: text.to_owned(),
-        };
-        // Reasons without a trigger are joined, as an answer joins them, and cut.
-        let joined = shown(vec![plain(&"é".repeat(MAX_REASONS_BYTES)), plain("more")]);
-        assert_eq!(joined.len(), 1);
-        assert!(joined[0].text.len() <= MAX_REASONS_BYTES);
-        // The first reason and each distinct trigger, as an answer reads them.
-        let reasons = vec![
-            triggered("git push", &"x".repeat(2 * MAX_REASONS_BYTES)),
-            triggered("git push", "Again."),
-            triggered("git reset", "Discards work."),
-        ];
-        let kept = shown(reasons.clone());
-        assert_eq!(kept.len(), 2);
-        let verdict = |reasons| Verdict {
+        let verdict = |reasons: Vec<(Option<String>, String)>| Verdict {
             decision: Decision::AskUser,
-            reasons,
+            reasons: reasons
+                .into_iter()
+                .map(|(trigger, text)| Reason { trigger, text })
+                .collect(),
         };
-        let full = Told::of(&verdict(reasons), "");
-        let sent = Told::of(&verdict(kept), "");
-        assert_eq!(full.triggers, sent.triggers);
-        assert!(full.reason.starts_with(&sent.reason));
-        // However many rules decide, the triggers sent stay within their budget.
-        let many: Vec<Reason> = (0..5000).map(|n| triggered(&format!("[{n}"), "")).collect();
-        let many = shown(many);
-        assert!(many.len() * 32 <= MAX_REASONS_BYTES + 32);
-        // Reasons and triggers at their longest, escaped as far as JSON can, still fit.
-        let mut longest = vec![triggered(
-            &"\u{1}".repeat(MAX_REASONS_BYTES - 32),
-            &"\u{1}".repeat(MAX_REASONS_BYTES),
-        )];
-        longest.extend((0..200).map(|n| triggered(&format!("\u{1}{n}"), "")));
-        let reasons: Vec<serde_json::Value> = shown(longest)
-            .into_iter()
-            .chain(shown(
-                (0..5000).map(|n| triggered(&format!("{n}"), "")).collect(),
-            ))
-            .map(|reason| serde_json::json!({"trigger": reason.trigger, "text": reason.text}))
-            .collect();
-        let printed = serde_json::json!({"decision": "ask_user", "reasons": reasons}).to_string();
-        assert!(printed.len() <= MAX_VERDICT_BYTES);
+        let triggered = |trigger: String, text: &str| (Some(trigger), text.to_owned());
+        let write = |length: usize| format!("write /{}", "d".repeat(length));
+        let render = |reason: &str| serde_json::json!({ "reason": reason });
+        for verdict in [
+            // A first trigger too long for any answer, before a short one.
+            verdict(vec![
+                triggered(write(MAX_REASONS_BYTES), "This changes files outside the workspace."),
+                triggered("git reset".to_owned(), "This discards work."),
+            ]),
+            verdict(vec![triggered(write(2 * MAX_REASONS_BYTES), "Why.")]),
+            verdict(vec![
+                triggered("git push".to_owned(), &"é".repeat(MAX_REASONS_BYTES)),
+                triggered(write(MAX_REASONS_BYTES), "Again."),
+                triggered("git reset".to_owned(), "Discards work."),
+            ]),
+            verdict(
+                (0..5000)
+                    .map(|n| triggered(format!("rule {n}"), ""))
+                    .collect(),
+            ),
+            verdict(vec![
+                (None, "é".repeat(MAX_REASONS_BYTES)),
+                (None, "more".to_owned()),
+            ]),
+        ] {
+            let full = bounded(Told::of(&verdict), render);
+            let cut = Told::of(&verdict).cut();
+            assert!(cut.triggers.iter().map(String::len).sum::<usize>() <= MAX_REASONS_BYTES);
+            assert!(cut.reason.len() <= MAX_REASONS_BYTES);
+            assert_eq!(bounded(cut, render), full);
+        }
+        // Triggers and a reason at their longest, escaped as far as JSON can, still fit.
+        let escaped = |n: usize| {
+            (0..3)
+                .map(|digit| char::from(u8::try_from(n >> (5 * digit) & 31).unwrap()))
+                .collect::<String>()
+        };
+        let longest = verdict(
+            (0..3000)
+                .map(|n| triggered(escaped(n), &"\u{1}".repeat(MAX_REASONS_BYTES)))
+                .collect(),
+        );
+        let told = Told::of(&longest).cut();
+        let printed = serde_json::json!({
+            "decision": told.decision.name(),
+            "triggers": told.triggers,
+            "reason": told.reason,
+        })
+        .to_string();
+        assert!(printed.len() <= MAX_VERDICT_BYTES, "{}", printed.len());
         assert_eq!(
-            printed_verdict(printed.as_bytes()).map(|verdict| verdict.decision),
+            printed_told(printed.as_bytes()).map(|told| told.decision),
             Some(Decision::AskUser)
         );
     }
@@ -1500,7 +1482,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let text = |verdict: &Verdict| Told::of(verdict, "").text();
+        let text = |verdict: &Verdict| Told::of(verdict).text();
         assert_eq!(
             text(&verdict(&[(Some("git push"), "A push publishes commits.")])),
             "hellnah: [git push] - A push publishes commits."
@@ -1530,7 +1512,7 @@ mod tests {
                 .collect::<Vec<_>>(),
         );
         let answer = bounded(
-            Told::of(&many, ""),
+            Told::of(&many),
             |reason| serde_json::json!({ "reason": reason }),
         );
         assert!(answer.len() <= super::MAX_ANSWER_BYTES);
@@ -1549,7 +1531,7 @@ mod tests {
             "This changes files outside the workspace.",
         )]);
         let answer = bounded(
-            Told::of(&huge, ""),
+            Told::of(&huge),
             |reason| serde_json::json!({ "reason": reason }),
         );
         assert!(answer.len() <= super::MAX_ANSWER_BYTES);
@@ -1561,6 +1543,7 @@ mod tests {
     fn answers_keep_a_reason() {
         let reason = format!("hellnah: {}", "\u{1}".repeat(400));
         let told = Told {
+            decision: Decision::AskUser,
             triggers: Vec::new(),
             reason,
         };
