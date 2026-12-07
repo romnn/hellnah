@@ -746,6 +746,110 @@ fn git_calls_know_their_repository() -> Result<()> {
     Ok(())
 }
 
+/// `arg()` matches a call's arguments, its words that are neither options nor their values,
+/// against globs: true when one matches, false when none can, unknown when one is unknown.
+#[gtest]
+fn arg_matches_arguments() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/.env"]
+        executables = [
+          "/usr/bin/gh", "/usr/bin/git", "/usr/bin/deploy", "/usr/bin/tar", "/usr/bin/docker",
+        ]
+
+        [let]
+        ci_workflows = ["ci.yml", "lint*"]
+        secrets = ["/w/.env"]
+
+        [options]
+        "deploy run" = { "--ref" = 1, "-f" = 1 }
+        "tar tf" = { "--exclude" = 1 }
+        "docker compose" = { "-f" = 1 }
+
+        [[rule]]
+        command = ["gh workflow run", "deploy run"]
+        when = "arg(ci_workflows)"
+        then = "allow"
+
+        [[rule]]
+        command = "git push"
+        when = 'arg("main")'
+        then = "ask"
+
+        [[rule]]
+        command = "tar"
+        when = '!arg("sample.txt")'
+        then = "allow"
+
+        [[rule]]
+        command = "docker compose up"
+        when = 'arg("db")'
+        then = "ask"
+
+        [[rule]]
+        command = "docker compose up"
+        then = "allow"
+
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "deny"
+    "#})?;
+    for (command, decision) in [
+        ("gh workflow run ci.yml", Decision::Allow),
+        ("gh workflow run lint-go.yml", Decision::Allow),
+        ("gh workflow run release.yml", Decision::LetHarnessDecide),
+        ("gh workflow run \"$workflow\"", Decision::LetHarnessDecide),
+        ("gh workflow run --ref main ci.yml", Decision::Allow),
+        (
+            "gh workflow run --ref ci.yml release.yml",
+            Decision::LetHarnessDecide,
+        ),
+        // gh runs the first workflow named, and reads a field's `@file`.
+        (
+            "gh workflow run release.yml ci.yml",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "gh workflow run ci.yml -F key=@/w/.env",
+            Decision::AlwaysDeny,
+        ),
+        // `tar tf` takes `--exclude` as its archive, so `sample.txt` may be a member.
+        ("tar tf --exclude sample.txt", Decision::LetHarnessDecide),
+        ("tar tf archive.tar other.txt", Decision::Allow),
+        // A word between the command words leaves every word a candidate.
+        ("docker compose -f compose.yml up web", Decision::Allow),
+        ("docker compose -f compose.yml up db", Decision::AskUser),
+        // Only a model places arguments; a table cannot rule a word out.
+        ("deploy run --ref main ci.yml", Decision::LetHarnessDecide),
+        (
+            "deploy run --ref ci.yml release.yml",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "deploy run -f ci.yml release.yml",
+            Decision::LetHarnessDecide,
+        ),
+        ("git push origin main", Decision::AskUser),
+        ("git push origin feat", Decision::LetHarnessDecide),
+        // The command word is not an argument, but a word spelled like it is.
+        ("git push push main", Decision::AskUser),
+        ("git -C push push origin feat", Decision::LetHarnessDecide),
+        // An unknown word may make `main` an option's value, and the rule asks on doubt.
+        ("git push \"$remote\" main", Decision::AskUser),
+    ] {
+        expect_that!(
+            policy.decide_example(command).decision,
+            eq(decision),
+            "{command}"
+        );
+    }
+    Ok(())
+}
+
 /// Exceeding a budget is opaque.
 #[gtest]
 fn bounds_are_opaque() -> Result<()> {

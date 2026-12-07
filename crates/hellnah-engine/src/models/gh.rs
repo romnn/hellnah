@@ -74,6 +74,11 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         ["pr", "merge", ..] => read(PR_MERGE, "delete_branch", "delete-branch"),
         ["pr", "checks", ..] => read(PR_CHECKS, "watch", "watch"),
         ["run", "watch", ..] => (Reading::Raw, vec![("watch", Truth::Yes)]),
+        ["workflow", "run", ..] => {
+            let (reading, files) = workflow_run(args);
+            behavior = behavior.on_each(EffectKind::Read, &files, Recursion::No);
+            (reading, Vec::new())
+        }
         _ => (Reading::Raw, Vec::new()),
     };
     behavior.options = options;
@@ -118,6 +123,41 @@ const PR_CHECKS: &[Opt] = &[
     both('R', "repo", Takes::Value),
     long("help", Takes::Nothing),
 ];
+
+/// The options of `gh workflow run`, whose workflow `arg()` reads.
+const WORKFLOW_RUN: &[Opt] = &[
+    both('F', "field", Takes::Value),
+    both('f', "raw-field", Takes::Value),
+    long("json", Takes::Nothing),
+    both('r', "ref", Takes::Value),
+    both('R', "repo", Takes::Value),
+    long("help", Takes::Nothing),
+];
+
+/// Reads `gh workflow run`, returning its options and the files its fields read, `-F key=@path`.
+/// gh runs the workflow the first operand names and ignores any other, so a reading with
+/// another is unknown.
+fn workflow_run(args: &[Arg]) -> (Reading, Vec<Arg>) {
+    let parsed = read_options(args, WORKFLOW_RUN);
+    let files = parsed
+        .values("field")
+        .into_iter()
+        .filter_map(|value| match value.literal() {
+            Some(text) => {
+                let path = text.split_once("=@")?.1;
+                (path != "-").then(|| literal(path))
+            }
+            None => Some(Arg::unknown()),
+        })
+        .collect();
+    // `workflow`, `run` and the workflow.
+    let reading = if parsed.operands().len() > 3 {
+        Reading::Unknown
+    } else {
+        Reading::Known(vec![parsed])
+    };
+    (reading, files)
+}
 
 /// Reads a command's argv with its options, as gh does.
 fn read_options(args: &[Arg], options: &'static [Opt]) -> Parsed {

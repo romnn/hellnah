@@ -142,9 +142,20 @@ pub(crate) struct Parsed {
     /// How many of `items` were placed before the first word whose meaning is unknown, if one
     /// is: those after it, such as a `-p` after a `$f` that may be `--`, are guesses.
     pub(crate) placed: Option<usize>,
+    /// How many words [`parse`] read, the last words of the program's argv; 0 for options a
+    /// model placed itself.
+    pub(crate) words: usize,
+    /// Where each operand is among those words, in order.
+    pub(crate) operands_at: Vec<usize>,
 }
 
 impl Parsed {
+    /// Adds the operand at `at` among the words read.
+    fn operand(&mut self, arg: &Arg, at: usize) {
+        self.items.push(Item::Operand(arg.clone()));
+        self.operands_at.push(at);
+    }
+
     /// Records that a word's meaning is unknown, after the items placed so far.
     pub(crate) fn mark_uncertain(&mut self) {
         self.placed.get_or_insert(self.items.len());
@@ -404,7 +415,7 @@ pub(crate) enum Reading {
 pub(crate) struct Leading {
     pub(crate) options: Parsed,
     /// How many words those options and the subcommand take, after which the subcommand's own
-    /// words start.
+    /// words start; when there are any, the last is the subcommand.
     pub(crate) words: usize,
 }
 
@@ -474,13 +485,17 @@ pub(crate) const END_OF_OPTIONS: &str = "--end-of-options";
 
 /// Reads `args` with a program's option syntax.
 pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
-    let mut parsed = Parsed::default();
+    let mut parsed = Parsed {
+        words: args.len(),
+        ..Parsed::default()
+    };
     let mut index = 0;
     let mut options_ended = false;
     while let Some(arg) = args.get(index) {
+        let at = index;
         index += 1;
         if options_ended {
-            parsed.items.push(Item::Operand(arg.clone()));
+            parsed.operand(arg, at);
             continue;
         }
         match arg {
@@ -505,10 +520,10 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
             }
             Arg::Unknown { .. } => {
                 parsed.mark_uncertain();
-                parsed.items.push(Item::Operand(arg.clone()));
+                parsed.operand(arg, at);
             }
             Arg::Literal(_) | Arg::Below { .. } | Arg::Pipe(_) => {
-                parsed.items.push(Item::Operand(arg.clone()));
+                parsed.operand(arg, at);
                 options_ended = syntax.stop_at_operand;
             }
         }

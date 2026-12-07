@@ -649,3 +649,77 @@ fn probes_only_a_trusted_git() {
         .collect();
     expect_that!(probed, elements_are![eq(&false), eq(&true)]);
 }
+
+/// `arg()` finds a call's arguments where a reading of its options places them: true when one
+/// placed there matches, false when no word can, and unknown when a word only seems to be one.
+#[gtest]
+fn arg_reads_placed_arguments() {
+    let lists = lets(&[("empty", &[])]);
+    for (source, subject, shell, expected) in [
+        (
+            r#"arg("main")"#,
+            "git push",
+            "git push origin main",
+            Truth::Yes,
+        ),
+        // An unknown word may be an option that takes the next as its value.
+        (
+            r#"arg("main")"#,
+            "git push",
+            r#"git push "$r" main"#,
+            Truth::Unknown,
+        ),
+        (
+            r#"arg("feat")"#,
+            "git push",
+            "git push origin main",
+            Truth::No,
+        ),
+        // The subcommand is an argument of a rule that does not name it.
+        (r#"arg("status")"#, "*", "git -C . status", Truth::Yes),
+        (r#"arg("status")"#, "git", "git -C . status", Truth::Yes),
+        // An option's value is no argument.
+        (
+            r#"arg("main")"#,
+            "gh workflow run",
+            "gh workflow run --ref main ci.yml",
+            Truth::No,
+        ),
+        (
+            r#"arg("ci.yml")"#,
+            "gh workflow run",
+            "gh workflow run --ref main ci.yml",
+            Truth::Yes,
+        ),
+        // gh runs only the first workflow named.
+        (
+            r#"arg("ci.yml")"#,
+            "gh workflow run",
+            "gh workflow run --ref main release.yml ci.yml",
+            Truth::Unknown,
+        ),
+        // Without a reading, a word may be a value, as `f`'s is in `tar tf`.
+        (
+            r#"arg("sample.tar")"#,
+            "tar",
+            "tar tf sample.tar",
+            Truth::Unknown,
+        ),
+        (r#"arg("x")"#, "tar", "tar tf sample.tar", Truth::No),
+        // BSD sed's options end at its script, GNU's do not.
+        (r#"arg("d")"#, "sed", "sed p -e d", Truth::Unknown),
+        // No glob matches anything.
+        (
+            "arg(empty)",
+            "grep",
+            r#"grep -- needle "$input""#,
+            Truth::No,
+        ),
+    ] {
+        expect_that!(
+            truth(source, subject, &lists, shell),
+            ok(eq(&expected)),
+            "{source} on {shell}"
+        );
+    }
+}

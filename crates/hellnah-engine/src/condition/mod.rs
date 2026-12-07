@@ -30,9 +30,10 @@ use crate::fs::Entry;
 use crate::fs::FsView;
 use crate::models::{
     self,
-    options::{Given, Occurrence, Reading},
+    options::{Given, Item, Occurrence, Reading},
 };
 use crate::path::{AbsPath, Place};
+use crate::pattern::Glob;
 use crate::policy::{Locations, Named, Policy};
 use crate::repo::Repo;
 use crate::truth::Truth;
@@ -202,8 +203,11 @@ impl Condition {
             else {
                 return self.read(result);
             };
-            // Only `flag()` and `value()` read their arguments as option spellings.
-            let spelled = if matches!(call.predicate, Predicate::Flag | Predicate::Value) {
+            // `flag()` and `value()` read their arguments as option spellings, `arg()` as globs.
+            let spelled = if matches!(
+                call.predicate,
+                Predicate::Flag | Predicate::Value | Predicate::Arg
+            ) {
                 self.spelled(&call.arguments)
             } else {
                 Vec::new()
@@ -559,7 +563,10 @@ fn answer(
                 known(location.outside(effect, &own))
             }
         }
-        (Predicate::Flag | Predicate::Value, View::Access { .. })
+        (Predicate::Arg, View::Run { run, named, .. }) => {
+            arg(spelled, run, *named).map(Value::Bool)
+        }
+        (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
         | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => None,
     }
 }
@@ -596,11 +603,130 @@ fn occurrences(policy: &Policy, run: &Run) -> Option<Vec<Vec<Occurrence>>> {
     )
 }
 
-/// Answers a question about the options of each reading of a run, or `None` unless every
-/// reading gives the same answer.
-fn agreed<T: PartialEq>(
-    readings: &[Vec<Occurrence>],
-    question: impl Fn(&[Occurrence]) -> Option<T>,
+/// Returns whether one of a run's arguments, after the words a rule's command names, matches
+/// one of the globs `spelled`, or `None` when that is unknown.
+fn arg(spelled: &[String], run: &Run, named: Option<&Named>) -> Option<bool> {
+    let globs: Vec<Glob> = spelled
+        .iter()
+        .map(|text| Glob::parse(text))
+        .collect::<Option<_>>()?;
+    if globs.is_empty() {
+        return Some(false);
+    }
+    let command = named.map_or(&[][..], |named| named.subcommand.as_slice());
+    matched(&arguments(run, command)?, &globs)
+}
+
+/// A word of a run that may be one of its arguments.
+#[derive(Clone, PartialEq)]
+struct Word {
+    /// Its text, or `None` when it is unknown.
+    text: Option<String>,
+    /// Whether a reading of the options places it as an argument, rather than only finding no
+    /// option before it, as `tar tf x` hides a value.
+    placed: bool,
+}
+
+/// Returns whether one of the arguments matches one of the globs in every reading: true when a
+/// placed one does, false when none can, and `None` otherwise.
+fn matched(readings: &[Vec<Word>], globs: &[Glob]) -> Option<bool> {
+    agreed(readings, |words| {
+        let matches = |word: &Word| {
+            word.text
+                .as_ref()
+                .map(|text| globs.iter().any(|glob| glob.matches(text, false)))
+        };
+        if words
+            .iter()
+            .any(|word| word.placed && matches(word) == Some(true))
+        {
+            Some(true)
+        } else if words.iter().all(|word| matches(word) == Some(false)) {
+            Some(false)
+        } else {
+            None
+        }
+    })
+}
+
+/// Returns the run's words that may be arguments, those that are neither options nor their
+/// values, after the `command` words a rule names, once for each reading of its options; or
+/// `None` when a word may be an option no reading places, or the words do not start with
+/// `command`.
+///
+/// Each reading finds them by their place in the argv: the subcommand that ends the leading
+/// span, the words a model read itself between that span and the words it parsed, and the
+/// operands of the parse.
+fn arguments(run: &Run, command: &[String]) -> Option<Vec<Vec<Word>>> {
+    let Some(program) = &run.program else {
+        return Some(vec![Vec::new()]);
+    };
+    let args = &program.args;
+    let leading = program.leading.words;
+    let subcommand = leading.checked_sub(1);
+    let place = |at: Vec<usize>, rest_placed: bool, start: usize| {
+        at.into_iter()
+            .map(|at| {
+                let text = args.get(at)?.literal().map(str::to_owned);
+                Some(Word {
+                    text,
+                    placed: rest_placed || at < start,
+                })
+            })
+            .collect::<Option<Vec<Word>>>()
+    };
+    let readings: Vec<Vec<Word>> = match &program.options {
+        Reading::Known(readings) => readings
+            .iter()
+            .map(|parsed| {
+                let start = args.len().checked_sub(parsed.words)?;
+                let operands = parsed
+                    .items
+                    .iter()
+                    .filter(|item| matches!(item, Item::Operand(_)))
+                    .count();
+                if parsed.uncertain() || start < leading || parsed.operands_at.len() != operands {
+                    return None;
+                }
+                let at = subcommand
+                    .into_iter()
+                    .chain(leading..start)
+                    .chain(parsed.operands_at.iter().map(|at| start + at))
+                    .collect();
+                place(at, true, start)
+            })
+            .collect::<Option<_>>()?,
+        Reading::Unknown => return None,
+        // Without a model every word may be an argument or an option's value, which no
+        // `[options]` table can rule out, as `tar tf x` hides a value.
+        Reading::Raw => {
+            let at = subcommand.into_iter().chain(leading..args.len()).collect();
+            vec![place(at, false, leading)?]
+        }
+    };
+    readings
+        .into_iter()
+        .map(|words| {
+            let named = words.get(..command.len())?;
+            let starts = named
+                .iter()
+                .zip(command)
+                .all(|(word, wanted)| word.text.as_deref() == Some(wanted.as_str()));
+            if starts {
+                return words.get(command.len()..).map(<[Word]>::to_vec);
+            }
+            // Options may come between the command words of a program the walk does not model,
+            // as in `docker compose -f x up`, and then every word stays a candidate.
+            (!words.iter().any(|word| word.placed)).then_some(words)
+        })
+        .collect()
+}
+
+/// Answers a question about each reading of a run, its options or its arguments, or `None`
+/// unless every reading gives the same answer.
+fn agreed<Item, T: PartialEq>(
+    readings: &[Vec<Item>],
+    question: impl Fn(&[Item]) -> Option<T>,
 ) -> Option<T> {
     let mut answers = readings.iter().map(|given| question(given));
     let first = answers.next()??;

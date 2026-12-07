@@ -51,6 +51,9 @@ pub(crate) enum Predicate {
     Flag,
     /// The value the execution gives an option, `""` when it gives none.
     Value,
+    /// Whether one of the execution's arguments, its words that are neither options nor their
+    /// values, matches one of these globs.
+    Arg,
     /// Whether the access reaches a path in one of these locations.
     Inside,
     /// Whether the access reaches a path in none of these locations.
@@ -63,6 +66,7 @@ impl Predicate {
         match name {
             "flag" => Some(Self::Flag),
             "value" => Some(Self::Value),
+            "arg" => Some(Self::Arg),
             "inside" => Some(Self::Inside),
             "outside" => Some(Self::Outside),
             _ => None,
@@ -74,6 +78,7 @@ impl Predicate {
         match self {
             Self::Flag => "flag",
             Self::Value => "value",
+            Self::Arg => "arg",
             Self::Inside => "inside",
             Self::Outside => "outside",
         }
@@ -88,10 +93,10 @@ impl Predicate {
     /// Returns why the subject cannot use the predicate, if it cannot.
     pub(crate) fn unavailable(self, subject: &Subject) -> Option<String> {
         match (self, subject) {
-            (Self::Flag | Self::Value, Subject::Commands(_) | Subject::Every)
+            (Self::Flag | Self::Value | Self::Arg, Subject::Commands(_) | Subject::Every)
             | (Self::Inside | Self::Outside, Subject::Access(_)) => None,
-            (Self::Flag | Self::Value, Subject::Access(_)) => Some(format!(
-                "`{}()` reads a command's options; an `access` rule is about a path",
+            (Self::Flag | Self::Value | Self::Arg, Subject::Access(_)) => Some(format!(
+                "`{}()` reads a command's words; an `access` rule is about a path",
                 self.name()
             )),
             (Self::Inside | Self::Outside, Subject::Commands(_) | Subject::Every) => Some(format!(
