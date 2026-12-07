@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use crate::decision::Verdict;
-use crate::execution::{Arg, EffectKind, Execution, Operation, Recursion, Run};
+use crate::execution::{Arg, EffectKind, Execution, Operation, Recursion, Run, Workdir};
 use crate::fs::{Changes, Filesystem, FsView};
 use crate::models::EffectSpec;
 use crate::path::{AbsPath, Place};
@@ -35,7 +35,16 @@ pub(crate) fn decide_outcome(
             evaluator
         }
     };
-    let cwd = AbsPath::parse(&request.context.cwd).map_or(Place::Unknown, Place::Exact);
+    // A reported directory that names `.` or `..` resolves through the links before them, which
+    // a plain parse would drop.
+    let dotted = request
+        .context
+        .cwd
+        .split('/')
+        .any(|component| component == "." || component == "..");
+    let cwd = AbsPath::parse(&request.context.cwd)
+        .filter(|_| !dotted)
+        .map_or(Place::Unknown, Place::Exact);
     let changes = Changes::default();
     let work = Cell::new(0);
     let trace = crate::fs::Trace::default();
@@ -97,7 +106,7 @@ pub(crate) fn decide_outcome(
                     .into_iter()
                     .collect(),
                 transparent: false,
-                directory: cwd.clone(),
+                directory: Workdir::Unknown,
                 repository: None,
             };
             let mut evaluator = new_evaluator();

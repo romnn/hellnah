@@ -200,7 +200,7 @@ impl<'a> Walk<'a> {
         let (check, holds): (Check, &str) = match predicate {
             Predicate::Flag => (check_spelling, "holds options"),
             Predicate::Arg => (check_glob, "holds globs"),
-            Predicate::Inside | Predicate::Outside => {
+            Predicate::Inside | Predicate::Outside | Predicate::RunsIn => {
                 (crate::policy::check_pattern, "is a location")
             }
             Predicate::Value => return Ok(()),

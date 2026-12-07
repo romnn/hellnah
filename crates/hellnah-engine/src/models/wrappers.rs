@@ -6,7 +6,7 @@
 //! model cannot see, adds an opaque child, while its command still gets its own rules.
 
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, ChildCwd, Invocation, literal};
+use super::{Behavior, Child, ChildCwd, Directory, Invocation, literal};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::request::Dialect;
 
@@ -250,12 +250,12 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
     if words.is_empty() {
         return Behavior::nothing();
     }
-    let cwd = parsed
+    let chdir = parsed
         .values("chdir")
         .last()
-        .map_or(ChildCwd::Inherit, |directory| {
-            ChildCwd::Dir((*directory).clone())
-        });
+        .map(|directory| (*directory).clone());
+    let moves = chdir.is_some();
+    let cwd = chdir.map_or(ChildCwd::Inherit, ChildCwd::Dir);
     let mut children = vec![Child::Command {
         argv: words.to_vec(),
         cwd,
@@ -269,7 +269,11 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
     {
         children.push(Child::Opaque("env changes the command's environment"));
     }
-    Behavior::wrapper(children)
+    let mut behavior = Behavior::wrapper(children);
+    if moves {
+        behavior.directory = Directory::Moved;
+    }
+    behavior
 }
 
 /// `sudo COMMAND`, which runs it as another user with another environment.

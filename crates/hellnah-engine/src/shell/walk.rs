@@ -15,7 +15,7 @@ use brush_parser::ast;
 use super::parse;
 use super::state::{Function, Outcomes, State, Value, dedup};
 use super::words::Mode;
-use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
+use crate::execution::{Arg, Execution, Identity, Program, Run, Stream, Workdir};
 use crate::fs::{Changes, Filesystem, FsView, Touched, Trace};
 use crate::path::AbsPath;
 use crate::policy::Evaluator;
@@ -290,7 +290,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             facts: vec![(crate::models::DYNAMIC_CODE, crate::truth::Truth::Yes)],
             effects: Vec::new(),
             transparent: true,
-            directory: state.cwd.physical.clone(),
+            directory: Workdir::Unknown,
             repository: None,
         };
         self.emit(state, &Execution::Run(Box::new(run)));

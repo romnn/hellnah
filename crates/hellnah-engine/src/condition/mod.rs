@@ -25,7 +25,7 @@ use check::{Argument, Walk};
 pub(crate) use names::is_built_in;
 use names::{Name, Predicate};
 
-use crate::execution::{Arg, Effect, EffectKind, Run};
+use crate::execution::{Arg, Effect, EffectKind, Run, Workdir};
 use crate::fs::Entry;
 use crate::fs::FsView;
 use crate::models::{
@@ -557,18 +557,44 @@ fn answer(
         (Predicate::Arg, View::Run { run, named, .. }) => {
             arg(spelled, run, *named).map(Value::Bool)
         }
-        (Predicate::RunsIn, View::Run { run, locations, .. }) => {
-            let (names, patterns) = named_locations(call, lets);
-            let Place::Exact(directory) = &run.directory else {
-                return None;
-            };
-            known(locations.of(&names, &patterns).holds(directory, true))
-        }
+        (
+            Predicate::RunsIn,
+            View::Run {
+                run, locations, fs, ..
+            },
+        ) => runs_in(call, lets, run, locations, fs).map(Value::Bool),
         (
             Predicate::Flag | Predicate::Value | Predicate::Arg | Predicate::RunsIn,
             View::Access { .. },
         )
         | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => None,
+    }
+}
+
+/// Returns whether a run's program runs in one of the locations a `runs_in()` call names, or
+/// `None` when that is unknown.
+fn runs_in(
+    call: &Call,
+    lets: &BTreeMap<String, Vec<String>>,
+    run: &Run,
+    locations: &Locations,
+    fs: &FsView<'_>,
+) -> Option<bool> {
+    let (names, patterns) = named_locations(call, lets);
+    let directory = match &run.directory {
+        Workdir::At(path) => path.clone(),
+        Workdir::Repository => fs.repository(run.repository.as_ref()?)?.worktree.clone(),
+        Workdir::Unknown => return None,
+    };
+    let location = locations.of(&names, &patterns);
+    // A match with case folded may be another directory where case matters.
+    match (
+        location.holds(&directory, false),
+        location.holds(&directory, true),
+    ) {
+        (Truth::Yes, _) => Some(true),
+        (_, Truth::No) => Some(false),
+        _ => None,
     }
 }
 

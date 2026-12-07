@@ -177,7 +177,7 @@ mod tests {
                 operation: Operation::Any,
             }],
             transparent: false,
-            directory: Place::Unknown,
+            directory: crate::execution::Workdir::Unknown,
             repository: None,
         }))
     }

@@ -10,11 +10,13 @@ use super::walk::{MAX_DEPTH, Part, Ran, Walker, merge_streams};
 use super::words::Mode;
 use crate::execution::{
     Arg, Effect, EffectKind, Execution, Identity, Operation, Probe, Program, Recursion, Run,
-    Stream, Subcommand, Target,
+    Stream, Subcommand, Target, Workdir,
 };
 use crate::fs::{Entry, FsView, Touched};
 use crate::models::options::{Leading, Reading};
-use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
+use crate::models::{
+    self, Behavior, Child, ChildCwd, Directory, EffectSpec, Invocation, Link, fallback,
+};
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -415,7 +417,7 @@ impl Walker<'_, '_> {
             facts: Vec::new(),
             effects,
             transparent: true,
-            directory: state.cwd.physical.clone(),
+            directory: Workdir::Unknown,
             repository: None,
         };
         self.emit(&state, &Execution::Run(Box::new(run.clone())));
@@ -831,14 +833,11 @@ impl Walker<'_, '_> {
         };
         // A model describes the program it is named after, which only a trusted file is.
         let vouched = self.trusted(&program);
-        let directory = self.directory(&state, behavior.directory.as_ref());
         // The lookup runs the program, which it may only when the policy trusts it.
-        let repository = (vouched && behavior.repository)
-            .then(|| self.repository_lookup(&state, &directory, &program.identity))
-            .flatten();
+        let repository = behavior.repository.as_ref().filter(|_| vouched);
         let run = Run {
-            directory,
-            repository,
+            directory: self.workdir(&state, behavior.directory),
+            repository: self.repository_lookup(&state, repository, &program.identity),
             program: Some(program),
             facts,
             effects: effects.clone(),
@@ -936,13 +935,18 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Returns the directory a program runs in, with every symlink resolved: the working
-    /// directory, or the one its model names relative to it, as git's `-C` does.
-    fn directory(&self, state: &State, named: Option<&Arg>) -> Place {
-        match named.map(Arg::literal) {
-            Some(Some(directory)) => physical_place(&self.view(state), &state.cwd, directory, true),
-            Some(None) => Place::Unknown,
-            None => state.cwd.physical.clone(),
+    /// Returns where a program runs, as its model says: the shell's directory is unknown unless
+    /// it is surely still a directory there, which an earlier `mv` of it or a parent may have
+    /// changed.
+    fn workdir(&self, state: &State, directory: Directory) -> Workdir {
+        match (directory, &state.cwd.physical) {
+            (Directory::Repository, _) => Workdir::Repository,
+            (Directory::Shell, Place::Exact(path))
+                if self.view(state).entry_of(path) == Some(Entry::Directory) =>
+            {
+                Workdir::At(path.clone())
+            }
+            (Directory::Shell | Directory::Unread | Directory::Moved, _) => Workdir::Unknown,
         }
     }
 
@@ -951,7 +955,7 @@ impl Walker<'_, '_> {
     fn repository_lookup(
         &self,
         state: &State,
-        directory: &Place,
+        directory: Option<&Arg>,
         identity: &Identity,
     ) -> Option<Probe> {
         /// The variables git reads that leave which repository it acts on, and its config, alone.
@@ -961,7 +965,8 @@ impl Walker<'_, '_> {
             "GIT_SEQUENCE_EDITOR",
             "GIT_TERMINAL_PROMPT",
         ];
-        let (Place::Exact(dir), Identity::File(Place::Exact(git))) = (directory, identity) else {
+        let directory = directory?.literal()?;
+        let Identity::File(Place::Exact(git)) = identity else {
             return None;
         };
         let moved = state.environment_changed(&self.context.exported)
@@ -973,8 +978,16 @@ impl Walker<'_, '_> {
         if moved {
             return None;
         }
+        let view = self.view(state);
+        let Place::Exact(dir) = physical_place(&view, &state.cwd, directory, true) else {
+            return None;
+        };
+        // git cannot start in a directory that is not one.
+        if view.entry_of(&dir) != Some(Entry::Directory) {
+            return None;
+        }
         Some(Probe {
-            dir: dir.clone(),
+            dir,
             git: git.clone(),
             home: self.context.environment.get("HOME").cloned().flatten(),
         })
@@ -1074,13 +1087,25 @@ impl Walker<'_, '_> {
     }
 
     /// Returns the working directory a child starts in: a new process has only the physical
-    /// directory, so its name is that directory too.
+    /// directory, so its name is that directory too. One that inherits the directory names it
+    /// by `PWD` only when that is exported and still names it, which the walk does not follow,
+    /// so a name other than the directory is unknown.
     ///
     /// A directory somewhere below a path, as `find -execdir` gives, is unknown, since a
     /// relative path from it can reach any object through a symlink there.
     fn child_cwd(&self, state: &State, cwd: &ChildCwd) -> Cwd {
         let place = match cwd {
-            ChildCwd::Inherit => return state.cwd.clone(),
+            ChildCwd::Inherit => {
+                let logical = if state.cwd.logical == state.cwd.physical {
+                    state.cwd.logical.clone()
+                } else {
+                    Place::Unknown
+                };
+                return Cwd {
+                    logical,
+                    physical: state.cwd.physical.clone(),
+                };
+            }
             ChildCwd::Dir(Arg::Literal(text)) => {
                 physical_place(&self.view(state), &state.cwd, text, true)
             }
@@ -1113,7 +1138,7 @@ impl Walker<'_, '_> {
             facts: Vec::new(),
             effects,
             transparent: false,
-            directory: state.cwd.physical.clone(),
+            directory: self.workdir(state, Directory::Shell),
             repository: None,
         };
         self.emit(state, &Execution::Run(Box::new(run)));

@@ -18,7 +18,7 @@ use super::options::{
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use super::{Behavior, Child, fallback, join, literal};
+use super::{Behavior, Child, Directory, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
 use crate::truth::Truth;
 
@@ -373,11 +373,12 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         opaque = Some("git push may run a program from its command line or push submodules");
     }
     let mut behavior = place(behavior, &command, repository_paths, cwd.as_ref());
+    // git moves to the worktree before it runs a command in a repository.
+    behavior.directory = Directory::Repository;
     let elsewhere = points_elsewhere(&behavior.leading.options.items);
     // `init` and `clone` act on the repository their operand names.
     let named = matches!(command.as_str(), "init" | "clone");
-    behavior.repository = !elsewhere && !named;
-    behavior.directory = cwd;
+    behavior.repository = (!elsewhere && !named).then(|| cwd.unwrap_or_else(|| literal(".")));
     if let Some(reason) = opaque {
         behavior.children.push(Child::Opaque(reason));
     }

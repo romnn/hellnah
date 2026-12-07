@@ -93,10 +93,20 @@ pub(crate) struct Run {
     pub(crate) effects: Vec<Effect>,
     /// Whether this run only wraps another, like `timeout 5`, and so needs no allow of its own.
     pub(crate) transparent: bool,
-    /// The directory the program runs in, with every symlink resolved.
-    pub(crate) directory: Place,
+    /// Where the program runs.
+    pub(crate) directory: Workdir,
     /// Where git would look up the repository the run acts on, or `None` when that is unknown.
     pub(crate) repository: Option<Probe>,
+}
+
+/// Where a run's program runs.
+#[derive(Clone, Debug)]
+pub(crate) enum Workdir {
+    /// This directory, with every symlink resolved.
+    At(AbsPath),
+    /// The worktree of the repository it acts on.
+    Repository,
+    Unknown,
 }
 
 /// How to ask which repository a git run acts on.

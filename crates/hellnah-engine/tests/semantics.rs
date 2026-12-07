@@ -850,8 +850,9 @@ fn arg_matches_arguments() -> Result<()> {
     Ok(())
 }
 
-/// `runs_in()` holds where a command runs, after `cd`, `git -C` and `env -C`, with every
-/// symlink resolved, and is unknown where that directory is.
+/// `runs_in()` holds where a program runs: where the shell runs it, after `cd` and `env -C`,
+/// with every symlink resolved, or for git its repository's worktree. It is unknown where the
+/// program's model does not establish that, or the directory may have moved.
 #[gtest]
 fn runs_in_reads_the_directory() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -859,32 +860,45 @@ fn runs_in_reads_the_directory() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        paths = ["/w/src/main.rs", "/tmp/x/", "/tmp/y/"]
-        executables = ["/usr/bin/git", "/usr/bin/env"]
+        paths = ["/w/src/main.rs", "/tmp/x/sub/", "/tmp/x/README", "/tmp/y/", "/cased/"]
+        executables = ["/usr/bin/git", "/usr/bin/env", "/usr/bin/ls", "/usr/bin/make", "/usr/bin/mv"]
         links = { "/w/scratch" = "/tmp/x", "/tmp/y/back" = "/w" }
+        repositories = [{ worktree = "/w" }, { worktree = "/tmp/x" }]
 
         [let]
-        scratch = ["/tmp/**"]
+        scratch = ["/tmp/**", "/Cased/**"]
 
         [[rule]]
-        command = "git"
+        command = ["git", "ls", "make"]
         when = "runs_in(scratch)"
         then = "allow"
 
         [[rule]]
-        command = "cd"
+        command = ["cd", "mv"]
         then = "allow"
     "#})?;
     for (command, decision) in [
-        ("git status", Decision::LetHarnessDecide),
-        ("cd /tmp/x && git status", Decision::Allow),
-        ("git -C /tmp/x status", Decision::Allow),
-        ("env -C /tmp/x git status", Decision::Allow),
+        ("ls", Decision::LetHarnessDecide),
+        ("cd /tmp/x && ls", Decision::Allow),
+        ("env -C /tmp/x ls", Decision::Allow),
+        ("cd /w/scratch && ls", Decision::Allow),
+        ("cd /tmp/y/back && ls", Decision::LetHarnessDecide),
+        ("cd \"$d\" && ls", Decision::LetHarnessDecide),
+        // git runs in the worktree of the repository it starts in.
+        ("git -C /tmp/x/sub status", Decision::Allow),
         ("cd /w/scratch && git status", Decision::Allow),
-        ("cd /tmp/y/back && git status", Decision::LetHarnessDecide),
-        ("git -C /tmp/y/back status", Decision::LetHarnessDecide),
-        ("cd \"$d\" && git status", Decision::LetHarnessDecide),
+        ("cd /tmp/x && git -C /w status", Decision::LetHarnessDecide),
         ("git -C \"$d\" status", Decision::LetHarnessDecide),
+        ("git -C /tmp/x/README status", Decision::LetHarnessDecide),
+        // A program without a model may move itself, as `make -C` does.
+        ("cd /tmp/x && make -C /w", Decision::LetHarnessDecide),
+        // A directory an earlier step moved is unknown.
+        (
+            "cd /tmp/x/sub && mv /tmp/x /tmp/z && ls",
+            Decision::LetHarnessDecide,
+        ),
+        // Only a match of the exact case is sure.
+        ("cd /cased && ls", Decision::LetHarnessDecide),
     ] {
         expect_that!(
             policy.decide_example(command).decision,

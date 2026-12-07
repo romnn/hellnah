@@ -62,12 +62,11 @@ pub(crate) struct Behavior {
     pub(crate) options: Reading,
     /// The options before the subcommand, which `options` leaves out.
     pub(crate) leading: Leading,
-    /// The directory the program runs in, relative to the working directory, as git's `-C`
-    /// names it, or `None` for the working directory.
-    pub(crate) directory: Option<Arg>,
-    /// Whether a git call acts on the repository of its directory, rather than one it names
-    /// otherwise.
-    pub(crate) repository: bool,
+    /// The directory, relative to the working directory, whose repository a git call acts on,
+    /// or `None` when the call names its repository otherwise or is no git call.
+    pub(crate) repository: Option<Arg>,
+    /// Where the program runs.
+    pub(crate) directory: Directory,
     /// Whether the program changes the state of a git repository only through the effects it
     /// reports, as the file and text models do, and no git call does, since one may run helpers
     /// from its config.
@@ -106,8 +105,8 @@ impl Behavior {
                 },
                 words: 0,
             },
-            directory: None,
-            repository: false,
+            repository: None,
+            directory: Directory::Unread,
             keeps_repositories: false,
         }
     }
@@ -243,6 +242,19 @@ pub(crate) enum ChildCwd {
     Dir(Arg),
 }
 
+/// Where a program runs, as its model establishes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Directory {
+    /// The model says nothing of it, so it is unknown.
+    Unread,
+    /// Where the shell runs it.
+    Shell,
+    /// Somewhere the program moves to itself, as `env -C` does, which is unknown.
+    Moved,
+    /// The worktree of the repository it acts on, which git moves to.
+    Repository,
+}
+
 /// Returns what an invocation does.
 ///
 /// A program without a model gets the fallback, and its words are left to the policy's
@@ -274,16 +286,24 @@ pub(crate) fn has_model(program: &str) -> bool {
 /// Returns what a program's model says an invocation does, or `None` without a model.
 fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
     let args = invocation.args;
+    // These programs run where the shell runs them, unless the model says they move.
+    let in_shell = |behavior: Behavior| Behavior {
+        directory: match behavior.directory {
+            Directory::Unread => Directory::Shell,
+            directory => directory,
+        },
+        ..behavior
+    };
     reporting(invocation)
         .map(|behavior| Behavior {
             keeps_repositories: true,
-            ..behavior
+            ..in_shell(behavior)
         })
         .or_else(|| match invocation.name {
             "git" => Some(git::behavior(args, invocation.assigned)),
-            "gh" => Some(gh::behavior(args)),
-            "kubectl" => Some(kubectl::behavior(args, invocation.assigned)),
-            "tmux" => Some(tmux::behavior(args)),
+            "gh" => Some(in_shell(gh::behavior(args))),
+            "kubectl" => Some(in_shell(kubectl::behavior(args, invocation.assigned))),
+            "tmux" => Some(in_shell(tmux::behavior(args))),
             "uv" => Some(wrappers::uv(args, invocation.stdin)),
             _ => None,
         })
