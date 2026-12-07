@@ -12,7 +12,7 @@ use crate::execution::{
     Arg, Effect, EffectKind, Execution, Identity, Operation, Program, Recursion, Run, Stream,
     Subcommand, Target,
 };
-use crate::fs::{Entry, FsView, Touched, Trace};
+use crate::fs::{Entry, FsView, Touched};
 use crate::models::options::{Leading, Reading};
 use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
 use crate::path::{AbsPath, Place};
@@ -417,7 +417,7 @@ impl Walker<'_, '_> {
             transparent: true,
         };
         self.emit(&state, &Execution::Run(Box::new(run.clone())));
-        record_changes(&mut state, &self.trace, &run.effects, true);
+        self.record_changes(&mut state, &run.effects, true);
         state
     }
 
@@ -841,7 +841,7 @@ impl Walker<'_, '_> {
             .iter()
             .filter_map(|link| self.new_link(&state, link))
             .collect();
-        record_changes(&mut state, &self.trace, &effects, vouched);
+        self.record_changes(&mut state, &effects, vouched);
         // A script the model says it runs is code the walk does not read, wherever the script
         // is, and may change any file.
         if behavior
@@ -1211,25 +1211,35 @@ impl ProgramRun {
 /// names, when `vouched`: the shell performs it itself, or the program is one the policy
 /// trusts to be the one its model describes. The name as written is not recorded, since
 /// either changes only what the name resolves to.
-fn record_changes(state: &mut State, trace: &Trace, effects: &[Effect], vouched: bool) {
-    for effect in effects.iter().filter(|effect| effect.kind.changes()) {
-        if vouched
-            && effect.operation != Operation::Any
-            && let Place::Exact(path) = &effect.target.object
-        {
-            state.changes.write(path);
-            trace.touch(Touched::Content(path.clone()));
-            continue;
-        }
-        for place in [&effect.target.name, &effect.target.object] {
-            match place {
-                Place::Exact(path) | Place::Below(path) => {
-                    state.changes.record(path);
-                    trace.touch(Touched::Names(path.clone()));
-                }
-                Place::Unknown => {
-                    state.changes.record_everything();
-                    trace.touch(Touched::Everything);
+impl Walker<'_, '_> {
+    /// Records the paths effects may have changed, here and in the trace.
+    fn record_changes(&self, state: &mut State, effects: &[Effect], vouched: bool) {
+        for effect in effects.iter().filter(|effect| effect.kind.changes()) {
+            if vouched
+                && effect.operation != Operation::Any
+                && let Place::Exact(path) = &effect.target.object
+            {
+                let creates = !matches!(
+                    self.view(state).entry_of(path),
+                    Some(Entry::File { .. } | Entry::Device)
+                );
+                state.changes.write(path);
+                self.trace.touch(Touched::Content {
+                    path: path.clone(),
+                    creates,
+                });
+                continue;
+            }
+            for place in [&effect.target.name, &effect.target.object] {
+                match place {
+                    Place::Exact(path) | Place::Below(path) => {
+                        state.changes.record(path);
+                        self.trace.touch(Touched::Names(path.clone()));
+                    }
+                    Place::Unknown => {
+                        state.changes.record_everything();
+                        self.trace.touch(Touched::Everything);
+                    }
                 }
             }
         }

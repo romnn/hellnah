@@ -94,7 +94,7 @@ pub(crate) struct Walker<'run, 'policy> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Part {
     /// One stage of a pipeline, which runs beside the pipeline's other stages.
-    Stage { pipeline: usize, stage: usize },
+    Stage { pipeline: usize },
     /// A background job, coprocess or process substitution, which runs beside whatever the
     /// command runs after it starts.
     Started,
@@ -148,9 +148,11 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     /// it, read: the walk read each part against the filesystem before the other ran.
     pub(super) fn settle(&mut self) {
         let touched = self.trace.touched.take();
-        if self.parts.len() == 1 {
+        // What the whole command did before any part started runs beside nothing.
+        let Some(first) = touched.iter().position(|&(part, _)| part != 0) else {
             return;
-        }
+        };
+        let touched = touched.get(first..).unwrap_or_default();
         // Whether a step in `first` may run beside a later one in `second`: in other stages of
         // one pipeline, or with `second` outside a job `first` is in, which started before it.
         let beside = |first: usize, second: usize| {
@@ -160,16 +162,15 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             };
             first.iter().any(|&(number, part)| match part {
                 Part::Started => !second.iter().any(|&(other, _)| other == number),
-                Part::Stage { pipeline, stage } => second.iter().any(|&(_, other)| {
-                    matches!(other, Part::Stage { pipeline: p, stage: s }
-                        if p == pipeline && s != stage)
+                Part::Stage { pipeline } => second.iter().any(|&(other, part)| {
+                    other != number && part == Part::Stage { pipeline }
                 }),
             })
         };
         let changes = touched.iter().enumerate().filter(|(_, (_, touched))| {
             matches!(
                 touched,
-                Touched::Content(_) | Touched::Names(_) | Touched::Everything
+                Touched::Content { .. } | Touched::Names(_) | Touched::Everything
             )
         });
         for (index, (part, change)) in changes {
@@ -485,21 +486,19 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 ran
             };
         }
-        let pipeline_number = self.new_pipeline();
-        let part = |stage| Part::Stage {
-            pipeline: pipeline_number,
-            stage,
+        let stage = Part::Stage {
+            pipeline: self.new_pipeline(),
         };
         let mut current = states;
         let mut input = stdin.clone();
-        for (stage, command) in earlier.iter().enumerate() {
-            let ran = self.in_part(part(stage), |walker| {
+        for command in earlier {
+            let ran = self.in_part(stage, |walker| {
                 walker.command(command, current.clone(), &input)
             });
             current = with_changes(current, &ran.outcomes);
             input = ran.stdout.produced();
         }
-        let ran = self.in_part(part(earlier.len()), |walker| {
+        let ran = self.in_part(stage, |walker| {
             walker.command(last, current.clone(), &input)
         });
         let mut outcomes = match self.dialect {
@@ -817,26 +816,30 @@ pub(super) fn with_changes(states: Vec<State>, inner: &Outcomes) -> Vec<State> {
 }
 
 /// Returns whether a change one part of a command made may change what another part read or
-/// changed: a change to what a path names reaches every path at or below it and every listing
-/// that holds them, a write reaches only the file and the listing of its directory, and
-/// two changes to what paths name may land in either order.
+/// changed: a change to what a path names reaches every path at or below it, every listing that
+/// holds them, and a missing path above it, which it may create; a write reaches only the file,
+/// and the listing of its directory when it may create the file; and two changes to what paths
+/// name may land in either order.
 fn affects(change: &Touched, other: &Touched) -> bool {
     let overlap = |a: &AbsPath, b: &AbsPath| a.is_at_or_below(b) || b.is_at_or_below(a);
     match (change, other) {
         (Touched::Everything, _) | (_, Touched::Everything) => true,
-        (Touched::Names(changed), Touched::Entry(path) | Touched::Content(path)) => {
+        (Touched::Names(changed), Touched::Entry(path) | Touched::Content { path, .. }) => {
             path.is_at_or_below(changed)
         }
-        (Touched::Names(changed), Touched::Listing(path) | Touched::Names(path)) => {
-            overlap(changed, path)
+        (
+            Touched::Names(changed),
+            Touched::Missing(path) | Touched::Listing(path) | Touched::Names(path),
+        ) => overlap(changed, path),
+        (Touched::Content { path: written, .. }, Touched::Entry(path) | Touched::Missing(path)) => {
+            path == written
         }
-        (Touched::Content(written), Touched::Entry(path)) => path == written,
-        (Touched::Content(written), Touched::Listing(directory)) => {
-            written.parent() == *directory
+        (Touched::Content { path, creates }, Touched::Listing(directory)) => {
+            *creates && path.parent() == *directory
         }
-        (Touched::Content(written), Touched::Names(changed)) => written.is_at_or_below(changed),
-        (Touched::Content(_), Touched::Content(_))
-        | (Touched::Entry(_) | Touched::Listing(_), _) => false,
+        (Touched::Content { path, .. }, Touched::Names(changed)) => path.is_at_or_below(changed),
+        (Touched::Content { .. }, Touched::Content { .. })
+        | (Touched::Entry(_) | Touched::Missing(_) | Touched::Listing(_), _) => false,
     }
 }
 

@@ -373,12 +373,14 @@ impl Changes {
 /// What one part of a command did with a path, as [`Trace`] records it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Touched {
-    /// Read what the path names.
+    /// Read what the path names, and found it.
     Entry(AbsPath),
+    /// Read what the path names, and found nothing, which a change below it may create.
+    Missing(AbsPath),
     /// Listed the directory.
     Listing(AbsPath),
-    /// Wrote the file, which keeps what the path names, though an absent one may now be a file.
-    Content(AbsPath),
+    /// Wrote the file, which keeps what the path names, and made it where it `creates` it.
+    Content { path: AbsPath, creates: bool },
     /// Changed what the path, or a path below it, names.
     Names(AbsPath),
     /// May have changed any path.
@@ -416,9 +418,14 @@ pub(crate) struct FsView<'a> {
 impl FsView<'_> {
     /// Reads an entry, or returns `None` once the decision's budget is spent.
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
-        self.trace.touch(Touched::Entry(path.clone()));
         self.spend(1)?;
-        self.fs.entry(path)
+        let entry = self.fs.entry(path);
+        self.trace.touch(if entry == Some(Entry::Missing) {
+            Touched::Missing(path.clone())
+        } else {
+            Touched::Entry(path.clone())
+        });
+        entry
     }
 
     /// Lists a directory within what is left of the decision's budget, charged before the
@@ -447,8 +454,8 @@ impl FsView<'_> {
     /// A written path names what it did, except that an absent one may now be a file, and that
     /// a file may now hold anything, so whether it runs as a program is unknown.
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
-        self.trace.touch(Touched::Entry(path.clone()));
         if let Some(target) = self.changes.links.get(path) {
+            self.trace.touch(Touched::Entry(path.clone()));
             return Some(Entry::Symlink(target.clone()));
         }
         if self.changes.path_changed(path) {
@@ -515,7 +522,10 @@ impl FsView<'_> {
                 continue;
             }
             let entry = match link {
-                Some(target) => Entry::Symlink(target.clone()),
+                Some(target) => {
+                    self.trace.touch(Touched::Entry(next.clone()));
+                    Entry::Symlink(target.clone())
+                }
                 None => self.entry(&next)?,
             };
             match entry {

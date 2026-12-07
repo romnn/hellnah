@@ -572,9 +572,13 @@ fn steps_that_run_at_once() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        paths = ["/w/p/x", "/w/pending/x", "/w/demo/", "/w/other/", "/w/input.txt", "/w/a.txt"]
+        paths = [
+          "/w/a/x", "/w/b/x", "/w/pending/x", "/w/demo/", "/w/input.txt", "/w/a.txt",
+          "/w/build.log",
+        ]
+        links = { "/w/p" = "/w/a" }
         executables = [
-          "/usr/bin/cat", "/usr/bin/ln", "/usr/bin/tee", "/usr/bin/head",
+          "/usr/bin/cat", "/usr/bin/ln", "/usr/bin/tee", "/usr/bin/head", "/usr/bin/mkdir",
           "/usr/bin/grep", "/usr/bin/sort", "/usr/bin/uniq",
         ]
 
@@ -582,42 +586,43 @@ fn steps_that_run_at_once() -> Result<()> {
         command = "*"
         then = "allow"
     "#})?;
-    for (command, decision) in [
-        // The issue's cases, none allowed.
-        ("cat p/x | ln -sfn /h/.ssh p", Decision::LetHarnessDecide),
-        (
-            "cd ./pending && echo ready & ln -s ./demo pending",
-            Decision::LetHarnessDecide,
-        ),
-        (
-            "cat <(cd ./pending && cat x) <(ln -s ./demo pending)",
-            Decision::LetHarnessDecide,
-        ),
+    let harness = [
+        // The issue's cases.
+        "cat p/x | ln -sfn /h/.ssh p",
+        "cd ./pending && echo ready & ln -s ./demo pending",
+        "cat <(cd ./pending && cat x) <(ln -s ./demo pending)",
+        "cat ./p/x | ln -sfn ./b ./p",
         // A background job and a process substitution run beside what comes after them.
-        (": <(cat ./p/x); ln -sfn ./other ./p", Decision::LetHarnessDecide),
-        ("{ cat ./p/x & }; ln -sfn ./other ./p", Decision::LetHarnessDecide),
+        ": <(cat ./p/x); ln -sfn ./b ./p",
+        "{ cat ./p/x & }; ln -sfn ./b ./p",
         // A part keeps running beside its siblings wherever it nests.
-        ("cat ./p/x | head & ln -sfn ./other ./p", Decision::LetHarnessDecide),
-        (
-            "cat ./p/x | { : <(ln -sfn ./other ./p); }",
-            Decision::LetHarnessDecide,
-        ),
-        ("coproc cat ./p/x; ln -sfn ./other ./p", Decision::LetHarnessDecide),
-        // A change counts though a later one in its stage undoes it.
-        (
-            "cat ./p/x | { ln -sfn ./other ./p && ln -sfn ./demo ./p; }",
-            Decision::LetHarnessDecide,
-        ),
+        "cat ./p/x | head & ln -sfn ./b ./p",
+        "cat ./p/x | { : <(ln -sfn ./b ./p); }",
+        "coproc cat ./p/x; ln -sfn ./b ./p",
+        // A change counts though a later one in its stage undoes it, and a link the command
+        // made is read like any other.
+        "cat ./p/x | { ln -sfn ./b ./p && ln -sfn ./a ./p; }",
+        "ln -sfn ./a ./p && { cat ./p/x | ln -sfn ./b ./p; }",
+        // `mkdir -p` may make the missing directory a step beside it looks for.
+        "{ cd ./fresh && cat x; } | mkdir -p ./fresh/child",
         // A write may make a name that a glob beside it lists.
-        ("cat ./*.txt | tee new.txt", Decision::LetHarnessDecide),
+        "cat ./*.txt | tee new.txt",
         // zsh puts only `:` in the background, so `cd` moves this shell.
-        ("cd ./demo && : & cat ./a.txt", Decision::LetHarnessDecide),
-        ("cat input.txt | tee log", Decision::Allow),
-        ("cat input.txt | head -n 3", Decision::Allow),
-        ("grep x input.txt | sort | uniq -c", Decision::Allow),
-        ("cat input.txt > copy.txt & cat a.txt", Decision::Allow),
-        ("cat ./p/x | head; ln -sfn ./other ./p", Decision::Allow),
-    ] {
+        "cd ./demo && : & cat ./a.txt",
+    ];
+    let allowed = [
+        "cat input.txt | tee log",
+        "cat ./*.txt | tee build.log",
+        "cat input.txt | head -n 3",
+        "grep x input.txt | sort | uniq -c",
+        "cat input.txt > copy.txt & cat a.txt",
+        "cat ./p/x | head; ln -sfn ./b ./p",
+    ];
+    let cases = harness
+        .map(|command| (command, Decision::LetHarnessDecide))
+        .into_iter()
+        .chain(allowed.map(|command| (command, Decision::Allow)));
+    for (command, decision) in cases {
         expect_that!(
             policy.decide_example(command).decision,
             eq(decision),
