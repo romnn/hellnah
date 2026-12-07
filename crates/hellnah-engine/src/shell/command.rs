@@ -172,6 +172,12 @@ impl Walker<'_, '_> {
         let (Some(readings), Some(argvs)) = (product(assignments), product(words)) else {
             return self.stop(state, "a command with too many possible readings");
         };
+        // `exec` without a command keeps a redirection of standard input for every later command,
+        // which the walk does not follow.
+        let bare_exec = |argv: &Vec<Arg>| matches!(argv.as_slice(), [word] if word.literal().is_none_or(|word| word == "exec"));
+        if redirected.stdin.is_some() && argvs.iter().any(bare_exec) {
+            return self.stop(state, "exec changes the shell's standard input");
+        }
         let mut outcomes = Outcomes::default();
         let mut streams = Vec::new();
         for argv in &argvs {

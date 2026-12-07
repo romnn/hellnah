@@ -3869,6 +3869,9 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("cat a > ~/b", Ask),
         ("> ~/b; cat a", Ask),
         ("strace -o ~/f cat a", Ask),
+        // Writes the walk cannot place, or a standard input it does not follow.
+        ("strace -ff -o f cat a", Unknown),
+        ("echo a | { exec <<<'b'; xargs cat; }", Unknown),
         // Forms that may run code, or that hellnah does not read.
         ("test -v 'a[$(cmd)]'", Defer),
         ("uniq +1 a b", Defer),

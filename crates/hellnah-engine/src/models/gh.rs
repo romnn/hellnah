@@ -487,8 +487,32 @@ fn api(args: &[Arg]) -> Behavior {
         };
         behavior = behavior.on_each(EffectKind::Read, [&path], Recursion::No);
     }
-    behavior.other_changes = only_reads(&parsed).not();
+    // A request the guard cannot prove a read is a change only when it surely sends a method
+    // that writes; a header or a `--jq` the guard refuses leaves it unknown.
+    behavior.other_changes = match only_reads(&parsed) {
+        Truth::Yes => Truth::No,
+        Truth::No | Truth::Unknown if writes(&parsed) => Truth::Yes,
+        Truth::No | Truth::Unknown => Truth::Unknown,
+    };
     behavior
+}
+
+/// Returns whether a request surely sends a method other than GET: one `--method` names, a
+/// body from `--input`, a GraphQL query, or a field without a method, which makes gh POST.
+fn writes(parsed: &Parsed) -> bool {
+    let methods = parsed.values("method");
+    let named = methods.iter().any(|method| {
+        method
+            .literal()
+            .is_some_and(|method| !method.eq_ignore_ascii_case("GET"))
+    });
+    let graphql = parsed
+        .operands()
+        .first()
+        .and_then(|operand| operand.literal())
+        == Some("graphql");
+    let fields = !parsed.values("field").is_empty() || !parsed.values("raw-field").is_empty();
+    named || graphql || !parsed.values("input").is_empty() || (fields && methods.is_empty())
 }
 
 /// Returns whether the parsed request can only send a GET.
