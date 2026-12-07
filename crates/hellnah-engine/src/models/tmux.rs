@@ -97,12 +97,15 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             let command = args.len() - (parsed.items.len() - first);
             let words = parsed.operands();
             behavior.subcommand = subcommand(&words);
-            // These run tmux commands the call does not spell out.
-            if let Subcommand::Known(name) = &behavior.subcommand
-                && name
+            // A call that may run a command it does not name, in a sequence or through one that
+            // runs others, is opaque.
+            let delegates = match &behavior.subcommand {
+                Subcommand::Known(name) => name
                     .first()
-                    .is_some_and(|name| DELEGATES.contains(&name.as_str()))
-            {
+                    .is_some_and(|name| DELEGATES.contains(&name.as_str())),
+                Subcommand::Partial(_) => true,
+            };
+            if delegates {
                 behavior.children.push(Child::Opaque(
                     "tmux runs commands the call does not spell out",
                 ));

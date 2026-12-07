@@ -262,13 +262,18 @@ fn keys_set(
     assigned: &[String],
     exported: &BTreeSet<String>,
 ) -> Option<Vec<String>> {
-    // A variable whose name starts with `GIT_CONFIG` may pass settings, as
-    // `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` do, or name a file git reads them from,
-    // whether the command sets it or the environment already holds it.
-    if assigned
-        .iter()
-        .chain(exported)
-        .any(|name| name.starts_with("GIT_CONFIG"))
+    // The environment may pass settings for each call, and the command may also name a file
+    // git reads them from; `GIT_CONFIG_NOSYSTEM` only skips one.
+    let per_call = |name: &String| {
+        name == "GIT_CONFIG_PARAMETERS"
+            || name == "GIT_CONFIG_COUNT"
+            || name.starts_with("GIT_CONFIG_KEY_")
+            || name.starts_with("GIT_CONFIG_VALUE_")
+    };
+    if exported.iter().any(per_call)
+        || assigned
+            .iter()
+            .any(|name| name.starts_with("GIT_CONFIG") && name != "GIT_CONFIG_NOSYSTEM")
     {
         return None;
     }
@@ -291,14 +296,19 @@ fn keys_set(
     let rest = args.get(behavior.leading.words..)?;
     match command.first().map(String::as_str) {
         Some("config") => keys.extend(config_keys(rest)?),
-        // A new repository takes the settings `--config` and a template give it.
+        // A new repository takes the settings `--config` and a template give it, in any
+        // spelling git accepts: `-c` in a group of short options, or an abbreviated long one.
         Some("clone" | "init") => {
             let sets = rest.iter().any(|word| {
-                word.literal().is_none_or(|text| {
-                    text.starts_with("-c")
-                        || text.starts_with("--config")
-                        || text.starts_with("--template")
-                })
+                word.literal()
+                    .is_none_or(|text| match text.strip_prefix("--") {
+                        Some(long) => {
+                            let name = long.split('=').next().unwrap_or_default();
+                            !name.is_empty()
+                                && ("config".starts_with(name) || "template".starts_with(name))
+                        }
+                        None => text.starts_with('-') && text.contains('c'),
+                    })
             });
             if sets {
                 return None;
@@ -1702,5 +1712,17 @@ mod tests {
         assert_eq!(config(&["clone", "-cuser.name=x", "u"], &[]), None);
         assert_eq!(config(&["init", "--template=/t"], &[]), None);
         assert_eq!(config(&["clone", "u"], &[]), Some(Vec::new()));
+        assert_eq!(config(&["clone", "-qcuser.name=x", "u"], &[]), None);
+        assert_eq!(config(&["clone", "--conf", "user.name=x", "u"], &[]), None);
+        assert_eq!(config(&["clone", "--temp=/t", "u"], &[]), None);
+        assert_eq!(
+            config(&["status"], &["GIT_CONFIG_NOSYSTEM"]),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            config(&["status"], &["GIT_CONFIG_GLOBAL"]),
+            Some(Vec::new())
+        );
+        assert_eq!(config(&["status"], &["GIT_CONFIG_KEY_0"]), None);
     }
 }

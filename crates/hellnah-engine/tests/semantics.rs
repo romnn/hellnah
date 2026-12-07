@@ -2726,6 +2726,10 @@ fn tmux_default_server() -> Result<()> {
         ("tmux run-shell 'tmux kill-server'", Unknown),
         ("tmux source-file /tmp/x.conf", Unknown),
         ("tmux if-shell true kill-server", Unknown),
+        (
+            "tmux -L agent-x display-message ready \\; run-shell 'tmux kill-server'",
+            Unknown,
+        ),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
