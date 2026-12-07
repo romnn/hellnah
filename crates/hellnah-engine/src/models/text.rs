@@ -317,6 +317,9 @@ fn jq(args: &[Arg]) -> Behavior {
 }
 
 /// `mkdir`, which creates each operand, and its parents with `-p`.
+///
+/// An operand with `..` after a name, as in `a/../b`, is unknown: `mkdir -p` may make `a` on
+/// the way, which the operand's path leaves out.
 fn mkdir(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('p', "parents", Takes::Nothing),
@@ -328,11 +331,31 @@ fn mkdir(args: &[Arg]) -> Behavior {
     match gnu(args, OPTIONS) {
         Some(parsed) if informational(&parsed) => Behavior::nothing(),
         Some(parsed) => {
-            let directories: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
+            let directories: Vec<Arg> = parsed
+                .operands()
+                .into_iter()
+                .map(|operand| match operand.literal() {
+                    Some(text) if climbs_after_a_name(text) => Arg::unknown(),
+                    Some(_) | None => operand.clone(),
+                })
+                .collect();
             Behavior::nothing().on_each(EffectKind::Write, &directories, Recursion::No)
         }
         None => fallback(args),
     }
+}
+
+/// Returns whether a path has a `..` component after a name.
+fn climbs_after_a_name(path: &str) -> bool {
+    let mut named = false;
+    path.split('/').any(|component| match component {
+        ".." => named,
+        "" | "." => false,
+        _ => {
+            named = true;
+            false
+        }
+    })
 }
 
 #[cfg(test)]

@@ -1219,10 +1219,7 @@ impl Walker<'_, '_> {
                 && effect.operation != Operation::Any
                 && let Place::Exact(path) = &effect.target.object
             {
-                let creates = !matches!(
-                    self.view(state).entry_of(path),
-                    Some(Entry::File { .. } | Entry::Device)
-                );
+                let creates = self.view(state).may_create(path);
                 state.changes.write(path);
                 self.trace.touch(Touched::Content {
                     path: path.clone(),

@@ -449,6 +449,20 @@ impl FsView<'_> {
         self.fs.entry(path) == Some(Entry::Device)
     }
 
+    /// Returns whether a write to a resolved path may create it: unless the filesystem shows a
+    /// file or device there that the command left alone.
+    ///
+    /// The lookup is outside the decision's budget, as [`Self::is_device`]'s is, so that how a
+    /// write is recorded never changes what the walk can still read.
+    pub(crate) fn may_create(&self, path: &AbsPath) -> bool {
+        self.changes.links.contains_key(path)
+            || self.changes.path_changed(path)
+            || !matches!(
+                self.fs.entry(path),
+                Some(Entry::File { .. } | Entry::Device)
+            )
+    }
+
     /// Returns what a resolved path names, or `None` when that is unknown or changed.
     ///
     /// A written path names what it did, except that an absent one may now be a file, and that

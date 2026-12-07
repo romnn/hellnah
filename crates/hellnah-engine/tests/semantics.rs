@@ -7,7 +7,7 @@ use hellnah_engine::{
     AbsPath, Action, Context, Decision, Dialect, Entry, FileAccess, Filesystem, Mode, Policy,
     PolicyFiles, Request, Truth,
 };
-use indoc::indoc;
+use indoc::{formatdoc, indoc};
 
 /// A policy with one rule per kind of protection the tests below exercise.
 const POLICY: &str = r#"
@@ -605,6 +605,7 @@ fn steps_that_run_at_once() -> Result<()> {
         "ln -sfn ./a ./p && { cat ./p/x | ln -sfn ./b ./p; }",
         // `mkdir -p` may make the missing directory a step beside it looks for.
         "{ cd ./fresh && cat x; } | mkdir -p ./fresh/child",
+        "{ cd ./fresh && cat x; } | mkdir -p ./fresh/../out",
         // A write may make a name that a glob beside it lists.
         "cat ./*.txt | tee new.txt",
         // zsh puts only `:` in the background, so `cd` moves this shell.
@@ -617,6 +618,7 @@ fn steps_that_run_at_once() -> Result<()> {
         "grep x input.txt | sort | uniq -c",
         "cat input.txt > copy.txt & cat a.txt",
         "cat ./p/x | head; ln -sfn ./b ./p",
+        "mkdir -p ../out/x",
     ];
     let cases = harness
         .map(|command| (command, Decision::LetHarnessDecide))
@@ -629,6 +631,32 @@ fn steps_that_run_at_once() -> Result<()> {
             "{command}"
         );
     }
+    Ok(())
+}
+
+/// Recording whether a write makes a file spends none of the walk's budget for reading, which
+/// this many files nearly fill.
+#[gtest]
+fn recording_writes_spends_no_budget() -> Result<()> {
+    let paths: Vec<String> = (0..360).map(|n| format!("\"/w/t/f{n}.tmp\"")).collect();
+    let policy = Policy::parse(&formatdoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/input.txt", {paths}]
+        executables = ["/usr/bin/cat", "/usr/bin/touch"]
+
+        [[rule]]
+        command = "*"
+        then = "allow"
+    "#, paths = paths.join(", ")})?;
+    expect_that!(
+        policy
+            .decide_example("touch ./t/*.tmp; cat input.txt")
+            .decision,
+        eq(Decision::Allow)
+    );
     Ok(())
 }
 
