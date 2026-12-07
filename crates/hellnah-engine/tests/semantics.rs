@@ -1402,13 +1402,26 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
             (Dialect::Zsh, command, expected),
         ]
     });
+    // bash runs the last stage of a pipeline in a subshell, unless `lastpipe`, which it may
+    // inherit, runs it in the shell itself, and `sh` may be bash, so the walk stops after a last
+    // stage that would leave the shell otherwise there.
+    let last_stage = [
+        (": | ls; git push --force", Deny),
+        (": | cd /; ls > marker", Unknown),
+        ("ls | exec ls; git push --force", Unknown),
+        ("x=ls; : | x=rm; $x foo", Unknown),
+        (
+            "demo=before; : | demo=after; printf '%s\\n' \"$demo\"",
+            Unknown,
+        ),
+    ]
+    .map(|(command, expected)| {
+        [
+            (Dialect::Bash, command, expected),
+            (Dialect::Sh, command, expected),
+        ]
+    });
     let bash = [
-        // bash runs the last stage of a pipeline in a subshell, unless `lastpipe`, which it
-        // may inherit, runs it in the shell itself, so the walk stops after a last stage that
-        // would leave the shell otherwise there.
-        (Dialect::Bash, ": | ls; git push --force", Deny),
-        (Dialect::Bash, ": | cd /; ls > marker", Unknown),
-        (Dialect::Bash, "ls | exec ls; git push --force", Unknown),
         (
             Dialect::Bash,
             "shopt -s lastpipe; : | { exit 0; eval \"$x\"; }; : </w/.env",
@@ -1432,7 +1445,13 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
             Unknown,
         ),
     ];
-    for (dialect, command, expected) in both.into_iter().flatten().chain(bash).chain(zsh) {
+    for (dialect, command, expected) in both
+        .into_iter()
+        .chain(last_stage)
+        .flatten()
+        .chain(bash)
+        .chain(zsh)
+    {
         expect_that!(
             decide(command, dialect.clone()),
             eq(expected),
