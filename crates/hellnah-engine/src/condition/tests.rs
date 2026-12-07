@@ -124,11 +124,14 @@ fn truth(
         work: &work,
         trace: &trace,
     };
+    let world = World::example(&policy);
+    let locations = Locations::new(&policy, &world.context, &world.filesystem);
     condition.evaluate(&View::Run {
         run: &run,
         named,
         policy: &policy,
         fs: &fs,
+        locations: &locations,
     })
 }
 

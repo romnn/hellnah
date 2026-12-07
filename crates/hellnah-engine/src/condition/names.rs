@@ -58,6 +58,8 @@ pub(crate) enum Predicate {
     Inside,
     /// Whether the access reaches a path in none of these locations.
     Outside,
+    /// Whether the execution runs in a directory in one of these locations.
+    RunsIn,
 }
 
 impl Predicate {
@@ -69,6 +71,7 @@ impl Predicate {
             "arg" => Some(Self::Arg),
             "inside" => Some(Self::Inside),
             "outside" => Some(Self::Outside),
+            "runs_in" => Some(Self::RunsIn),
             _ => None,
         }
     }
@@ -81,26 +84,36 @@ impl Predicate {
             Self::Arg => "arg",
             Self::Inside => "inside",
             Self::Outside => "outside",
+            Self::RunsIn => "runs_in",
         }
     }
 
     /// Returns whether the predicate takes locations: `[let]` lists of path patterns, or the
     /// locations hellnah knows itself.
     pub(crate) const fn takes_locations(self) -> bool {
-        matches!(self, Self::Inside | Self::Outside)
+        matches!(self, Self::Inside | Self::Outside | Self::RunsIn)
     }
 
     /// Returns why the subject cannot use the predicate, if it cannot.
     pub(crate) fn unavailable(self, subject: &Subject) -> Option<String> {
         match (self, subject) {
-            (Self::Flag | Self::Value | Self::Arg, Subject::Commands(_) | Subject::Every)
+            (
+                Self::Flag | Self::Value | Self::Arg | Self::RunsIn,
+                Subject::Commands(_) | Subject::Every,
+            )
             | (Self::Inside | Self::Outside, Subject::Access(_)) => None,
             (Self::Flag | Self::Value | Self::Arg, Subject::Access(_)) => Some(format!(
                 "`{}()` reads a command's words; an `access` rule is about a path",
                 self.name()
             )),
+            (Self::RunsIn, Subject::Access(_)) => Some(
+                "`runs_in()` reads where a command runs; an `access` rule reads its path with \
+                 `inside()`"
+                    .to_owned(),
+            ),
             (Self::Inside | Self::Outside, Subject::Commands(_) | Subject::Every) => Some(format!(
-                "`{}()` reads an access's path; use it in an `access` rule",
+                "`{}()` reads an access's path; use it in an `access` rule, or `runs_in()` for \
+                 where a command runs",
                 self.name()
             )),
         }

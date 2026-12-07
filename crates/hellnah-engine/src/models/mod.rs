@@ -62,9 +62,12 @@ pub(crate) struct Behavior {
     pub(crate) options: Reading,
     /// The options before the subcommand, which `options` leaves out.
     pub(crate) leading: Leading,
-    /// The directory, relative to the working directory, whose repository a git call acts on,
-    /// or `None` when the call names its repository otherwise or is no git call.
-    pub(crate) repository: Option<Arg>,
+    /// The directory the program runs in, relative to the working directory, as git's `-C`
+    /// names it, or `None` for the working directory.
+    pub(crate) directory: Option<Arg>,
+    /// Whether a git call acts on the repository of its directory, rather than one it names
+    /// otherwise.
+    pub(crate) repository: bool,
     /// Whether the program changes the state of a git repository only through the effects it
     /// reports, as the file and text models do, and no git call does, since one may run helpers
     /// from its config.
@@ -103,7 +106,8 @@ impl Behavior {
                 },
                 words: 0,
             },
-            repository: None,
+            directory: None,
+            repository: false,
             keeps_repositories: false,
         }
     }

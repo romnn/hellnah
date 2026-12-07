@@ -376,7 +376,8 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let elsewhere = points_elsewhere(&behavior.leading.options.items);
     // `init` and `clone` act on the repository their operand names.
     let named = matches!(command.as_str(), "init" | "clone");
-    behavior.repository = (!elsewhere && !named).then(|| cwd.unwrap_or_else(|| literal(".")));
+    behavior.repository = !elsewhere && !named;
+    behavior.directory = cwd;
     if let Some(reason) = opaque {
         behavior.children.push(Child::Opaque(reason));
     }

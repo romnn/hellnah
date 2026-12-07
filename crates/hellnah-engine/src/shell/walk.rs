@@ -290,6 +290,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             facts: vec![(crate::models::DYNAMIC_CODE, crate::truth::Truth::Yes)],
             effects: Vec::new(),
             transparent: true,
+            directory: state.cwd.physical.clone(),
             repository: None,
         };
         self.emit(state, &Execution::Run(Box::new(run)));

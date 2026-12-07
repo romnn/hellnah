@@ -223,6 +223,11 @@ Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Wr
   `--no-verify` as written. It is unknown when any word may be an option `hellnah` cannot place,
   so an allow can list what a call may give:
   `flags.all(f, f in ["--squash", "--subject", "--body"])`;
+- `runs_in()` for a command rule, true when the directory the program runs in, after `cd`,
+  `git -C` and `env -C` and with every symlink resolved, is in one of the locations it names,
+  false when it surely is not, and unknown when that directory is, as after `cd "$dir"`. It takes
+  `[let]` lists or the built-in locations, so a rule can let `git` override its identity only in a
+  scratch repository: `when = "runs_in(tmp)"`;
 - `inside()` and `outside()` for an access rule, which take `[let]` lists or the built-in
   locations, never a path itself. `outside()` holds when the path is in none of them for certain,
   so a link in the workspace to a file elsewhere is both inside and outside it;

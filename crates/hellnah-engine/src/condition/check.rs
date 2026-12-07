@@ -281,7 +281,7 @@ impl<'a> Walk<'a> {
                         Predicate::Flag => "options in quotes or `[let]` lists",
                         Predicate::Value => "one option in quotes, without a value",
                         Predicate::Arg => "globs in quotes or `[let]` lists",
-                        Predicate::Inside | Predicate::Outside => {
+                        Predicate::Inside | Predicate::Outside | Predicate::RunsIn => {
                             "locations: `[let]` lists or built-in locations"
                         }
                     };

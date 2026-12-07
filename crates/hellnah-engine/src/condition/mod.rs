@@ -90,6 +90,7 @@ pub(crate) enum View<'a> {
         policy: &'a Policy,
         /// The filesystem as the run sees it, which holds its repository.
         fs: &'a FsView<'a>,
+        locations: &'a Locations,
     },
     /// One path an execution acts on.
     Access {
@@ -523,17 +524,7 @@ fn answer(
                 fs,
             },
         ) => {
-            let mut names = Vec::new();
-            let mut patterns = Vec::new();
-            for argument in &call.arguments {
-                match argument {
-                    Argument::Location(name) => names.push(name.clone()),
-                    Argument::Let(name) => {
-                        patterns.extend(lets.get(name).cloned().unwrap_or_default());
-                    }
-                    Argument::Text(_) => {}
-                }
-            }
+            let (names, patterns) = named_locations(call, lets);
             // A query reads the walk's view of the filesystem with a budget of its own, so it
             // cannot spend the walk's, nor another query's.
             let work = std::cell::Cell::new(0);
@@ -566,9 +557,37 @@ fn answer(
         (Predicate::Arg, View::Run { run, named, .. }) => {
             arg(spelled, run, *named).map(Value::Bool)
         }
-        (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
+        (Predicate::RunsIn, View::Run { run, locations, .. }) => {
+            let (names, patterns) = named_locations(call, lets);
+            let Place::Exact(directory) = &run.directory else {
+                return None;
+            };
+            known(locations.of(&names, &patterns).holds(directory, true))
+        }
+        (
+            Predicate::Flag | Predicate::Value | Predicate::Arg | Predicate::RunsIn,
+            View::Access { .. },
+        )
         | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => None,
     }
+}
+
+/// Returns the built-in locations a location predicate's call names, and the patterns of the
+/// `[let]` lists it names.
+fn named_locations(
+    call: &Call,
+    lets: &BTreeMap<String, Vec<String>>,
+) -> (Vec<String>, Vec<String>) {
+    let mut names = Vec::new();
+    let mut patterns = Vec::new();
+    for argument in &call.arguments {
+        match argument {
+            Argument::Location(name) => names.push(name.clone()),
+            Argument::Let(name) => patterns.extend(lets.get(name).cloned().unwrap_or_default()),
+            Argument::Text(_) => {}
+        }
+    }
+    (names, patterns)
 }
 
 /// Returns the options the run gives, those before its command and its own, once for each

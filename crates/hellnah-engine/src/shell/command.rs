@@ -415,6 +415,7 @@ impl Walker<'_, '_> {
             facts: Vec::new(),
             effects,
             transparent: true,
+            directory: state.cwd.physical.clone(),
             repository: None,
         };
         self.emit(&state, &Execution::Run(Box::new(run.clone())));
@@ -830,10 +831,14 @@ impl Walker<'_, '_> {
         };
         // A model describes the program it is named after, which only a trusted file is.
         let vouched = self.trusted(&program);
+        let directory = self.directory(&state, behavior.directory.as_ref());
         // The lookup runs the program, which it may only when the policy trusts it.
-        let repository = behavior.repository.as_ref().filter(|_| vouched);
+        let repository = (vouched && behavior.repository)
+            .then(|| self.repository_lookup(&state, &directory, &program.identity))
+            .flatten();
         let run = Run {
-            repository: self.repository_lookup(&state, repository, &program.identity),
+            directory,
+            repository,
             program: Some(program),
             facts,
             effects: effects.clone(),
@@ -931,12 +936,22 @@ impl Walker<'_, '_> {
         }
     }
 
+    /// Returns the directory a program runs in, with every symlink resolved: the working
+    /// directory, or the one its model names relative to it, as git's `-C` does.
+    fn directory(&self, state: &State, named: Option<&Arg>) -> Place {
+        match named.map(Arg::literal) {
+            Some(Some(directory)) => physical_place(&self.view(state), &state.cwd, directory, true),
+            Some(None) => Place::Unknown,
+            None => state.cwd.physical.clone(),
+        }
+    }
+
     /// Returns how to ask which repository a git run acts on: in the directory its model names,
     /// with the git that runs, and only where nothing in the environment points git elsewhere.
     fn repository_lookup(
         &self,
         state: &State,
-        directory: Option<&Arg>,
+        directory: &Place,
         identity: &Identity,
     ) -> Option<Probe> {
         /// The variables git reads that leave which repository it acts on, and its config, alone.
@@ -946,8 +961,7 @@ impl Walker<'_, '_> {
             "GIT_SEQUENCE_EDITOR",
             "GIT_TERMINAL_PROMPT",
         ];
-        let directory = directory?.literal()?;
-        let Identity::File(Place::Exact(git)) = identity else {
+        let (Place::Exact(dir), Identity::File(Place::Exact(git))) = (directory, identity) else {
             return None;
         };
         let moved = state.environment_changed(&self.context.exported)
@@ -959,12 +973,8 @@ impl Walker<'_, '_> {
         if moved {
             return None;
         }
-        let Place::Exact(dir) = physical_place(&self.view(state), &state.cwd, directory, true)
-        else {
-            return None;
-        };
         Some(Probe {
-            dir,
+            dir: dir.clone(),
             git: git.clone(),
             home: self.context.environment.get("HOME").cloned().flatten(),
         })
@@ -1103,6 +1113,7 @@ impl Walker<'_, '_> {
             facts: Vec::new(),
             effects,
             transparent: false,
+            directory: state.cwd.physical.clone(),
             repository: None,
         };
         self.emit(state, &Execution::Run(Box::new(run)));

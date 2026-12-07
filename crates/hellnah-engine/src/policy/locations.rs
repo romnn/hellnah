@@ -175,7 +175,8 @@ impl Location {
         }
     }
 
-    fn holds(&self, path: &AbsPath, fold: bool) -> Truth {
+    /// Returns whether a path is in the location.
+    pub(crate) fn holds(&self, path: &AbsPath, fold: bool) -> Truth {
         self.any(|pattern| pattern.matches(path, fold))
     }
 

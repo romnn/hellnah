@@ -177,6 +177,7 @@ mod tests {
                 operation: Operation::Any,
             }],
             transparent: false,
+            directory: Place::Unknown,
             repository: None,
         }))
     }

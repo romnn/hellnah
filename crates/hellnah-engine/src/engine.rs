@@ -97,6 +97,7 @@ pub(crate) fn decide_outcome(
                     .into_iter()
                     .collect(),
                 transparent: false,
+                directory: cwd.clone(),
                 repository: None,
             };
             let mut evaluator = new_evaluator();

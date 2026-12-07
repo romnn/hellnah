@@ -187,6 +187,7 @@ impl<'policy> Evaluator<'policy> {
                                 named: Some(named),
                                 policy,
                                 fs: view,
+                                locations: self.locations,
                             };
                             reached =
                                 reached.max(self.apply(rule, words, true, &view, &mut allowed));
@@ -199,6 +200,7 @@ impl<'policy> Evaluator<'policy> {
                         named: None,
                         policy,
                         fs: view,
+                        locations: self.locations,
                     };
                     reached = reached.max(self.apply(rule, Truth::Yes, false, &view, &mut allowed));
                 }

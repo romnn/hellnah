@@ -850,6 +850,63 @@ fn arg_matches_arguments() -> Result<()> {
     Ok(())
 }
 
+/// `runs_in()` holds where a command runs, after `cd`, `git -C` and `env -C`, with every
+/// symlink resolved, and is unknown where that directory is.
+#[gtest]
+fn runs_in_reads_the_directory() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/src/main.rs", "/tmp/x/", "/tmp/y/"]
+        executables = ["/usr/bin/git", "/usr/bin/env"]
+        links = { "/w/scratch" = "/tmp/x", "/tmp/y/back" = "/w" }
+
+        [let]
+        scratch = ["/tmp/**"]
+
+        [[rule]]
+        command = "git"
+        when = "runs_in(scratch)"
+        then = "allow"
+
+        [[rule]]
+        command = "cd"
+        then = "allow"
+    "#})?;
+    for (command, decision) in [
+        ("git status", Decision::LetHarnessDecide),
+        ("cd /tmp/x && git status", Decision::Allow),
+        ("git -C /tmp/x status", Decision::Allow),
+        ("env -C /tmp/x git status", Decision::Allow),
+        ("cd /w/scratch && git status", Decision::Allow),
+        ("cd /tmp/y/back && git status", Decision::LetHarnessDecide),
+        ("git -C /tmp/y/back status", Decision::LetHarnessDecide),
+        ("cd \"$d\" && git status", Decision::LetHarnessDecide),
+        ("git -C \"$d\" status", Decision::LetHarnessDecide),
+    ] {
+        expect_that!(
+            policy.decide_example(command).decision,
+            eq(decision),
+            "{command}"
+        );
+    }
+    let error = Policy::parse(indoc! {r#"
+        [[rule]]
+        access = "read"
+        when = "runs_in(tmp)"
+        then = "deny"
+    "#})
+    .err()
+    .map(|err| err.to_string());
+    expect_that!(
+        error,
+        some(contains_substring("`runs_in()` reads where a command runs"))
+    );
+    Ok(())
+}
+
 /// Exceeding a budget is opaque.
 #[gtest]
 fn bounds_are_opaque() -> Result<()> {
