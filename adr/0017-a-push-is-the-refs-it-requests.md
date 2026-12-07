@@ -23,10 +23,15 @@ choose the ref an update lands on. No local state shows either.
     one included, which deletes;
   - pushes that enumerate refs (`--all`, `--tags`, `--mirror`, `--prune`, follow-tags,
     wildcards);
-  - submodule pushes, and push mappings;
+  - submodule pushes, push mappings, and a branch named alone under `push.default=upstream`,
+    which goes to its upstream;
+  - a source `@`, and a `--delete` name that starts with `+`;
+  - a receiver that is no configured remote, such as a URL, a path, a group or a legacy remote,
+    whose settings hellnah does not read, so the push is not shown to be unforced;
   - a remote reached through `pushurl`, several URLs or a URL rewrite, whose default is unknown.
-- `git.force` on a `git push` rule includes leases and forcing settings, and `git.pinned_lease` is
-  true only when every lease names a full commit id at the repository's hash width.
+- `git.force` on any push, whatever else a rule names, comes from the same resolver. It includes
+  leases and the receiver's forcing settings, and `git.pinned_lease` is true only when every lease
+  names a full commit id at the hash width git reports, and no submodule push may follow.
 
 ## Consequences
 

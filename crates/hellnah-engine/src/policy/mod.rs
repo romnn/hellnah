@@ -594,6 +594,7 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
             head: repository.head.clone(),
             config: repository.config.clone().into_iter().collect(),
             refs,
+            id_length: 40,
         };
         fixture.add_repository(
             Repo {

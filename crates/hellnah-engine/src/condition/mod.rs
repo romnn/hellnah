@@ -25,7 +25,7 @@ use check::{Argument, Walk};
 pub(crate) use names::is_built_in;
 use names::{Name, Predicate, PushName};
 
-use crate::execution::{Arg, Effect, EffectKind, Run};
+use crate::execution::{Arg, Effect, EffectKind, Run, Subcommand};
 use crate::fs::Entry;
 use crate::fs::FsView;
 use crate::models::{
@@ -400,29 +400,18 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
             })
         }
         Name::Push(wanted) => {
-            let program = run.program.as_ref()?;
-            let Reading::Known(readings) = &program.options else {
-                return None;
-            };
-            let [parsed] = readings.as_slice() else {
-                return None;
-            };
-            let sources = models::git::push_sources(parsed);
-            let state = run
-                .repository
-                .as_ref()
-                .and_then(|probe| fs.push(probe, &sources));
-            let push = models::git::resolve_push(parsed, state.as_deref());
+            let push = push(run, fs)?;
             match wanted {
                 PushName::Pushed => push.pushed.as_deref().map(strings),
                 PushName::Deleted => push.deleted.as_deref().map(strings),
                 PushName::RemoteDefault => push
                     .remote_default
                     .map(|name| Value::String(Arc::new(name))),
-                PushName::Force => push.force.map(Value::Bool),
                 PushName::PinnedLease => push.pinned_lease.map(Value::Bool),
             }
         }
+        // A push's force comes from what the push requests, whatever else the rule names.
+        Name::Fact("force") if is_push(run) => push(run, fs)?.force.map(Value::Bool),
         // A run whose model reports no dynamic code runs none.
         Name::DynamicCode => match fact(run, models::DYNAMIC_CODE) {
             Some(truth) => known(truth),
@@ -469,6 +458,31 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
             Some(strings(&flags))
         }
     }
+}
+
+/// Returns whether a run is `git push`.
+fn is_push(run: &Run) -> bool {
+    run.program.as_ref().is_some_and(|program| {
+        program.name == "git"
+            && matches!(&program.subcommand, Subcommand::Known(words) if words.first().is_some_and(|word| word == "push"))
+    })
+}
+
+/// Works out what a `git push` run asks for, from its parsed argv and, for a git the policy
+/// trusts, the repository's state; `None` unless the argv has one reading.
+fn push(run: &Run, fs: &FsView<'_>) -> Option<models::git::Push> {
+    let Reading::Known(readings) = &run.program.as_ref()?.options else {
+        return None;
+    };
+    let [parsed] = readings.as_slice() else {
+        return None;
+    };
+    let sources = models::git::push_sources(parsed);
+    let state = run
+        .repository
+        .as_ref()
+        .and_then(|probe| fs.push(probe, &sources));
+    Some(models::git::resolve_push(parsed, state.as_deref()))
 }
 
 /// Returns whether a rebase is in progress in a worktree, as git tells: `rebase-apply` in its

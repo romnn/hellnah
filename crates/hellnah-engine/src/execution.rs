@@ -106,6 +106,8 @@ pub struct Probe {
     pub(crate) git: AbsPath,
     /// The home directory git reads its user config from.
     pub(crate) home: Option<String>,
+    /// Where git reads its user config from instead, when the call says.
+    pub(crate) config_home: Option<String>,
 }
 
 /// A program as rules name it.

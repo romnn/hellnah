@@ -26,7 +26,7 @@ pub struct Repo {
 }
 
 /// What git reads to work out what a push asks for, from one repository.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PushState {
     /// The branch `HEAD` names, as a full ref, or `None` when it is detached.
     pub(crate) head: Option<String>,
@@ -35,15 +35,17 @@ pub struct PushState {
     /// Local refs, each with the ref it points to when it is symbolic: at least those a source
     /// of the push may name and every remote's `HEAD`.
     pub(crate) refs: Vec<(String, Option<String>)>,
+    /// How many hex digits a full object id has in the repository's storage format.
+    pub(crate) id_length: usize,
 }
 
 impl PushState {
-    /// Returns every value of a setting, in order; git compares section and key names without
-    /// regard to case.
+    /// Returns every value of a setting, in order. git compares section and key names without
+    /// regard to case, and a subsection, such as a branch's name, exactly.
     pub(crate) fn values(&self, key: &str) -> Vec<&str> {
         self.config
             .iter()
-            .filter(|(name, _)| name.eq_ignore_ascii_case(key))
+            .filter(|(name, _)| same_setting(name, key))
             .map(|(_, value)| value.as_str())
             .collect()
     }
@@ -51,6 +53,24 @@ impl PushState {
     /// Returns the last value of a setting, which is the one git uses.
     pub(crate) fn value(&self, key: &str) -> Option<&str> {
         self.values(key).last().copied()
+    }
+}
+
+/// Returns whether two setting names name one setting: `section.subsection.key`, where only the
+/// subsection's case counts.
+fn same_setting(one: &str, other: &str) -> bool {
+    let split = |name: &str| {
+        let (section, rest) = name.split_once('.')?;
+        let (subsection, key) = rest.rsplit_once('.').unwrap_or(("", rest));
+        Some((section.to_owned(), subsection.to_owned(), key.to_owned()))
+    };
+    match (split(one), split(other)) {
+        (Some((section, subsection, key)), Some((section2, subsection2, key2))) => {
+            section.eq_ignore_ascii_case(&section2)
+                && subsection == subsection2
+                && key.eq_ignore_ascii_case(&key2)
+        }
+        _ => false,
     }
 }
 
@@ -112,9 +132,9 @@ impl Lookups {
     }
 }
 
-/// The settings a push reads: its defaults, remotes, branches' upstreams, URL rewrites and the
-/// object format, which fixes how long a full object id is.
-const PUSH_SETTINGS: &str = r"^(push|remote|remotes|branch|url)\.|^extensions\.objectformat$";
+/// The settings a push reads: its defaults, remotes and groups, branches' upstreams, URL
+/// rewrites, and whether it pushes submodules.
+const PUSH_SETTINGS: &str = r"^(push|remote|remotes|branch|url)\.|^submodule\.recurse$";
 
 /// Asks git what a push from a probe's directory reads, with the local refs `names` may stand
 /// for, and gives up at `deadline`. A name that is no plain ref name gives no answer.
@@ -151,6 +171,9 @@ pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option
             args.push(format!("{prefix}{name}"));
         }
         args.push(format!("refs/remotes/{name}/HEAD"));
+        if name.starts_with("refs/") {
+            args.push(name.clone());
+        }
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let refs = query(probe, &args, deadline)?
@@ -165,7 +188,23 @@ pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option
             ))
         })
         .collect::<Option<_>>()?;
-    Some(Arc::new(PushState { head, config, refs }))
+    let id_length = match line(&query(
+        probe,
+        &["rev-parse", "--show-object-format"],
+        deadline,
+    )?)?
+    .as_str()
+    {
+        "sha1" => 40,
+        "sha256" => 64,
+        _ => return None,
+    };
+    Some(Arc::new(PushState {
+        head,
+        config,
+        refs,
+        id_length,
+    }))
 }
 
 /// Returns the one line of git's output, without its newline.
@@ -260,6 +299,9 @@ fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<(i32, Vec<u8>)
         .stderr(Stdio::null());
     if let Some(home) = &probe.home {
         command.env("HOME", home);
+    }
+    if let Some(config_home) = &probe.config_home {
+        command.env("XDG_CONFIG_HOME", config_home);
     }
     let mut child = command.spawn().ok()?;
     let stdout = child.stdout.take()?;
@@ -362,19 +404,32 @@ mod tests {
             dir: AbsPath::parse(&root.canonicalize().unwrap().to_string_lossy()).unwrap(),
             git: git.clone(),
             home: None,
+            config_home: None,
         };
+        // A tag on a blob is a ref that needs no commit.
+        let blob = std::process::Command::new(git.as_str())
+            .args(["-C", &text, "hash-object", "-w", "--stdin"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let blob = String::from_utf8(blob.stdout).unwrap();
+        assert!(git_in(&["-C", &text, "update-ref", "refs/tags/t", blob.trim()]));
         let later = Instant::now() + Duration::from_secs(10);
-        let push = super::push(&at, &["HEAD".to_owned()], later);
+        let full = super::push(&at, &["refs/tags/t".to_owned()], later);
+        let short = super::push(&at, &["t".to_owned()], later);
         let unplain = super::push(&at, &["-x".to_owned()], later);
         std::fs::remove_dir_all(&root).ok();
-        let push = push.expect("push state");
+        let tag = vec![("refs/tags/t".to_owned(), None)];
+        let full = full.expect("push state");
         assert!(
-            push.head
+            full.head
                 .as_deref()
                 .is_some_and(|head| head.starts_with("refs/heads/"))
         );
-        assert_eq!(push.value("remote.origin.url"), Some("o"));
-        assert_eq!(push.refs, Vec::new());
+        assert_eq!(full.value("remote.origin.url"), Some("o"));
+        assert_eq!(full.id_length, 40);
+        assert_eq!(full.refs, tag);
+        assert_eq!(short.expect("push state").refs, tag);
         assert_eq!(unplain, None);
     }
 
@@ -402,6 +457,7 @@ mod tests {
             dir: dir.clone(),
             git: git.clone(),
             home: None,
+            config_home: None,
         };
         let later = Instant::now() + Duration::from_secs(10);
         let repository = probe(&at(&checkout), later).expect("a repository");

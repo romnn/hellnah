@@ -13,7 +13,7 @@ later step reads it, as `git checkout main && git push` or `echo x > .git/HEAD; 
 ## Decision
 
 - hellnah asks git, and does not read `.git` itself. Read-only `git rev-parse` runs with a
-  cleared environment except `HOME`, with trace2 off,
+  cleared environment except `HOME`, and `XDG_CONFIG_HOME` when the call sets it to a known value (the lookup is unknown otherwise), with trace2 off,
   `--no-optional-locks` and `core.fsmonitor=false`. They run only the git program the walk
   resolved, and only when the policy's `programs` trust it, since the lookup runs it before the
   call is decided. Output that is not exact absolute UTF-8 paths gives no answer.

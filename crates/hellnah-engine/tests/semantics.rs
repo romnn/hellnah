@@ -864,6 +864,10 @@ fn git_push_says_what_it_updates() -> Result<()> {
           { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.fork.url" = "f", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/heads/main", "refs/tags/v1", "refs/remotes/origin/HEAD -> refs/remotes/origin/main", "refs/remotes/fork/HEAD -> refs/remotes/fork/feat"] },
           { worktree = "/n", head = "refs/heads/feat", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feat"] },
           { worktree = "/m", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+refs/heads/feat:refs/heads/main" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/u", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/main", "push.default" = "upstream" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/g", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.fleet.url" = "f", "remotes.fleet" = "origin" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main", "refs/remotes/fleet/HEAD -> refs/remotes/fleet/feat"] },
+          { worktree = "/c", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.backup.url" = "b", "branch.feat.remote" = "origin", "branch.Feat.pushRemote" = "backup", "push.default" = "current" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/feat", "refs/remotes/backup/HEAD -> refs/remotes/backup/main"] },
+          { worktree = "/s", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "submodule.recurse" = "true" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
         ]
 
         [[rule]]
@@ -914,6 +918,30 @@ fn git_push_says_what_it_updates() -> Result<()> {
         // A remote whose default is unknown, and a push mapping that forces the default.
         ("git -C /n push origin feat", Decision::AskUser),
         ("git -C /m push origin feat", Decision::AlwaysDeny),
+        // `upstream` sends a branch named alone to its upstream.
+        ("git -C /u push origin feat", Decision::AskUser),
+        // git looks a name up as a group first.
+        (
+            "git -C /g push fleet HEAD:refs/heads/main",
+            Decision::AskUser,
+        ),
+        // A branch's settings are its own, whatever another branch's case.
+        ("git -C /c push", Decision::AskUser),
+        // A push that may push submodules is no plain branch push, and its lease pins nothing
+        // they push.
+        ("git -C /s push origin feat", Decision::AskUser),
+        (
+            &format!("git -C /s push --force-with-lease=feat:{oid} origin feat"),
+            Decision::AskUser,
+        ),
+        // `@` is `HEAD`, and `--delete` keeps a `+` in the name.
+        ("git push origin @", Decision::AskUser),
+        (
+            "git push --delete origin +refs/heads/old",
+            Decision::AskUser,
+        ),
+        // A receiver hellnah does not know may have settings it cannot read.
+        ("git push legacy", Decision::AskUser),
     ] {
         expect_that!(
             policy.decide_example(command).decision,
@@ -921,6 +949,38 @@ fn git_push_says_what_it_updates() -> Result<()> {
             "{command}"
         );
     }
+    Ok(())
+}
+
+/// A push's force is what the push requests, in a rule that names other commands too.
+#[gtest]
+fn a_push_has_one_force() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+
+        [[rule]]
+        command = ["git push", "git clean"]
+        when = "!git.force"
+        then = "allow"
+    "#})?;
+    let oid = "0123456789abcdef0123456789abcdef01234567";
+    let leased = format!(
+        "git push --recurse-submodules=no --force-with-lease=feat:{oid} origin HEAD:refs/heads/feat"
+    );
+    expect_that!(
+        policy.decide_example(&leased).decision,
+        eq(Decision::LetHarnessDecide)
+    );
+    expect_that!(
+        policy
+            .decide_example("git push --recurse-submodules=no origin HEAD:refs/heads/feat")
+            .decision,
+        eq(Decision::Allow)
+    );
     Ok(())
 }
 
@@ -3033,7 +3093,8 @@ fn explain_says_why() -> Result<()> {
     );
     let denied = explain("git push --force")?;
     expect_that!(denied, starts_with("deny\n"));
-    expect_that!(denied, contains_substring("facts: git.force yes"));
+    expect_that!(denied, contains_substring("facts: git.unpinned_lease no"));
+    expect_that!(denied, contains_substring("(git push): then yes"));
     Ok(())
 }
 

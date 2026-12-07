@@ -55,8 +55,6 @@ pub(crate) enum PushName {
     Deleted,
     /// The default branch of the remote it pushes to.
     RemoteDefault,
-    /// Whether it may overwrite a ref without a fast-forward.
-    Force,
     /// Whether it forces only through pinned leases.
     PinnedLease,
 }
@@ -164,9 +162,7 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
             })
         }
         "read_only" => fact(subject, None, "read_only").map(|fact| (Name::Fact(fact), Type::Bool)),
-        "git.pushed" | "git.deleted" | "git.remote_default" | "git.pinned_lease" | "git.force"
-            if pushes(subject) || spelling != "git.force" =>
-        {
+        "git.pushed" | "git.deleted" | "git.remote_default" | "git.pinned_lease" => {
             if !pushes(subject) {
                 return Err(format!(
                     "`{spelling}` is known only for `git push`; name it in the rule's `command`"
@@ -176,7 +172,6 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
                 "git.pushed" => (Name::Push(PushName::Pushed), Type::Strings),
                 "git.deleted" => (Name::Push(PushName::Deleted), Type::Strings),
                 "git.remote_default" => (Name::Push(PushName::RemoteDefault), Type::String),
-                "git.force" => (Name::Push(PushName::Force), Type::Bool),
                 _ => (Name::Push(PushName::PinnedLease), Type::Bool),
             })
         }

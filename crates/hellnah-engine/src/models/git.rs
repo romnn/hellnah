@@ -522,14 +522,8 @@ const PUSH: &[Opt] = &[
     both('6', "ipv6", Takes::Nothing),
 ];
 
-/// `git push`: forced by `-f`, `--mirror` or a `+` refspec, and not forced only when every
-/// refspec is an explicit `src:dst` without `+` and `--recurse-submodules` names a mode that
-/// pushes no submodule.
-///
-/// A refspec without a colon goes through the remote's push mapping, which can force it, and
-/// pushing without a refspec pushes what the configuration says.
-/// `push.recurseSubmodules` or `submodule.recurse` can make any push also push submodules,
-/// which can go through their own push mappings, unless the command line turns that off.
+/// `git push`, whose `force` the push resolver works out with the rest of what the push
+/// requests ([`resolve_push`]).
 ///
 /// `unpinned_lease` is a `--force-with-lease` that lets the push overwrite what a name
 /// resolves to when it runs: the remote-tracking branch, which a background fetch can move
@@ -541,37 +535,7 @@ const PUSH: &[Opt] = &[
 /// git keeps every lease until `--no-force-with-lease` drops them all.
 fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     let Some(parsed) = git_options(args, PUSH) else {
-        return unknown(&["force", "unpinned_lease"]);
-    };
-    // The first operand is the repository, even after `--repo`.
-    let refspecs: Vec<&Arg> = parsed.operands().into_iter().skip(1).collect();
-    let plus = refspecs.iter().any(|refspec| match refspec {
-        Arg::Literal(text) => text.starts_with('+'),
-        Arg::Unknown { prefix, .. } => prefix.starts_with('+'),
-        Arg::Below { .. } | Arg::Pipe(_) => false,
-    });
-    let explicit = !refspecs.is_empty()
-        && refspecs.iter().all(|refspec| {
-            refspec
-                .literal()
-                .is_some_and(|text| text.contains(':') && !text.starts_with('+'))
-        });
-    let force = if parsed.has("force") || parsed.has("mirror") {
-        Truth::Yes
-    } else if parsed.has("dry-run") {
-        Truth::No
-    } else if plus {
-        Truth::Yes
-    } else if explicit
-        && !parsed.has("all")
-        && parsed
-            .values("recurse-submodules")
-            .last()
-            .is_some_and(|mode| pushes_no_submodule(mode))
-    {
-        Truth::No
-    } else {
-        Truth::Unknown
+        return unknown(&["unpinned_lease"]);
     };
     let unpinned = parsed
         .items
@@ -589,7 +553,7 @@ fn push(args: &[Arg]) -> Vec<(&'static str, Truth)> {
             }
             Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => unpinned,
         });
-    vec![("force", force), ("unpinned_lease", unpinned)]
+    vec![("unpinned_lease", unpinned)]
 }
 
 /// Returns whether a `--force-with-lease` value expects its ref at what may be an object id:
@@ -1226,11 +1190,10 @@ pub(crate) fn resolve_push(parsed: &Parsed, state: Option<&PushState>) -> Push {
     let Some(state) = state else {
         return Push {
             force: argv.filter(|forced| *forced || explicit),
-            pinned_lease: pinned_lease(parsed, None),
+            pinned_lease: pinned_lease(parsed, None, None),
             ..Push::default()
         };
     };
-    let operands = parsed.operands();
     let (repository, refspecs) = match operands.split_first() {
         Some((repository, refspecs)) => (Some(*repository), refspecs),
         // `--repo` names the repository only when no operand does.
@@ -1253,13 +1216,15 @@ pub(crate) fn resolve_push(parsed: &Parsed, state: Option<&PushState>) -> Push {
         remote_default: remote
             .as_deref()
             .and_then(|remote| remote_default(state, remote)),
-        force: match argv {
-            Some(true) => Some(true),
-            Some(false) if forced_by_config(state) => Some(true),
-            Some(false) if !recurses(parsed, state) => Some(false),
-            Some(false) | None => None,
+        // Only the settings of a receiver hellnah recognises can show it is not forced.
+        force: match (argv, remote.as_deref()) {
+            (Some(true), _) => Some(true),
+            (Some(false), _) if explicit => Some(false),
+            (Some(false), Some(remote)) if forced_by_config(state, remote) => Some(true),
+            (Some(false), Some(_)) if !recurses(parsed, state) => Some(false),
+            (Some(false) | None, _) => None,
         },
-        pinned_lease: pinned_lease(parsed, Some(state)),
+        pinned_lease: pinned_lease(parsed, Some(state), remote.as_deref()),
     }
 }
 
@@ -1274,19 +1239,19 @@ fn forced_by_argv(parsed: &Parsed) -> Option<bool> {
     for refspec in operands.get(1..).unwrap_or_default() {
         plus |= refspec.literal()?.starts_with('+');
     }
-    Some(plus)
+    // `--delete` reads a `+` as part of the name it deletes.
+    Some(plus && !parsed.has("delete"))
 }
 
-/// Returns whether the repository's config forces a push: a mirror, or a push mapping with `+`.
-fn forced_by_config(state: &PushState) -> bool {
-    state.config.iter().any(|(key, value)| {
-        let key = key.to_ascii_lowercase();
-        match setting(&key, "remote") {
-            Some("push") => value.starts_with('+'),
-            Some("mirror") => !matches!(value.as_str(), "false" | "no" | "off" | "0"),
-            _ => false,
-        }
-    })
+/// Returns whether a remote's settings force a push to it: a mirror, or a push mapping with `+`.
+fn forced_by_config(state: &PushState, remote: &str) -> bool {
+    state
+        .values(&format!("remote.{remote}.push"))
+        .iter()
+        .any(|mapping| mapping.starts_with('+'))
+        || state
+            .value(&format!("remote.{remote}.mirror"))
+            .is_some_and(|value| !matches!(value, "false" | "no" | "off" | "0"))
 }
 
 /// Returns the name of a lowercase setting in a section with a subsection, such as `push` for
@@ -1334,9 +1299,11 @@ fn leases(parsed: &Parsed) -> Vec<Option<&Arg>> {
     leases
 }
 
-/// Returns whether a name is a configured remote, rather than a URL, a path or a group.
+/// Returns whether a name is a configured remote, rather than a URL, a path or a group, which
+/// git looks for first.
 fn is_remote(state: &PushState, name: &str) -> bool {
     !state.values(&format!("remote.{name}.url")).is_empty()
+        && state.values(&format!("remotes.{name}")).is_empty()
 }
 
 /// Returns the remote a push without one goes to: the branch's push remote, the default push
@@ -1415,8 +1382,13 @@ fn requested(
     let mut pushed = Vec::new();
     let mut deleted = Vec::new();
     for refspec in refspecs {
-        let text = refspec.literal()?.trim_start_matches('+');
-        if text.contains('*') || text == ":" {
+        let written = refspec.literal()?;
+        // `--delete` takes a `+` as part of the name, and git reads a source `@` as `HEAD`.
+        if parsed.has("delete") && written.starts_with('+') {
+            return None;
+        }
+        let text = written.trim_start_matches('+');
+        if text.contains('*') || text == ":" || text == "@" || text.starts_with("@:") {
             return None;
         }
         // A destination is the name git asks the remote for only when it is a full one.
@@ -1430,6 +1402,17 @@ fn requested(
             Some((source, destination)) => {
                 source_ref(state, source)?;
                 pushed.push(full(destination)?);
+            }
+            // With `upstream`, git sends a branch named alone to the branch's upstream.
+            None if matches!(
+                state
+                    .value("push.default")
+                    .map(str::to_ascii_lowercase)
+                    .as_deref(),
+                Some("upstream" | "tracking")
+            ) =>
+            {
+                return None;
             }
             None => match source_ref(state, text)? {
                 Source::Ref(name)
@@ -1500,8 +1483,8 @@ fn source_ref(state: &PushState, source: &str) -> Option<Source> {
 
 /// Returns whether a push forces only through leases pinned to a full object id, at the
 /// repository's hash width and not all zero; without the repository, only whether it surely
-/// does not.
-fn pinned_lease(parsed: &Parsed, state: Option<&PushState>) -> Option<bool> {
+/// does not. Submodule pushes the push may make do not share its leases.
+fn pinned_lease(parsed: &Parsed, state: Option<&PushState>, remote: Option<&str>) -> Option<bool> {
     let leases = leases(parsed);
     let operands = parsed.operands();
     let plus = operands
@@ -1528,9 +1511,9 @@ fn pinned_lease(parsed: &Parsed, state: Option<&PushState>) -> Option<bool> {
         return Some(false);
     }
     let state = state?;
-    let width = match state.value("extensions.objectFormat") {
-        Some("sha256") => 64,
-        _ => 40,
-    };
-    Some(!forced_by_config(state) && ids.iter().all(|length| *length == width))
+    let remote = remote?;
+    if recurses(parsed, state) {
+        return None;
+    }
+    Some(!forced_by_config(state, remote) && ids.iter().all(|length| *length == state.id_length))
 }

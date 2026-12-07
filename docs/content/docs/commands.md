@@ -65,8 +65,9 @@ hellnah trusts it not to. Each is unknown wherever the command and the repositor
   own refs;
 - a source that is no single local ref, which may be an object id, the all-zero one included,
   which deletes;
-- `--all`, `--tags`, `--mirror`, `--prune`, `--follow-tags`, wildcards, submodule pushes, and a
-  remote with a push mapping;
+- `--all`, `--tags`, `--mirror`, `--prune`, `--follow-tags`, wildcards, submodule pushes, a
+  remote with a push mapping, and a branch named alone with `push.default=upstream`;
+- a receiver that is no configured remote, such as a URL, a path or a remote group;
 - a remote reached through `pushurl`, several URLs or a URL rewrite, whose default is unknown.
 
 `git push` follows `push.default` and the branch's upstream, so with `simple` it pushes the current
