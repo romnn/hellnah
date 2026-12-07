@@ -9,7 +9,7 @@
 //! a file, or any other command, may run anything with `e`, so the run is opaque.
 
 use super::files::{HELP, VERSION, gnu, informational};
-use super::options::{Opt, Parsed, Reading, Takes, both, long, short};
+use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, Invocation, literal};
 use crate::execution::{Arg, EffectKind, Recursion};
 
@@ -50,10 +50,18 @@ const BSD: &[Opt] = &[
     VERSION,
 ];
 
-/// `sed` with its argv read the GNU way and the BSD way.
+/// `sed` with its argv read the GNU way and the BSD way, whose options end at the first operand.
 fn sed(args: &[Arg]) -> Behavior {
     let gnu_parse = gnu(args, GNU);
-    let bsd_parse = gnu(args, BSD);
+    let bsd_parse = Some(parse(
+        args,
+        &Syntax {
+            style: Style::Gnu,
+            options: BSD,
+            stop_at_operand: true,
+        },
+    ))
+    .filter(|parsed| !parsed.uncertain());
     let mut behavior = reading(gnu_parse.as_ref(), false);
     let bsd = reading(bsd_parse.as_ref(), true);
     behavior.effects.extend(bsd.effects);

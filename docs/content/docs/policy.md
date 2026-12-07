@@ -212,9 +212,10 @@ Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Wr
   values, and for a switch, which takes no value, so use `flag()` for that;
 - `arg()`, true when one of the call's arguments, its words that are neither options nor their
   values, after the words the rule's `command` names, matches one of the globs it names, such as
-  `arg("main", "release/*")`. It takes globs in quotes or `[let]` lists. It is false when no
-  argument can match, and unknown when an argument hellnah cannot read could, or when a word may
-  be an option it cannot place. An allow states which arguments it allows, as in
+  `arg("main", "release/*")`. It takes globs in quotes or `[let]` lists. It is true only for a
+  word the program's model or the `[options]` table places as an argument, since without them a
+  word may be an option's value, as in `tar tf x`. It is false when no word can match, and
+  unknown otherwise, as when a word hellnah cannot read may be an option. An allow states which arguments it allows, as in
   `command = "gh workflow run"`, `when = "arg(ci_workflows)"`, since a workflow also goes by its
   name and its ID;
 - `flags`, every option the call gives, global options such as git's `-C` included, each once by

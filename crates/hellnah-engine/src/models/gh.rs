@@ -74,6 +74,10 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         ["pr", "merge", ..] => read(PR_MERGE, "delete_branch", "delete-branch"),
         ["pr", "checks", ..] => read(PR_CHECKS, "watch", "watch"),
         ["run", "watch", ..] => (Reading::Raw, vec![("watch", Truth::Yes)]),
+        ["workflow", "run", ..] => (
+            Reading::Known(vec![read_options(args, WORKFLOW_RUN)]),
+            Vec::new(),
+        ),
         _ => (Reading::Raw, Vec::new()),
     };
     behavior.options = options;
@@ -115,6 +119,16 @@ const PR_CHECKS: &[Opt] = &[
     both('t', "template", Takes::Value),
     long("watch", Takes::Nothing),
     both('w', "web", Takes::Nothing),
+    both('R', "repo", Takes::Value),
+    long("help", Takes::Nothing),
+];
+
+/// The options of `gh workflow run`, whose workflow `arg()` reads.
+const WORKFLOW_RUN: &[Opt] = &[
+    both('F', "field", Takes::Value),
+    both('f', "raw-field", Takes::Value),
+    long("json", Takes::Nothing),
+    both('r', "ref", Takes::Value),
     both('R', "repo", Takes::Value),
     long("help", Takes::Nothing),
 ];

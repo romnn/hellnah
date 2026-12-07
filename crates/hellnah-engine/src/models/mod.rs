@@ -98,6 +98,8 @@ impl Behavior {
                 options: Parsed {
                     items: Vec::new(),
                     placed: None,
+                    words: 0,
+                    operands_at: Vec::new(),
                 },
                 words: 0,
             },

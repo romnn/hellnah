@@ -31,6 +31,8 @@ pub(crate) struct Arities {
 struct Reading<'a> {
     /// The command words, in order.
     words: Vec<&'a str>,
+    /// Where each command word is in the argv.
+    at: Vec<usize>,
     /// Each listed option it gives: its name in the table, the word that gave it, which holds
     /// an attached value, and the value.
     given: Vec<(&'a str, &'a str, Given)>,
@@ -139,14 +141,11 @@ impl Arities {
         Some(occurrences)
     }
 
-    /// Returns the words of `args` that are neither listed options nor their values, the
-    /// command words included, or `None` when a word the table cannot read may be either.
-    pub(crate) fn operands(&self, program: &str, args: &[Arg]) -> Option<Vec<String>> {
+    /// Returns where the words of `args` are that are neither listed options nor their values,
+    /// the command words included, or `None` when a word the table cannot read may be either.
+    pub(crate) fn operands(&self, program: &str, args: &[Arg]) -> Option<Vec<usize>> {
         let reading = self.read(program, args);
-        reading
-            .rest
-            .is_empty()
-            .then(|| reading.words.into_iter().map(str::to_owned).collect())
+        reading.rest.is_empty().then_some(reading.at)
     }
 
     /// Returns whether the table lists options at some prefix of `program`.
@@ -165,6 +164,7 @@ impl Arities {
     fn read<'a>(&self, program: &str, args: &'a [Arg]) -> Reading<'a> {
         let mut reading = Reading {
             words: Vec::new(),
+            at: Vec::new(),
             given: Vec::new(),
             rest: &[],
         };
@@ -182,6 +182,7 @@ impl Arities {
             }
             if !text.starts_with('-') {
                 reading.words.push(text);
+                reading.at.push(index);
                 index += 1;
                 continue;
             }

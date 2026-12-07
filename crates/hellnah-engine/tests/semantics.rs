@@ -778,18 +778,27 @@ fn arg_matches_arguments() -> Result<()> {
         ("gh workflow run lint-go.yml", Decision::Allow),
         ("gh workflow run release.yml", Decision::LetHarnessDecide),
         ("gh workflow run \"$workflow\"", Decision::LetHarnessDecide),
-        // gh's model reads no options of `workflow run`, so a word may be an option's value.
-        ("gh workflow run --ref main ci.yml", Decision::LetHarnessDecide),
+        ("gh workflow run --ref main ci.yml", Decision::Allow),
+        (
+            "gh workflow run --ref ci.yml release.yml",
+            Decision::LetHarnessDecide,
+        ),
         // An option's value is no argument.
         ("deploy run --ref main ci.yml", Decision::Allow),
-        ("deploy run --ref ci.yml release.yml", Decision::LetHarnessDecide),
-        ("deploy run -f ci.yml release.yml", Decision::LetHarnessDecide),
+        (
+            "deploy run --ref ci.yml release.yml",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "deploy run -f ci.yml release.yml",
+            Decision::LetHarnessDecide,
+        ),
         ("git push origin main", Decision::AskUser),
         ("git push origin feat", Decision::LetHarnessDecide),
         // The command word is not an argument, but a word spelled like it is.
         ("git push push main", Decision::AskUser),
         ("git -C push push origin feat", Decision::LetHarnessDecide),
-        // One argument known to match is enough.
+        // An unknown word may make `main` an option's value, and the rule asks on doubt.
         ("git push \"$remote\" main", Decision::AskUser),
     ] {
         expect_that!(

@@ -30,7 +30,7 @@ use crate::fs::Entry;
 use crate::fs::FsView;
 use crate::models::{
     self,
-    options::{Given, Occurrence, Reading},
+    options::{Given, Item, Occurrence, Reading},
 };
 use crate::path::{AbsPath, Place};
 use crate::pattern::Glob;
@@ -568,11 +568,7 @@ fn answer(
             View::Run {
                 run, named, policy, ..
             },
-        ) => {
-            let command = named.map_or(&[][..], |named| named.subcommand.as_slice());
-            let globs: Vec<Glob> = spelled.iter().filter_map(|text| Glob::parse(text)).collect();
-            matched(&arguments(policy, run, command)?, &globs).map(Value::Bool)
-        }
+        ) => arg(spelled, policy, run, *named).map(Value::Bool),
         (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
         | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => None,
     }
@@ -610,18 +606,45 @@ fn occurrences(policy: &Policy, run: &Run) -> Option<Vec<Vec<Occurrence>>> {
     )
 }
 
-/// Returns whether one of the arguments matches one of the globs in every reading: true when one
-/// does, false when none can, and `None` when an argument whose text is unknown decides it.
-fn matched(readings: &[Vec<Option<String>>], globs: &[Glob]) -> Option<bool> {
-    agreed(readings, |arguments| {
-        let matches = |argument: &Option<String>| {
-            argument
+/// Returns whether one of a run's arguments, after the words a rule's command names, matches
+/// one of the globs `spelled`, or `None` when that is unknown.
+fn arg(spelled: &[String], policy: &Policy, run: &Run, named: Option<&Named>) -> Option<bool> {
+    let globs: Vec<Glob> = spelled
+        .iter()
+        .map(|text| Glob::parse(text))
+        .collect::<Option<_>>()?;
+    if globs.is_empty() {
+        return Some(false);
+    }
+    let command = named.map_or(&[][..], |named| named.subcommand.as_slice());
+    matched(&arguments(policy, run, command)?, &globs)
+}
+
+/// A word of a run that may be one of its arguments.
+#[derive(Clone, PartialEq)]
+struct Word {
+    /// Its text, or `None` when it is unknown.
+    text: Option<String>,
+    /// Whether a reading of the options places it as an argument, rather than only finding no
+    /// option before it, as `tar tf x` hides a value.
+    placed: bool,
+}
+
+/// Returns whether one of the arguments matches one of the globs in every reading: true when a
+/// placed one does, false when none can, and `None` otherwise.
+fn matched(readings: &[Vec<Word>], globs: &[Glob]) -> Option<bool> {
+    agreed(readings, |words| {
+        let matches = |word: &Word| {
+            word.text
                 .as_ref()
                 .map(|text| globs.iter().any(|glob| glob.matches(text, false)))
         };
-        if arguments.iter().any(|argument| matches(argument) == Some(true)) {
+        if words
+            .iter()
+            .any(|word| word.placed && matches(word) == Some(true))
+        {
             Some(true)
-        } else if arguments.iter().all(|argument| matches(argument) == Some(false)) {
+        } else if words.iter().all(|word| matches(word) == Some(false)) {
             Some(false)
         } else {
             None
@@ -629,66 +652,78 @@ fn matched(readings: &[Vec<Option<String>>], globs: &[Glob]) -> Option<bool> {
     })
 }
 
-/// Returns the run's arguments, its words that are neither options nor their values, after the
-/// `command` words a rule names, once for each reading of its options, each `None` where its
-/// text is unknown; or `None` when a word may be an option no reading places.
-fn arguments(policy: &Policy, run: &Run, command: &[String]) -> Option<Vec<Vec<Option<String>>>> {
+/// Returns the run's words that may be arguments, those that are neither options nor their
+/// values, after the `command` words a rule names, once for each reading of its options; or
+/// `None` when a word may be an option no reading places, or the words do not start with
+/// `command`.
+///
+/// Each reading finds them by their place in the argv: the subcommand that ends the leading
+/// span, the words a model read itself between that span and the words it parsed, and the
+/// operands of the parse.
+fn arguments(policy: &Policy, run: &Run, command: &[String]) -> Option<Vec<Vec<Word>>> {
     let Some(program) = &run.program else {
         return Some(vec![Vec::new()]);
     };
-    let readings: Vec<Vec<Option<String>>> = match &program.options {
+    let args = &program.args;
+    let leading = program.leading.words;
+    let subcommand = leading.checked_sub(1);
+    let place = |at: Vec<usize>, rest_placed: bool, start: usize| {
+        at.into_iter()
+            .map(|at| {
+                let text = args.get(at)?.literal().map(str::to_owned);
+                Some(Word {
+                    text,
+                    placed: rest_placed || at < start,
+                })
+            })
+            .collect::<Option<Vec<Word>>>()
+    };
+    let readings: Vec<Vec<Word>> = match &program.options {
         Reading::Known(readings) => readings
             .iter()
             .map(|parsed| {
-                (!parsed.uncertain()).then(|| {
-                    parsed
-                        .operands()
-                        .into_iter()
-                        .map(|arg| arg.literal().map(str::to_owned))
-                        .collect()
-                })
+                let start = args.len().checked_sub(parsed.words)?;
+                let operands = parsed
+                    .items
+                    .iter()
+                    .filter(|item| matches!(item, Item::Operand(_)))
+                    .count();
+                if parsed.uncertain() || start < leading || parsed.operands_at.len() != operands {
+                    return None;
+                }
+                let at = subcommand
+                    .into_iter()
+                    .chain(leading..start)
+                    .chain(parsed.operands_at.iter().map(|at| start + at))
+                    .collect();
+                place(at, true, start)
             })
             .collect::<Option<_>>()?,
         Reading::Unknown => return None,
         Reading::Raw => {
-            let args = program.args.get(program.leading.words..)?;
+            let rest = args.get(leading..)?;
             let arities = policy.arities();
-            let words = if arities.lists(&program.name) {
-                arities.operands(&program.name, args)?
-            } else if raw_absent(args) == Truth::No {
-                args.iter()
-                    .map(|arg| arg.literal().map(str::to_owned))
-                    .collect::<Option<_>>()?
+            let (found, placed): (Vec<usize>, bool) = if arities.lists(&program.name) {
+                (arities.operands(&program.name, rest)?, true)
             } else {
-                return None;
+                ((0..rest.len()).collect(), false)
             };
-            vec![words.into_iter().map(Some).collect()]
+            let at = subcommand
+                .into_iter()
+                .chain(found.into_iter().map(|at| leading + at))
+                .collect();
+            vec![place(at, placed, leading)?]
         }
     };
-    // The command words a model reads before its own options are not among the arguments; the
-    // others start them, and must be there.
-    let mut consumed = 0;
-    for arg in program.args.get(..program.leading.words).unwrap_or_default() {
-        if command
-            .get(consumed)
-            .is_some_and(|word| arg.literal() == Some(word.as_str()))
-        {
-            consumed += 1;
-        }
-    }
-    let rest = command.get(consumed..)?;
     readings
         .into_iter()
-        .map(|mut words| {
-            let starts = words.len() >= rest.len()
-                && words
-                    .iter()
-                    .zip(rest)
-                    .all(|(word, wanted)| word.as_deref() == Some(wanted.as_str()));
-            starts.then(|| {
-                words.drain(..rest.len());
-                words
-            })
+        .map(|words| {
+            let named = words.get(..command.len())?;
+            let starts = named
+                .iter()
+                .zip(command)
+                .all(|(word, wanted)| word.text.as_deref() == Some(wanted.as_str()));
+            starts.then(|| words.get(command.len()..).unwrap_or_default().to_vec())
         })
         .collect()
 }

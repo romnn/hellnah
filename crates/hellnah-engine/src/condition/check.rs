@@ -197,16 +197,13 @@ impl<'a> Walk<'a> {
         predicate: Predicate,
         name: &str,
     ) -> Result<(), Rejected> {
-        let check: Check = match predicate {
-            Predicate::Flag => check_spelling,
-            Predicate::Arg => check_glob,
-            Predicate::Inside | Predicate::Outside => crate::policy::check_pattern,
+        let (check, holds): (Check, &str) = match predicate {
+            Predicate::Flag => (check_spelling, "holds options"),
+            Predicate::Arg => (check_glob, "holds globs"),
+            Predicate::Inside | Predicate::Outside => {
+                (crate::policy::check_pattern, "is a location")
+            }
             Predicate::Value => return Ok(()),
-        };
-        let holds = match predicate {
-            Predicate::Flag => "holds options",
-            Predicate::Arg => "holds globs",
-            Predicate::Inside | Predicate::Outside | Predicate::Value => "is a location",
         };
         for entry in self.lets.get(name).into_iter().flatten() {
             check(entry)
@@ -382,7 +379,6 @@ fn macro_body(comprehension: &ComprehensionExpr) -> Option<&IdedExpr> {
     }
 }
 
-/// Returns why a word is not an option spelling `flag()` can find, such as `-f`, `--force` or
 /// Checks one entry of a `[let]` list a predicate takes, returning why it is wrong.
 type Check = fn(&str) -> Result<(), String>;
 
@@ -393,6 +389,7 @@ fn check_glob(text: &str) -> Result<(), String> {
         .ok_or_else(|| format!("{text:?} is no glob hellnah can read"))
 }
 
+/// Returns why a word is not an option spelling `flag()` can find, such as `-f`, `--force` or
 /// `--chmod=+x`, if it is not. A value after `=` may hold anything.
 fn check_spelling(spelling: &str) -> Result<(), String> {
     let name = spelling.split_once('=').map_or(spelling, |(name, _)| name);
