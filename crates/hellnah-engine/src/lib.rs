@@ -10,7 +10,7 @@
 //! let policy = Policy::parse(r#"
 //!     [[rule]]
 //!     command = "git push"
-//!     when = "git.force || git.unpinned_lease"
+//!     when = "git.force && !git.pinned_lease"
 //!     then = "deny"
 //!     reason = "Force pushes rewrite shared history."
 //! "#)?;

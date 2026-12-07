@@ -2370,17 +2370,21 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
 
         [[rule]]
         command = "gh pr merge"
-        when = "gh.delete_branch"
+        when = 'flag("--delete-branch")'
         then = "ask"
 
         [[rule]]
-        command = ["gh pr checks", "gh run watch"]
-        when = "gh.watch"
+        command = "gh pr checks"
+        when = 'flag("--watch")'
+        then = "ask"
+
+        [[rule]]
+        command = "gh run watch"
         then = "ask"
 
         [[rule]]
         command = ["git add", "git commit", "git stash", "git checkout"]
-        when = "git.interactive"
+        when = 'flag("--interactive", "--patch")'
         then = "ask"
 
         [[rule]]
@@ -2390,7 +2394,7 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
 
         [[rule]]
         command = ["git rebase", "git merge"]
-        when = "git.abort"
+        when = 'flag("--abort")'
         then = "ask"
 
         [[rule]]
@@ -2400,7 +2404,12 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
 
         [[rule]]
         command = "git"
-        when = "git.sets_identity"
+        when = 'git.config.exists(k, k.startsWith("user.")) || git.env.exists(v, v.startsWith("GIT_AUTHOR_") || v.startsWith("GIT_COMMITTER_"))'
+        then = "ask"
+
+        [[rule]]
+        command = "git commit"
+        when = 'flag("--author")'
         then = "ask"
 
         [[rule]]
@@ -2444,7 +2453,9 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         // Another entry's words never excuse a program: node runs the script `start`.
         ("node start --help", Ask),
         ("gh pr merge 5 --squash -d", Ask),
-        ("gh pr merge 5 --delete-branch=false", Defer),
+        // `flag()` reads the option given, whatever value turns it off.
+        ("gh pr merge 5 --delete-branch=false", Ask),
+        ("gh pr merge 5 --squash", Defer),
         ("gh pr checks 5 --watch", Ask),
         ("gh run watch 1", Ask),
         ("git add -p", Ask),
@@ -2487,8 +2498,12 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
             Unknown,
         ),
         ("git stash -p", Ask),
-        ("git stash show -p", Defer),
+        // `show` takes diff's `-p`, which `flag()` reads as given.
+        ("git stash show -p", Ask),
+        ("git stash show --stat", Defer),
         ("git rebase --abort", Ask),
+        ("git merge --abort", Ask),
+        ("git rebase --continue", Defer),
         ("git merge --continue", Defer),
         ("git branch -D x", Ask),
         ("git branch -v", Defer),
@@ -2674,9 +2689,9 @@ fn kubectl_named_kubeconfig() -> Result<()> {
     Ok(())
 }
 
-/// A policy denies killing the default tmux server in every direct spelling, while every
-/// other call, an agent's own server included, stays with the harness and blocks an allow,
-/// since tmux may stop a server in many ways the model does not read.
+/// A policy denies killing the default tmux server, leaves a call that may run `kill-server`
+/// through a prefix or a sequence to the harness as unknown, and an agent's own server and every
+/// other command to the harness.
 #[gtest]
 fn tmux_default_server() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -2689,25 +2704,23 @@ fn tmux_default_server() -> Result<()> {
         executables = ["/usr/bin/tmux"]
 
         [[rule]]
-        command = "tmux"
-        when = "tmux.kills_default_server"
+        command = "tmux kill-server"
+        when = '!value("-L").startsWith("agent-") && value("-S") == ""'
         then = "deny"
-
-        [[rule]]
-        command = "tmux"
-        then = "allow"
     "#})?;
     for (command, expected) in [
         ("tmux kill-server", Deny),
-        ("tmux -NLdefault -- kill-ser", Deny),
         ("tmux -q kill-server", Deny),
-        ("tmux display-message ready \\; kill-server", Deny),
-        ("tmux -L agent-fix kill-server", Ask),
-        ("tmux -L agent-fix ls", Ask),
-        ("tmux ls", Ask),
-        ("tmux source-file x.conf", Ask),
-        ("tmux -S /tmp/agent.sock -L default kill-server", Ask),
-        ("tmux \"$x\" kill-server", Ask),
+        ("tmux -L default kill-server", Deny),
+        // The command may be `kill-server`, which the rule cannot rule out.
+        ("tmux -NLdefault -- kill-ser", Unknown),
+        ("tmux display-message ready \\; kill-server", Unknown),
+        ("tmux \"$x\" kill-server", Unknown),
+        ("tmux -L agent-fix kill-server", Defer),
+        ("tmux -S /tmp/agent.sock -L default kill-server", Defer),
+        ("tmux -L agent-fix ls", Defer),
+        ("tmux ls", Defer),
+        ("tmux send-keys -t x \"$cmd\" Enter", Defer),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
@@ -3101,8 +3114,11 @@ fn explain_says_why() -> Result<()> {
     );
     let denied = explain("git push --force")?;
     expect_that!(denied, starts_with("deny\n"));
-    expect_that!(denied, contains_substring("facts: git.unpinned_lease no"));
     expect_that!(denied, contains_substring("(git push): then yes"));
+    expect_that!(
+        explain("git branch -D x")?,
+        contains_substring("facts: git.changes_branches yes")
+    );
     Ok(())
 }
 

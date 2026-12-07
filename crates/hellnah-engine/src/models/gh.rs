@@ -1,4 +1,4 @@
-//! The gh model: its command path, such as `pr merge`, the facts of a few commands, and the
+//! The gh model: its command path, such as `pr merge`, the options of a few commands, and the
 //! proof that a `gh api` call only reads.
 //!
 //! The command path is the words before the first option, since gh's own options may stand
@@ -26,8 +26,6 @@ pub(super) fn facts(subcommand: &[String]) -> &'static [&'static str] {
     let words: Vec<&str> = subcommand.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["api", ..] => &["read_only"],
-        ["pr", "merge", ..] => &["delete_branch"],
-        ["pr", "checks", ..] | ["run", "watch", ..] => &["watch"],
         _ => &[],
     }
 }
@@ -65,24 +63,16 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
     let mut behavior = fallback(rest);
     let (Subcommand::Known(words) | Subcommand::Partial(words)) = &subcommand;
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    let read = |options, fact, name| {
-        let parsed = read_options(args, options);
-        let truth = switch(&parsed, name);
-        (Reading::Known(vec![parsed]), vec![(fact, truth)])
-    };
-    let (options, facts) = match words.as_slice() {
-        ["pr", "merge", ..] => read(PR_MERGE, "delete_branch", "delete-branch"),
-        ["pr", "checks", ..] => read(PR_CHECKS, "watch", "watch"),
-        ["run", "watch", ..] => (Reading::Raw, vec![("watch", Truth::Yes)]),
+    behavior.options = match words.as_slice() {
+        ["pr", "merge", ..] => Reading::Known(vec![read_options(args, PR_MERGE)]),
+        ["pr", "checks", ..] => Reading::Known(vec![read_options(args, PR_CHECKS)]),
         ["workflow", "run", ..] => {
             let (reading, files) = workflow_run(args);
             behavior = behavior.on_each(EffectKind::Read, &files, Recursion::No);
-            (reading, Vec::new())
+            reading
         }
-        _ => (Reading::Raw, Vec::new()),
+        _ => Reading::Raw,
     };
-    behavior.options = options;
-    behavior.facts = facts;
     behavior.subcommand = subcommand;
     if !COMMANDS.split_whitespace().any(|known| known == command) {
         behavior
@@ -169,16 +159,6 @@ fn read_options(args: &[Arg], options: &'static [Opt]) -> Parsed {
             stop_at_operand: false,
         },
     )
-}
-
-/// Returns whether a command's argv turns the switch `name` on, or unknown when an option is
-/// not in its options.
-fn switch(parsed: &Parsed, name: &str) -> Truth {
-    if parsed.uncertain() {
-        Truth::Unknown
-    } else {
-        Truth::from_bool(parsed.has(name))
-    }
 }
 
 /// `gh api`, with its read-only proof and the files it reads.

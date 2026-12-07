@@ -197,6 +197,11 @@ fn conditions_outside_the_subset_do_not_load() {
         ),
         ("args.exists(a, flag(a))", &push, "changes with the list"),
         (
+            "git.config == []",
+            &command("gh pr merge"),
+            "`git.config` is known only for git calls",
+        ),
+        (
             "inside(near)",
             &Subject::Access(vec![EffectKind::Read]),
             "must start with `/`, `~` or `**`",
@@ -206,6 +211,379 @@ fn conditions_outside_the_subset_do_not_load() {
             refused(source, subject).message,
             contains_substring(problem),
             "{source}"
+        );
+    }
+}
+
+/// A retired fact fails to load with what a rule writes instead.
+#[gtest]
+fn retired_facts_name_their_replacement() {
+    for (source, subject, replacement) in [
+        (
+            "gh.delete_branch",
+            "gh pr merge",
+            "write `flag(\"--delete-branch\")`",
+        ),
+        (
+            "gh.watch",
+            "gh pr checks",
+            "write `flag(\"--watch\")`, or `command = \"gh run watch\"`",
+        ),
+        (
+            "git.interactive",
+            "git add",
+            "write `flag(\"--interactive\", \"--patch\")`",
+        ),
+        ("git.abort", "git rebase", "write `flag(\"--abort\")`"),
+        (
+            "tmux.kills_default_server",
+            "tmux",
+            "write `command = \"tmux kill-server\"` with `value(\"-L\")` and `value(\"-S\")`",
+        ),
+        (
+            "git.unpinned_lease",
+            "git push",
+            "write `git.force && !git.pinned_lease`",
+        ),
+        (
+            "git.sets_identity",
+            "git",
+            "write `\"user.name\" in git.config`",
+        ),
+    ] {
+        let message = refused(source, &command(subject)).message;
+        expect_that!(
+            message,
+            contains_substring(format!("`{source}` is retired; {replacement}")),
+            "{source}"
+        );
+    }
+}
+
+/// `git.config` lists the keys a git call sets, from its own options and a `git config` that
+/// writes one, as git writes them, and `git.env` the variables the command line sets for it.
+#[gtest]
+fn git_lists_the_keys_and_variables_it_sets() {
+    let none = BTreeMap::new();
+    for (source, shell, expected) in [
+        // Keys from `-c` and `--config-env`, with the section and variable in lowercase
+        (
+            "git.config == [\"user.name\"]",
+            "git -c User.Name=a commit -m x",
+            Truth::Yes,
+        ),
+        (
+            "git.config == [\"url.Foo.insteadof\"]",
+            "git -c url.Foo.insteadOf=x fetch",
+            Truth::Yes,
+        ),
+        (
+            "git.config == [\"core.pager\", \"user.email\"]",
+            "git -c core.pager -c core.pager=cat --config-env=user.email=E commit",
+            Truth::No,
+        ),
+        (
+            "git.config == [\"core.pager\", \"user.email\"]",
+            "git -c core.pager --config-env=user.email=E commit",
+            Truth::Yes,
+        ),
+        ("git.config == []", "git commit -m x", Truth::Yes),
+        // An included file may set any key.
+        (
+            "\"user.name\" in git.config",
+            "git -c include.path=/tmp/x commit -m x",
+            Truth::Unknown,
+        ),
+        (
+            "\"user.name\" in git.config",
+            "git config includeIf.gitdir:/w/.path /tmp/x",
+            Truth::Unknown,
+        ),
+        // The keys `git config` writes or removes, and none for a read
+        (
+            "git.config == [\"user.email\"]",
+            "git config --global user.email a",
+            Truth::Yes,
+        ),
+        (
+            "git.config == [\"user.name\"]",
+            "git config set --file f user.name a",
+            Truth::Yes,
+        ),
+        (
+            "git.config == [\"user.name\"]",
+            "git config --add user.name a",
+            Truth::Yes,
+        ),
+        (
+            "git.config == [\"user.name\"]",
+            "git config --unset user.name",
+            Truth::Yes,
+        ),
+        (
+            "git.config == [\"user.name\"]",
+            "git config unset user.name",
+            Truth::Yes,
+        ),
+        ("git.config == []", "git config user.email", Truth::Yes),
+        (
+            "git.config == []",
+            "git config --get user.email",
+            Truth::Yes,
+        ),
+        ("git.config == []", "git config list", Truth::Yes),
+        // An option leads git's config `set` to be a key, which git refuses.
+        (
+            "git.config == [\"set\"]",
+            "git config --file f set user.name a",
+            Truth::Yes,
+        ),
+        // Unknown where a key's text is, or a form names no single key
+        ("git.config == []", "git -c \"$k\" commit", Truth::Unknown),
+        (
+            "git.config == []",
+            "git config user.name $v",
+            Truth::Unknown,
+        ),
+        (
+            "git.config == []",
+            "git config --rename-section user x",
+            Truth::Unknown,
+        ),
+        (
+            "git.config == []",
+            "git config remove-section user",
+            Truth::Unknown,
+        ),
+        (
+            "git.config == []",
+            "GIT_CONFIG_COUNT=1 git commit",
+            Truth::Unknown,
+        ),
+        // The variables set for the call, whose names are always known
+        (
+            "git.env == [\"GIT_AUTHOR_NAME\"]",
+            "GIT_AUTHOR_NAME=a git commit -m x",
+            Truth::Yes,
+        ),
+        (
+            "git.env == [\"GIT_CONFIG_COUNT\"]",
+            "GIT_CONFIG_COUNT=1 git commit",
+            Truth::Yes,
+        ),
+        ("git.env == []", "git commit -m x", Truth::Yes),
+        // A rule on the identity a commit carries
+        (
+            "\"user.name\" in git.config || git.env.exists(v, v.startsWith(\"GIT_AUTHOR_\"))",
+            "GIT_AUTHOR_NAME=a git commit -m x",
+            Truth::Yes,
+        ),
+        (
+            "\"user.name\" in git.config || git.env.exists(v, v.startsWith(\"GIT_AUTHOR_\"))",
+            "git commit -m x",
+            Truth::No,
+        ),
+    ] {
+        expect_that!(
+            truth(source, "git", &none, shell),
+            ok(eq(&expected)),
+            "{source} on {shell}"
+        );
+    }
+}
+
+/// `flag()` reads git's options where the retired `git.abort` and `git.interactive` were: yes
+/// where the call gives the option, no where it does not, and unknown where a word may be one.
+#[gtest]
+fn flag_reads_aborts_and_prompts() {
+    let none = BTreeMap::new();
+    for (source, subject, shell, expected) in [
+        (
+            "flag(\"--abort\")",
+            "git rebase",
+            "git rebase --abort",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--abort\")",
+            "git rebase",
+            "git rebase --abo",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--abort\")",
+            "git rebase",
+            "git rebase -i main",
+            Truth::No,
+        ),
+        (
+            "flag(\"--abort\")",
+            "git rebase",
+            "git rebase --frobnicate --abort",
+            Truth::Unknown,
+        ),
+        (
+            "flag(\"--abort\")",
+            "git merge",
+            "git merge --abort",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--abort\")",
+            "git merge",
+            "git merge --no-ff x",
+            Truth::No,
+        ),
+        (
+            "flag(\"--abort\")",
+            "git cherry-pick",
+            "git cherry-pick --abort",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--abort\")",
+            "git cherry-pick",
+            "git cherry-pick -x abc",
+            Truth::No,
+        ),
+        (
+            "flag(\"--abort\")",
+            "git revert",
+            "git revert --abort",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--abort\")",
+            "git revert",
+            "git revert HEAD",
+            Truth::No,
+        ),
+        ("flag(\"--abort\")", "git am", "git am --abort", Truth::Yes),
+        (
+            "flag(\"--abort\")",
+            "git am",
+            "git am -3 x.patch",
+            Truth::No,
+        ),
+        ("flag(\"--patch\")", "git add", "git add -p", Truth::Yes),
+        ("flag(\"--patch\")", "git add", "git add .", Truth::No),
+        (
+            "flag(\"--patch\")",
+            "git commit",
+            "git commit -p",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--patch\")",
+            "git commit",
+            "git commit -am x",
+            Truth::No,
+        ),
+        ("flag(\"--patch\")", "git reset", "git reset -p", Truth::Yes),
+        (
+            "flag(\"--patch\")",
+            "git reset",
+            "git reset --hard",
+            Truth::No,
+        ),
+        (
+            "flag(\"--patch\")",
+            "git checkout",
+            "git checkout -p",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--patch\")",
+            "git checkout",
+            "git checkout main",
+            Truth::No,
+        ),
+        (
+            "flag(\"--patch\")",
+            "git restore",
+            "git restore -p .",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--patch\")",
+            "git restore",
+            "git restore x",
+            Truth::No,
+        ),
+        ("flag(\"--patch\")", "git stash", "git stash -p", Truth::Yes),
+        ("flag(\"--patch\")", "git stash", "git stash", Truth::No),
+        (
+            "flag(\"--patch\")",
+            "git stash",
+            "git stash pop --index",
+            Truth::No,
+        ),
+        // `show` takes diff's `-p`, which prints a patch.
+        (
+            "flag(\"--patch\")",
+            "git stash",
+            "git stash show -p",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--patch\")",
+            "git stash",
+            "git stash list",
+            Truth::No,
+        ),
+        (
+            "flag(\"--patch\")",
+            "git stash",
+            "git stash show --frobnicate",
+            Truth::Unknown,
+        ),
+        (
+            "flag(\"--interactive\", \"--patch\")",
+            "git clean",
+            "git clean -i",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--interactive\", \"--patch\")",
+            "git clean",
+            "git clean -fd",
+            Truth::No,
+        ),
+        (
+            "flag(\"--interactive\", \"--patch\")",
+            "git commit",
+            "git commit --interactive",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--interactive\")",
+            "git rebase",
+            "git rebase -i main",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--delete-branch\")",
+            "gh pr merge",
+            "gh pr merge 5 -d",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--watch\")",
+            "gh pr checks",
+            "gh pr checks 5 --watch",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--watch\")",
+            "gh pr checks",
+            "gh pr checks 5",
+            Truth::No,
+        ),
+    ] {
+        expect_that!(
+            truth(source, subject, &none, shell),
+            ok(eq(&expected)),
+            "{source} on {shell}"
         );
     }
 }
@@ -245,17 +623,21 @@ fn facts_read_yes_no_and_unknown() {
         ),
         ("git.force == true", "git push $options", Truth::Unknown),
         (
-            "git.force != git.unpinned_lease",
+            "git.force != git.pinned_lease",
             "git push -f origin main",
             Truth::Yes,
         ),
-        // The model leaves out a fact it cannot establish, which stays unknown.
-        ("!git.sets_identity", "git $options commit", Truth::Unknown),
+        // The model leaves out a list it cannot establish, which stays unknown.
+        (
+            "!(\"user.name\" in git.config)",
+            "git $options commit",
+            Truth::Unknown,
+        ),
     ] {
         expect_that!(
             truth(
                 source,
-                if source.contains("sets_identity") {
+                if source.contains("git.config") {
                     "git"
                 } else {
                     "git push"

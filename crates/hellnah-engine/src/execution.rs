@@ -90,6 +90,9 @@ pub(crate) struct Run {
     pub(crate) program: Option<Program>,
     /// The facts the program's model established, by name.
     pub(crate) facts: Vec<(&'static str, Truth)>,
+    /// The lists of strings the program's model reports, by name, each `None` where it cannot
+    /// tell.
+    pub(crate) lists: Vec<(&'static str, Option<Vec<String>>)>,
     pub(crate) effects: Vec<Effect>,
     /// Whether this run only wraps another, like `timeout 5`, and so needs no allow of its own.
     pub(crate) transparent: bool,

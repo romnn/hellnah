@@ -36,11 +36,11 @@ bash and zsh:
 `hellnah` denies every call while the policy has an error, and says which:
 
 ```text
-hellnah: the policy does not load: ~/.config/hellnah/git.toml: rule "git push": the model of "git push" defines no fact "force_with_lease"; it defines ["force", "unpinned_lease", "sets_identity", "dynamic_code"]
+hellnah: the policy does not load: ~/.config/hellnah/git.toml: rule at line 1 (git push): `when`, line 1 column 1: `git.unpinned_lease` is retired; write `git.force && !git.pinned_lease`
 ```
 
 Fix the file it names, then check it with `hellnah test`, which reports the same error. The usual
-causes are a fact the program does not define, often one a new version renamed (the
+causes are a fact the program does not define, often one a new version renamed or retired (the
 [changelog](https://github.com/romnn/hellnah/blob/main/CHANGELOG.md) says which), a location defined
 in two files, and invalid TOML.
 

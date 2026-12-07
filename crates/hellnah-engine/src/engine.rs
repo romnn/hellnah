@@ -93,6 +93,7 @@ pub(crate) fn decide_outcome(
             let run = Run {
                 program: None,
                 facts: Vec::new(),
+                lists: Vec::new(),
                 effects: shell::resolve_file_effect(&spec, &cwd, &view)
                     .into_iter()
                     .collect(),

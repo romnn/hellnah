@@ -413,6 +413,7 @@ impl Walker<'_, '_> {
         let run = Run {
             program: None,
             facts: Vec::new(),
+            lists: Vec::new(),
             effects,
             transparent: true,
             repository: None,
@@ -836,6 +837,7 @@ impl Walker<'_, '_> {
             repository: self.repository_lookup(&state, repository, &program.identity),
             program: Some(program),
             facts,
+            lists: behavior.lists,
             effects: effects.clone(),
             transparent: behavior.transparent,
         };
@@ -1114,6 +1116,7 @@ impl Walker<'_, '_> {
                 identity: Identity::Builtin,
             }),
             facts: Vec::new(),
+            lists: Vec::new(),
             effects,
             transparent: false,
             repository: None,

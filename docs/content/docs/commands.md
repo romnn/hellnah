@@ -25,25 +25,49 @@ Every program has one fact:
 
 These programs have their own:
 
-| Program and subcommand                               | Facts                                     |
-| ---------------------------------------------------- | ----------------------------------------- |
-| `git push`                                           | `git.force`, `git.unpinned_lease`         |
-| `git reset`                                          | `git.hard`, `git.interactive`             |
-| `git checkout`, `git restore`                        | `git.discards_changes`, `git.interactive` |
-| `git switch`, `git checkout-index`                   | `git.discards_changes`                    |
-| `git clean`                                          | `git.force`, `git.interactive`            |
-| `git add`, `git commit`, `git stash`                 | `git.interactive`                         |
-| `git rebase`, `merge`, `cherry-pick`, `revert`, `am` | `git.abort`                               |
-| `git branch`                                         | `git.changes_branches`                    |
-| every `git` subcommand                               | `git.sets_identity`                       |
-| `gh api`                                             | `read_only`                               |
-| `gh pr merge`                                        | `gh.delete_branch`                        |
-| `gh pr checks`, `gh run watch`                       | `gh.watch`                                |
-| `kubectl`                                            | `read_only`, `kubectl.reads_secrets`      |
-| `tmux`                                               | `tmux.kills_default_server`               |
+| Program and subcommand             | Facts                                |
+| ---------------------------------- | ------------------------------------ |
+| `git push`                         | `git.force`                          |
+| `git reset`                        | `git.hard`                           |
+| `git checkout`, `git restore`      | `git.discards_changes`               |
+| `git switch`, `git checkout-index` | `git.discards_changes`               |
+| `git clean`                        | `git.force`                          |
+| `git branch`                       | `git.changes_branches`               |
+| `gh api`                           | `read_only`                          |
+| `kubectl`                          | `read_only`, `kubectl.reads_secrets` |
 
 A fact is `no` only where the command itself settles it, whatever the program's configuration says.
 Where configuration can decide it, the fact is unknown.
+
+A rule on any git call can read two lists, which are unknown wherever the command does not settle
+them:
+
+- `git.config`, the config keys the call sets: through `-c` and `--config-env`, and the key a
+  `git config` write such as `git config user.email x`, `set`, `--add` or `--unset` names. Keys are
+  written as git writes them, the section and variable name in lowercase, so
+  `-c User.Name=x` gives `user.name`. A variable whose name starts with `GIT_CONFIG` leaves it
+  unknown, since it may pass settings too;
+- `git.env`, the variables the command line sets for the call, such as `GIT_AUTHOR_NAME`.
+
+A rule against setting the identity commits carry can then read:
+
+```toml
+[[rule]]
+command = "git"
+when = '"user.name" in git.config || git.env.exists(v, v.startsWith("GIT_AUTHOR_"))'
+then = "ask"
+```
+
+`git commit --author` sets it too, which `flag("--author")` reads.
+
+Where a question is about an option, a rule reads the option itself with `flag()`, as
+`flag("--abort")` for `git rebase`, `merge`, `cherry-pick`, `revert` and `am`,
+`flag("--interactive", "--patch")` for the git commands that prompt, and `flag("--delete-branch")`
+for `gh pr merge`. `flag()` reads the option a call gives, whatever it does there, so
+`git stash show -p`, which prints a patch, gives `--patch` too, and `git add --edit` prompts without
+either. A rule names a command, such as `command = "gh run watch"` or `command = "tmux kill-server"`,
+and a tmux command is unknown when a call may run another through a prefix, such as `kill-serv`, or
+a sequence.
 
 A rule on `git push` alone can also read what the push asks the remote for. hellnah works these
 out from the command and, for a git the policy trusts, from the repository's own settings and refs,

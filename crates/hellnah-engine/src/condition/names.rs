@@ -38,6 +38,8 @@ pub(crate) enum Name {
     Flags,
     /// A fact a program's model reports, written `read_only` or `<program>.<fact>`.
     Fact(&'static str),
+    /// A list of strings a program's model reports, written `<program>.<list>`.
+    List(&'static str),
     /// The main checkout of the repository a git call acts on, a linked worktree's included.
     Checkout,
     /// Whether a rebase is in progress in the worktree a git call acts on.
@@ -123,7 +125,28 @@ impl Predicate {
 }
 
 /// The programs whose models report facts, whose names a condition writes `<program>.<fact>`.
-const NAMESPACES: &[&str] = &["git", "gh", "kubectl", "tmux"];
+const NAMESPACES: &[&str] = &["git", "gh", "kubectl"];
+
+/// The facts hellnah no longer reports, each with what a rule writes instead.
+const RETIRED: &[(&str, &str)] = &[
+    ("gh.delete_branch", "`flag(\"--delete-branch\")`"),
+    (
+        "gh.watch",
+        "`flag(\"--watch\")`, or `command = \"gh run watch\"`",
+    ),
+    ("git.interactive", "`flag(\"--interactive\", \"--patch\")`"),
+    ("git.abort", "`flag(\"--abort\")`"),
+    (
+        "tmux.kills_default_server",
+        "`command = \"tmux kill-server\"` with `value(\"-L\")` and `value(\"-S\")`",
+    ),
+    ("git.unpinned_lease", "`git.force && !git.pinned_lease`"),
+    (
+        "git.sets_identity",
+        "`\"user.name\" in git.config`, with `git.env` for `GIT_AUTHOR_*` variables and \
+         `flag(\"--author\")` for `git commit`",
+    ),
+];
 
 /// The location of the writable roots of the harness's sandbox, which #106 promises but hellnah
 /// cannot know yet, since it reads no harness settings; the name is reserved.
@@ -175,7 +198,7 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
                 _ => (Name::Push(PushName::PinnedLease), Type::Bool),
             })
         }
-        "repo.checkout" | "repo.rebasing" => {
+        "repo.checkout" | "repo.rebasing" | "git.config" | "git.env" => {
             let git = matches!(subject, Subject::Commands(commands)
                 if commands.iter().all(|named| named.program == "git"));
             if !git {
@@ -185,8 +208,13 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
             }
             Ok(match spelling {
                 "repo.checkout" => (Name::Checkout, Type::String),
-                _ => (Name::Rebasing, Type::Bool),
+                "repo.rebasing" => (Name::Rebasing, Type::Bool),
+                "git.config" => (Name::List(models::git::CONFIG), Type::Strings),
+                _ => (Name::List(models::git::ENV), Type::Strings),
             })
+        }
+        _ if let Some((_, replacement)) = RETIRED.iter().find(|(name, _)| *name == spelling) => {
+            Err(format!("`{spelling}` is retired; write {replacement}"))
         }
         _ => match spelling.split_once('.') {
             Some((program, wanted)) if NAMESPACES.contains(&program) => {
