@@ -182,6 +182,7 @@ fn runs_more(words: &[&Arg]) -> bool {
 mod tests {
     use super::behavior;
     use crate::execution::{Arg, Subcommand};
+    use crate::models::Child;
 
     fn subcommand(words: &[&str]) -> Subcommand {
         let args: Vec<Arg> = words
@@ -189,6 +190,40 @@ mod tests {
             .map(|word| Arg::Literal((*word).to_owned()))
             .collect();
         behavior(&args).subcommand
+    }
+
+    /// Returns whether a call is opaque, given its words, where `None` is a word of unknown text.
+    fn opaque(words: &[Option<&str>]) -> bool {
+        let args: Vec<Arg> = words
+            .iter()
+            .map(|word| match word {
+                Some(text) => Arg::Literal((*text).to_owned()),
+                None => Arg::Unknown {
+                    prefix: String::new(),
+                    one_word: true,
+                },
+            })
+            .collect();
+        behavior(&args)
+            .children
+            .iter()
+            .any(|child| matches!(child, Child::Opaque(_)))
+    }
+
+    /// Only a call that names one command, which runs no other, is not opaque.
+    #[test]
+    fn a_call_that_may_run_another_command_is_opaque() {
+        assert!(!opaque(&[Some("kill-server")]));
+        assert!(!opaque(&[Some("-L"), Some("agent-x"), Some("ls")]));
+        assert!(!opaque(&[Some("-V")]));
+        assert!(opaque(&[Some("run-shell"), Some("tmux kill-server")]));
+        assert!(opaque(&[Some("-L"), Some("agent-x"), None]));
+        assert!(opaque(&[
+            Some("display-message"),
+            Some("ready;"),
+            Some("run")
+        ]));
+        assert!(opaque(&[Some("kill-serv")]));
     }
 
     fn known(name: &str) -> Subcommand {
