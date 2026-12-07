@@ -97,19 +97,6 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             let command = args.len() - (parsed.items.len() - first);
             let words = parsed.operands();
             behavior.subcommand = subcommand(&words);
-            // A call that may run a command it does not name, in a sequence or through one that
-            // runs others, is opaque.
-            let delegates = match &behavior.subcommand {
-                Subcommand::Known(name) => name
-                    .first()
-                    .is_some_and(|name| DELEGATES.contains(&name.as_str())),
-                Subcommand::Partial(_) => true,
-            };
-            if delegates {
-                behavior.children.push(Child::Opaque(
-                    "tmux runs commands the call does not spell out",
-                ));
-            }
             let items = parsed.items.get(..first).unwrap_or_default().to_vec();
             behavior.leading = Leading {
                 options: Parsed {
@@ -129,6 +116,19 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             behavior.subcommand = Subcommand::Known(Vec::new());
             behavior.options = Reading::Known(vec![parsed]);
         }
+    }
+    // A call that may run a command it does not name, through a word the walk cannot read, a
+    // sequence, or a command that runs others, is opaque.
+    let named = match &behavior.subcommand {
+        Subcommand::Known(name) => name
+            .first()
+            .is_none_or(|name| !DELEGATES.contains(&name.as_str())),
+        Subcommand::Partial(_) => false,
+    };
+    if !named {
+        behavior.children.push(Child::Opaque(
+            "tmux runs commands the call does not spell out",
+        ));
     }
     behavior
 }
