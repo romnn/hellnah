@@ -91,7 +91,11 @@ goes to the harness, while a definite deny or ask elsewhere in the command still
 - an interpreter's own code, as in `python3 -c '...'`, and a script the walk does not read, such as
   `. ./env.sh`;
 - a login or interactive shell, such as `bash -lc ls`, whose startup files run first;
-- a git alias or an external git command, a `gh` extension or a kubectl plugin.
+- a git alias or an external git command, a `gh` extension or a kubectl plugin;
+- steps that run at once where one may change what another reads, such as
+  `cat p/x | ln -sfn ~/.ssh p`: the stages of a pipeline, and a background job, coprocess or
+  process substitution with everything after it. A write that keeps what its path names, as in
+  `cmd | tee log`, leaves the pipeline readable.
 
 `hellnah` never allows what it cannot read. The worst a gap in its models causes is a call left to
 the harness.

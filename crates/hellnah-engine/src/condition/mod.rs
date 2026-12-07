@@ -504,6 +504,7 @@ fn answer(
                 fs: fs.fs,
                 changes: fs.changes,
                 work: &work,
+                trace: fs.trace,
             };
             let location = locations.of(&names, &patterns);
             if predicate == Predicate::Inside {

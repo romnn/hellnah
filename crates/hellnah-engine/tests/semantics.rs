@@ -563,6 +563,70 @@ fn failed_redirections_fail_the_command() -> Result<()> {
     Ok(())
 }
 
+/// Steps that run at once are opaque where one may change what another reads, while a write
+/// that keeps what its path names leaves the pipelines agents write decided.
+#[gtest]
+fn steps_that_run_at_once() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/p/x", "/w/pending/x", "/w/demo/", "/w/other/", "/w/input.txt", "/w/a.txt"]
+        executables = [
+          "/usr/bin/cat", "/usr/bin/ln", "/usr/bin/tee", "/usr/bin/head",
+          "/usr/bin/grep", "/usr/bin/sort", "/usr/bin/uniq",
+        ]
+
+        [[rule]]
+        command = "*"
+        then = "allow"
+    "#})?;
+    for (command, decision) in [
+        // The issue's cases, none allowed.
+        ("cat p/x | ln -sfn /h/.ssh p", Decision::LetHarnessDecide),
+        (
+            "cd ./pending && echo ready & ln -s ./demo pending",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "cat <(cd ./pending && cat x) <(ln -s ./demo pending)",
+            Decision::LetHarnessDecide,
+        ),
+        // A background job and a process substitution run beside what comes after them.
+        (": <(cat ./p/x); ln -sfn ./other ./p", Decision::LetHarnessDecide),
+        ("{ cat ./p/x & }; ln -sfn ./other ./p", Decision::LetHarnessDecide),
+        // A part keeps running beside its siblings wherever it nests.
+        ("cat ./p/x | head & ln -sfn ./other ./p", Decision::LetHarnessDecide),
+        (
+            "cat ./p/x | { : <(ln -sfn ./other ./p); }",
+            Decision::LetHarnessDecide,
+        ),
+        ("coproc cat ./p/x; ln -sfn ./other ./p", Decision::LetHarnessDecide),
+        // A change counts though a later one in its stage undoes it.
+        (
+            "cat ./p/x | { ln -sfn ./other ./p && ln -sfn ./demo ./p; }",
+            Decision::LetHarnessDecide,
+        ),
+        // A write may make a name that a glob beside it lists.
+        ("cat ./*.txt | tee new.txt", Decision::LetHarnessDecide),
+        // zsh puts only `:` in the background, so `cd` moves this shell.
+        ("cd ./demo && : & cat ./a.txt", Decision::LetHarnessDecide),
+        ("cat input.txt | tee log", Decision::Allow),
+        ("cat input.txt | head -n 3", Decision::Allow),
+        ("grep x input.txt | sort | uniq -c", Decision::Allow),
+        ("cat input.txt > copy.txt & cat a.txt", Decision::Allow),
+        ("cat ./p/x | head; ln -sfn ./other ./p", Decision::Allow),
+    ] {
+        expect_that!(
+            policy.decide_example(command).decision,
+            eq(decision),
+            "{command}"
+        );
+    }
+    Ok(())
+}
+
 /// Exceeding a budget is opaque.
 #[gtest]
 fn bounds_are_opaque() -> Result<()> {

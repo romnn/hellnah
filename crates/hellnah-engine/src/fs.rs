@@ -3,7 +3,7 @@
 //! The engine reads the filesystem only through [`Filesystem`], so policy examples and tests run
 //! against a fixture while the hook reads the real disk.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::path::AbsPath;
@@ -370,6 +370,38 @@ impl Changes {
     }
 }
 
+/// What one part of a command did with a path, as [`Trace`] records it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Touched {
+    /// Read what the path names.
+    Entry(AbsPath),
+    /// Listed the directory.
+    Listing(AbsPath),
+    /// Wrote the file, which keeps what the path names, though an absent one may now be a file.
+    Content(AbsPath),
+    /// Changed what the path, or a path below it, names.
+    Names(AbsPath),
+    /// May have changed any path.
+    Everything,
+}
+
+/// What each part of a command read of the filesystem and changed, in the order the walk met
+/// it, so that the walk can tell when a step that runs beside another depends on what that
+/// one changes.
+#[derive(Default)]
+pub(crate) struct Trace {
+    /// The part of the command the walk is in, which the walk numbers.
+    pub(crate) part: Cell<usize>,
+    pub(crate) touched: RefCell<Vec<(usize, Touched)>>,
+}
+
+impl Trace {
+    /// Records what the current part did with a path.
+    pub(crate) fn touch(&self, touched: Touched) {
+        self.touched.borrow_mut().push((self.part.get(), touched));
+    }
+}
+
 /// The filesystem as one point of the walk sees it.
 #[derive(Clone, Copy)]
 pub(crate) struct FsView<'a> {
@@ -377,11 +409,14 @@ pub(crate) struct FsView<'a> {
     pub(crate) changes: &'a Changes,
     /// Directory entries read so far in this decision.
     pub(crate) work: &'a Cell<u32>,
+    /// Where each read is recorded.
+    pub(crate) trace: &'a Trace,
 }
 
 impl FsView<'_> {
     /// Reads an entry, or returns `None` once the decision's budget is spent.
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
+        self.trace.touch(Touched::Entry(path.clone()));
         self.spend(1)?;
         self.fs.entry(path)
     }
@@ -389,6 +424,7 @@ impl FsView<'_> {
     /// Lists a directory within what is left of the decision's budget, charged before the
     /// listing is read.
     fn list(&self, path: &AbsPath) -> Option<Vec<String>> {
+        self.trace.touch(Touched::Listing(path.clone()));
         let left = MAX_ENTRIES_READ.saturating_sub(self.work.get());
         let names = self
             .fs
@@ -402,6 +438,7 @@ impl FsView<'_> {
     /// The lookup is outside the decision's budget, which a large search may have spent: the
     /// command text bounds how many devices it names.
     pub(crate) fn is_device(&self, path: &AbsPath) -> bool {
+        self.trace.touch(Touched::Entry(path.clone()));
         self.fs.entry(path) == Some(Entry::Device)
     }
 
@@ -410,6 +447,7 @@ impl FsView<'_> {
     /// A written path names what it did, except that an absent one may now be a file, and that
     /// a file may now hold anything, so whether it runs as a program is unknown.
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
+        self.trace.touch(Touched::Entry(path.clone()));
         if let Some(target) = self.changes.links.get(path) {
             return Some(Entry::Symlink(target.clone()));
         }
@@ -727,7 +765,9 @@ pub(crate) enum GlobExpansion {
 mod tests {
     use std::cell::Cell;
 
-    use super::{Changes, Entry, Fixture, FsView, GlobComponent, GlobExpansion, MAX_ENTRIES_READ};
+    use super::{
+        Changes, Entry, Fixture, FsView, GlobComponent, GlobExpansion, MAX_ENTRIES_READ, Trace,
+    };
     use crate::path::AbsPath;
     use crate::pattern::{Glob, PathPattern};
     use crate::truth::Truth;
@@ -752,10 +792,12 @@ mod tests {
         let fixture = fixture();
         let changes = Changes::default();
         let work = Cell::new(0);
+        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
+            trace: &trace,
         };
         assert_eq!(view.resolve("/w/link/x", false), Some(path("/etc/x")));
         assert_eq!(view.resolve("/w/link", false), Some(path("/w/link")));
@@ -774,10 +816,12 @@ mod tests {
         changes.write(&path("/w/tool"));
         changes.write(&path("/w/new"));
         let work = Cell::new(0);
+        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
+            trace: &trace,
         };
         assert_eq!(
             view.entry_of(&path("/w/tool")),
@@ -800,10 +844,12 @@ mod tests {
         changes.record(&path("/w/new"));
         changes.link(path("/w/new"), "/etc".to_owned());
         let work = Cell::new(MAX_ENTRIES_READ);
+        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
+            trace: &trace,
         };
         assert!(view.is_device(&path("/dev/null")));
         assert_eq!(view.resolve("/w/new/hosts", false), None);
@@ -821,10 +867,12 @@ mod tests {
         let mut changes = Changes::default();
         changes.record(&path("/w/link"));
         let work = Cell::new(0);
+        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
+            trace: &trace,
         };
         assert_eq!(view.resolve("/w/link/x", false), None);
         assert_eq!(
@@ -839,10 +887,12 @@ mod tests {
         let fixture = fixture();
         let changes = Changes::default();
         let work = Cell::new(0);
+        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
+            trace: &trace,
         };
         let git = PathPattern::parse("/**/.git").unwrap();
         assert_eq!(
@@ -900,10 +950,12 @@ mod tests {
         let fixture = fixture();
         let changes = Changes::default();
         let work = Cell::new(0);
+        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
+            trace: &trace,
         };
         let star = [GlobComponent::Pattern(Glob::parse("*").unwrap())];
         assert_eq!(
