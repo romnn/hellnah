@@ -300,11 +300,24 @@ pub(crate) enum ChildCwd {
 /// A program without a model gets the fallback, and its words are left to the policy's
 /// `[options]` table to read.
 pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
-    let Some(mut behavior) = modeled(invocation) else {
-        return fallback(invocation.args);
+    let (mut behavior, model) = match modeled(invocation) {
+        Some(behavior) => (behavior, true),
+        None => (fallback(invocation.args), false),
     };
-    if !reads_own_options(invocation.name) {
+    if model && !reads_own_options(invocation.name) {
         behavior.subcommand = leading_words(invocation.args);
+    }
+    // A program without a model, or one that runs something its model does not spell out, may
+    // run as code the text the command makes while it runs, when it gets any.
+    let opaque = behavior
+        .children
+        .iter()
+        .any(|child| matches!(child, Child::Opaque(_)));
+    let reports = behavior.facts.iter().any(|&(fact, _)| fact == DYNAMIC_CODE);
+    let gets_made_text = *invocation.stdin == Stream::Produced
+        || invocation.args.iter().any(|arg| arg.literal().is_none());
+    if !reports && gets_made_text && (opaque || !model) {
+        behavior.facts.push((DYNAMIC_CODE, Truth::Unknown));
     }
     behavior
 }

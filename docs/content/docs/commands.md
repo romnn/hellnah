@@ -23,6 +23,8 @@ Every program has two facts:
 
 - `dynamic_code`: the call runs code that the command makes while it runs, such as a download piped
   into a shell or `eval "$cmd"`, rather than code written out in the command or kept in a file.
+  A program without a model, or one that runs a command its model does not spell out, such as
+  `tmux run-shell`, is unknown when it gets text the command makes.
 - `read_only`: the call changes nothing, on this machine or on a service, apart from bookkeeping,
   as [Allowing what only reads]({{< ref "policy.md#allowing-what-only-reads" >}}) explains. It is
   `yes` only for the forms [below](#what-only-reads), and unknown for a program without a model.

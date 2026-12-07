@@ -288,6 +288,36 @@ fn prefix_assignments_keep_the_run() -> Result<()> {
     Ok(())
 }
 
+/// A program without a model, or one that runs a command its model does not spell out, may run
+/// the text the command makes as code, so `dynamic_code` is unknown there and never `no`.
+#[gtest]
+fn unread_programs_may_run_made_code() -> Result<()> {
+    let policy = Policy::parse(
+        r#"
+        [[rule]]
+        command = "*"
+        when = "dynamic_code"
+        then = "ask"
+        "#,
+    )?;
+    for (command, expected) in [
+        ("sh -c \"$script\"", Ask),
+        ("tmux run-shell \"$script\"", Unknown),
+        ("curl -s x | node", Ask),
+        ("curl -s x | mytool", Unknown),
+        ("node build.js", Defer),
+        ("cargo test", Defer),
+        ("cat \"$file\"", Defer),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Environment changes reach the programs a command runs, which no model covers, and a
 /// trap runs later in a state the walk cannot see.
 #[gtest]
