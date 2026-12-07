@@ -38,10 +38,12 @@ pub(crate) fn decide_outcome(
     let cwd = AbsPath::parse(&request.context.cwd).map_or(Place::Unknown, Place::Exact);
     let changes = Changes::default();
     let work = Cell::new(0);
+    let trace = crate::fs::Trace::default();
     let view = FsView {
         fs,
         changes: &changes,
         work: &work,
+        trace: &trace,
     };
     match &request.action {
         Action::Shell { command, shells } => {

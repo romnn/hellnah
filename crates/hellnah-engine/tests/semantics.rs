@@ -7,7 +7,7 @@ use hellnah_engine::{
     AbsPath, Action, Context, Decision, Dialect, Entry, FileAccess, Filesystem, Mode, Policy,
     PolicyFiles, Request, Truth,
 };
-use indoc::indoc;
+use indoc::{formatdoc, indoc};
 
 /// A policy with one rule per kind of protection the tests below exercise.
 const POLICY: &str = r#"
@@ -453,7 +453,9 @@ fn changes_invalidate_later_resolution() -> Result<()> {
 fn words_after_end_of_options_are_paths() -> Result<()> {
     assert_decisions(&[
         ("git checkout -- --a/../.git/HEAD", Unknown),
-        ("git checkout -- --a/../build/out.o", Defer),
+        // A word that climbs out of a name is unknown, since the program may make that name.
+        ("git checkout -- --a/../build/out.o", Unknown),
+        ("git checkout -- build/out.o", Defer),
         // Without `--` a dash word is an option.
         ("git -C .git log --oneline", Defer),
         ("git -C .git log -- --oneline", Unknown),
@@ -560,6 +562,104 @@ fn failed_redirections_fail_the_command() -> Result<()> {
         ("echo 'git push -f' 2>/w/x/err | sh", Unknown),
         ("echo 'git push -f' 2>/w/x/err |& sh", Unknown),
     ])?;
+    Ok(())
+}
+
+/// Steps that run at once are opaque where one may change what another reads, while a write
+/// that keeps what its path names leaves the pipelines agents write decided.
+#[gtest]
+fn steps_that_run_at_once() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = [
+          "/w/a/x", "/w/b/x", "/w/pending/x", "/w/demo/", "/w/input.txt", "/w/a.txt",
+          "/w/build.log",
+        ]
+        links = { "/w/p" = "/w/a" }
+        executables = [
+          "/usr/bin/cat", "/usr/bin/ln", "/usr/bin/tee", "/usr/bin/head", "/usr/bin/mkdir",
+          "/usr/bin/grep", "/usr/bin/sort", "/usr/bin/uniq",
+        ]
+
+        [[rule]]
+        command = "*"
+        then = "allow"
+    "#})?;
+    let harness = [
+        // The issue's cases.
+        "cat p/x | ln -sfn /h/.ssh p",
+        "cd ./pending && echo ready & ln -s ./demo pending",
+        "cat <(cd ./pending && cat x) <(ln -s ./demo pending)",
+        "cat ./p/x | ln -sfn ./b ./p",
+        // A background job and a process substitution run beside what comes after them.
+        ": <(cat ./p/x); ln -sfn ./b ./p",
+        "{ cat ./p/x & }; ln -sfn ./b ./p",
+        // A part keeps running beside its siblings wherever it nests.
+        "cat ./p/x | head & ln -sfn ./b ./p",
+        "cat ./p/x | { : <(ln -sfn ./b ./p); }",
+        "coproc cat ./p/x; ln -sfn ./b ./p",
+        // A change counts though a later one in its stage undoes it, and a link the command
+        // made is read like any other.
+        "cat ./p/x | { ln -sfn ./b ./p && ln -sfn ./a ./p; }",
+        "ln -sfn ./a ./p && { cat ./p/x | ln -sfn ./b ./p; }",
+        // `mkdir -p` may make the missing directory a step beside it looks for.
+        "{ cd ./fresh && cat x; } | mkdir -p ./fresh/child",
+        "{ cd ./fresh && cat x; } | mkdir -p ./fresh/../out",
+        "{ cd ./fresh && cat x; } | mkdir -p -Z ./fresh/../out",
+        // A write may make a name that a glob beside it lists.
+        "cat ./*.txt | tee new.txt",
+        // zsh puts only `:` in the background, so `cd` moves this shell.
+        "cd ./demo && : & cat ./a.txt",
+    ];
+    let allowed = [
+        "cat input.txt | tee log",
+        "cat ./*.txt | tee build.log",
+        "cat input.txt | head -n 3",
+        "grep x input.txt | sort | uniq -c",
+        "cat input.txt > copy.txt & cat a.txt",
+        "cat ./p/x | head; ln -sfn ./b ./p",
+        "mkdir -p ../out/x",
+    ];
+    let cases = harness
+        .map(|command| (command, Decision::LetHarnessDecide))
+        .into_iter()
+        .chain(allowed.map(|command| (command, Decision::Allow)));
+    for (command, decision) in cases {
+        expect_that!(
+            policy.decide_example(command).decision,
+            eq(decision),
+            "{command}"
+        );
+    }
+    Ok(())
+}
+
+/// Recording whether a write makes a file spends none of the walk's budget for reading, which
+/// this many files nearly fill.
+#[gtest]
+fn recording_writes_spends_no_budget() -> Result<()> {
+    let paths: Vec<String> = (0..360).map(|n| format!("\"/w/t/f{n}.tmp\"")).collect();
+    let policy = Policy::parse(&formatdoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/input.txt", {paths}]
+        executables = ["/usr/bin/cat", "/usr/bin/touch"]
+
+        [[rule]]
+        command = "*"
+        then = "allow"
+    "#, paths = paths.join(", ")})?;
+    expect_that!(
+        policy
+            .decide_example("touch ./t/*.tmp; cat input.txt")
+            .decision,
+        eq(Decision::Allow)
+    );
     Ok(())
 }
 

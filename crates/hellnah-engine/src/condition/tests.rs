@@ -490,10 +490,12 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
     .or_fail()?;
     let changes = Changes::default();
     let work = Cell::new(0);
+    let trace = crate::fs::Trace::default();
     let fs = FsView {
         fs: &world.filesystem,
         changes: &changes,
         work: &work,
+        trace: &trace,
     };
     let both = Condition::compile(
         "inside(secrets) && inside(workspace)",
@@ -572,10 +574,12 @@ fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
         };
         let changes = Changes::default();
         let work = Cell::new(0);
+        let trace = crate::fs::Trace::default();
         let fs = FsView {
             fs: &counting,
             changes: &changes,
             work: &work,
+            trace: &trace,
         };
         let condition =
             Condition::compile(source, &Subject::Access(vec![EffectKind::Read]), &lists)
