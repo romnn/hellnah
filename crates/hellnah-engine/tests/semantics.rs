@@ -1895,8 +1895,9 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
 fn a_write_reaches_every_name_of_its_file() -> Result<()> {
     // `tool-copy` and `alias`, a symlink to it, name the trusted `tool`, and `py` names the
     // interpreter of the trusted `script` and the program env finds for `envy` and for `envl`,
-    // whose `env-local` is a hard link to env, and `sh-copy` names `/bin/sh`, while `git` and
-    // `one` have one name each. `pipe` is a FIFO.
+    // whose `env-local` is a hard link to env, `py2` names a second `python3` later on `PATH`,
+    // and `sh-copy` names `/bin/sh`, while `git` and `one` have one name each. `pipe` is a
+    // FIFO.
     let runs = indoc! {r##"
         [settings]
         programs = ["/usr/bin/*", "/w/bin/*"]
@@ -1905,7 +1906,7 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
         executables = [
           "/usr/bin/bash", "/usr/bin/cp", "/usr/bin/env", "/usr/bin/git", "/usr/bin/helper",
           "/usr/bin/ln", "/usr/bin/mkdir", "/usr/bin/python3", "/usr/bin/rm", "/usr/bin/tee",
-          "/bin/sh", "/w/bin/tool", "/w/bin/one",
+          "/bin/python3", "/bin/sh", "/w/bin/tool", "/w/bin/one",
         ]
         fifos = ["/w/bin/pipe"]
         paths = ["/w/replacement", "/w/notes.txt", "/w/d/", "/w/x"]
@@ -1914,6 +1915,7 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
           ["/w/bin/tool", "/w/bin/tool-copy"],
           ["/usr/bin/python3", "/w/py"],
           ["/usr/bin/env", "/usr/local/bin/env-local"],
+          ["/bin/python3", "/w/py2"],
           ["/bin/sh", "/w/sh-copy"],
         ]
 
@@ -1923,6 +1925,10 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
         "/w/bin/envy" = "#!/usr/bin/env python3"
         "/w/bin/envs" = "#!/usr/bin/env -S python3 -u"
         "/w/bin/nowhere" = "#!/usr/bin/env missing"
+        "/w/bin/envm" = "#!/usr/bin/env my tool"
+        "/w/bin/envsplit" = "#!/usr/bin/env --split"
+        "/w/bin/envis" = "#!/usr/bin/env -iS"
+        "/w/bin/envpath" = "#!/usr/bin/env PATH=tools python3"
 
         [[rule]]
         command = "*"
@@ -1949,13 +1955,20 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
         (&runs, "printf x > ./notes.txt; ./bin/script", Allow),
         (&runs, "./bin/envy", Allow),
         (&runs, "./bin/envl", Allow),
-        // A program no directory on `PATH` holds runs nowhere, while `-S` may split a command.
+        // A program no directory on `PATH` holds runs nowhere, while any argument but one short
+        // option cluster or one plain program name may be read differently by kernels and env.
         (&runs, "./bin/nowhere", Allow),
         (&runs, "./bin/envs", Defer),
+        (&runs, "./bin/envm", Defer),
+        (&runs, "./bin/envsplit", Defer),
+        (&runs, "./bin/envis", Defer),
+        (&runs, "./bin/envpath", Defer),
         // A write to the program env finds, or to the `/bin/sh` it may run that through, before
         // or beside the run.
         (&runs, "printf x > ./py; ./bin/envy", Defer),
         (&runs, "printf x > ./py; ./bin/envl", Defer),
+        // `execvp` may go on to a later `python3` on `PATH`.
+        (&runs, "printf x > ./py2; ./bin/envy", Defer),
         (&runs, "printf x > ./sh-copy; ./bin/envy", Defer),
         (&runs, "printf x > ./sh-copy; ./bin/script", Allow),
         (&runs, "./bin/envy | printf x > ./py", Unknown),

@@ -488,16 +488,6 @@ const MAX_ENTRIES_READ: u32 = 4096;
 /// How many bytes of a file Linux reads for its `#!` line.
 const SHEBANG_LIMIT: usize = 256;
 
-/// What a `PATH` search for a program finds.
-pub(crate) enum Search {
-    /// The file that runs.
-    Found(AbsPath),
-    /// Nothing: no directory on `PATH` holds a file of that name every user may execute.
-    Missing,
-    /// What runs depends on something the walk does not know.
-    Unknown,
-}
-
 /// Paths that earlier commands on the same path of the walk may have changed.
 ///
 /// A write, delete or unknown effect on a path changes that path, everything below it and the
@@ -510,8 +500,71 @@ pub(crate) enum Search {
 /// One the walk cannot place reaches every file that has another name, while a file with one
 /// link is changed only through its own path, unless a step before may have given it another
 /// name.
+///
+/// What it records lives on the heap, and only once something changed: the walk's recursion
+/// keeps many states on the stack, which every byte of this grows.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Changes(Option<Box<Recorded>>);
+
+const _: () = assert!(std::mem::size_of::<Changes>() == std::mem::size_of::<usize>());
+
+/// What [`Changes`] records, which it reads as nothing until a first change.
+static NOTHING: Recorded = Recorded {
+    everything: false,
+    paths: BTreeSet::new(),
+    files: BTreeSet::new(),
+    shared: false,
+    unplaced: false,
+    named: false,
+    written: BTreeSet::new(),
+    links: BTreeMap::new(),
+    programs: false,
+    repositories: false,
+};
+
+impl std::ops::Deref for Changes {
+    type Target = Recorded;
+
+    fn deref(&self) -> &Recorded {
+        self.0.as_deref().unwrap_or(&NOTHING)
+    }
+}
+
+impl std::ops::DerefMut for Changes {
+    fn deref_mut(&mut self) -> &mut Recorded {
+        self.0.get_or_insert_with(Box::default)
+    }
+}
+
+impl PartialEq for Changes {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for Changes {}
+
+impl PartialOrd for Changes {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Changes {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (**self).cmp(&**other)
+    }
+}
+
+impl std::hash::Hash for Changes {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (**self).hash(state);
+    }
+}
+
+/// The changes a command made, as [`Changes`] holds them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Changes {
+pub(crate) struct Recorded {
     everything: bool,
     paths: BTreeSet<AbsPath>,
     /// Files a change may have rewritten, through whichever name.
@@ -535,7 +588,7 @@ pub(crate) struct Changes {
     repositories: bool,
 }
 
-impl Changes {
+impl Recorded {
     /// Records that a program ran.
     pub(crate) fn ran_program(&mut self) {
         self.programs = true;
@@ -840,14 +893,19 @@ impl FsView<'_> {
 
     /// Returns whether the program file at a resolved path runs as the filesystem shows it when
     /// the kernel runs it: the file is unchanged, and so is the interpreter its `#!` line names.
-    /// A word of the line's argument that names a program the interpreter may run from `PATH`,
-    /// as env does, is found as `locate` finds it, the walk's own search, and that program and
-    /// `/bin/sh` must be unchanged too.
+    /// Where the line's argument is a plain program name, every file of that name on `PATH`,
+    /// which `path_files` lists as the walk reads `PATH`, must be unchanged too, and so must
+    /// `/bin/sh` when there is one.
     ///
     /// A file whose start cannot be read is unknown, and so is an interpreter other than an
     /// absolute path to a file that is not a script itself, which the kernel would run through
-    /// yet another interpreter, and a word that may split into a command or names a path.
-    pub(crate) fn runs_as_shown(&self, path: &AbsPath, locate: &dyn Fn(&str) -> Search) -> bool {
+    /// yet another interpreter, and any argument but one short option cluster or one plain
+    /// program name.
+    pub(crate) fn runs_as_shown(
+        &self,
+        path: &AbsPath,
+        path_files: &dyn Fn(&str) -> Option<Vec<AbsPath>>,
+    ) -> bool {
         if !self.unchanged(path) {
             return false;
         }
@@ -866,29 +924,34 @@ impl FsView<'_> {
         if !self.plain_program(&interpreter) {
             return false;
         }
-        // Any interpreter may run a word of its argument as a program from `PATH`, as env
-        // does, and macOS passes each word apart. `-S` makes env split a word into a command.
-        let mut runs_programs = false;
-        let words = shebang.argument.unwrap_or_default().split([' ', '\t']);
-        for word in words.filter(|word| !word.is_empty()) {
-            if word.starts_with("--split-string")
-                || word.starts_with('-') && !word.starts_with("--") && word.contains('S')
-            {
-                return false;
-            }
-            if word.starts_with('-') || !word.contains('/') && word.contains('=') {
-                continue;
-            }
-            if word.contains('/') {
-                return false;
-            }
-            match locate(word) {
-                Search::Found(program) if self.plain_program(&program) => runs_programs = true,
-                Search::Missing => {}
-                Search::Found(_) | Search::Unknown => return false,
-            }
+        // Kernels and env read an argument differently, so the walk knows only two: one short
+        // option cluster, without env's `-S`, which splits a command; and one plain program
+        // name, which any interpreter may run from `PATH` as env does.
+        let Some(argument) = shebang.argument else {
+            return true;
+        };
+        if argument.strip_prefix('-').is_some_and(|options| {
+            !options.is_empty()
+                && options
+                    .chars()
+                    .all(|option| option.is_ascii_alphabetic() && option != 'S')
+        }) {
+            return true;
         }
-        !runs_programs || self.fallback_shell_unchanged()
+        let plain_name = argument.starts_with(|first: char| first.is_ascii_alphanumeric())
+            && argument
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || "._+".contains(character));
+        if !plain_name {
+            return false;
+        }
+        // `execvp` may go on to a later file of the name, and runs one it cannot run itself
+        // with `/bin/sh`.
+        let Some(programs) = path_files(argument) else {
+            return false;
+        };
+        programs.iter().all(|program| self.plain_program(program))
+            && (programs.is_empty() || self.fallback_shell_unchanged())
     }
 
     /// Returns whether `/bin/sh`, through which `execvp` runs a file it cannot run itself, is
@@ -1450,7 +1513,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn hard_links_name_one_file() {
-        use super::{Filesystem, RealFilesystem, Rewritten, Search};
+        use super::{Filesystem, RealFilesystem, Rewritten};
 
         let directory = std::env::temp_dir().join(format!("hellnah-links-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -1473,7 +1536,7 @@ mod tests {
             work: &work,
             trace: &trace,
         };
-        let nowhere = |_: &str| Search::Unknown;
+        let nowhere = |_: &str| None;
         let runs = (
             view.runs_as_shown(&name("tool"), &nowhere),
             view.runs_as_shown(&name("other"), &nowhere),

@@ -12,7 +12,7 @@ use crate::execution::{
     Arg, Effect, EffectKind, Execution, GhEnvironment, Identity, Operation, Probe, Program,
     Recursion, Run, Stream, Subcommand, Target,
 };
-use crate::fs::{Entry, FsView, Rewritten, Search, Touched};
+use crate::fs::{Entry, FsView, Rewritten, Touched};
 use crate::models::options::{Leading, Reading};
 use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
 use crate::path::{AbsPath, Place};
@@ -920,7 +920,7 @@ impl Walker<'_, '_> {
                     == Some(Entry::File {
                         executable: Truth::Yes,
                     })
-                    && view.runs_as_shown(&physical, &|name| self.search(state, name)) =>
+                    && view.runs_as_shown(&physical, &|name| self.path_files(state, name)) =>
             {
                 Place::Exact(physical)
             }
@@ -1084,39 +1084,38 @@ impl Walker<'_, '_> {
     fn locate(&self, state: &State, name: &str) -> Place {
         let view = self.view(state);
         match self.search(state, name) {
-            Search::Found(path) if view.runs_as_shown(&path, &|name| self.search(state, name)) => {
+            Place::Exact(path)
+                if view.runs_as_shown(&path, &|name| self.path_files(state, name)) =>
+            {
                 Place::Exact(path)
             }
-            Search::Found(_) | Search::Missing | Search::Unknown => Place::Unknown,
+            Place::Exact(_) | Place::Below(_) | Place::Unknown => Place::Unknown,
         }
     }
 
-    /// Returns the object of the first file in `PATH` named `name` that every user may execute.
+    /// Returns the object of the first file in `PATH` named `name` that every user may execute,
+    /// or unknown when the search depends on something the walk does not know or finds
+    /// nothing.
     ///
     /// The shell passes over a file nobody may execute, as it passes over a directory, unless a
     /// step may have changed its mode through another name.
-    fn search(&self, state: &State, name: &str) -> Search {
-        if self.path_unknown {
-            return Search::Unknown;
-        }
-        let Value::Literal(path) = self.var(state, "PATH") else {
-            return Search::Unknown;
+    fn search(&self, state: &State, name: &str) -> Place {
+        let Some(directories) = self.path_directories(state) else {
+            return Place::Unknown;
         };
         let view = self.view(state);
-        for directory in path.split(':') {
-            // An empty entry is the working directory.
-            let directory = if directory.is_empty() { "." } else { directory };
-            let candidate = format!("{}/{name}", directory.trim_end_matches('/'));
+        for directory in directories {
+            let candidate = format!("{directory}/{name}");
             let Place::Exact(physical) = physical_place(&view, &state.cwd, &candidate, true) else {
-                return Search::Unknown;
+                return Place::Unknown;
             };
             match view.entry_of(&physical) {
                 Some(Entry::File {
                     executable: Truth::Yes,
-                }) => return Search::Found(physical),
+                }) => return Place::Exact(physical),
                 Some(Entry::File {
                     executable: Truth::No,
-                }) if !view.unchanged(&physical) => return Search::Unknown,
+                }) if !view.unchanged(&physical) => return Place::Unknown,
                 Some(
                     Entry::Missing
                     | Entry::Directory
@@ -1131,10 +1130,46 @@ impl Walker<'_, '_> {
                         executable: Truth::Unknown,
                     },
                 )
-                | None => return Search::Unknown,
+                | None => return Place::Unknown,
             }
         }
-        Search::Missing
+        Place::Unknown
+    }
+
+    /// Returns every file a directory on `PATH` holds under `name`, any of which `execvp` may
+    /// run, or `None` when that depends on something the walk does not know.
+    fn path_files(&self, state: &State, name: &str) -> Option<Vec<AbsPath>> {
+        let view = self.view(state);
+        let mut files = Vec::new();
+        for directory in self.path_directories(state)? {
+            let Place::Exact(physical) =
+                physical_place(&view, &state.cwd, &format!("{directory}/{name}"), true)
+            else {
+                return None;
+            };
+            match view.entry_of(&physical)? {
+                Entry::Missing | Entry::Directory => {}
+                Entry::File { .. } => files.push(physical),
+                Entry::Device | Entry::Symlink(_) => return None,
+            }
+        }
+        Some(files)
+    }
+
+    /// Returns the directories `PATH` holds, in order, with the working directory for an empty
+    /// entry, or `None` when `PATH` is unknown.
+    fn path_directories(&self, state: &State) -> Option<Vec<String>> {
+        if self.path_unknown {
+            return None;
+        }
+        let Value::Literal(path) = self.var(state, "PATH") else {
+            return None;
+        };
+        let directories = path.split(':').map(|directory| match directory {
+            "" => ".".to_owned(),
+            directory => directory.trim_end_matches('/').to_owned(),
+        });
+        Some(directories.collect())
     }
 
     /// Runs something a program starts, in a process of its own.
