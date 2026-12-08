@@ -982,7 +982,10 @@ impl FsView<'_> {
     /// changed a repository's state, as a `git switch` rewrites files outside the paths it names.
     pub(crate) fn text(&self, path: &AbsPath) -> Option<Rc<str>> {
         self.trace.touch(Touched::Worktree);
-        if self.changes.changed_repositories() || !self.unchanged(path) {
+        // Git updates files under its own directory as bookkeeping, even on a call that only
+        // reads, as its textconv cache does.
+        let in_git = path.components().any(|component| component == ".git");
+        if in_git || self.changes.changed_repositories() || !self.unchanged(path) {
             return None;
         }
         self.trace.lookups.text(self.fs, path)

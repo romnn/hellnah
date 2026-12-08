@@ -4404,7 +4404,7 @@ fn git_message_is_the_whole_message() -> Result<()> {
         [fixture]
         paths = ["/w/sub/"]
         executables = ["/usr/bin/git", "/usr/bin/cat", "/usr/bin/tee"]
-        files = {{ "/w/credited" = "feat: x\n\nCo-authored-by: Claude <c@x>\n", "/w/plain" = "fix: y\n", "/w/big" = "{big}" }}
+        files = {{ "/w/credited" = "feat: x\n\nCo-authored-by: Claude <c@x>\n", "/w/plain" = "fix: y\n", "/w/.git/plain" = "fix: y\n", "/w/big" = "{big}" }}
         links = {{ "/w/link" = "credited" }}
         fifos = ["/w/pipe"]
 
@@ -4473,6 +4473,8 @@ fn git_message_is_the_whole_message() -> Result<()> {
             // A git call that only reads changes no repository's state, and a write beside the
             // read reaches no file it reads.
             ("git status --short && git commit -F plain", Defer),
+            // Git updates files in its own directory even on a call that only reads.
+            ("git commit -F .git/plain", Ask),
             ("git commit -F plain | tee commit.log", Defer),
             ("git switch preview & git commit -F plain", Ask),
             ("git commit -F plain & git switch preview", Unknown),
