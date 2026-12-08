@@ -24,3 +24,13 @@ command = "x"
 when = """
   flag("-y")"""
 then = "ask"
+
+[[rule]]
+command = "y"
+"when" = 'flag("-y")'
+then = "ask"
+
+[[rule]]
+command = "z"
+'when' = """flag("-z")"""
+then = "ask"

@@ -166,7 +166,7 @@ tasks:
                   fi
             - >-
                 uv run --no-project python editors/tree-sitter/check.py
-                {{.GRAMMARS}}/toml {{.GRAMMARS}}/cel editors/tree-sitter/queries/hellnah
+                "{{.GRAMMARS}}/toml" "{{.GRAMMARS}}/cel" editors/tree-sitter/queries/hellnah
                 editors/tree-sitter/sample.toml policy/default.toml
 
     outdated:

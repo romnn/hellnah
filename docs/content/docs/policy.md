@@ -359,11 +359,11 @@ tree-sitter queries in
 [`editors/tree-sitter/queries/hellnah`](https://github.com/romnn/hellnah/tree/main/editors/tree-sitter/queries/hellnah)
 that keep TOML's highlighting and mark the value of every `when` as CEL, which the
 [tree-sitter-cel](https://github.com/bufbuild/tree-sitter-cel) grammar parses. They need a `hellnah`
-language that reuses the TOML grammar, so the injection applies to policy files only.
+language that reuses the TOML grammar, so the injection applies to policy files only, and an
+editor that strips the string's quotes with the `#offset!` directive, as Neovim does.
 
-{{< tabs group="editor" >}}
-{{< tab name="neovim" label="Neovim" >}}
-Build the CEL parser into your runtime path, with its highlights:
+In Neovim, install the TOML parser, for example with nvim-treesitter's `:TSInstall toml`, then
+build the CEL parser into your runtime path, with its highlights:
 
 ```sh
 git clone https://github.com/bufbuild/tree-sitter-cel
@@ -374,7 +374,7 @@ cp queries/highlights.scm ~/.local/share/nvim/site/queries/cel/
 ```
 
 Copy `editors/tree-sitter/queries/hellnah` to `~/.local/share/nvim/site/queries/hellnah`, then load
-the TOML parser a second time under the name `hellnah` for policy files:
+the TOML parser a second time under the name `hellnah` for policy files, and start it there:
 
 ```lua {title="~/.config/nvim/init.lua"}
 vim.filetype.add({ pattern = { [".*/hellnah/.*%.toml"] = "hellnah" } })
@@ -382,39 +382,19 @@ vim.treesitter.language.add("hellnah", {
   path = vim.api.nvim_get_runtime_file("parser/toml.so", false)[1],
   symbol_name = "toml",
 })
-```
-{{< /tab >}}
-{{< tab name="helix" label="Helix" >}}
-Copy `editors/tree-sitter/queries/hellnah` to `~/.config/helix/runtime/queries/hellnah`, and the
-CEL grammar's `queries/highlights.scm` to `~/.config/helix/runtime/queries/cel/`. Then add both
-languages:
-
-```toml {title="~/.config/helix/languages.toml"}
-[[language]]
-name = "hellnah"
-scope = "source.hellnah"
-file-types = [{ glob = "**/hellnah/*.toml" }]
-grammar = "toml"
-comment-token = "#"
-
-[[language]]
-name = "cel"
-scope = "source.cel"
-file-types = ["cel"]
-injection-regex = "^cel$"
-
-[[grammar]]
-name = "cel"
-source = { git = "https://github.com/bufbuild/tree-sitter-cel", rev = "fd2e8efaa07e71e46dcc1d5c4c85556a742d8c36" }
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = "hellnah",
+  callback = function() vim.treesitter.start() end,
+})
 ```
 
-and build the grammar with `hx --grammar fetch && hx --grammar build`.
-{{< /tab >}}
-{{< tab name="other" label="Other editors" >}}
-An editor that cannot load the TOML grammar under a second name can add `injections.scm` to its
-TOML queries instead, which marks every `when` in any TOML file as CEL.
-{{< /tab >}}
-{{< /tabs >}}
+Helix rejects a query with `#offset!`, and without it the quotes would reach the CEL parser, so
+Helix keeps showing a `when` as a TOML string. Another editor that runs `#offset!` but cannot load
+the TOML grammar under a second name can add `injections.scm` to its TOML queries instead, which
+marks every `when` in any TOML file as CEL.
+
+The editor shows a `when` as written, so a basic string's escapes, such as `\"`, reach the CEL
+parser as they are: write a condition that holds a double quote in a literal string, `'…'`.
 
 [Troubleshooting]({{< ref "troubleshooting.md" >}}) shows what to do when `hellnah` cannot settle
 a rule.

@@ -2,9 +2,9 @@
 
 Usage: check.py TOML_GRAMMAR CEL_GRAMMAR QUERIES POLICY...
 
-The query runs over each policy with the TOML grammar. The check then requires one injected
-range for each `when` the TOML holds, the range to be the string's value without its quotes,
-and each value to parse as CEL without an error.
+The query runs over each policy with the TOML grammar. The check then requires every pattern to
+inject CEL, one injected range for each `when` the TOML holds, each range to be the text between
+the string's quotes, and each value to parse as CEL without an error.
 """
 
 import re
@@ -20,6 +20,7 @@ CAPTURE = re.compile(
 )
 # The offsets each pattern applies to its range, in order; the CLI reports ranges without them.
 OFFSET = re.compile(r"#offset! @injection\.content (-?\d+) (-?\d+) (-?\d+) (-?\d+)")
+LANGUAGE = re.compile(r'#set! injection\.language "([^"]*)"')
 
 
 def tree_sitter(*args: str) -> subprocess.CompletedProcess[str]:
@@ -73,24 +74,29 @@ def text(rows: list[bytes], start_row: int, start_column: int, end_row: int, end
 
 def main() -> None:
     toml, cel, queries, *policies = map(Path, sys.argv[1:])
+    query = (queries / "injections.scm").read_text()
+    languages = LANGUAGE.findall(query)
     failures = []
+    if languages != ["cel"] * len(OFFSET.findall(query)):
+        failures.append(f"every pattern must inject cel, not {languages}")
     with tempfile.TemporaryDirectory() as scratch:
+        values = []
         for policy in policies:
             expected = whens(tomllib.loads(policy.read_text()))
             found = injected(toml, queries, policy)
             if len(found) != expected:
                 failures.append(f"{policy}: {expected} `when` values, {len(found)} injected")
-            for index, (raw, text) in enumerate(found):
-                # The editor shows the text as written; the check parses the value TOML gives,
-                # which differs only in a basic string's escapes and a multi-line string's
-                # first newline.
-                value = tomllib.loads(f"v = {raw}")["v"]
-                if raw.startswith("'") and value != text.removeprefix("\n"):
-                    failures.append(f"{policy}: injected {text!r}, the value is {value!r}")
-                path = Path(scratch) / f"{policy.stem}-{index}.cel"
-                path.write_text(value)
-                if tree_sitter("parse", "-p", str(cel), "-q", str(path)).returncode != 0:
-                    failures.append(f"{policy}: {value!r} does not parse as CEL")
+            for raw, shown in found:
+                quotes = 3 if raw.startswith(("'''", '"""')) else 1
+                if shown != raw[quotes:-quotes]:
+                    failures.append(f"{policy}: injected {shown!r} from {raw!r}")
+                # The editor shows the text as written; the CEL check reads the value TOML
+                # gives, which differs only in a basic string's escapes.
+                path = Path(scratch) / f"{len(values)}.cel"
+                path.write_text(tomllib.loads(f"v = {raw}")["v"])
+                values.append(str(path))
+        if values and tree_sitter("parse", "-p", str(cel), "-q", *values).returncode != 0:
+            failures.append("a `when` does not parse as CEL")
     if failures:
         sys.exit("\n".join(failures))
     print(f"every `when` in {len(policies)} policies is injected as CEL")
