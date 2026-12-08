@@ -422,6 +422,9 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
             }
         }
         Name::GhRepository => gh_repository(run, fs).map(|name| Value::String(Arc::new(name))),
+        Name::Published(field) => {
+            published(run, field, fs).map(|text| Value::String(Arc::new(text)))
+        }
         // A run whose model reports no dynamic code runs none.
         Name::DynamicCode => match fact(run, models::DYNAMIC_CODE) {
             Some(truth) => known(truth),
@@ -509,6 +512,15 @@ fn gh_repository(run: &Run, fs: &FsView<'_>) -> Option<String> {
     models::gh::repository(parsed, run.gh.as_ref()?, || {
         fs.push(run.repository.as_ref()?, &[])
     })
+}
+
+/// Returns the text a run publishes in a field, reading a file the field comes from with a
+/// budget of its own, as [`located`] does, so that it cannot spend the walk's.
+fn published(run: &Run, field: &str, fs: &FsView<'_>) -> Option<String> {
+    let (_, published) = run.published.iter().find(|(name, _)| *name == field)?;
+    let work = std::cell::Cell::new(0);
+    let own = FsView { work: &work, ..*fs };
+    published.as_ref()?.published(|path| own.text(path))
 }
 
 /// Returns whether a rebase is in progress in a worktree, as git tells: `rebase-apply` in its

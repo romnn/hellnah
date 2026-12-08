@@ -178,6 +178,56 @@ examples = [
 ]
 ```
 
+## The text a call publishes
+
+A rule can read the text a call publishes, each field as one string that `matches()` searches:
+
+| Name | Commands that provide it |
+| --- | --- |
+| `git.message` | `git commit`, and `git tag` with `-m` or `-F` |
+| `gh.title` | `gh pr create`, `gh pr edit`, `gh issue create`, `gh issue edit`, `gh release create` |
+| `gh.body` | `gh pr create`, `gh pr edit`, `gh pr comment`, `gh pr review`, `gh issue create`, `gh issue edit`, `gh issue comment` |
+| `gh.notes` | `gh release create` |
+
+A field is known only in full. Its text comes from the command, as an option's value, a heredoc or
+a `$(cat <<'EOF' … EOF)` substitution, or from a file an option names: `-F`, `--body-file` or
+`--notes-file`. `hellnah` reads such a file only when it is a regular file of at most 64 KiB of
+UTF-8 that no earlier step of the command, nor one beside it, may have written. `-` reads stdin,
+which is known only when it is a heredoc or other text the command holds.
+
+git joins repeated `-m`s into paragraphs with an empty line between them and cleans the message up
+as it does by default: it drops whitespace at the ends of lines and extra empty lines, and for a tag
+the comment lines too. A tag message with a line starting with `#` is unknown, since the comment
+character is your configuration. gh publishes the last `--title`, `--body` or `--notes` as given.
+An edit publishes nothing of a field it leaves alone, so `gh pr edit 12 --body-file b.md` has
+`gh.title` `""`, unless it sets neither field and so prompts for them.
+
+A field is unknown where the program may take its text from elsewhere:
+
+- an editor, as `git commit` without a message, `git tag -a` and `-e` open, and gh's `--editor`;
+- `git commit` `-C`, `-c`, `--amend` without a new message, `--fixup` and `--squash`;
+- `--trailer`, `--signoff`, `--template` and `--cleanup`;
+- gh's prompts, `--web`, `--fill`, `--fill-first`, `--fill-verbose`, `--template` and `--recover`;
+- `--generate-notes` and `--notes-from-tag`;
+- stdin the command does not hold, both a text and a file option, and any word `hellnah` cannot
+  read;
+- a variable the command line sets for the program, which may point it at other hooks.
+
+Your own configuration is trusted, as a pager is: git's `prepare-commit-msg` and `commit-msg`
+hooks, `commit.template`, `commit.cleanup` and `trailer.*` may still change the message.
+
+```toml
+[[rule]]
+command = ["gh pr create", "gh pr edit", "gh pr comment", "gh issue comment"]
+when = 'gh.body.matches("gh[pousr]_[A-Za-z0-9]{36}")'
+then = "deny"
+reason = "A GitHub token does not belong in a public text."
+examples = [
+  { command = "gh pr comment 12 --body 'token ghp_0123456789abcdefghijklmnopqrstuvwxyz'", expect = "deny" },
+  { command = "gh pr comment 12 --body 'Fixed in #13.'", expect = "harness" },
+]
+```
+
 ## Files
 
 Besides the programs above, `hellnah` knows which files these programs read, write, delete, list or

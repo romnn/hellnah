@@ -19,8 +19,9 @@ use std::rc::Rc;
 use crate::repo::PushState;
 use std::sync::LazyLock;
 
+use super::published::{self, Cleanup, Published};
 use super::{Behavior, Child, fallback, join, literal};
-use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
+use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
 use crate::truth::Truth;
 
 /// Returns the facts a git subcommand defines.
@@ -246,8 +247,13 @@ const GLOBAL: &[Opt] = &[
     long("icase-pathspecs", Takes::Nothing),
 ];
 
-pub(super) fn behavior(args: &[Arg], assigned: &[String], exported: &BTreeSet<String>) -> Behavior {
-    let mut behavior = call(args);
+pub(super) fn behavior(
+    args: &[Arg],
+    stdin: &Stream,
+    assigned: &[String],
+    exported: &BTreeSet<String>,
+) -> Behavior {
+    let mut behavior = call(args, stdin);
     // `--paginate` starts a pager even where the output is no terminal.
     if behavior.leading.options.has("paginate") {
         behavior.other_changes = behavior.other_changes.or(Truth::Unknown);
@@ -349,7 +355,7 @@ fn config_elsewhere(rest: &[Arg]) -> bool {
 }
 
 /// What a git call does, its lists aside.
-fn call(args: &[Arg]) -> Behavior {
+fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     let mut cwd: Option<Arg> = None;
     let mut repository_paths = Vec::new();
     let mut opaque = None;
@@ -430,6 +436,11 @@ fn call(args: &[Arg]) -> Behavior {
     let rest = args.get(index..).unwrap_or_default();
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, facts) = run_subcommand(&command, rest);
+    if let ("commit" | "tag", Reading::Known(readings)) = (command.as_str(), &behavior.options)
+        && let [parsed] = readings.as_slice()
+    {
+        behavior.published = vec![(published::MESSAGE, message(&command, parsed, stdin))];
+    }
     behavior.leading = Leading {
         options: Parsed {
             items: globals,
@@ -454,8 +465,9 @@ fn call(args: &[Arg]) -> Behavior {
 }
 
 /// Adds the effects on the paths `--git-dir` and `--work-tree` name, which the parse knows are
-/// paths even when one starts with a dash, and places every path in the directory each `-C`
-/// leads to, where git reads a relative one; `init` enters its own directory first.
+/// paths even when one starts with a dash, and places every path, a message file's too, in the
+/// directory each `-C` leads to, where git reads a relative one; `init` enters its own
+/// directory first.
 fn place(
     behavior: Behavior,
     command: &str,
@@ -473,6 +485,15 @@ fn place(
     if let Some(directory) = directory {
         for effect in &mut behavior.effects {
             effect.path = join(directory, &effect.path);
+        }
+        for (_, field) in &mut behavior.published {
+            if let Some(Published {
+                source: published::Source::File(path),
+                ..
+            }) = field
+            {
+                *path = join(directory, path);
+            }
         }
     }
     behavior
@@ -499,6 +520,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "stash" => (stash(rest), Vec::new()),
         "branch" => branch(rest),
         "commit" => (read_with(rest, COMMIT), Vec::new()),
+        "tag" => (read_with(rest, TAG), Vec::new()),
         "rebase" => (read_with(rest, REBASE), Vec::new()),
         "merge" => (read_with(rest, MERGE), Vec::new()),
         "cherry-pick" => (read_with(rest, CHERRY_PICK.as_slice()), Vec::new()),
@@ -1431,6 +1453,83 @@ const COMMIT: &[Opt] = &[
     long("allow-empty-message", Takes::Nothing),
 ];
 
+/// The options of `git commit` that take the message from a source hellnah does not read, or
+/// add to it: an earlier commit, an editor, a template, trailers, or a cleanup other than the
+/// default.
+const COMMIT_UNREAD: &[&str] = &[
+    "reuse-message",
+    "reedit-message",
+    "fixup",
+    "squash",
+    "template",
+    "edit",
+    "trailer",
+    "signoff",
+    "cleanup",
+];
+
+/// The options of `git tag`, from git 2.56.
+const TAG: &[Opt] = &[
+    both('l', "list", Takes::Nothing),
+    short('n', Takes::Optional),
+    both('d', "delete", Takes::Nothing),
+    both('v', "verify", Takes::Nothing),
+    both('a', "annotate", Takes::Nothing),
+    both('m', "message", Takes::Value),
+    both('F', "file", Takes::Value),
+    long("trailer", Takes::Value),
+    both('e', "edit", Takes::Nothing),
+    both('s', "sign", Takes::Nothing),
+    long("cleanup", Takes::Value),
+    both('u', "local-user", Takes::Value),
+    both('f', "force", Takes::Nothing),
+    long("create-reflog", Takes::Nothing),
+    long("column", Takes::Optional),
+    long("contains", Takes::Value),
+    long("no-contains", Takes::Value),
+    long("merged", Takes::Value),
+    long("no-merged", Takes::Value),
+    long("omit-empty", Takes::Nothing),
+    long("sort", Takes::Value),
+    long("points-at", Takes::Value),
+    long("format", Takes::Value),
+    long("color", Takes::Optional),
+    both('i', "ignore-case", Takes::Nothing),
+];
+
+/// The options of `git tag` that open an editor or add to the message, or clean it up other
+/// than by default.
+const TAG_UNREAD: &[&str] = &["edit", "trailer", "cleanup"];
+
+/// Returns the message a `git commit` or an annotated `git tag` publishes, from `-m` or the last
+/// `-F`, or `None` where it is unknown, as where git opens an editor or refuses both.
+///
+/// Each `-m` is a paragraph.
+/// `git commit` ends each with a line break and adds one more between two, while `git tag`
+/// puts two line breaks between them, so their cleanup leaves one empty line between two
+/// paragraphs either way.
+fn message(command: &str, parsed: &Parsed, stdin: &Stream) -> Option<Published<Arg>> {
+    let (unread, cleanup) = if command == "commit" {
+        (COMMIT_UNREAD, Cleanup::Whitespace)
+    } else {
+        (TAG_UNREAD, Cleanup::Strip)
+    };
+    if parsed.uncertain() || unread.iter().any(|name| parsed.has(name)) {
+        return None;
+    }
+    let messages: Vec<&str> = parsed
+        .values("message")
+        .into_iter()
+        .map(Arg::literal)
+        .collect::<Option<_>>()?;
+    match (parsed.values("file").last(), messages.is_empty()) {
+        (Some(file), true) => return Published::file(file, stdin, cleanup),
+        (None, false) => {}
+        _ => return None,
+    }
+    Some(Published::text(messages.join("\n\n"), cleanup))
+}
+
 /// The options of `git rebase`, from git 2.56, its hidden ones included.
 const REBASE: &[Opt] = &[
     long("onto", Takes::Value),
@@ -2058,7 +2157,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::{CONFIG, behavior};
-    use crate::execution::Arg;
+    use crate::execution::{Arg, Stream};
 
     /// Returns the keys a git argv sets, as `git.config` lists them.
     fn config(words: &[&str], exported: &[&str]) -> Option<Vec<String>> {
@@ -2067,7 +2166,7 @@ mod tests {
             .map(|word| Arg::Literal((*word).to_owned()))
             .collect();
         let exported: BTreeSet<String> = exported.iter().map(|name| (*name).to_owned()).collect();
-        behavior(&args, &[], &exported)
+        behavior(&args, &Stream::Unknown, &[], &exported)
             .lists
             .into_iter()
             .find(|(name, _)| *name == CONFIG)

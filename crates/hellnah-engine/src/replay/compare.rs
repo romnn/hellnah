@@ -181,6 +181,7 @@ mod tests {
             repository: None,
             gh: None,
             from_path: Vec::new(),
+            published: Vec::new(),
         }))
     }
 

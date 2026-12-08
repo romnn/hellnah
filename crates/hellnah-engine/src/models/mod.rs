@@ -11,6 +11,7 @@ pub(crate) mod gh;
 pub(crate) mod git;
 mod kubectl;
 pub(crate) mod options;
+pub(crate) mod published;
 mod readers;
 mod search;
 mod sed;
@@ -85,6 +86,8 @@ pub(crate) struct Behavior {
     /// The programs the call runs by name from its `PATH` beside its children, such as the git
     /// gh asks for its repository, which must be ones the policy trusts.
     pub(crate) from_path: &'static [&'static str],
+    /// The fields the call publishes, such as a commit message.
+    pub(crate) published: published::Fields<Arg>,
 }
 
 /// A symlink a program makes.
@@ -125,6 +128,7 @@ impl Behavior {
             keeps_repositories: false,
             other_changes: Truth::Unknown,
             from_path: &[],
+            published: Vec::new(),
         }
     }
 
@@ -356,10 +360,11 @@ fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
         .or_else(|| match invocation.name {
             "git" => Some(git::behavior(
                 args,
+                invocation.stdin,
                 invocation.assigned,
                 invocation.exported,
             )),
-            "gh" => Some(gh::behavior(args)),
+            "gh" => Some(gh::behavior(args, invocation.stdin)),
             "kubectl" => Some(kubectl::behavior(args, invocation.assigned)),
             "tmux" => Some(tmux::behavior(args)),
             "uv" => Some(wrappers::uv(args, invocation.stdin)),

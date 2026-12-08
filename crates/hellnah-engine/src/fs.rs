@@ -252,8 +252,8 @@ pub(crate) struct Fixture {
     entries: BTreeMap<AbsPath, Entry>,
     /// The hard links it declares, each with the name of the file it links.
     hardlinks: BTreeMap<AbsPath, AbsPath>,
-    /// The first line of each file that has one, by the file's name.
-    lines: BTreeMap<AbsPath, String>,
+    /// What each file that has content holds, by the file's name.
+    contents: BTreeMap<AbsPath, String>,
     /// The FIFOs it declares, which name files that are not regular.
     fifos: BTreeSet<AbsPath>,
     /// The repositories it declares; a directory in none is in no repository.
@@ -301,7 +301,16 @@ impl Fixture {
     /// Adds a file the shell may execute whose first line is `line`, such as `#!/bin/sh`.
     pub(crate) fn add_script(&mut self, text: &str, line: &str) -> Option<()> {
         self.add_executable(text)?;
-        self.lines.insert(AbsPath::parse(text)?, line.to_owned());
+        self.contents
+            .insert(AbsPath::parse(text)?, format!("{line}\n"));
+        Some(())
+    }
+
+    /// Adds a file the shell may not execute that holds `content`.
+    pub(crate) fn add_file(&mut self, text: &str, content: &str) -> Option<()> {
+        self.add_path(text)?;
+        self.contents
+            .insert(AbsPath::parse(text)?, content.to_owned());
         Some(())
     }
 
@@ -410,7 +419,7 @@ impl Filesystem for Fixture {
         })
     }
 
-    /// A declared file's first line, if it has one.
+    /// A declared file's content, empty unless the fixture gives it.
     fn head(&self, path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
         let file = self.file(path);
         let Some(Entry::File { .. }) = self.entries.get(file) else {
@@ -420,9 +429,9 @@ impl Filesystem for Fixture {
             return None;
         }
         let mut head = self
-            .lines
+            .contents
             .get(file)
-            .map(|line| format!("{line}\n").into_bytes())
+            .map(|content| content.clone().into_bytes())
             .unwrap_or_default();
         head.truncate(limit);
         Some(head)
@@ -487,6 +496,10 @@ const MAX_ENTRIES_READ: u32 = 4096;
 
 /// How many bytes of a file Linux reads for its `#!` line.
 const SHEBANG_LIMIT: usize = 256;
+
+/// How many bytes of text one file may hold for a field a call publishes, beyond which the
+/// field is unknown.
+const TEXT_LIMIT: usize = 64 * 1024;
 
 /// Paths that earlier commands on the same path of the walk may have changed.
 ///
@@ -963,6 +976,19 @@ impl FsView<'_> {
     /// the filesystem shows.
     pub(crate) fn reads_as_shown(&self, path: &AbsPath) -> bool {
         self.fs.head(path, 0).is_some() && self.unchanged(path)
+    }
+
+    /// Returns the text of the regular file at a resolved path, when no change the command made
+    /// may have reached it and it holds at most [`TEXT_LIMIT`] bytes of UTF-8.
+    pub(crate) fn text(&self, path: &AbsPath) -> Option<String> {
+        if !self.unchanged(path) {
+            return None;
+        }
+        let head = self.trace.lookups.head(self.fs, path, TEXT_LIMIT + 1)?;
+        if head.len() > TEXT_LIMIT {
+            return None;
+        }
+        String::from_utf8(head.to_vec()).ok()
     }
 
     /// Returns whether a resolved path names an unchanged file the kernel runs itself, rather

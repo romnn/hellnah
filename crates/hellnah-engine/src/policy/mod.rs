@@ -159,6 +159,9 @@ struct FixtureFile {
     /// Files every user may execute, with their first line, such as `#!/bin/sh`.
     #[serde(default)]
     scripts: BTreeMap<String, String>,
+    /// Files nobody may execute, with what they hold.
+    #[serde(default)]
+    files: BTreeMap<String, String>,
     /// Symlinks and their targets.
     #[serde(default)]
     links: BTreeMap<String, String>,
@@ -574,6 +577,11 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
         fixture
             .add_script(path, line)
             .ok_or_else(|| absolute("script", path))?;
+    }
+    for (path, content) in &file.files {
+        fixture
+            .add_file(path, content)
+            .ok_or_else(|| absolute("file", path))?;
     }
     for (link, target) in &file.links {
         fixture

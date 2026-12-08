@@ -263,6 +263,12 @@ Whether a harness gives a command a terminal:
   where the host is surely github.com; the
   [commands]({{< ref "commands.md#the-repository-a-call-requests" >}}) say how each program
   chooses it and where it stays unknown;
+- `git.message` for `git commit` and `git tag`, `gh.title` and `gh.body` for gh's pull requests,
+  issues and comments, and `gh.notes` for `gh release create`: the whole text the call publishes,
+  known only where `hellnah` reads all of it, from the command or a file it names. Your hooks and
+  git's message settings are trusted as a pager is. The
+  [commands]({{< ref "commands.md#the-text-a-call-publishes" >}}) list which provide each and
+  where it is unknown;
 - `args`, the call's words after the program, but for the words the rule's `command` names, so
   options before a subcommand stay: under `command = "git reset"`, `git -C . reset --hard` gives
   `["-C", ".", "--hard"]`. It is unknown when any word is;
@@ -298,6 +304,15 @@ Whether a harness gives a command a terminal:
   of the name's type, `.all()` and `.exists()` over a list, and `startsWith`, `endsWith` and
   `matches` with a string in quotes. `matches` searches with a regular expression, so `^(…)$`
   makes it match the whole string.
+
+So a rule can deny a commit whose message credits a model, wherever the message's lines say so:
+
+```toml
+[[rule]]
+command = "git commit"
+when = 'git.message.matches("(?im)^co-authored-by: .*(claude|codex)")'
+then = "deny"
+```
 
 Arithmetic, `?:`, `has()`, indexing such as `args[0]` and building strings fail the load, as do a
 name the subject does not provide, a value of the wrong type and a pattern that does not compile.

@@ -4371,3 +4371,236 @@ fn read_only_needs_a_model() {
     .map(|err| err.to_string());
     expect_that!(error, some(contains_substring("`tailscale` has no model")));
 }
+
+/// Asserts what each command gets under `policy`, with the reasons of any that differ.
+fn assert_decisions_under(policy: &Policy, cases: &[(&str, Expect)]) {
+    for &(command, expected) in cases {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+}
+
+/// `git.message` is the whole message a commit or an annotated tag publishes, as git assembles
+/// it from `-m`, a `-F` file or stdin and cleans it up, and unknown wherever a part of it comes
+/// from somewhere hellnah does not read. A deny rule asks where it is unknown.
+#[gtest]
+fn git_message_is_the_whole_message() -> Result<()> {
+    // One byte over the cap on a file's text.
+    let big = "a".repeat(64 * 1024 + 1);
+    let policy = Policy::parse(&formatdoc! {r#"
+        [fixture]
+        paths = ["/w/sub/"]
+        executables = ["/usr/bin/git", "/usr/bin/cat"]
+        files = {{ "/w/credited" = "feat: x\n\nCo-authored-by: Claude <c@x>\n", "/w/plain" = "fix: y\n", "/w/big" = "{big}" }}
+        links = {{ "/w/link" = "credited" }}
+        fifos = ["/w/pipe"]
+
+        [[rule]]
+        command = ["git commit", "git tag"]
+        when = 'git.message.matches("(?im)^co-authored-by: .*(claude|codex)")'
+        then = "deny"
+
+        [[rule]]
+        command = ["git commit", "git tag"]
+        when = 'git.message == "feat: x\n\nbody\n"'
+        then = "ask"
+    "#})?;
+    assert_decisions_under(
+        &policy,
+        &[
+            // Inline messages
+            ("git commit -m 'fix: y'", Defer),
+            (
+                "git commit -m 'feat: x' -m 'Co-authored-by: Claude <c@x>'",
+                Deny,
+            ),
+            // git joins `-m`s into paragraphs and cleans up the whitespace, so these publish
+            // exactly the message the second rule names.
+            ("git commit -m 'feat: x' -m body", Ask),
+            ("git commit -m 'feat: x  ' -m '' -m body", Ask),
+            ("git commit -m $'\\nfeat: x\\n\\n\\n' -m body", Ask),
+            ("git tag -a v1 -m 'feat: x' -m body", Ask),
+            ("git tag v1 -m 'Co-authored-by: Codex'", Deny),
+            ("git commit --amend -m 'fix: y'", Defer),
+            // Files, from where `-C` leads and through a link
+            ("git commit -F credited", Deny),
+            ("git commit --file=plain", Defer),
+            ("git -C sub commit -F ../credited", Deny),
+            ("git commit -F link", Deny),
+            ("git tag -a v1 -F credited", Deny),
+            // A heredoc on stdin, and one in a substitution, arrive as text.
+            ("git commit -F - <<'EOF'\nCo-authored-by: Codex\nEOF", Deny),
+            (
+                "git commit -m \"$(cat <<'EOF'\nfeat: x\n\nCo-authored-by: Claude <c@x>\nEOF\n)\"",
+                Deny,
+            ),
+            // A part hellnah cannot read
+            ("git commit -m \"$msg\"", Ask),
+            ("git commit -m 'fix: y' -m \"$(date)\"", Ask),
+            ("git commit -F -", Ask),
+            ("git commit -F ''", Ask),
+            ("git commit $flags -m 'fix: y'", Ask),
+            ("git commit -F missing", Ask),
+            ("git commit -F pipe", Ask),
+            ("git commit -F big", Ask),
+            // A file the same command writes, or one a step beside it may.
+            ("printf 'fix: y\\n' > plain; git commit -F plain", Ask),
+            ("echo x >> plain && git commit -F plain", Ask),
+            ("mv credited plain && git commit -F plain", Ask),
+            ("printf x > plain | git commit -F plain", Ask),
+            ("git commit -F plain & printf x > plain", Unknown),
+            // Sources hellnah does not read: an editor, an earlier commit, a template,
+            // trailers and other cleanups.
+            ("git commit", Ask),
+            ("git commit --amend", Ask),
+            ("git commit -e -m 'fix: y'", Ask),
+            ("git commit -C HEAD", Ask),
+            ("git commit -c HEAD", Ask),
+            ("git commit --fixup HEAD -m 'fix: y'", Ask),
+            ("git commit --squash=HEAD -m 'fix: y'", Ask),
+            ("git commit -t plain -m 'fix: y'", Ask),
+            ("git commit -s -m 'fix: y'", Ask),
+            (
+                "git commit --trailer 'Co-authored-by: Claude' -m 'fix: y'",
+                Ask,
+            ),
+            ("git commit --cleanup=verbatim -m 'fix: y'", Ask),
+            ("git tag -a v1", Ask),
+            ("git tag v1 -e -m 'fix: y'", Ask),
+            ("git tag v1 --trailer 'a: b' -m 'fix: y'", Ask),
+            ("git tag v1 --cleanup=verbatim -m 'fix: y'", Ask),
+            // git refuses `-m` with `-F`.
+            ("git commit -m 'fix: y' -F plain", Ask),
+            // The comment character is configuration hellnah does not read.
+            ("git tag v1 -m '# fix: y'", Ask),
+            // A variable set for git alone may point it at other hooks.
+            ("GIT_CONFIG_COUNT=0 git commit -m 'fix: y'", Ask),
+        ],
+    );
+    Ok(())
+}
+
+/// A decision reads at most 1 MiB of files for published text, in reads of the cap on one file,
+/// and reads each file once however many rules and shell readings ask for it.
+#[gtest]
+fn published_files_are_read_within_a_budget() -> Result<()> {
+    let files: Vec<String> = (1..=15)
+        .map(|index| format!(r#""/w/p{index}" = "fix: y\n""#))
+        .collect();
+    let policy = Policy::parse(&formatdoc! {r#"
+        [fixture]
+        executables = ["/usr/bin/git"]
+        files = {{ {files}, "/w/credited" = "Co-authored-by: Codex\n" }}
+
+        [[rule]]
+        command = "git commit"
+        when = 'git.message.matches("(?im)^co-authored-by: .*codex")'
+        then = "deny"
+
+        [[rule]]
+        command = "git commit"
+        when = 'git.message.matches("wip")'
+        then = "ask"
+    "#, files = files.join(", ")})?;
+    let commits = |count: usize| -> String {
+        (1..=count)
+            .map(|index| format!("git commit -F p{index}"))
+            .chain(["git commit -F credited".to_owned()])
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    // Fifteen files fit, the sixteenth does not.
+    let fifteen = commits(14);
+    let sixteen = commits(15);
+    assert_decisions_under(&policy, &[(&fifteen, Deny), (&sixteen, Ask)]);
+    Ok(())
+}
+
+/// `gh.title`, `gh.body` and `gh.notes` are the fields a gh call publishes: the last value of
+/// the option, or all of the file it names, and unknown where gh may take a field from a prompt,
+/// an editor, the browser, a template or commits.
+#[gtest]
+fn gh_fields_are_whole() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [fixture]
+        executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/cat"]
+        files = { "/w/token" = "see ghp_abcdefgh\n", "/w/clean" = "fine\n" }
+
+        [[rule]]
+        command = [
+            "gh pr create",
+            "gh pr edit",
+            "gh pr comment",
+            "gh pr review",
+            "gh issue create",
+            "gh issue edit",
+            "gh issue comment",
+        ]
+        when = 'gh.body.matches("ghp_[A-Za-z0-9]{8}")'
+        then = "deny"
+
+        [[rule]]
+        command = ["gh pr create", "gh pr edit", "gh issue create", "gh issue edit", "gh release create"]
+        when = 'gh.title.matches("(?i)claude")'
+        then = "deny"
+
+        [[rule]]
+        command = "gh release create"
+        when = 'gh.notes.matches("(?i)claude")'
+        then = "deny"
+    "#})?;
+    assert_decisions_under(
+        &policy,
+        &[
+            // Inline fields, the last of each
+            ("gh pr create -t 'fix: y' -b fine", Defer),
+            ("gh pr create -t 'fix: y' -b 'see ghp_abcdefgh'", Deny),
+            ("gh pr create -t 'Claude did it' -b fine", Deny),
+            ("gh pr create -t 'Claude did it' -t 'fix: y' -b fine", Defer),
+            ("gh issue create --title=x --body=ghp_abcdefgh", Deny),
+            ("gh pr comment 5 -b ghp_abcdefgh", Deny),
+            ("gh pr review 5 --approve -b fine", Defer),
+            ("gh release create v1 -t v1 -n 'Thanks, Claude'", Deny),
+            // Files and stdin
+            ("gh pr create -t x --body-file token", Deny),
+            ("gh pr create -t x -F clean", Defer),
+            ("gh issue comment 5 --body-file token", Deny),
+            ("gh release create v1 -t v1 --notes-file clean", Defer),
+            ("gh pr comment 5 -F - <<'EOF'\nghp_abcdefgh\nEOF", Deny),
+            (
+                "gh pr create -t x -b \"$(cat <<'EOF'\nsee ghp_abcdefgh\nEOF\n)\"",
+                Deny,
+            ),
+            // An edit publishes nothing of a field it leaves alone, unless it sets none.
+            ("gh pr edit 5 -b fine", Defer),
+            ("gh issue edit 5 -t 'fix: y'", Defer),
+            ("gh pr edit 5 --add-label x", Ask),
+            ("gh pr edit 5 -t fine -b \"$body\"", Ask),
+            // A part hellnah cannot read
+            ("gh pr create -t x -b \"$body\"", Ask),
+            ("gh pr create $flags -t x -b fine", Ask),
+            ("gh pr create -t x --body-file -", Ask),
+            ("gh pr create -t x -F missing", Ask),
+            ("gh pr comment 5 -b fine -F clean", Ask),
+            ("printf ghp_abcdefgh > clean; gh pr comment 5 -F clean", Ask),
+            // Sources hellnah does not read
+            ("gh pr create -b fine", Ask),
+            ("gh pr create -t x --fill", Ask),
+            ("gh pr create -t x -b fine --fill-first", Ask),
+            ("gh pr create -t x -b fine --recover f", Ask),
+            ("gh pr create -t x -b fine --web", Ask),
+            ("gh pr create -t x -b fine -T tpl", Ask),
+            ("gh issue create -t x -b fine --editor", Ask),
+            ("gh pr comment 5 --editor", Ask),
+            ("gh pr review 5 --approve", Ask),
+            ("gh release create v1 -t v1 --generate-notes", Ask),
+            ("gh release create v1 -t v1 -n x --notes-from-tag", Ask),
+        ],
+    );
+    Ok(())
+}

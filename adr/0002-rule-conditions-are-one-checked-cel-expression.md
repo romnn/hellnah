@@ -39,10 +39,10 @@ these bad forms", so an option nobody listed falls to `else`.
 
 - `&&`, `||`, `!` and parentheses;
 - hellnah's predicates, each taking strings or a `[let]` list and meaning "any of": `flag()` and
-  `value()`, `arg()`, `runs_in()`, `inside()` for an `access` rule's path, `says()` and `check()`;
+  `value()`, `arg()`, `runs_in()`, `inside()` for an `access` rule's path, and `check()`;
 - typed names: those every call has, such as `flags`, `args`, `read_only` and `dynamic_code`, and
-  names in a namespace of the program that provides them, such as `git.force`, `git.pushed` and
-  `git.checkout`;
+  names in a namespace of the program that provides them, such as `git.force`, `git.pushed`,
+  `git.checkout` and the text a call publishes, such as `git.message`;
 - `in` against a list, `==` and `!=` between a name and a value of its type, `.all()` and
   `.exists()` over a list name, and `startsWith`, `endsWith` and `matches` with a literal argument.
 
