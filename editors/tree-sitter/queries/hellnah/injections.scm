@@ -1,6 +1,6 @@
 ; The value of every `when` key is a CEL expression, which the TOML grammar parses as one string.
 ; Each pattern strips the string's quotes by offsets, with Neovim's `#offset!` directive. An
-; editor without the directive, such as Helix, uses the grammar in `../../grammar` instead.
+; editor without the directive, such as Helix, uses `../../helix` instead.
 
 ; A `when` value in a triple-quoted string, without its quotes.
 ((pair

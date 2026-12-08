@@ -387,31 +387,32 @@ vim.api.nvim_create_autocmd("FileType", {
 })
 ```
 
-Helix has no `#offset!` directive, so it takes `editors/tree-sitter/grammar` instead: TOML's
-grammar, renamed `hellnah`, whose strings start and end in nodes of their own, so that Helix
-leaves every form of string's quotes out of the injection with its other child nodes. It works
-in any editor that loads a tree-sitter grammar. Install its queries and the CEL highlights:
+Helix has no `#offset!` directive, so it takes the queries in `editors/tree-sitter/helix` on
+[romnn/tree-sitter-toml](https://github.com/romnn/tree-sitter-toml), TOML's grammar with each
+multi-line string's closing quotes in a node of their own. Helix leaves a string's child nodes
+out of the injection, so it strips every form of string's quotes without offsets, and the grammar
+parses TOML as the original does. Install the queries and the CEL highlights:
 
 ```sh
 mkdir -p ~/.config/helix/runtime/queries/hellnah ~/.config/helix/runtime/queries/cel
-cp editors/tree-sitter/grammar/queries/*.scm ~/.config/helix/runtime/queries/hellnah/
+cp editors/tree-sitter/helix/queries/hellnah/*.scm ~/.config/helix/runtime/queries/hellnah/
 curl -fsSL https://raw.githubusercontent.com/bufbuild/tree-sitter-cel/fd2e8efaa07e71e46dcc1d5c4c85556a742d8c36/queries/highlights.scm \
   > ~/.config/helix/runtime/queries/cel/highlights.scm
 ```
 
-then add both languages, with the grammar from the hellnah repository, and build the grammars with
-`hx --grammar fetch && hx --grammar build`:
+then add the languages and grammars, and build them with `hx --grammar fetch && hx --grammar build`:
 
 ```toml {title="~/.config/helix/languages.toml"}
 [[language]]
 name = "hellnah"
 scope = "source.hellnah"
 file-types = [{ glob = "**/hellnah/*.toml" }]
+grammar = "toml"
 comment-token = "#"
 
 [[grammar]]
-name = "hellnah"
-source = { git = "https://github.com/romnn/hellnah", rev = "main", subpath = "editors/tree-sitter/grammar" }
+name = "toml"
+source = { git = "https://github.com/romnn/tree-sitter-toml", rev = "34d04b9f230128009d3874da40e091d4f3ed05c1" }
 
 [[language]]
 name = "cel"
@@ -423,8 +424,9 @@ name = "cel"
 source = { git = "https://github.com/bufbuild/tree-sitter-cel", rev = "fd2e8efaa07e71e46dcc1d5c4c85556a742d8c36" }
 ```
 
-Another editor that cannot load a second grammar can add `queries/hellnah/injections.scm` to its
-TOML queries instead, if it runs `#offset!`, which marks every `when` in any TOML file as CEL.
+Another editor that cannot load the TOML grammar under a second name can add one of the two
+`injections.scm` files to its TOML queries instead, which marks every `when` in any TOML file as
+CEL.
 
 The editors leave a basic string's escapes out of what they highlight as CEL, so
 `"\"a\" == \"a\""` reads as `a == a`: write a condition that holds a double quote in a literal
