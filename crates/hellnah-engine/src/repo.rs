@@ -88,8 +88,9 @@ const BUDGET: Duration = Duration::from_secs(1);
 /// A push lookup: where git starts, and the names the push's sources give.
 type PushQuery = (Probe, Vec<String>);
 
-/// The repositories and files a decision has looked up, across every shell reading of its
-/// command, so that each is asked once and all of them within one budget.
+/// What a decision has looked up, across every shell reading of its command: the repositories
+/// and files, so that each is asked once and all of them within one budget, and the name each
+/// entry was first read under.
 #[derive(Default)]
 pub(crate) struct Lookups {
     answers: RefCell<BTreeMap<Probe, Option<Arc<Repo>>>>,
@@ -109,10 +110,11 @@ impl Lookups {
     /// Records that the decision read `file` under `path`, and returns whether that is the
     /// only name it read the entry under.
     ///
-    /// A file that is not a directory may have names in other directories, its hard links,
-    /// which a change reaches by the file. Any other second name is one the filesystem gives
-    /// the same entry, as one that folds case or mounts a directory twice does, under which
-    /// what the walk records by name does not hold.
+    /// A file that is not a directory may have other names, its hard links, which a change
+    /// reaches by the file, so only a name that may spell its first one another way is a second
+    /// name of one entry, as a filesystem that folds case gives. A directory has no hard links,
+    /// so any second name of it is one, as a directory mounted twice has. What the walk records
+    /// by name does not hold under such a name.
     pub(crate) fn one_name(&self, file: FileId, path: &AbsPath, directory: bool) -> bool {
         let mut names = self.names.borrow_mut();
         match names.get(&file) {
@@ -121,7 +123,8 @@ impl Lookups {
                 true
             }
             Some((first, first_directory)) => {
-                first == path || !directory && !*first_directory && first.parent() != path.parent()
+                let respelled = first.may_be_at_or_below(path) && path.may_be_at_or_below(first);
+                first == path || !directory && !*first_directory && !respelled
             }
         }
     }

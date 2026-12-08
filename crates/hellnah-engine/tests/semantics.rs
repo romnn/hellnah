@@ -1955,9 +1955,6 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
     Ok(())
 }
 
-/// A write reaches a file through every name it has, so after one through a hard link, or to
-/// the interpreter a script names, the program is no longer known to be the one `programs`
-/// trusts, while a write to another file leaves it trusted.
 /// On a filesystem that takes two names for one entry, as one that folds case does, what the
 /// walk records under one name holds for the other: an entry it reads under both is unknown,
 /// and so is a missing name a change may have made under another (#187).
@@ -1970,6 +1967,7 @@ fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
 
             [let]
             kept = ["/h/**"]
+            repositories = ["**/.git", "**/.git/**"]
 
             [fixture]
             case_insensitive = {fold}
@@ -1979,6 +1977,7 @@ fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
               "/usr/bin/rm", "/w/bin/tool",
             ]
             paths = ["/w/replacement", "/w/notes.txt"]
+            hardlinks = [["/usr/bin/cat", "/usr/bin/head"]]
 
             [[rule]]
             command = "*"
@@ -1987,6 +1986,11 @@ fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
             [[rule]]
             access = "read"
             when = "inside(kept)"
+            then = "deny"
+
+            [[rule]]
+            access = "delete"
+            when = "inside(repositories)"
             then = "deny"
         "#}
     };
@@ -2030,6 +2034,11 @@ fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
             "mkdir ./Build && cp ./replacement ./Build/tool && ./build/tool",
             Defer,
         ),
+        // A tree removed under a name a step made another way may hold what that step made.
+        (&folding, "mkdir -p ./X/.git && rm -rf ./x", Unknown),
+        (&folding, "rm -rf ./x | mkdir -p ./X/.git", Unknown),
+        // Hard links in one directory are two names of one file, not one name spelled twice.
+        (&folding, "cat ./notes.txt && head ./notes.txt", Allow),
         // Commands that name each entry one way keep their answers.
         (&folding, "./bin/tool", Allow),
         (&folding, "printf x > ./notes.txt; ./bin/tool", Allow),
@@ -2080,6 +2089,9 @@ fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
     Ok(())
 }
 
+/// A write reaches a file through every name it has, so after one through a hard link, or to
+/// the interpreter a script names, the program is no longer known to be the one `programs`
+/// trusts, while a write to another file leaves it trusted.
 /// A write the walk cannot place reaches only files with another name, unless the command may
 /// have made that name first.
 #[gtest]

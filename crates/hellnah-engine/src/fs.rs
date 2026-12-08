@@ -1133,8 +1133,10 @@ impl FsView<'_> {
                 // that a change recorded at it holds there alone.
                 if link.is_none()
                     && let Some(entry) = self.fs.entry(&next)
-                    && entry != Entry::Missing
-                    && !self.one_name(&next, &entry)
+                    && !match entry {
+                        Entry::Missing => !self.changes.may_have_made(&next),
+                        entry => self.one_name(&next, &entry),
+                    }
                 {
                     return None;
                 }
