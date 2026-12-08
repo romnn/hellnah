@@ -218,7 +218,12 @@ fn conditions_outside_the_subset_do_not_load() {
         (
             "args.exists(git, git.force)",
             &push,
-            "`git` is a string, which has no fields",
+            "`git` is a built-in name; give the variable another",
+        ),
+        (
+            "args.exists(read_only, read_only == \"x\")",
+            &push,
+            "`read_only` is a built-in name; give the variable another",
         ),
         ("args.exists(a, flag(a))", &push, "changes with the list"),
         (

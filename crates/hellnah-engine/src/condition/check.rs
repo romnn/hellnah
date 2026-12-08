@@ -317,6 +317,17 @@ impl<'a> Walk<'a> {
             )
         })?;
         self.expect(&comprehension.iter_range, Type::Strings)?;
+        // A variable never hides a built-in name, so a name means the same everywhere in a
+        // condition.
+        if names::is_built_in(&comprehension.iter_var) {
+            return Err(reject(
+                node,
+                format!(
+                    "`{}` is a built-in name; give the variable another",
+                    comprehension.iter_var
+                ),
+            ));
+        }
         self.locals.push(comprehension.iter_var.clone());
         let checked = self.expect(body, Type::Bool);
         self.locals.pop();

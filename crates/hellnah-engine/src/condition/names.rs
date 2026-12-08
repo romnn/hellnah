@@ -182,7 +182,7 @@ pub(super) const RETIRED: &[Retired] = &[
     Retired {
         name: "git.interactive",
         replacement: Replacement::Recipe(
-            r#"write `flag("--interactive", "--patch")` in a rule on `command = ["git add", "git commit", "git stash", "git reset", "git checkout", "git restore", "git clean"]`; it misses `git add --edit`, which `flag("--edit")` reads"#,
+            r#"write `flag("--interactive", "--patch")` in a rule on `command = ["git add", "git commit", "git reset", "git checkout", "git restore", "git clean"]`; it misses `git add --edit`, which `flag("--edit")` reads; on `command = "git stash"` the same condition also reads `git stash -p`, but is unknown for `git stash show` and `git stash list`, whose options hellnah does not read, so a deny there asks on them"#,
         ),
     },
     Retired {
