@@ -1,0 +1,17 @@
+{
+  "grammars": [
+    {
+      "name": "hellnah",
+      "camelcase": "Hellnah",
+      "scope": "source.hellnah",
+      "file-types": [],
+      "highlights": ["queries/highlights.scm"],
+      "injections": ["queries/injections.scm"]
+    }
+  ],
+  "metadata": {
+    "version": "0.7.0",
+    "license": "MIT",
+    "description": "TOML for hellnah policies, whose strings start and end in nodes of their own"
+  }
+}

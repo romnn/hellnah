@@ -1,11 +1,12 @@
-"""Checks that the injection query marks the value of every `when` in policy files as CEL.
+"""Checks that an injection query marks the value of every `when` in policy files as CEL.
 
-Usage: check.py TOML_GRAMMAR CEL_GRAMMAR QUERIES POLICY...
+Usage: check.py GRAMMAR CEL_GRAMMAR QUERIES POLICY...
 
-The query runs over each policy with the TOML grammar. The check then requires each pattern to
-inject CEL with one offset, one injected range for each `when` the TOML holds, each range to be
-the text between the string's quotes, and each value to parse as CEL without an error. The query
-Helix gets, without its offsets, must inject one range for each `when` too.
+The query runs over each policy with the grammar. The check then requires each pattern to inject
+CEL, one injected range for each `when` the TOML holds, and each range to be the text between
+the string's quotes. A pattern with `#offset!` moves its range, as Neovim does, and one without
+leaves the string's child nodes out, as editors do: its quotes and a basic string's escapes.
+Every value must also parse as CEL without an error.
 """
 
 import re
@@ -17,10 +18,12 @@ from pathlib import Path
 
 PATTERN = re.compile(r"^\s*pattern: (\d+)$")
 CAPTURE = re.compile(
-    r"capture: (?:\d+ - )?injection\.content, start: \((\d+), (\d+)\), end: \((\d+), (\d+)\)"
+    r"capture: (?:\d+ - )?(injection\.content|child), start: \((\d+), (\d+)\), "
+    r"end: \((\d+), (\d+)\)"
 )
 OFFSET = re.compile(r"#offset! @injection\.content (-?\d+) (-?\d+) (-?\d+) (-?\d+)")
-LANGUAGE = re.compile(r'#set! injection\.language "([^"]*)"')
+LANGUAGE = re.compile(r'#set! "?injection\.language"? "?([^")\s]*)')
+ESCAPE = re.compile(r'\\([btnfr"\\]|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[ \t]*\r?\n)')
 
 
 def tree_sitter(*args: str) -> subprocess.CompletedProcess[str]:
@@ -50,70 +53,89 @@ def patterns(query: str) -> list[str]:
     return found
 
 
-def injected(toml: Path, query: Path, policy: Path, offsets: list) -> list[tuple[str, str]]:
-    """Returns each range the query injects as CEL, as written and with its pattern's offsets
-    applied; the CLI reports ranges without them."""
-    result = tree_sitter("query", "-p", str(toml), str(query), str(policy))
+def captures(grammar: Path, query: str, policy: Path) -> list[tuple[int, str, tuple, tuple]]:
+    """Returns each capture of the query on the policy: its pattern, name, start and end."""
+    with tempfile.NamedTemporaryFile("w", suffix=".scm") as file:
+        file.write(query)
+        file.flush()
+        result = tree_sitter("query", "-p", str(grammar), file.name, str(policy))
     if result.returncode != 0:
         sys.exit(f"tree-sitter query failed on {policy}:\n{result.stderr}")
-    rows = policy.read_bytes().split(b"\n")
-    pattern = None
-    texts = []
+    found, pattern = [], None
     for line in result.stdout.splitlines():
-        if found := PATTERN.match(line):
-            pattern = int(found[1])
-        elif found := CAPTURE.search(line):
-            start_row, start_column, end_row, end_column = map(int, found.groups())
-            row_offset, column_offset, end_row_offset, end_column_offset = offsets[pattern]
-            raw = text(rows, start_row, start_column, end_row, end_column)
+        if match := PATTERN.match(line):
+            pattern = int(match[1])
+        elif match := CAPTURE.search(line):
+            row, column, end_row, end_column = map(int, match.groups()[1:])
+            found.append((pattern, match[1], (row, column), (end_row, end_column)))
+    return found
+
+
+def injected(grammar: Path, query: str, policy: Path, offsets: list) -> list[tuple[str, str, bool]]:
+    """Returns each range the query injects as CEL, as written and as the editor shows it, and
+    whether the editor leaves the string's children out of it."""
+    rows = policy.read_bytes().split(b"\n")
+    children = [
+        (start, end)
+        for _, _, start, end in captures(grammar, "(string _ @child)", policy)
+    ]
+    texts = []
+    for pattern, name, start, end in captures(grammar, query, policy):
+        if name != "injection.content":
+            continue
+        raw = text(rows, start, end)
+        offset = offsets[pattern]
+        if offset:
             shown = text(
                 rows,
-                start_row + row_offset,
-                start_column + column_offset,
-                end_row + end_row_offset,
-                end_column + end_column_offset,
+                (start[0] + offset[0], start[1] + offset[1]),
+                (end[0] + offset[2], end[1] + offset[3]),
             )
-            texts.append((raw, shown))
+        else:
+            # The text between the children inside the range.
+            shown, at = "", start
+            for child_start, child_end in sorted(children):
+                if start <= child_start and child_end <= end:
+                    shown += text(rows, at, child_start)
+                    at = child_end
+            shown += text(rows, at, end)
+        texts.append((raw, shown, not offset))
     return texts
 
 
-def text(rows: list[bytes], start_row: int, start_column: int, end_row: int, end_column: int) -> str:
+def text(rows: list[bytes], start: tuple, end: tuple) -> str:
     """Returns the text between two positions, whose columns count bytes."""
-    lines = rows[start_row : end_row + 1]
-    lines[-1] = lines[-1][:end_column]
-    lines[0] = lines[0][start_column:]
+    lines = rows[start[0] : end[0] + 1]
+    lines[-1] = lines[-1][: end[1]]
+    lines[0] = lines[0][start[1] :]
     return b"\n".join(lines).decode()
 
 
 def main() -> None:
-    toml, cel, queries, *policies = map(Path, sys.argv[1:])
-    query = queries / "injections.scm"
+    grammar, cel, queries, *policies = map(Path, sys.argv[1:])
+    query = (queries / "injections.scm").read_text()
     failures, offsets = [], []
-    for index, pattern in enumerate(patterns(query.read_text())):
+    for index, pattern in enumerate(patterns(query)):
         found = OFFSET.findall(pattern)
-        if LANGUAGE.findall(pattern) != ["cel"] or len(found) != 1:
-            failures.append(f"pattern {index} must inject cel with one offset")
-        offsets.append(tuple(map(int, found[0])) if found else (0, 0, 0, 0))
+        if LANGUAGE.findall(pattern) != ["cel"] or len(found) > 1:
+            failures.append(f"pattern {index} must inject cel, with at most one offset")
+        offsets.append(tuple(map(int, found[0])) if found else None)
     with tempfile.TemporaryDirectory() as scratch:
-        # What Helix runs: the query without its offsets, which Helix rejects.
-        helix = Path(scratch) / "helix.scm"
-        helix.write_text("".join(
-            line for line in query.read_text().splitlines(keepends=True) if "#offset!" not in line
-        ))
         values = []
         for policy in policies:
             expected = whens(tomllib.loads(policy.read_text()))
-            found = injected(toml, query, policy, offsets)
+            found = injected(grammar, query, policy, offsets)
             if len(found) != expected:
                 failures.append(f"{policy}: {expected} `when` values, {len(found)} injected")
-            if len(injected(toml, helix, policy, [(0, 0, 0, 0)] * len(offsets))) != expected:
-                failures.append(f"{policy}: the query without offsets misses a `when`")
-            for raw, shown in found:
+            for raw, shown, without_children in found:
                 quotes = 3 if raw.startswith(("'''", '"""')) else 1
-                if shown != raw[quotes:-quotes]:
+                inner = raw[quotes:-quotes]
+                # Editors leave a basic string's escapes out with its other children.
+                if without_children and raw.startswith('"'):
+                    inner = ESCAPE.sub("", inner)
+                if shown != inner:
                     failures.append(f"{policy}: injected {shown!r} from {raw!r}")
-                # The editor shows the text as written; the CEL check reads the value TOML
-                # gives, which differs only in a basic string's escapes.
+                # The CEL check reads the value TOML gives.
                 path = Path(scratch) / f"{len(values)}.cel"
                 path.write_text(tomllib.loads(f"v = {raw}")["v"])
                 values.append(str(path))
@@ -121,7 +143,7 @@ def main() -> None:
             failures.append("a `when` does not parse as CEL")
     if failures:
         sys.exit("\n".join(failures))
-    print(f"every `when` in {len(policies)} policies is injected as CEL")
+    print(f"every `when` in {len(policies)} policies is injected as CEL by {queries}")
 
 
 if __name__ == "__main__":

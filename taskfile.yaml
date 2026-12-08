@@ -164,9 +164,17 @@ tasks:
                       git -C "$dir" fetch -q --depth 1 "$2" "$3"
                       git -C "$dir" checkout -q FETCH_HEAD
                   fi
+            # The queries for Neovim, on TOML's grammar.
             - >-
                 uv run --no-project python editors/tree-sitter/check.py
                 "{{.GRAMMARS}}/toml" "{{.GRAMMARS}}/cel" editors/tree-sitter/queries/hellnah
+                editors/tree-sitter/sample.toml policy/default.toml
+            # The grammar for any editor, whose parser must be the one its grammar generates.
+            - cd editors/tree-sitter/grammar && tree-sitter generate
+            - git diff --exit-code -- editors/tree-sitter/grammar
+            - >-
+                uv run --no-project python editors/tree-sitter/check.py
+                editors/tree-sitter/grammar "{{.GRAMMARS}}/cel" editors/tree-sitter/grammar/queries
                 editors/tree-sitter/sample.toml policy/default.toml
 
     outdated:
