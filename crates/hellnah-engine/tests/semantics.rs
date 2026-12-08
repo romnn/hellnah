@@ -299,12 +299,20 @@ fn a_listed_option_matches_its_value() -> Result<()> {
         [[rule]]
         command = "docker compose"
         when = 'flag("--file=compose.yml")'
+        then = "deny"
+
+        [[rule]]
+        command = "docker compose config"
+        when = 'args == ["--file", "other.yml"]'
         then = "ask"
     "#})?;
     for (command, expected) in [
-        ("docker compose --file compose.yml config", Ask),
-        ("docker compose --file=compose.yml config", Ask),
-        ("docker compose --file other.yml config", Defer),
+        ("docker compose --file compose.yml config", Deny),
+        ("docker compose --file=compose.yml config", Deny),
+        ("docker compose --file \"$f\" config", Ask),
+        // `args` keeps the option between the words the rule names.
+        ("docker compose --file other.yml config", Ask),
+        ("docker compose --file other.yml config --quiet", Defer),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
@@ -3097,7 +3105,7 @@ fn options_before_the_subcommand() -> Result<()> {
     Ok(())
 }
 
-/// A rule on `git` itself, or on every program, reads git's own options before the subcommand
+/// A rule reads git's own options before the subcommand
 /// as well as the subcommand's, while a rule on a subcommand reads only the subcommand's.
 #[gtest]
 fn a_rule_on_git_reads_its_own_options() -> Result<()> {

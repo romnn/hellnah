@@ -409,8 +409,7 @@ pub(crate) enum Reading {
     Unknown,
 }
 
-/// The options a program reads before its subcommand, as git does `-C`, which only a rule on
-/// the program itself reads.
+/// The options a program reads before its subcommand, as git does `-C`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Leading {
     pub(crate) options: Parsed,

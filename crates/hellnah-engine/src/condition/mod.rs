@@ -429,20 +429,20 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
             .map(strings),
         Name::Args => {
             let program = run.program.as_ref()?;
+            let texts: Vec<&str> = program
+                .args
+                .iter()
+                .map(Arg::literal)
+                .collect::<Option<_>>()?;
             let skip = named.map_or(&[][..], |named| named.subcommand.as_slice());
-            // The words the rule's command names end where the program's own options before its
-            // subcommand do, which stay among the arguments.
-            let start = program.leading.words.saturating_sub(skip.len());
-            let mut words = Vec::new();
-            for (index, arg) in program.args.iter().enumerate() {
-                let text = arg.literal()?;
-                match index.checked_sub(start).and_then(|at| skip.get(at)) {
-                    Some(expected) if expected == text => {}
-                    Some(_) => return None,
-                    None => words.push(text.to_owned()),
-                }
-            }
-            (words.len() + skip.len() == program.args.len()).then(|| strings(&words))
+            let at = named_at(&texts, skip, program.leading.words)?;
+            let words: Vec<String> = texts
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !at.contains(index))
+                .map(|(_, text)| (*text).to_owned())
+                .collect();
+            Some(strings(&words))
         }
         // Every option of the call, git's globals included, since an allow that lists the
         // options a call may give must see them all.
@@ -617,6 +617,41 @@ fn answer(
         (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
         | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => None,
     }
+}
+
+/// Returns where the words a rule's command names sit among a call's words, or `None` when that
+/// is unclear.
+///
+/// They end where the program's own options before its subcommand do, when its model places
+/// them; otherwise they lead the call, or each is the only word of its text, since the match
+/// already found it is the subcommand.
+fn named_at(texts: &[&str], skip: &[String], leading: usize) -> Option<Vec<usize>> {
+    let fits = |at: &[usize]| {
+        at.iter()
+            .zip(skip)
+            .all(|(&index, word)| texts.get(index) == Some(&word.as_str()))
+    };
+    if leading > 0 {
+        let at: Vec<usize> = (leading.checked_sub(skip.len())?..leading).collect();
+        return fits(&at).then_some(at);
+    }
+    let prefix: Vec<usize> = (0..skip.len()).collect();
+    if fits(&prefix) {
+        return Some(prefix);
+    }
+    let mut at = Vec::new();
+    for word in skip {
+        let mut found = texts
+            .iter()
+            .enumerate()
+            .filter(|(_, text)| **text == word.as_str());
+        let (index, _) = found.next()?;
+        if found.next().is_some() || at.last().is_some_and(|&last| last >= index) {
+            return None;
+        }
+        at.push(index);
+    }
+    Some(at)
 }
 
 /// Returns the options the run gives, those before its command and its own, once for each

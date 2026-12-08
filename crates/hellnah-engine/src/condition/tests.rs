@@ -365,6 +365,26 @@ fn options_read_one_scope() {
             "{source}"
         );
     }
+    // The verb an option comes before is the only word of its text, so `args` keeps the rest.
+    expect_that!(
+        truth(
+            "args == [\"-n\", \"default\", \"pods\"]",
+            "kubectl get",
+            &none,
+            "kubectl -n default get pods"
+        ),
+        ok(eq(&Truth::Yes))
+    );
+    // A word of the same text elsewhere leaves unclear which one is the verb.
+    expect_that!(
+        truth(
+            "args == [\"-n\", \"get\", \"pods\"]",
+            "kubectl get",
+            &none,
+            "kubectl -n get --context x get pods"
+        ),
+        ok(eq(&Truth::Unknown))
+    );
 }
 
 /// `dynamic_code` is unknown for a program without a model, or one that runs something its

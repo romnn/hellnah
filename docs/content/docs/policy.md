@@ -272,7 +272,7 @@ Whether a harness gives a command a terminal:
   `-p` does in `git add -p "$f"`. Like `value()` and `flags`, it reads every option of the call,
   those before a subcommand too, so under `command = "git switch"`, `flag("-C")` holds for git's
   `-C <dir>` as well as for switch's own. A long name, such as `--force-create`, names only the
-  subcommand's option;
+  subcommand's option when git has none of that name before it, which `--git-dir` does;
 - `value()`, the value the call gives one option, such as `value("-L")` for `tmux -L agent-x`,
   and `""` when the call does not give it, or gives it without its optional value. It is unknown
   when any word of the call may give the option, when the call gives it twice with different
