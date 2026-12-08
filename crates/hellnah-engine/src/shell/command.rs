@@ -34,13 +34,13 @@ pub(super) struct Redirected {
 
 impl Redirected {
     /// Records that descriptor `fd` holds `content` from now on: stdin and stdout as the walk
-    /// follows them, and one above 2, which it does not, as input the command may have made.
-    fn holds(&mut self, state: &mut State, fd: i32, content: Stream) {
+    /// follows them, and another, which it does not, as input the command may have made when a
+    /// program `reads` it.
+    fn holds(&mut self, state: &mut State, fd: i32, content: Stream, reads: bool) {
         match fd {
             0 => self.stdin = Some(content),
             1 => self.stdout_moved = true,
-            2 => {}
-            _ if !matches!(content, Stream::Literal(_)) => state.takes_made_input(),
+            _ if reads && !matches!(content, Stream::Literal(_)) => state.takes_made_input(),
             _ => {}
         }
     }
@@ -356,13 +356,13 @@ impl Walker<'_, '_> {
                     };
                     // Whatever the target, the descriptor no longer carries what it did, but for
                     // stdin read from itself.
-                    let itself = matches!(
-                        (target, fd),
-                        (ast::IoFileRedirectTarget::Filename(word), 0)
-                            if models::is_stdin(&word.value)
-                    );
-                    if !itself && (reads || fd <= 2) {
-                        redirected.holds(state, fd, content);
+                    let itself = fd == 0
+                        && matches!(
+                            paths.as_slice(),
+                            [Arg::Literal(path)] if models::is_stdin(path)
+                        );
+                    if !itself {
+                        redirected.holds(state, fd, content, reads);
                     }
                     let kinds: &[EffectKind] = match kind {
                         ast::IoFileRedirectKind::Read => &[EffectKind::Read],
@@ -389,14 +389,14 @@ impl Walker<'_, '_> {
                 }
                 ast::IoRedirect::HereDocument(fd, document) => {
                     let content = self.here_document(state, document);
-                    redirected.holds(state, fd.unwrap_or(0), content);
+                    redirected.holds(state, fd.unwrap_or(0), content, true);
                 }
                 ast::IoRedirect::HereString(fd, word) => {
                     let content = match self.single_arg(state, &word.value) {
                         Arg::Literal(text) => Stream::Literal(format!("{text}\n")),
                         Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => Stream::Produced,
                     };
-                    redirected.holds(state, fd.unwrap_or(0), content);
+                    redirected.holds(state, fd.unwrap_or(0), content, true);
                 }
                 ast::IoRedirect::OutputAndError(word, _) => {
                     redirected.stdout_moved = true;
@@ -763,9 +763,7 @@ impl Walker<'_, '_> {
                     Some(value) => after.set_var(&name, value),
                     None => after.forget_var(&name),
                 }
-            }
-            for (name, _) in assignments {
-                after.restore_export(name, &before);
+                after.restore_export(&name, &before);
             }
             after.locals.clone_from(&outer_locals);
             after

@@ -194,11 +194,15 @@ impl State {
 
     /// Restores whether a variable is exported to what it was in `before`.
     pub(crate) fn restore_export(&mut self, name: &str, before: &Self) {
-        if !before.exported.contains(name) {
+        if before.exported.contains(name) {
+            self.exported.insert(name.to_owned());
+        } else {
             self.exported.remove(name);
         }
         if before.unexported.contains(name) {
             self.unexported.insert(name.to_owned());
+        } else {
+            self.unexported.remove(name);
         }
     }
 

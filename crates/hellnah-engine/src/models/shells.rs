@@ -248,7 +248,7 @@ fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Be
     match args.split_first() {
         Some((Arg::Literal(flag), [])) if info.contains(&flag.as_str()) => Behavior::nothing(),
         Some((script @ Arg::Literal(text), arguments))
-            if !text.is_empty() && !text.starts_with('-') =>
+            if !text.is_empty() && !text.starts_with('-') && !super::is_stdin(text) =>
         {
             Behavior {
                 effects: fallback(arguments).effects,
@@ -263,7 +263,9 @@ fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Be
             };
             opaque(reason, dynamic(&code))
         }
-        Some((Arg::Literal(dash), [])) if dash == "-" => opaque(reason, dynamic(stdin)),
+        Some((Arg::Literal(dash), [])) if dash == "-" || super::is_stdin(dash) => {
+            opaque(reason, dynamic(stdin))
+        }
         None => opaque(reason, dynamic(stdin)),
         _ => opaque(reason, Truth::Unknown),
     }

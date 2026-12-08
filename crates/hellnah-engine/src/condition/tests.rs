@@ -544,6 +544,15 @@ fn made_text_reaches_dynamic_code() {
         ("bash", "cat f | bash /dev/stdin", Truth::Yes),
         ("bash", "bash /dev/stdin <<< 'echo hi'", Truth::No),
         ("jq", "jq -r . /dev/stdin <<< '{}'", Truth::No),
+        ("bash", "cat f | bash < \"/dev/stdin\"", Truth::Yes),
+        ("python3", "cat f | python3 /dev/stdin", Truth::Yes),
+        ("bash", "bash /dev/fd/2 2<<<\"$(cat f)\"", Truth::Unknown),
+        // A function's `local` and `unset` end with it, and the export comes back.
+        (
+            "mytool",
+            "export x=\"$(cat f)\"; f() { local x=literal; unset x; }; f; mytool",
+            Truth::Unknown,
+        ),
     ] {
         expect_that!(
             truth("dynamic_code", subject, &none, shell),
