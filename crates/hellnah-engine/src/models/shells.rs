@@ -135,8 +135,9 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
         Some(stdin.clone())
     } else {
         match operands.split_first() {
-            // A process substitution's content is the script.
+            // A process substitution's content is the script, and so is stdin read by name.
             Some((Arg::Pipe(content), _)) => Some(content.clone()),
+            Some((Arg::Literal(path), _)) if super::is_stdin(path) => Some(stdin.clone()),
             Some((script, arguments)) => {
                 behavior = behavior.on_each(EffectKind::Execute, [script], Recursion::No);
                 behavior.effects.extend(fallback(arguments).effects);

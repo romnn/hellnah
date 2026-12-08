@@ -109,6 +109,9 @@ pub(crate) struct State {
     exported: BTreeSet<String>,
     /// Variables `unset` removed, which lose the export they had until exported again.
     unexported: BTreeSet<String>,
+    /// Whether the process may have got text the command makes through its environment or a
+    /// descriptor above 2, which the walk does not follow.
+    made_input: bool,
     /// The functions the shell defines, by name.
     pub(crate) functions: BTreeMap<String, Function>,
     /// The aliases the shell defined at its start, which replace a command's name.
@@ -132,6 +135,7 @@ impl State {
             clobbered: false,
             exported: BTreeSet::new(),
             unexported: BTreeSet::new(),
+            made_input: false,
             functions: BTreeMap::new(),
             aliases: BTreeSet::new(),
             changes,
@@ -215,16 +219,25 @@ impl State {
                 .any(|name| !matches!(name.as_str(), "PWD" | "OLDPWD"))
     }
 
-    /// Returns whether programs this shell starts may get a value in their environment that the
-    /// command makes while it runs, which they may run as code: one the walk cannot read, in a
-    /// variable this shell exported or started with.
-    pub(crate) fn environment_made(&self, exported: &BTreeSet<String>) -> bool {
-        let inherited = |name: &String| exported.contains(name) || self.exported.contains(name);
+    /// Returns whether programs this shell starts may get text the command makes, which they
+    /// may run as code: through a descriptor above 2 or the environment, as a value the walk
+    /// cannot read in a variable this shell exports, or after code it could not analyze ran.
+    pub(crate) fn passes_made_text(&self, exported: &BTreeSet<String>) -> bool {
+        let exports = |name: &String| {
+            (self.exported.contains(name) || exported.contains(name))
+                && !self.unexported.contains(name)
+        };
         self.clobbered
-            || self
-                .vars
-                .iter()
-                .any(|(name, value)| inherited(name) && *value == Value::Unknown)
+            || self.made_input
+            || self.vars.iter().any(|(name, value)| {
+                exports(name) && matches!(value, Value::Unknown | Value::Integer)
+            })
+    }
+
+    /// Records that the process may get text the command makes through its environment or a
+    /// descriptor above 2.
+    pub(crate) fn takes_made_input(&mut self) {
+        self.made_input = true;
     }
 
     /// Records that code the engine could not analyze ran in this shell: it may have changed

@@ -316,24 +316,16 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
         behavior.subcommand = leading_words(invocation.args);
     }
     // A program without a model, or one that runs something its model does not spell out, may
-    // run as code the text the command makes while it runs, when it gets any. A file
-    // descriptor the walk does not follow may hold such text, as `bash /dev/fd/3 3<<EOF` does.
+    // run as code the text the command makes while it runs, when it gets any.
     let opaque = behavior.children.iter().any(|child| match child {
         Child::Opaque(_) => true,
         Child::Code { code, .. } => !matches!(code, Stream::Literal(_)),
         Child::Command { argv, .. } => argv.first().is_none_or(|word| word.literal().is_none()),
     });
     let reports = behavior.facts.iter().any(|&(fact, _)| fact == DYNAMIC_CODE);
-    let descriptor = invocation.args.iter().any(|arg| {
-        arg.literal().is_some_and(|text| {
-            text == "/dev/stdin"
-                || text.starts_with("/dev/fd/")
-                || text.starts_with("/proc/self/fd/")
-        })
-    });
     let gets_made_text = *invocation.stdin == Stream::Produced
         || invocation.args.iter().any(|arg| arg.literal().is_none());
-    if !reports && (descriptor || gets_made_text && (opaque || !model)) {
+    if !reports && gets_made_text && (opaque || !model) {
         behavior.facts.push((DYNAMIC_CODE, Truth::Unknown));
     }
     behavior
@@ -405,6 +397,11 @@ pub(crate) fn leading_words(args: &[Arg]) -> Subcommand {
 /// runs, such as a download piped into a shell or `eval "$cmd"`, rather than code written out
 /// in the command or kept in a file.
 pub(crate) const DYNAMIC_CODE: &str = "dynamic_code";
+
+/// Returns whether a path names the process's own stdin.
+pub(crate) fn is_stdin(path: &str) -> bool {
+    matches!(path, "/dev/stdin" | "/dev/fd/0" | "/proc/self/fd/0")
+}
 
 /// The fact every run has, which [`Behavior::read_only`] works out and the walk narrows by the
 /// redirections and wrappers around the run: whether it changes nothing but bookkeeping.
