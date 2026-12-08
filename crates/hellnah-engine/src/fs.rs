@@ -772,6 +772,8 @@ pub(crate) enum Touched {
     Everything,
     /// Read which repository a git run acts on.
     Repository,
+    /// Read a file in a worktree, which a change to a repository's state may rewrite.
+    Worktree,
     /// May have changed a git repository's state beyond the paths it reports.
     Repositories,
 }
@@ -979,7 +981,7 @@ impl FsView<'_> {
     /// when no change the command made may have reached the file and no earlier step may have
     /// changed a repository's state, as a `git switch` rewrites files outside the paths it names.
     pub(crate) fn text(&self, path: &AbsPath) -> Option<Rc<str>> {
-        self.trace.touch(Touched::Repository);
+        self.trace.touch(Touched::Worktree);
         if self.changes.changed_repositories() || !self.unchanged(path) {
             return None;
         }

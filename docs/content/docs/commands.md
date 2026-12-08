@@ -193,18 +193,22 @@ A field is known only in full. Its text comes from the command, as an option's v
 a `$(cat <<'EOF' … EOF)` substitution, or from a file an option names: `-F`, `--body-file` or
 `--notes-file`. `hellnah` reads such a file only when it is a regular file of at most 64 KiB of
 UTF-8 that no earlier step of the command, nor one beside it, may have written, and no earlier
-step may have changed a repository's state: a git call or a program without a model may rewrite
-any file in a worktree, as `git switch` does. `-` reads stdin, which is known only when it is a
+step may have changed a repository's state: a git call that does more than read, or a program
+without a model, may rewrite any file in a worktree, as `git switch` does, so
+`git add -A && git commit -F msg.txt` leaves the message unknown while
+`git status && git commit -F msg.txt` keeps it. `-` reads stdin, which is known only when it is a
 heredoc or other text the command holds.
 
 git joins repeated `-m`s into paragraphs with an empty line between them and cleans the message up
 as it does by default: it drops whitespace at the ends of lines and extra empty lines, and for a tag
 the comment lines too. A tag message with a line starting with `#` is unknown, since the comment
-character is your configuration. gh publishes the last `--title`, `--body` or `--notes` as given.
+character is your configuration. Settings the command gives git itself, through `-c`,
+`--config-env` or a variable set for git alone, are not, so they leave the message unknown. gh
+publishes the last `--title`, `--body` or `--notes` as given.
 gh has no terminal, so it prompts for nothing, and a field the call does not give is `""`: an edit
 leaves it alone, so `gh pr edit 12 --body-file b.md` has `gh.title` `""`, and
-`gh pr review 12 --approve` has `gh.body` `""`. `gh release create` without `--title` is the
-exception, since GitHub then titles the release itself.
+`gh pr review 12 --approve` has `gh.body` `""`. `gh release create` without a title, or with an
+empty one, is the exception, since GitHub then titles the release itself.
 
 A field is unknown where the program may take its text from elsewhere:
 

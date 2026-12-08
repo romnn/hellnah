@@ -958,10 +958,15 @@ fn git_calls_know_their_repository() -> Result<()> {
         ("git -C /d checkout x", Decision::AskUser),
         // A git the policy does not trust is never run to ask.
         ("./tools/git push", Decision::LetHarnessDecide),
-        // A program known to change nothing keeps the answer.
+        // A program known to change nothing keeps the answer, and so does a git call that only
+        // reads.
         ("cat src/main.rs && git push", Decision::Allow),
-        // Any change, any git call, or a program that may do anything, does not.
-        ("git status && git push", Decision::LetHarnessDecide),
+        ("git status && git push", Decision::Allow),
+        // Any change, any other git call, or a program that may do anything, does not.
+        (
+            "git status --porcelain=$v && git push",
+            Decision::LetHarnessDecide,
+        ),
         ("git checkout main && git push", Decision::LetHarnessDecide),
         ("cargo build && git push", Decision::LetHarnessDecide),
         ("echo x > notes.txt; git push", Decision::LetHarnessDecide),
@@ -4393,9 +4398,12 @@ fn git_message_is_the_whole_message() -> Result<()> {
     // One byte over the cap on a file's text.
     let big = "a".repeat(64 * 1024 + 1);
     let policy = Policy::parse(&formatdoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
         [fixture]
         paths = ["/w/sub/"]
-        executables = ["/usr/bin/git", "/usr/bin/cat"]
+        executables = ["/usr/bin/git", "/usr/bin/cat", "/usr/bin/tee"]
         files = {{ "/w/credited" = "feat: x\n\nCo-authored-by: Claude <c@x>\n", "/w/plain" = "fix: y\n", "/w/big" = "{big}" }}
         links = {{ "/w/link" = "credited" }}
         fifos = ["/w/pipe"]
@@ -4462,6 +4470,10 @@ fn git_message_is_the_whole_message() -> Result<()> {
             ("git switch preview; git commit -F plain", Ask),
             ("cargo fmt && git commit -F plain", Ask),
             ("git switch preview; git commit -m 'fix: y'", Defer),
+            // A git call that only reads changes no repository's state, and a write beside the
+            // read reaches no file it reads.
+            ("git status --short && git commit -F plain", Defer),
+            ("git commit -F plain | tee commit.log", Defer),
             ("git switch preview & git commit -F plain", Ask),
             ("git commit -F plain & git switch preview", Unknown),
             // A file the same command writes, or one a step beside it may.
@@ -4489,6 +4501,12 @@ fn git_message_is_the_whole_message() -> Result<()> {
                 Ask,
             ),
             ("git commit --cleanup=verbatim -m 'fix: y'", Ask),
+            // Settings the command line gives git are not the user's own.
+            ("git -c commit.cleanup=verbatim commit -m 'fix: y'", Ask),
+            (
+                "git --config-env=commit.cleanup=MODE commit -m 'fix: y'",
+                Ask,
+            ),
             ("git tag -a v1", Ask),
             ("git tag v1 -e -m 'fix: y'", Ask),
             ("git tag v1 --trailer 'a: b' -m 'fix: y'", Ask),
@@ -4625,6 +4643,7 @@ fn gh_fields_are_whole() -> Result<()> {
             ("gh pr comment 5 -b fine --attach a.png", Ask),
             // GitHub titles a release without one.
             ("gh release create v1 -n fine", Ask),
+            ("gh release create v1 --title '' -n fine", Ask),
             // Sources hellnah does not read
             ("gh pr create -t x --fill", Ask),
             ("gh pr create -t x -b fine --fill-first", Defer),

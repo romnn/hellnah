@@ -847,7 +847,8 @@ fn affects(change: &Touched, other: &Touched) -> bool {
         | (
             Touched::Repositories | Touched::Names(_) | Touched::Content { .. },
             Touched::Repository,
-        ) => true,
+        )
+        | (Touched::Repositories, Touched::Worktree) => true,
         (Touched::Names(changed), Touched::Entry(path) | Touched::Content { path, .. }) => {
             path.is_at_or_below(changed)
         }
@@ -865,7 +866,7 @@ fn affects(change: &Touched, other: &Touched) -> bool {
         (Touched::Rewrite(changed), Touched::Runs(read)) => changed.reaches(*read),
         (
             Touched::Content { .. } | Touched::Names(_),
-            Touched::Repositories | Touched::Rewrite(_) | Touched::Runs(_),
+            Touched::Repositories | Touched::Rewrite(_) | Touched::Runs(_) | Touched::Worktree,
         )
         | (Touched::Content { .. }, Touched::Content { .. })
         | (
@@ -874,6 +875,7 @@ fn affects(change: &Touched, other: &Touched) -> bool {
             | Touched::Missing(_)
             | Touched::Listing(_)
             | Touched::Repository
+            | Touched::Worktree
             | Touched::Rewrite(_)
             | Touched::Runs(_),
             _,

@@ -401,10 +401,11 @@ impl Field {
         }
         let files = self.file.map_or_else(Vec::new, |file| parsed.values(file));
         match (parsed.values(self.text).last(), files.last()) {
-            (Some(text), None) => Some(Published::text(
-                text.literal()?.to_owned(),
-                Cleanup::Verbatim,
-            )),
+            (Some(text), None) => match text.literal()? {
+                // gh leaves an empty field out, which GitHub then fills.
+                "" if self.derived => None,
+                text => Some(Published::text(text.to_owned(), Cleanup::Verbatim)),
+            },
             (None, Some(path)) => Published::file(path, stdin, Cleanup::Verbatim),
             (None, None) if self.derived || given(self.fills) => None,
             (None, None) => Some(Published::text(String::new(), Cleanup::Verbatim)),

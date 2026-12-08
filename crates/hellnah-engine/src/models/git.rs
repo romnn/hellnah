@@ -436,11 +436,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     let rest = args.get(index..).unwrap_or_default();
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, facts) = run_subcommand(&command, rest);
-    if let ("commit" | "tag", Reading::Known(readings)) = (command.as_str(), &behavior.options)
-        && let [parsed] = readings.as_slice()
-    {
-        behavior.published = vec![(published::MESSAGE, message(&command, parsed, stdin))];
-    }
+    behavior.published = message_field(&command, &behavior.options, &globals, stdin);
     behavior.leading = Leading {
         options: Parsed {
             items: globals,
@@ -462,6 +458,29 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     behavior.subcommand = subcommand;
     behavior.facts = facts;
     behavior
+}
+
+/// Returns the message a `git commit` or `git tag` publishes, from its options and git's own
+/// before it, `globals`, and nothing for any other subcommand.
+fn message_field(
+    command: &str,
+    options: &Reading,
+    globals: &[Item],
+    stdin: &Stream,
+) -> published::Fields<Arg> {
+    let ("commit" | "tag", Reading::Known(readings)) = (command, options) else {
+        return Vec::new();
+    };
+    let [parsed] = readings.as_slice() else {
+        return Vec::new();
+    };
+    // Settings the command line gives git are not the user's own, and may change the message as
+    // `commit.cleanup` does.
+    let configured = globals.iter().any(|item| {
+        matches!(item, Item::Flag { option, .. } if option.is("c") || option.is("config-env"))
+    });
+    let message = message(command, parsed, stdin).filter(|_| !configured);
+    vec![(published::MESSAGE, message)]
 }
 
 /// Adds the effects on the paths `--git-dir` and `--work-tree` name, which the parse knows are

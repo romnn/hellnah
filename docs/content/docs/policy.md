@@ -254,8 +254,9 @@ Whether a harness gives a command a terminal:
   included, and `git.rebasing`, whether a rebase is in progress in its worktree, for every git
   subcommand but `init`, `clone`, `version` and `help`, which act on no repository they find. git
   itself reports them, read-only, and only a git that `programs` covers is asked. They are unknown
-  after any change, git call or program without a model earlier in the command, as in
-  `cargo test && git push`, and when an option or a `GIT_*` variable points git elsewhere;
+  after any change, git call that does more than read, or program without a model earlier in the
+  command, as in `cargo test && git push`, and when an option or a `GIT_*` variable points git
+  elsewhere;
 - `git.config`, the config keys a git call sets, and `git.env`, the variables the command line sets
   for it, both lists of strings, which [Commands]({{< ref "commands.md#facts" >}}) describes;
 - `gh.repo` for `gh pr merge` and `git.repo` for `git push`, the github.com repository the call

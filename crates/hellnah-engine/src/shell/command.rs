@@ -833,6 +833,8 @@ impl Walker<'_, '_> {
         }
         // A variable set for the program alone may change what it does.
         let unset = Truth::from_bool(assigned.is_empty()).or(Truth::Unknown);
+        // A call that only reads, as `git status` does, leaves every repository as it was.
+        let keeps_repositories = behavior.keeps_repositories || behavior.read_only() == Truth::Yes;
         facts.push((models::READ_ONLY, behavior.read_only().and(unset)));
         let effects = self.resolve_all(&state, &specs);
         if !builtin {
@@ -879,10 +881,7 @@ impl Walker<'_, '_> {
             .filter_map(|link| self.new_link(&state, link))
             .collect();
         self.record_changes(&mut state, &effects, vouched, behavior.hard_links);
-        self.note_repositories(
-            &mut state,
-            builtin || vouched && behavior.keeps_repositories,
-        );
+        self.note_repositories(&mut state, builtin || vouched && keeps_repositories);
         self.note_scripts(&mut state, &behavior.effects);
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
