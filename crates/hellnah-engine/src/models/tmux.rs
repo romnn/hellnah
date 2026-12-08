@@ -7,9 +7,11 @@
 //! its name or an alias, and otherwise a rule's command matches it as unknown.
 //! Configuration can still change what any call does: an alias, a config file, a command that
 //! runs other commands or types into a pane, or the end of the last session can stop a server.
+//! The model does not read what a command runs, such as the shell command of `new-window` or
+//! the keys `send-keys` types, so every call is unread.
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, parse, short};
-use super::{Behavior, Child, Leading, fallback};
+use super::{Behavior, Child, Leading, unread};
 use crate::execution::{Arg, Subcommand};
 
 /// tmux's global options, before its first command: `2c:CDdf:hlL:NqS:T:uUvV`.
@@ -84,7 +86,7 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             stop_at_operand: true,
         },
     );
-    let mut behavior = fallback(args);
+    let mut behavior = unread(args);
     // The global options come before the first command, which a rule names as the subcommand;
     // the command's own options are left to the policy's `[options]` table.
     let first = parsed

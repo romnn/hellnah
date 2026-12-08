@@ -2,8 +2,11 @@
 //!
 //! A model is the only place that knows a program's spelling, and it covers a program only as
 //! far as it can say exactly what the program does.
-//! Every other program, and every argv a model cannot read with certainty, gets the fallback:
-//! no facts, and each path a word may name an unknown effect on that path.
+//! Every other program, and every invocation a model does not read, is unread: it has no facts
+//! and an unknown effect on each path a word may name, the fallback, and it may run as code the
+//! text the command makes.
+//! A model that knows what a call runs but cannot place every path keeps its account of what
+//! the call runs and takes only the fallback's effects.
 
 mod files;
 mod find;
@@ -88,6 +91,9 @@ pub(crate) struct Behavior {
     pub(crate) from_path: &'static [&'static str],
     /// The fields the call publishes, such as a commit message.
     pub(crate) published: published::Fields<Arg>,
+    /// Whether the model does not read what the call runs, so that it may run as code the text
+    /// the command makes, as a program without a model may.
+    pub(crate) unread: bool,
 }
 
 /// A symlink a program makes.
@@ -129,6 +135,7 @@ impl Behavior {
             other_changes: Truth::Unknown,
             from_path: &[],
             published: Vec::new(),
+            unread: false,
         }
     }
 
@@ -243,12 +250,12 @@ impl Behavior {
         self
     }
 
-    /// Returns the fallback behavior with `facts` unknown, for an argv a model cannot read.
+    /// Returns the behavior of an argv a model cannot read, [`unread`]'s with `facts` unknown.
     pub(crate) fn unknown(subcommand: Subcommand, facts: &[&'static str], args: &[Arg]) -> Self {
         Self {
             subcommand,
             facts: facts.iter().map(|&fact| (fact, Truth::Unknown)).collect(),
-            ..fallback(args)
+            ..unread(args)
         }
     }
 }
@@ -314,20 +321,21 @@ pub(crate) enum ChildCwd {
 pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     let (mut behavior, model) = match modeled(invocation) {
         Some(behavior) => (behavior, true),
-        None => (fallback(invocation.args), false),
+        None => (unread(invocation.args), false),
     };
     if model && !reads_own_options(invocation.name) {
         behavior.subcommand = leading_words(invocation.args);
     }
-    // A program without a model, or one that runs something its model does not spell out, may
-    // run as code the text the command makes while it runs, when it gets any.
-    let opaque = behavior.children.iter().any(|child| match child {
-        Child::Opaque(_) => true,
-        Child::Code { code, .. } => !matches!(code, Stream::Literal(_)),
-        Child::Command { argv, .. } => argv.first().is_none_or(|word| word.literal().is_none()),
-    });
+    // A call whose model does not read what it runs, or one that runs something its model does
+    // not spell out, may run as code the text the command makes while it runs, when it gets any.
+    let opaque = behavior.unread
+        || behavior.children.iter().any(|child| match child {
+            Child::Opaque(_) => true,
+            Child::Code { code, .. } => !matches!(code, Stream::Literal(_)),
+            Child::Command { argv, .. } => argv.first().is_none_or(|word| word.literal().is_none()),
+        });
     let reports = behavior.facts.iter().any(|&(fact, _)| fact == DYNAMIC_CODE);
-    if !reports && gets_made_text(invocation.args, invocation.stdin) && (opaque || !model) {
+    if !reports && opaque && gets_made_text(invocation.args, invocation.stdin) {
         behavior.facts.push((DYNAMIC_CODE, Truth::Unknown));
     }
     behavior
@@ -431,8 +439,23 @@ fn reads_own_options(program: &str) -> bool {
     matches!(program, "git" | "gh" | "kubectl" | "tmux")
 }
 
-/// What a program without a model does: an unknown effect on every path its words may name,
-/// and on that path alone, since only a model knows that a program walks a tree.
+/// What a program without a model does: the [`fallback`]'s effects, and whatever it runs,
+/// which nothing reads.
+///
+/// A model returns it for an invocation it does not read, so that [`behavior`] treats the call
+/// as a program without a model.
+pub(crate) fn unread(args: &[Arg]) -> Behavior {
+    Behavior {
+        unread: true,
+        ..fallback(args)
+    }
+}
+
+/// The effects of a program the model cannot read: an unknown effect on every path its words
+/// may name, and on that path alone, since only a model knows that a program walks a tree.
+///
+/// It says nothing about what the call runs, so a model that gives up on an invocation returns
+/// [`unread`] instead.
 pub(crate) fn fallback(args: &[Arg]) -> Behavior {
     let mut behavior = Behavior {
         hard_links: true,

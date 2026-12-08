@@ -8,6 +8,9 @@
 //! A call that may authenticate with a kubeconfig it chooses itself is opaque, since that
 //! kubeconfig can make kubectl run a credential program.
 //! So is one that names a kuberc, which can give any option a default.
+//! The model does not read the command `exec` has a container run.
+//! The other commands that start a container, such as `run`, take options only a table of their
+//! own would place, so they are opaque.
 
 use std::sync::LazyLock;
 
@@ -416,6 +419,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         vec![("reads_secrets", secrets)]
     };
     behavior.other_changes = only_reads.not();
+    behavior.unread = verb == "exec";
     if let Some(parsed) = certain {
         // A command that only reads may still read the files its words name, as `-f` does.
         if only_reads == Truth::Yes {

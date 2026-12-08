@@ -540,11 +540,20 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "branch" => branch(rest),
         "commit" => (read_with(rest, COMMIT), Vec::new()),
         "tag" => (read_with(rest, TAG), Vec::new()),
-        "rebase" => (read_with(rest, REBASE), Vec::new()),
-        "merge" => (read_with(rest, MERGE), Vec::new()),
-        "cherry-pick" => (read_with(rest, CHERRY_PICK.as_slice()), Vec::new()),
-        "revert" => (read_with(rest, REVERT.as_slice()), Vec::new()),
+        "rebase" => (read_naming_programs(rest, REBASE), Vec::new()),
+        "merge" => (read_naming_programs(rest, MERGE), Vec::new()),
+        "cherry-pick" => (
+            read_naming_programs(rest, CHERRY_PICK.as_slice()),
+            Vec::new(),
+        ),
+        "revert" => (read_naming_programs(rest, REVERT.as_slice()), Vec::new()),
         "am" => (read_with(rest, AM), Vec::new()),
+        // These run a program or command their words may name, as `bisect run`, `submodule
+        // foreach`, `grep -O` and the `--upload-pack` of a fetch do, which the model does not
+        // read.
+        "archive" | "bisect" | "clone" | "fetch" | "grep" | "ls-remote" | "pull" | "submodule" => {
+            (super::unread(rest), Vec::new())
+        }
         command if COMMANDS.split_whitespace().any(|known| known == command) => {
             (fallback(rest), Vec::new())
         }
@@ -563,6 +572,20 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
 fn read_with(args: &[Arg], options: &'static [Opt]) -> Behavior {
     Behavior {
         options: Reading::Known(vec![git_parse(args, options)]),
+        ..fallback(args)
+    }
+}
+
+/// [`read_with`]'s behavior for a subcommand whose `--exec` or `--strategy` names a program git
+/// runs, which is unread when the call may give one.
+fn read_naming_programs(args: &[Arg], options: &'static [Opt]) -> Behavior {
+    let parsed = git_parse(args, options);
+    let names = parsed.uncertain()
+        || !parsed.values("exec").is_empty()
+        || !parsed.values("strategy").is_empty();
+    Behavior {
+        unread: names,
+        options: Reading::Known(vec![parsed]),
         ..fallback(args)
     }
 }

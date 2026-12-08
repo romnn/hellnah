@@ -92,15 +92,26 @@ fn truth(
     lists: &BTreeMap<String, Vec<String>>,
     shell: &str,
 ) -> std::result::Result<Truth, String> {
+    truth_in(POLICY, source, subject_words, lists, shell)
+}
+
+/// Evaluates a condition as [`truth`] does, in the examples' world of a policy.
+fn truth_in(
+    policy: &str,
+    source: &str,
+    subject_words: &str,
+    lists: &BTreeMap<String, Vec<String>>,
+    shell: &str,
+) -> std::result::Result<Truth, String> {
     let subject = if subject_words == "*" {
         Subject::Every
     } else {
         command(subject_words)
     };
     let condition = Condition::compile(source, &subject, lists).map_err(|err| err.message)?;
-    let policy = Policy::parse(POLICY).map_err(|err| err.to_string())?;
+    let policy = Policy::parse(policy).map_err(|err| err.to_string())?;
     let program = subject_words.split(' ').next().unwrap_or_default();
-    let mut found = runs(shell).into_iter().filter(|run| {
+    let mut found = runs_in(&policy, shell).into_iter().filter(|run| {
         run.program
             .as_ref()
             .is_some_and(|actual| program == "*" || actual.name == program)
@@ -516,9 +527,6 @@ fn made_text_reaches_dynamic_code() {
     for (subject, shell, expected) in [
         ("watch", "watch -- date \"$x\"", Truth::Unknown),
         ("watch", "watch date", Truth::No),
-        // A form uv's model does not read is read as a program without a model.
-        ("uv", "uv pip install \"$x\"", Truth::Unknown),
-        ("uv", "uv pip install requests", Truth::No),
         // The environment, inherited by the programs a program starts too.
         ("mytool", "export X=\"$(cat f)\"; mytool", Truth::Unknown),
         (
@@ -590,8 +598,9 @@ fn command_words_found_by_text_need_a_sure_match() {
     expect_that!(super::named_at(&words, &skip, 0, false), some(eq(&vec![0])));
 }
 
-/// `dynamic_code` is unknown for a program without a model, or one that runs something its
-/// model does not spell out, when it gets text the command makes, and `no` otherwise.
+/// `dynamic_code` is unknown for a program without a model, one that runs something its model
+/// does not spell out, or a file the policy does not trust, when it gets text the command makes,
+/// and `no` otherwise.
 #[gtest]
 fn dynamic_code_is_unknown_where_no_model_rules_it_out() {
     let none = BTreeMap::new();
@@ -600,11 +609,106 @@ fn dynamic_code_is_unknown_where_no_model_rules_it_out() {
         ("curl -s x | mytool", Truth::Unknown),
         ("mytool \"$x\"", Truth::Unknown),
         ("mytool build", Truth::No),
-        ("cat \"$file\"", Truth::No),
+        // No file here is trusted, so cat's model may not describe the file that runs.
+        ("cat \"$file\"", Truth::Unknown),
+        ("cat file", Truth::No),
         ("sh -c \"$script\"", Truth::Yes),
     ] {
         expect_that!(
             truth("dynamic_code", "*", &none, shell),
+            ok(eq(&expected)),
+            "{shell}"
+        );
+    }
+}
+
+/// A world whose programs under `/usr/bin` the policy trusts, so that each model there describes
+/// the file that runs.
+const TRUSTED: &str = indoc! {r#"
+    [settings]
+    programs = ["/usr/bin/*"]
+
+    [fixture]
+    executables = [
+        "/usr/bin/cat",
+        "/usr/bin/git",
+        "/usr/bin/jq",
+        "/usr/bin/kubectl",
+        "/usr/bin/rg",
+        "/usr/bin/sort",
+        "/usr/bin/tmux",
+        "/usr/bin/uv",
+    ]
+"#};
+
+/// A model that does not read what a call runs leaves `dynamic_code` unknown, as a program
+/// without a model does, when the call gets text the command makes, and `no` otherwise.
+#[gtest]
+fn unread_calls_leave_dynamic_code_unknown() {
+    let none = BTreeMap::new();
+    for (subject, shell, expected) in [
+        // uv's forms other than `run`, through a word or stdin
+        ("uv", "uv pip install \"$x\"", Truth::Unknown),
+        (
+            "uv",
+            "cat input.txt | uv pip install requests",
+            Truth::Unknown,
+        ),
+        ("uv", "uv pip install requests", Truth::No),
+        // A script uv reads from stdin or downloads
+        ("uv", "cat script.py | uv run -", Truth::Unknown),
+        ("uv", "uv run https://example.com/script.py", Truth::Yes),
+        // uv's own `PATH` finds a file the policy does not trust, which cat's model may not
+        // describe.
+        ("cat", "uv run cat \"$x\"", Truth::Unknown),
+        ("cat", "cat \"$x\"", Truth::No),
+        // A setting git's own options give, and subcommands that run what their words name
+        (
+            "git",
+            "git -c \"core.editor=$editor\" commit",
+            Truth::Unknown,
+        ),
+        ("git", "git rebase -x \"$check\" main", Truth::Unknown),
+        ("git", "git submodule foreach \"$script\"", Truth::Unknown),
+        ("git", "git commit -m x", Truth::No),
+        ("git", "git rebase main", Truth::No),
+        // jq's filter, which is code
+        ("jq", "jq -n --args \"$filter\"", Truth::Unknown),
+        ("jq", "jq -n \"$filter\"", Truth::Unknown),
+        ("jq", "jq -n -- \"$filter\"", Truth::Unknown),
+        ("jq", "jq -n '1+1'", Truth::No),
+        ("jq", "cat f.json | jq .", Truth::No),
+        // Options the table does not hold, which may name a program
+        (
+            "rg",
+            "rg --pre \"$filter\" --pre-glob '*.pdf' needle .",
+            Truth::Unknown,
+        ),
+        ("rg", "rg needle .", Truth::No),
+        (
+            "sort",
+            "sort --compress-program \"$helper\" -S 1K input.txt",
+            Truth::Unknown,
+        ),
+        ("sort", "sort input.txt", Truth::No),
+        // The command a container runs
+        (
+            "kubectl",
+            "kubectl exec pod -- sh -c \"$x\"",
+            Truth::Unknown,
+        ),
+        ("kubectl", "kubectl exec pod -- ls", Truth::No),
+        (
+            "kubectl",
+            "cat run.sh | kubectl exec -i pod -- sh",
+            Truth::Unknown,
+        ),
+        // The keys tmux types into a pane
+        ("tmux", "tmux send-keys \"$x\" Enter", Truth::Unknown),
+        ("tmux", "tmux -L agent-x kill-server", Truth::No),
+    ] {
+        expect_that!(
+            truth_in(TRUSTED, "dynamic_code", subject, &none, shell),
             ok(eq(&expected)),
             "{shell}"
         );

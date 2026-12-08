@@ -3,10 +3,12 @@
 //!
 //! Each lists the options it reads; any other option, or a word that may be one, leaves the
 //! argv to the fallback.
+//! `sort` and `jq` are then unread, since such a word may name a program to run or hide the
+//! filter.
 
 use super::files::{HELP, VERSION, gnu, informational};
 use super::options::{Opt, Parsed, Takes, both, long, short};
-use super::{Behavior, Invocation, climbs_after_a_name, fallback};
+use super::{Behavior, Invocation, climbs_after_a_name, fallback, unread};
 use crate::execution::{Arg, EffectKind, Recursion};
 
 /// Returns the behavior of a text program, or `None` when the name is not one.
@@ -132,6 +134,8 @@ fn reads(args: &[Arg], options: &'static [Opt]) -> Behavior {
 }
 
 /// `sort`, which reads its files and writes the one `-o` names.
+///
+/// An option the table does not hold may be `--compress-program`, which runs a program.
 fn sort(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('b', "ignore-leading-blanks", Takes::Nothing),
@@ -164,7 +168,7 @@ fn sort(args: &[Arg]) -> Behavior {
     let parsed = match gnu(args, OPTIONS) {
         Some(parsed) if informational(&parsed) => return Behavior::nothing(),
         Some(parsed) => parsed,
-        None => return fallback(args),
+        None => return unread(args),
     };
     // The temporary files a large sort spills to are bookkeeping.
     Behavior::complete()
@@ -272,8 +276,10 @@ fn diff(args: &[Arg]) -> Behavior {
 /// `jq FILTER [FILE...]`, which reads its files, and those `--slurpfile` and `--rawfile` name.
 ///
 /// `--arg` and `--argjson` take a name and a value.
-/// With `-f` the filter is a file too, and `--args` or `--jsonargs` make later operands values,
-/// which the fallback reads.
+/// With `-f` the filter is a file too.
+/// The filter is code, so an argv whose filter the model cannot tell, as after `--args` or
+/// `--jsonargs`, which make later operands values, or whose filter's text is unknown, is
+/// unread.
 fn jq(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('r', "raw-output", Takes::Nothing),
@@ -306,7 +312,7 @@ fn jq(args: &[Arg]) -> Behavior {
                 named_files.extend(args.get(index + 2).cloned());
                 index += 3;
             }
-            Some("--args" | "--jsonargs") => return fallback(args),
+            Some("--args" | "--jsonargs") => return unread(args),
             _ => {
                 words.push(arg.clone());
                 index += 1;
@@ -316,12 +322,24 @@ fn jq(args: &[Arg]) -> Behavior {
     let parsed = match gnu(&words, OPTIONS) {
         Some(parsed) if informational(&parsed) => return Behavior::nothing(),
         Some(parsed) => parsed,
-        None => return fallback(args),
+        None => return unread(args),
     };
-    let skip = usize::from(!parsed.has("from-file"));
-    Behavior::complete()
-        .on_each(EffectKind::Read, &files(&parsed, skip), Recursion::No)
-        .on_each(EffectKind::Read, &named_files, Recursion::No)
+    let from_file = parsed.has("from-file");
+    let made_filter = !from_file
+        && parsed
+            .operands()
+            .first()
+            .is_some_and(|filter| filter.literal().is_none());
+    Behavior {
+        unread: made_filter,
+        ..Behavior::complete()
+            .on_each(
+                EffectKind::Read,
+                &files(&parsed, usize::from(!from_file)),
+                Recursion::No,
+            )
+            .on_each(EffectKind::Read, &named_files, Recursion::No)
+    }
 }
 
 /// `mkdir`, which creates each operand, and its parents with `-p`.
