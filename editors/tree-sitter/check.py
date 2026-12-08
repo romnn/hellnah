@@ -26,6 +26,8 @@ OFFSET = re.compile(r"#offset!\s+@injection\.content\s+(-?\d+)\s+(-?\d+)\s+(-?\d
 DIRECTIVE = re.compile(r"\(\s*(#[\w-]+[!?])([^()]*)\)")
 # The predicates a pattern may test, which set nothing an editor reads.
 PREDICATES = {"#eq?", "#any-of?", "#match?", "#not-match?"}
+# A directive's words, each quoted string whole.
+WORD = re.compile(r'"(?:[^"\\]|\\.)*"|[^\s()]+')
 ESCAPE = re.compile(r'\\([btnfr"\\]|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[ \t]*\r?\n)')
 
 
@@ -120,15 +122,16 @@ def main() -> None:
     failures, offsets = [], []
     for index, pattern in enumerate(patterns(query)):
         found = OFFSET.findall(pattern)
-        # Every directive but the predicates, each as its words without quotes.
-        settings = [
-            [name, *arguments.replace('"', " ").split()]
+        # Every directive but the predicates, as its exact words: one language setting, and at
+        # most one offset of the injected range.
+        settings = sorted(
+            [name, *WORD.findall(arguments)]
             for name, arguments in DIRECTIVE.findall(pattern)
             if name not in PREDICATES
-        ]
-        sets = [words for words in settings if words[0] == "#set!"]
-        others = [words for words in settings if words[0] not in ("#set!", "#offset!")]
-        if sets != [["#set!", "injection.language", "cel"]] or others or len(found) > 1:
+        )
+        language = ["#set!", "injection.language", '"cel"']
+        offset = [["#offset!", "@injection.content", *found[0]]] if len(found) == 1 else []
+        if len(found) > 1 or settings != sorted([language, *offset]):
             failures.append(
                 f"pattern {index} must set only injection.language to cel, with at most one offset"
             )
