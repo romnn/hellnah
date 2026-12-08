@@ -11,7 +11,7 @@
 
 use std::sync::LazyLock;
 
-use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
+use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, fallback, leading_words, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Subcommand};
 use crate::truth::Truth;
@@ -457,7 +457,17 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
             .on_each(EffectKind::Write, directory, Recursion::Following)
             .on_each(EffectKind::Write, [&Arg::unknown()], Recursion::No);
     }
+    behavior.options = reading(certain, plugin);
     behavior
+}
+
+/// Returns how conditions read a call's options: as the model parsed them, unless the parse is
+/// uncertain or the verb is a plugin, whose own options are not kubectl's.
+fn reading(certain: Option<&Parsed>, plugin: bool) -> Reading {
+    match certain {
+        Some(parsed) if !plugin => Reading::Known(vec![parsed.clone()]),
+        Some(_) | None => Reading::Raw,
+    }
 }
 
 /// Returns whether `cluster-info dump` writes files: unless the last `--output-directory` is

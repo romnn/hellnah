@@ -504,6 +504,7 @@ fn api(args: &[Arg]) -> Behavior {
         Truth::No | Truth::Unknown if writes(&parsed) => Truth::Yes,
         Truth::No | Truth::Unknown => Truth::Unknown,
     };
+    behavior.options = Reading::Known(vec![parsed]);
     behavior
 }
 

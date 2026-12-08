@@ -388,6 +388,86 @@ fn options_read_one_scope() {
     );
 }
 
+/// Conditions read the options gh api and kubectl parse, as their models do.
+#[gtest]
+fn models_publish_their_parse() {
+    let none = BTreeMap::new();
+    for (source, subject, shell, expected) in [
+        (
+            "value(\"--method\") == \"GET\"",
+            "gh api",
+            "gh api -X GET repos/o/r",
+            Truth::Yes,
+        ),
+        (
+            "value(\"--method\") == \"GET\"",
+            "gh api",
+            "gh api --method POST repos/o/r",
+            Truth::No,
+        ),
+        (
+            "flag(\"--paginate\")",
+            "gh api",
+            "gh api --paginate repos/o/r",
+            Truth::Yes,
+        ),
+        (
+            "flags == [\"--jq\"]",
+            "gh api",
+            "gh api -q .x repos/o/r",
+            Truth::Yes,
+        ),
+        (
+            "arg(\"repos/o/r\")",
+            "gh api",
+            "gh api -X GET repos/o/r",
+            Truth::Yes,
+        ),
+        (
+            "arg(\"pods\")",
+            "kubectl get",
+            "kubectl get pods",
+            Truth::Yes,
+        ),
+        (
+            "arg(\"pods\")",
+            "kubectl get",
+            "kubectl -n default get pods",
+            Truth::Yes,
+        ),
+        (
+            "arg(\"default\")",
+            "kubectl get",
+            "kubectl -n default get pods",
+            Truth::No,
+        ),
+        (
+            "value(\"--namespace\") == \"default\"",
+            "kubectl get",
+            "kubectl -n default get pods",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--watch\")",
+            "kubectl get",
+            "kubectl get pods -w",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--watch\")",
+            "kubectl get",
+            "kubectl get pods",
+            Truth::No,
+        ),
+    ] {
+        expect_that!(
+            truth(source, subject, &none, shell),
+            ok(eq(&expected)),
+            "{source} on {shell}"
+        );
+    }
+}
+
 /// A word of the rule's command found only by its text is placed only when the run surely is
 /// that command, since otherwise the word may be an operand.
 #[gtest]
