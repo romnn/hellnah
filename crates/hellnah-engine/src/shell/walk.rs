@@ -841,6 +841,9 @@ pub(super) fn with_changes(states: Vec<State>, inner: &Outcomes) -> Vec<State> {
 /// what paths name may land in either order.
 fn affects(change: &Touched, other: &Touched) -> bool {
     let overlap = |a: &AbsPath, b: &AbsPath| a.is_at_or_below(b) || b.is_at_or_below(a);
+    // A name read as missing may be one a change makes under another name the filesystem takes
+    // for it, while an existing entry has one name in a decision, which `FsView` checks.
+    let may_overlap = |a: &AbsPath, b: &AbsPath| a.may_be_at_or_below(b) || b.may_be_at_or_below(a);
     match (change, other) {
         (Touched::Everything, _)
         | (_, Touched::Everything)
@@ -852,12 +855,13 @@ fn affects(change: &Touched, other: &Touched) -> bool {
         (Touched::Names(changed), Touched::Entry(path) | Touched::Content { path, .. }) => {
             path.is_at_or_below(changed)
         }
-        (
-            Touched::Names(changed),
-            Touched::Missing(path) | Touched::Listing(path) | Touched::Names(path),
-        ) => overlap(changed, path),
-        (Touched::Content { path: written, .. }, Touched::Entry(path) | Touched::Missing(path)) => {
-            path == written
+        (Touched::Names(changed), Touched::Missing(path)) => may_overlap(changed, path),
+        (Touched::Names(changed), Touched::Listing(path) | Touched::Names(path)) => {
+            overlap(changed, path)
+        }
+        (Touched::Content { path: written, .. }, Touched::Entry(path)) => path == written,
+        (Touched::Content { path: written, .. }, Touched::Missing(path)) => {
+            path.may_be_at_or_below(written) && written.may_be_at_or_below(path)
         }
         (Touched::Content { path, creates }, Touched::Listing(directory)) => {
             *creates && path.parent() == *directory

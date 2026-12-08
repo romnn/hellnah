@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use googletest::prelude::*;
 use hellnah_engine::{
-    AbsPath, Action, Context, CorpusFile, Decision, Dialect, Entry, FileAccess, Filesystem, Mode,
-    Policy, PolicyFiles, Request, Truth,
+    AbsPath, Action, Context, CorpusFile, Decision, Dialect, Entry, FileAccess, FileId, Filesystem,
+    Inode, Mode, Policy, PolicyFiles, Request, Truth,
 };
 use indoc::{formatdoc, indoc};
 
@@ -1955,6 +1955,140 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
     Ok(())
 }
 
+/// On a filesystem that takes two names for one entry, as one that folds case does, what the
+/// walk records under one name holds for the other: an entry it reads under both is unknown,
+/// and so is a missing name a change may have made under another (#187).
+#[gtest]
+fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
+    let policy = |fold: bool| {
+        formatdoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*", "/w/bin/*"]
+
+            [let]
+            kept = ["/h/**"]
+            repositories = ["**/.git", "**/.git/**"]
+
+            [fixture]
+            case_insensitive = {fold}
+            executables = [
+              "/usr/bin/cat", "/usr/bin/cp", "/usr/bin/git", "/usr/bin/ln", "/usr/bin/mkdir",
+              "/usr/bin/mv",
+              "/usr/bin/rm", "/w/bin/tool",
+            ]
+            paths = ["/w/replacement", "/w/notes.txt"]
+            hardlinks = [["/usr/bin/cat", "/usr/bin/head"]]
+
+            [[rule]]
+            command = "*"
+            then = "allow"
+
+            [[rule]]
+            access = "read"
+            when = "inside(kept)"
+            then = "deny"
+
+            [[rule]]
+            access = "delete"
+            when = "inside(repositories)"
+            then = "deny"
+        "#}
+    };
+    let folding = Policy::parse(&policy(true))?;
+    let exact = Policy::parse(&policy(false))?;
+    for (policy, command, expected) in [
+        // The file that runs is the one a step before changed under another name.
+        (&folding, "printf x > ./BIN/tool; ./bin/tool", Defer),
+        (&folding, "rm -f ./BIN/tool; ./bin/tool", Defer),
+        (&folding, "cp -r ./notes.txt ./BIN/ && ./bin/tool", Defer),
+        (
+            &folding,
+            "mv ./BIN ./old; ln -s /elsewhere ./BIN; ./bin/tool",
+            Defer,
+        ),
+        (&folding, "./bin/tool | rm ./BIN/tool", Unknown),
+        // The same directory, with the file's own name spelled another way.
+        (&folding, "rm -f ./bin/TOOL; ./bin/tool", Defer),
+        // A link made under another name replaces the one the walk remembers.
+        (
+            &folding,
+            "ln -s ./notes.txt ./new; ln -sfn /h/notes ./NEW; cat ./new",
+            Unknown,
+        ),
+        // A part reads as missing a name another part makes under another spelling.
+        (
+            &folding,
+            "cat ./new.txt | cp ./replacement ./NEW.txt",
+            Unknown,
+        ),
+        (&folding, "cat ./new.txt | printf x > ./NEW.txt", Unknown),
+        (&folding, "cat ./new/x | mkdir ./NEW", Unknown),
+        (
+            &folding,
+            "cat ./new.txt | cp ./replacement ./other.txt",
+            Allow,
+        ),
+        // A name made beside one the walk reads as missing.
+        (
+            &folding,
+            "mkdir ./Build && cp ./replacement ./Build/tool && ./build/tool",
+            Defer,
+        ),
+        // A tree removed under a name a step made another way may hold what that step made.
+        (&folding, "mkdir -p ./X/.git && rm -rf ./x", Unknown),
+        (&folding, "rm -rf ./x | mkdir -p ./X/.git", Unknown),
+        // Hard links in one directory are two names of one file, not one name spelled twice.
+        (&folding, "cat ./notes.txt && head ./notes.txt", Allow),
+        // Commands that name each entry one way keep their answers.
+        (&folding, "./bin/tool", Allow),
+        (&folding, "printf x > ./notes.txt; ./bin/tool", Allow),
+        (
+            &folding,
+            "mkdir -p out && printf x > result.txt && git status",
+            Allow,
+        ),
+        // Where names differ in case, they are two entries.
+        (&exact, "rm -f ./BIN/tool; ./bin/tool", Allow),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    // A name a step made, in a directory early on `PATH`, may shadow a program found later.
+    let corpus = CorpusFile::parse(
+        "path.toml",
+        indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            workspace = "/w"
+            home = "/h"
+            path = "/w/bin:/usr/bin"
+            fixture.case_insensitive = true
+            fixture.executables = ["/usr/bin/cp", "/usr/bin/git", "/w/bin/tool"]
+            fixture.paths = ["/w/replacement"]
+            examples = [
+              { command = "cp ./replacement ./bin/GIT && git status", expect = "harness" },
+              { command = "cp ./replacement ./bin/other && git status", expect = "allow" },
+            ]
+        "#},
+    )?;
+    for case in corpus.cases() {
+        let verdict = case.decide(&folding, &case.action);
+        expect_that!(
+            verdict.decision,
+            eq(case.expect),
+            "line {}: {:?}",
+            case.line,
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// A write reaches a file through every name it has, so after one through a hard link, or to
 /// the interpreter a script names, the program is no longer known to be the one `programs`
 /// trusts, while a write to another file leaves it trusted.
@@ -2249,10 +2383,31 @@ fn allow_needs_the_whole_call() -> Result<()> {
     Ok(())
 }
 
+/// An identity for each entry a filesystem shows, one per path, as on a filesystem that gives
+/// each file one name.
+fn named(fs: &dyn Filesystem, path: &AbsPath) -> Option<Inode> {
+    if matches!(fs.entry(path)?, Entry::Missing) {
+        return None;
+    }
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(path.as_str(), &mut hasher);
+    Some(Inode {
+        file: FileId {
+            device: 0,
+            inode: std::hash::Hasher::finish(&hasher),
+        },
+        links: 1,
+    })
+}
+
 /// A filesystem that holds only `/w/.env`, for requests outside the example context.
 struct OneFile;
 
 impl Filesystem for OneFile {
+    fn identity(&self, path: &AbsPath) -> Option<Inode> {
+        named(self, path)
+    }
+
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
         Some(match path.as_str() {
             "/" | "/w" | "/usr" | "/usr/bin" => Entry::Directory,
@@ -2304,6 +2459,10 @@ fn context() -> Context {
 struct Searchable;
 
 impl Filesystem for Searchable {
+    fn identity(&self, path: &AbsPath) -> Option<Inode> {
+        named(self, path)
+    }
+
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
         match path.as_str() {
             "/w/open" | "/w/locked" | "/w/maybe" | "/dev" => Some(Entry::Directory),

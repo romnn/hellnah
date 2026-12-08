@@ -51,7 +51,9 @@ examples = [
   (`paths`, `executables`, `links`, `devices`, `fifos`, `scripts`, executables with their first
   line such as `{ "/w/run" = "#!/bin/sh" }`, `files`, files with what they hold such as
   `{ "/w/msg" = "fix: typo\n" }`, and `hardlinks`, a declared file followed by its other names such
-  as `[["/w/bin/tool", "/w/bin/tool-copy"]]`) and the git `repositories`. Each
+  as `[["/w/bin/tool", "/w/bin/tool-copy"]]`, and `case_insensitive = true`, for a filesystem
+  that finds an entry under a name that differs in ASCII case, as APFS does by default) and the
+  git `repositories`. Each
   repository is a `worktree` with its `git_dir` when it is not `<worktree>/.git`, its main
   `checkout` when it is not the worktree, and the `head`, `config` and `refs` git reports, such as
   `config = { "remote.origin.url" = "git@github.com:me/app.git" }`.

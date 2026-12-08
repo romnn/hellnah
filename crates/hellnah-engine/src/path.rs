@@ -87,6 +87,30 @@ impl AbsPath {
             || self.0 == other.0
             || (self.0.starts_with(&other.0) && self.0.as_bytes().get(other.0.len()) == Some(&b'/'))
     }
+    /// Returns whether `self` may name `other` or a path below it on some filesystem, which
+    /// may take two names for one, as one that folds case does.
+    #[must_use]
+    pub fn may_be_at_or_below(&self, other: &Self) -> bool {
+        let mut names = self.components();
+        other
+            .components()
+            .all(|theirs| names.next().is_some_and(|ours| !distinct(ours, theirs)))
+    }
+}
+
+/// Returns whether two names surely name different entries of one directory on every
+/// filesystem: both are printable ASCII without `~` and without a trailing dot or space, and
+/// they differ ignoring ASCII case.
+///
+/// Any other pair may name one entry, as through case folding, Unicode normalization, the
+/// trailing dots and spaces FAT drops, or a short name such as `PROGRA~1` it gives.
+#[must_use]
+pub fn distinct(a: &str, b: &str) -> bool {
+    let plain = |name: &str| {
+        // Printable ASCII up to `}`, the last before `~`.
+        !name.ends_with(['.', ' ']) && name.bytes().all(|byte| matches!(byte, b' '..=b'}'))
+    };
+    plain(a) && plain(b) && !a.eq_ignore_ascii_case(b)
 }
 
 impl fmt::Debug for AbsPath {
@@ -139,7 +163,7 @@ impl Place {
 
 #[cfg(test)]
 mod tests {
-    use super::AbsPath;
+    use super::{AbsPath, distinct};
 
     /// Lexical joining applies `..` per component and never climbs above the root.
     #[test]
@@ -165,5 +189,31 @@ mod tests {
                 .unwrap()
                 .is_at_or_below(&AbsPath::parse("/w").unwrap())
         );
+    }
+
+    /// Plain ASCII names that differ ignoring case are distinct; every other pair may name one
+    /// entry.
+    #[test]
+    fn names_are_distinct_only_when_plain() {
+        assert!(distinct("bin", "lib"));
+        assert!(distinct("a.txt", "a-txt"));
+        assert!(!distinct("bin", "BIN"));
+        assert!(!distinct("bin", "bin"));
+        assert!(!distinct("café", "cafe\u{301}"));
+        assert!(!distinct("progra~1", "Program Files"));
+        assert!(!distinct("a.", "a"));
+        assert!(!distinct("a ", "a"));
+        assert!(distinct("https:", ".ssh"));
+        assert!(distinct("my notes.txt", "other"));
+    }
+
+    /// A path may be below another whose names may be its own.
+    #[test]
+    fn containment_may_hold_through_another_name() {
+        let path = AbsPath::parse("/w/BIN/tool").unwrap();
+        assert!(path.may_be_at_or_below(&AbsPath::parse("/w/bin").unwrap()));
+        assert!(path.may_be_at_or_below(&AbsPath::root()));
+        assert!(!path.may_be_at_or_below(&AbsPath::parse("/w/lib").unwrap()));
+        assert!(!path.may_be_at_or_below(&AbsPath::parse("/w/BIN/tool/x").unwrap()));
     }
 }

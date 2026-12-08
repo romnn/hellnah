@@ -1583,6 +1583,10 @@ impl Filesystem for Counting<'_> {
         self.inner.entry(path)
     }
 
+    fn identity(&self, path: &AbsPath) -> Option<crate::fs::Inode> {
+        self.inner.identity(path)
+    }
+
     fn head(&self, path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
         self.inner.head(path, limit)
     }
