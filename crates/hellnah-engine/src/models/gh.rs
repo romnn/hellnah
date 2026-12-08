@@ -32,14 +32,10 @@ const COMMANDS: &str = "\
     status variable version workflow";
 
 /// Returns what a gh call does, which runs the git its `PATH` finds to learn its repository,
-/// unless it is a `gh api` call with no placeholder for one, such as `{owner}` or `:repo`.
+/// and at its start to tell which of its installed extensions are official.
 pub(super) fn behavior(args: &[Arg]) -> Behavior {
-    let placeholders = args
-        .iter()
-        .any(|arg| arg.literal().is_none_or(|text| text.contains(['{', ':'])));
-    let api = args.first().and_then(Arg::literal) == Some("api");
     Behavior {
-        from_path: if api && !placeholders { &[] } else { &["git"] },
+        from_path: &["git"],
         ..command(args)
     }
 }

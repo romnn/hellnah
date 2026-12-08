@@ -79,8 +79,7 @@ A rule answers one of three ways:
 For each call, the strongest answer wins: a deny if any rule denies, else an ask if any rule asks.
 A call is allowed only when an allow covers every program it runs, every one of those programs is
 a shell builtin or a file in `programs`, and no restriction is left unsettled. gh counts the
-`git` its `PATH` finds among them, since it runs that git to find its repository, unless it is
-a `gh api` call with no placeholder such as `{owner}`. A call no rule
+`git` its `PATH` finds among them, since it runs that git to find its repository. A call no rule
 answers is left to the harness, whose own rules decide.
 
 ## Lists

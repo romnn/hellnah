@@ -374,13 +374,8 @@ fn gh_runs_a_trusted_git() -> Result<()> {
     let gh_alone = policy(r#"["/usr/bin/gh"]"#)?;
     expect_that!(outcome(&both.decide_example("gh pr view 1")), eq(Allow));
     expect_that!(outcome(&gh_alone.decide_example("gh pr view 1")), eq(Defer));
-    // gh api runs git only to fill in a placeholder for the repository.
-    expect_that!(outcome(&gh_alone.decide_example("gh api user")), eq(Allow));
-    for command in [
-        "gh api repos/{owner}/{repo}/pulls",
-        "gh api repos/:owner/x",
-        "gh api \"$endpoint\"",
-    ] {
+    // gh may run git at its start, whatever the command.
+    for command in ["gh api user", "gh api repos/{owner}/{repo}/pulls"] {
         expect_that!(
             outcome(&gh_alone.decide_example(command)),
             eq(Defer),
