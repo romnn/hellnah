@@ -316,15 +316,24 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
         behavior.subcommand = leading_words(invocation.args);
     }
     // A program without a model, or one that runs something its model does not spell out, may
-    // run as code the text the command makes while it runs, when it gets any.
-    let opaque = behavior
-        .children
-        .iter()
-        .any(|child| matches!(child, Child::Opaque(_)));
+    // run as code the text the command makes while it runs, when it gets any. A file
+    // descriptor the walk does not follow may hold such text, as `bash /dev/fd/3 3<<EOF` does.
+    let opaque = behavior.children.iter().any(|child| match child {
+        Child::Opaque(_) => true,
+        Child::Code { code, .. } => !matches!(code, Stream::Literal(_)),
+        Child::Command { argv, .. } => argv.first().is_none_or(|word| word.literal().is_none()),
+    });
     let reports = behavior.facts.iter().any(|&(fact, _)| fact == DYNAMIC_CODE);
+    let descriptor = invocation.args.iter().any(|arg| {
+        arg.literal().is_some_and(|text| {
+            text == "/dev/stdin"
+                || text.starts_with("/dev/fd/")
+                || text.starts_with("/proc/self/fd/")
+        })
+    });
     let gets_made_text = *invocation.stdin == Stream::Produced
         || invocation.args.iter().any(|arg| arg.literal().is_none());
-    if !reports && gets_made_text && (opaque || !model) {
+    if !reports && (descriptor || gets_made_text && (opaque || !model)) {
         behavior.facts.push((DYNAMIC_CODE, Truth::Unknown));
     }
     behavior

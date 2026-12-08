@@ -814,6 +814,9 @@ impl Walker<'_, '_> {
                 .collect();
             specs.extend(fallback(&values).effects);
         }
+        if !builtin && state.environment_made(&self.context.exported) {
+            may_run_made_text(&mut facts);
+        }
         // A variable set for the program alone may change what it does.
         let unset = Truth::from_bool(assigned.is_empty()).or(Truth::Unknown);
         facts.push((models::READ_ONLY, behavior.read_only().and(unset)));
@@ -1553,6 +1556,18 @@ impl Walker<'_, '_> {
         };
         state.changes.rewrite(file);
         self.trace.touch(Touched::Rewrite(file));
+    }
+}
+
+/// Records that a program gets text the command makes, which it may run as code, so that
+/// `dynamic_code` is at least unknown.
+fn may_run_made_text(facts: &mut Vec<(&'static str, Truth)>) {
+    match facts
+        .iter_mut()
+        .find(|(fact, _)| *fact == models::DYNAMIC_CODE)
+    {
+        Some((_, truth)) => *truth = (*truth).max(Truth::Unknown),
+        None => facts.push((models::DYNAMIC_CODE, Truth::Unknown)),
     }
 }
 

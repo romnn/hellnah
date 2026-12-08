@@ -215,6 +215,18 @@ impl State {
                 .any(|name| !matches!(name.as_str(), "PWD" | "OLDPWD"))
     }
 
+    /// Returns whether programs this shell starts may get a value in their environment that the
+    /// command makes while it runs, which they may run as code: one the walk cannot read, in a
+    /// variable this shell exported or started with.
+    pub(crate) fn environment_made(&self, exported: &BTreeSet<String>) -> bool {
+        let inherited = |name: &String| exported.contains(name) || self.exported.contains(name);
+        self.clobbered
+            || self
+                .vars
+                .iter()
+                .any(|(name, value)| inherited(name) && *value == Value::Unknown)
+    }
+
     /// Records that code the engine could not analyze ran in this shell: it may have changed
     /// the directory, any variable and any file.
     pub(crate) fn clobber(&mut self) {

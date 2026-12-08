@@ -496,6 +496,32 @@ fn models_publish_their_parse() {
     }
 }
 
+/// Text the command makes reaches `dynamic_code` through a child whose code or name the walk
+/// cannot read, the environment and a file descriptor the walk does not follow.
+#[gtest]
+fn made_text_reaches_dynamic_code() {
+    let none = BTreeMap::new();
+    for (subject, shell, expected) in [
+        ("watch", "watch -- date \"$x\"", Truth::Unknown),
+        ("watch", "watch date", Truth::No),
+        ("mytool", "export X=\"$(cat f)\"; mytool", Truth::Unknown),
+        ("mytool", "X=\"$(cat f)\"; mytool", Truth::No),
+        ("mytool", "export X=1; mytool", Truth::No),
+        (
+            "bash",
+            "bash /dev/fd/3 3<<'EOF'\necho x\nEOF",
+            Truth::Unknown,
+        ),
+        ("bash", "bash ./build.sh", Truth::No),
+    ] {
+        expect_that!(
+            truth("dynamic_code", subject, &none, shell),
+            ok(eq(&expected)),
+            "{shell}"
+        );
+    }
+}
+
 /// A word of the rule's command found only by its text is placed only when the run surely is
 /// that command, since otherwise the word may be an operand.
 #[gtest]
