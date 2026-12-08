@@ -390,6 +390,8 @@ fn gh_extensions_are_opaque() -> Result<()> {
         // Groups nest, and an alias may sit under the inner one too.
         ("gh repo autolink list", Allow),
         ("gh repo autolink mine", Unknown),
+        ("gh repo license view mit", Allow),
+        ("gh repo license mine", Unknown),
         ("gh repo deploy-key", Allow),
         // A command gh may not read as its own.
         ("gh \"$verb\"", Unknown),

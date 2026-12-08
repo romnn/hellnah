@@ -76,6 +76,8 @@ const GROUPS: &[(&str, &str)] = &[
          rename set-default sync unarchive view",
     ),
     ("repo autolink", "create delete list view"),
+    ("repo gitignore", "list view"),
+    ("repo license", "list view"),
     ("repo deploy-key", "add delete list"),
     ("codespace ports", "forward visibility"),
     ("ruleset", "check list view"),
