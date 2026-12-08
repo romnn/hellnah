@@ -535,7 +535,7 @@ fn unset(state: &mut State, args: &[Arg]) -> Result<(), &'static str> {
                 state.functions.remove(name);
             }
             Some(name) if super::command::is_read_only(name) => {}
-            Some(name) => state.set_var(name, Value::Unset),
+            Some(name) => state.unset(name),
             None => return Err("an unset of names that are not known"),
         }
     }

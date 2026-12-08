@@ -1116,8 +1116,14 @@ impl Walker<'_, '_> {
                     self.opaque_child(state, "programs nest too deeply to analyze");
                     return;
                 }
-                let child_cwd = self.child_cwd(state, &cwd);
-                let child_state = State::process(child_cwd, state.changes.clone());
+                let physical = self.child_directory(state, &cwd);
+                let cwd = Cwd {
+                    logical: physical.clone(),
+                    physical,
+                };
+                let mut child_state = State::process(cwd, state.changes.clone());
+                // The program hands the `PWD` it received to the shells it starts.
+                child_state.set_var("PWD", self.exported_pwd(state));
                 self.depth += 1;
                 let path_unknown = self.path_unknown;
                 self.path_unknown |= own_path;
@@ -1134,8 +1140,10 @@ impl Walker<'_, '_> {
                     self.opaque_child(state, "a program runs shell code that is not literal");
                     return;
                 };
-                let child_cwd = self.child_cwd(state, &cwd);
-                let child_state = State::process(child_cwd, state.changes.clone());
+                let physical = self.child_directory(state, &cwd);
+                let logical = self.shell_start(state, &physical, &dialect);
+                let cwd = Cwd { logical, physical };
+                let child_state = State::process(cwd, state.changes.clone());
                 let ran = self.run_code(&code, &dialect, child_state, &Stream::Unknown);
                 for changes in ran.outcomes.changes() {
                     state.changes.merge(changes);
@@ -1144,59 +1152,60 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Returns the working directory a child starts in: a new process has only the physical
-    /// directory, so its name is that directory too.
+    /// Returns the directory a child starts in, which a new process has only physically.
     ///
     /// A directory somewhere below a path, as `find -execdir` gives, is unknown, since a
     /// relative path from it can reach any object through a symlink there.
-    fn child_cwd(&self, state: &State, cwd: &ChildCwd) -> Cwd {
-        let place = match cwd {
-            ChildCwd::Inherit => return self.inherited_cwd(state),
+    fn child_directory(&self, state: &State, cwd: &ChildCwd) -> Place {
+        match cwd {
+            ChildCwd::Inherit => state.cwd.physical.clone(),
             ChildCwd::Dir(Arg::Literal(text)) => {
                 physical_place(&self.view(state), &state.cwd, text, true)
             }
             ChildCwd::Dir(Arg::Below { .. } | Arg::Unknown { .. } | Arg::Pipe(_)) => Place::Unknown,
-        };
-        Cwd {
-            logical: place.clone(),
-            physical: place,
         }
     }
 
-    /// Returns the working directory a child starts in when it inherits this shell's: the
-    /// physical directory, named as `PWD` names it when `PWD` is exported, absolute, free of `.`
-    /// and `..`, and names that same directory, as a shell child keeps it, and by its physical
-    /// path otherwise.
-    fn inherited_cwd(&self, state: &State) -> Cwd {
-        let physical = state.cwd.physical.clone();
-        let exported = self.context.exported.contains("PWD") || state.exports("PWD");
-        let logical = match self.var(state, "PWD") {
-            _ if !exported => physical.clone(),
-            Value::Literal(pwd) => {
-                let plain =
-                    pwd.starts_with('/') && !pwd.split('/').any(|part| matches!(part, "." | ".."));
-                let named = match AbsPath::parse(&pwd) {
-                    Some(path) if plain => Some(path),
-                    Some(_) | None => None,
-                };
-                match named {
-                    Some(path) => {
-                        let resolved = physical_place(&self.view(state), &state.cwd, &pwd, true);
-                        match (&resolved, &physical) {
-                            (Place::Exact(_), Place::Exact(_)) if resolved == physical => {
-                                Place::Exact(path)
-                            }
-                            (Place::Exact(_), Place::Exact(_)) => physical.clone(),
-                            _ => Place::Unknown,
+    /// Returns the `PWD` the programs a shell starts receive: shells export it from their
+    /// start, and after `unset` removed it, bash keeps a new value to itself while dash
+    /// exports it again.
+    fn exported_pwd(&self, state: &State) -> Value {
+        match self.var(state, "PWD") {
+            Value::Unset => Value::Unset,
+            _ if state.unexported("PWD") => Value::Unknown,
+            pwd => pwd,
+        }
+    }
+
+    /// Returns the name a shell starting in `physical` gives it: the `PWD` it receives when
+    /// that names the directory, written plainly, and the physical path otherwise.
+    ///
+    /// zsh first takes `HOME` where that names the directory. A name written otherwise, such
+    /// as with `.` or a trailing `/`, which shells take differently, is unknown.
+    fn shell_start(&self, state: &State, physical: &Place, dialect: &Dialect) -> Place {
+        let names = |value: Value| match value {
+            Value::Literal(text) => match AbsPath::parse(&text) {
+                Some(path) if path.as_str() == text => {
+                    let resolved = physical_place(&self.view(state), &state.cwd, &text, true);
+                    match (&resolved, physical) {
+                        (Place::Exact(_), Place::Exact(_)) if &resolved == physical => {
+                            Some(Place::Exact(path))
                         }
+                        (Place::Exact(_), Place::Exact(_)) => None,
+                        _ => Some(Place::Unknown),
                     }
-                    None => physical.clone(),
                 }
-            }
-            Value::Unset => physical.clone(),
-            Value::Unknown | Value::Integer => Place::Unknown,
+                Some(_) | None => Some(Place::Unknown),
+            },
+            Value::Unset => None,
+            Value::Unknown | Value::Integer => Some(Place::Unknown),
         };
-        Cwd { logical, physical }
+        let home = match dialect {
+            Dialect::Zsh => names(self.var(state, "HOME")),
+            Dialect::Bash | Dialect::Sh | Dialect::Unmodeled(_) => None,
+        };
+        home.or_else(|| names(self.exported_pwd(state)))
+            .unwrap_or_else(|| physical.clone())
     }
 
     /// Emits a builtin as an execution of its own name.

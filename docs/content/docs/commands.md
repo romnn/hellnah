@@ -8,8 +8,9 @@ weight: 4
 
 `hellnah` reads a command as bash or zsh would: pipes, lists, subshells, redirections, variables,
 `cd`, functions, and the code inside `bash -c` and `eval` when it is written out in the command.
-A child shell such as `sh -c` starts under the name an exported `PWD` gives its directory, as
-shells do, and under the physical path otherwise, which decides where its `cd ..` leads.
+A program started from the command has only the physical directory, and a shell such as
+`sh -c` names it as the `PWD` it receives does, or by the physical path when that names another
+directory, which decides where its `cd ..` leads. zsh takes `HOME` first where that names it.
 For each program the command starts, a model says which files it touches and which facts hold.
 
 ## Facts

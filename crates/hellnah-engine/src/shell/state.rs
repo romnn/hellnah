@@ -107,6 +107,8 @@ pub(crate) struct State {
     clobbered: bool,
     /// Variables the walk exported, which every program it starts receives.
     exported: BTreeSet<String>,
+    /// Variables `unset` removed, which lose the export they had until exported again.
+    unexported: BTreeSet<String>,
     /// The functions the shell defines, by name.
     pub(crate) functions: BTreeMap<String, Function>,
     /// The aliases the shell defined at its start, which replace a command's name.
@@ -129,6 +131,7 @@ impl State {
             vars: BTreeMap::new(),
             clobbered: false,
             exported: BTreeSet::new(),
+            unexported: BTreeSet::new(),
             functions: BTreeMap::new(),
             aliases: BTreeSet::new(),
             changes,
@@ -168,14 +171,21 @@ impl State {
         self.clobbered
     }
 
-    /// Returns whether this shell exported a variable itself.
-    pub(crate) fn exports(&self, name: &str) -> bool {
-        self.exported.contains(name)
-    }
-
     /// Marks a variable as exported to the programs this shell starts.
     pub(crate) fn export(&mut self, name: &str) {
         self.exported.insert(name.to_owned());
+        self.unexported.remove(name);
+    }
+
+    /// Removes a variable together with its export.
+    pub(crate) fn unset(&mut self, name: &str) {
+        self.vars.insert(name.to_owned(), Value::Unset);
+        self.unexported.insert(name.to_owned());
+    }
+
+    /// Returns whether `unset` removed a variable's export, which no `export` restored since.
+    pub(crate) fn unexported(&self, name: &str) -> bool {
+        self.unexported.contains(name)
     }
 
     /// Restores whether a variable is exported to what it was in `before`.
