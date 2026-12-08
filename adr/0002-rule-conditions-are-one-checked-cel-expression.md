@@ -13,8 +13,8 @@ policy syntax, and the syntax never stopped growing.
 Names that only some programs provide made rules that silently never fire. A misspelled or
 misplaced fact or option leaves a deny rule unable to match, and nothing says so.
 
-Issues: #106 (the rule language), #89 (what an undecided rule does), #79, #111, #112, #118, #125,
-#130, #131, #132 and #105 (the names and predicates it reads).
+Issues: #106 (the rule language), #89 (what an undecided rule does), #79, #111, #112, #118, #130,
+#131 and #132 (the names and predicates it reads), and #105 (a proposed predicate).
 
 ## Decision
 
@@ -23,12 +23,16 @@ Issues: #106 (the rule language), #89 (what an undecided rule does), #79, #111, 
 A policy is a set of `[[rule]]` tables. Each rule has exactly one subject:
 
 - `command`: program and subcommand words, a list of them, or `"*"`;
-- `access`: `read`, `write`, `delete` or `execute` of a path, by any command or file tool;
-- `tool`: an MCP, web or file tool (#94).
+- `access`: `read`, `write`, `delete`, `execute`, `list` or `unknown` access to a path, by any
+  command or file tool.
+
+A `tool` subject, for an MCP, web or file tool, is proposed in #94, and the load refuses it until
+then.
 
 Then `when`, a condition that is absent for "always"; `then`; an optional `else`; `reason`; and
-`examples`. The answers are `deny`, `ask` and `allow`. `then` applies when `when` is true, `else`
-when it is false.
+`examples`. The answers are `deny`, `ask` and `allow`, and an `access` rule answers only `deny`
+or `ask`, since an allow takes evidence about the whole command. `then` applies when `when` is
+true, `else` when it is false.
 
 An allow states what a call does, such as "every option is one of these", never "anything but
 these bad forms", so an option nobody listed falls to `else`.
@@ -38,20 +42,25 @@ these bad forms", so an option nobody listed falls to `else`.
 `when` is one expression in a checked subset of [CEL](https://cel.dev):
 
 - `&&`, `||`, `!` and parentheses;
-- hellnah's predicates, each taking strings or a `[let]` list and meaning "any of": `flag()` and
-  `value()`, `arg()`, `runs_in()`, `inside()` for an `access` rule's path, and `check()`;
+- hellnah's predicates: `flag()`, `value()` and `arg()` for a `command` rule, and `inside()` and
+  `outside()` for an `access` rule's path. `flag()` and `arg()` take strings in quotes or `[let]`
+  lists and mean "any of", `value()` takes one option in quotes and gives its value, and
+  `inside()` and `outside()` take `[let]` lists and built-in locations. These five are all the
+  load accepts; `check()`, which would ask a check program of the user's, is proposed in #105;
 - typed names: those every call has, such as `flags`, `args`, `read_only` and `dynamic_code`, and
   names in a namespace of the program that provides them, such as `git.force`, `git.pushed`,
   `git.checkout` and the text a call publishes, such as `git.message`;
+- strings in quotes, `true`, `false` and lists of strings in quotes;
 - `in` against a list, `==` and `!=` between a name and a value of its type, `.all()` and
   `.exists()` over a list name, and `startsWith`, `endsWith` and `matches` with a literal argument.
 
 Arithmetic, ternaries, `has()`, indexing such as `args[0]` and string building fail the load.
 
 `[let]` holds the named lists expressions use, such as `secrets` or `squash_merge_repos`. The
-locations hellnah knows itself (`workspace`, `writable`, `tmp`) are built-in names, and built-in
-names are reserved. `writable`, the harness sandbox's writable roots, stays reserved and fails the
-load with a pointer to a `[let]` list until hellnah reads a source for those roots.
+locations hellnah knows itself (`workspace`, `tmp`, `home`, `root`, and `programs` from the
+settings) are built-in names, and built-in names are reserved. `writable`, the harness sandbox's
+writable roots, is reserved too, and fails the load with a pointer to a `[let]` list until
+hellnah reads a source for those roots.
 
 ### Checked when the policy loads
 
@@ -67,7 +76,15 @@ The load rejects, naming the file, the line and the fix:
 - a comparison with a value of the wrong type, and a pattern that does not compile;
 - a rule without an example that reaches `then`, or with `else` but no example that reaches it.
 
-So a misspelled or misplaced name never leaves a rule silently unable to fire.
+So a misspelled or misplaced name never leaves a rule silently unable to fire. A retired name
+fails with what replaces it: a name, where the rule's subject provides it, or else with the
+commands that do, or a recipe that names the command it is for and what it misses.
+
+The load checks that `flag()` and `value()` name something spelled like an option, not an option
+the program has, so `flag("--sqaush")` loads on `gh pr merge` and is never given. An example
+catches the typo only when its expected answer depends on that option alone:
+`flag("--sqaush", "--delete-branch")` with an example that gives both options still reaches
+`then`, through `--delete-branch`.
 
 ### Three outcomes
 
@@ -77,8 +94,8 @@ reach this point, never a typo.
 
 An undecided rule asks if its subject is a `command` other than `"*"` and its `then` or `else` is
 `ask` or `deny` (#89): the program the rule is about runs, and hellnah cannot tell which way the
-rule goes, so a person decides. Every other undecided rule gives no answer: a `"*"`, `access` or
-`tool` rule asking from unknown would prompt for every `cat "$f"`, and 42% of logged calls had an
+rule goes, so a person decides. Every other undecided rule gives no answer: a `"*"` or `access`
+rule asking from unknown would prompt for every `cat "$f"`, and 42% of logged calls had an
 unknown path.
 
 ### Combining rules
@@ -93,12 +110,14 @@ priority.
 `outside` fields, `[[path]]`, `match`, `not_match`, `[locations]`, `[repositories]`, and
 `let_harness_decide` as a rule answer. Each fails the load with a message naming its replacement.
 There is no compatibility layer. Examples, in rules and corpus files alike, take one shape:
-`{ command | tool | access + path, expect, cwd?, repo? }`.
+`{ command | access + path, expect, cwd? }`, where `access` is what a file tool does: `read`,
+`write`, `search`, `list` or `delete`.
 
 ## Consequences
 
 - A new need becomes data in the call model, a typed name or a predicate, never new policy syntax.
-  Every name lists the programs that provide it, and `hellnah reference` prints them (#123).
+  One list says which commands provide each name, and a load error names those the rule's
+  command provides.
 - Facts that repeat an option or hard-code one rule are retired (#131).
 - Every policy has to be rewritten once, including `policy/default.toml`, the corpus and the
   user's own; the load says what replaces each old field.

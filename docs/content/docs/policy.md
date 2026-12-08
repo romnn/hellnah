@@ -264,8 +264,10 @@ Whether a harness gives a command a terminal:
   where the host is surely github.com; the
   [commands]({{< ref "commands.md#the-repository-a-call-requests" >}}) say how each program
   chooses it and where it stays unknown;
-- `git.message` for `git commit` and `git tag`, `gh.title` and `gh.body` for gh's pull requests,
-  issues and comments, and `gh.notes` for `gh release create`: the whole text the call publishes,
+- `git.message` for `git commit` and `git tag`; `gh.title` for `gh pr create`, `gh pr edit`,
+  `gh issue create`, `gh issue edit` and `gh release create`; `gh.body` for those pull request and
+  issue commands and for `gh pr comment`, `gh pr review` and `gh issue comment`; and `gh.notes`
+  for `gh release create`: the whole text the call publishes,
   known only where `hellnah` reads all of it, from the command or a file it names. Your hooks and
   git's message settings are trusted as a pager is. The
   [commands]({{< ref "commands.md#the-text-a-call-publishes" >}}) list which provide each and
@@ -317,7 +319,13 @@ then = "deny"
 
 Arithmetic, `?:`, `has()`, indexing such as `args[0]` and building strings fail the load, as do a
 name the subject does not provide, a value of the wrong type and a pattern that does not compile.
-A misspelled or misplaced name therefore never leaves a rule silently unable to answer.
+A misspelled or misplaced name therefore never leaves a rule silently unable to answer, and a
+retired name fails with what replaces it.
+
+Options are checked only for their form: `flag("--sqaush")` loads on `gh pr merge`, and is never
+given. An example catches a misspelled option only when its expected answer depends on that option
+alone: with `flag("--sqaush", "--delete-branch")`, an example that gives both options still
+reaches `then` through `--delete-branch`. Give each option its own example.
 
 On a file-tool call, a `"*"` rule's `flag()`, `arg()` and `dynamic_code` are false, `flags` is empty,
 `value()` is `""` and `args` is unknown.

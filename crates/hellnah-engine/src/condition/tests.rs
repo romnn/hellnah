@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use googletest::prelude::*;
 use indoc::indoc;
 
+use super::names::Replacement;
 use super::{Condition, ConditionError, Subject, View};
 use crate::execution::{EffectKind, Execution, Run};
 use crate::fs::{Changes, Entry, Filesystem, FsView};
@@ -21,12 +22,17 @@ const POLICY: &str = indoc! {r#"
 
 /// The subject `command = "<program> <subcommand…>"`.
 fn command(words: &str) -> Subject {
+    Subject::Commands(vec![named(words)])
+}
+
+/// The command `"<program> <subcommand…>"` a rule names.
+fn named(words: &str) -> Named {
     let mut words = words.split(' ').map(str::to_owned);
     let program = words.next().unwrap_or_default();
-    Subject::Commands(vec![Named {
+    Named {
         program,
         subcommand: words.collect(),
-    }])
+    }
 }
 
 fn lets(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
@@ -153,7 +159,9 @@ fn conditions_outside_the_subset_do_not_load() {
         (
             "git.forced",
             &push,
-            "does not provide `git.forced`; it provides git.config, git.env, git.checkout, git.rebasing, git.force,",
+            "does not provide `git.forced`; it provides dynamic_code, args, flags, read_only, \
+             git.config, git.env, git.checkout, git.rebasing, git.force, git.pushed, git.deleted, \
+             git.remote_default, git.pinned_lease, git.repo",
         ),
         (
             "git.force",
@@ -165,13 +173,14 @@ fn conditions_outside_the_subset_do_not_load() {
             &command("tailscale"),
             "`tailscale` has no model; use `command = \"*\"`",
         ),
-        ("gh.read_only", &command("gh api"), "write `read_only`"),
         (
             "git.force",
             &Subject::Every,
             "name them in the rule's `command`",
         ),
         ("nonsense", &push, "knows no name `nonsense`"),
+        // Only a program's namespace held `read_only` once.
+        ("repo.read_only", &push, "knows no name `repo.read_only`"),
         (
             "has(git.force)",
             &push,
@@ -209,13 +218,19 @@ fn conditions_outside_the_subset_do_not_load() {
         (
             "args.exists(git, git.force)",
             &push,
-            "`git` is a string, which has no fields",
+            "`git` is a name a condition reads; give the variable another",
+        ),
+        (
+            "args.exists(read_only, read_only == \"x\")",
+            &push,
+            "`read_only` is a name a condition reads; give the variable another",
         ),
         ("args.exists(a, flag(a))", &push, "changes with the list"),
         (
             "git.config == []",
             &command("gh pr merge"),
-            "`gh pr merge` does not provide `git.config`; it provides gh.repo",
+            "`gh pr merge` does not provide `git.config`; it provides dynamic_code, args, flags, \
+             read_only, gh.repo",
         ),
         (
             "inside(near)",
@@ -231,54 +246,222 @@ fn conditions_outside_the_subset_do_not_load() {
     }
 }
 
-/// A retired fact fails to load with what a rule writes instead.
+/// A retired name that another name replaces suggests that name only where the rule's subject
+/// provides it, and otherwise says where it is provided.
 #[gtest]
-fn retired_facts_name_their_replacement() {
+fn retired_names_suggest_a_name_the_subject_provides() {
+    let access = Subject::Access(vec![EffectKind::Read]);
+    let unmodeled = Subject::Commands(vec![
+        Named {
+            program: "gh".to_owned(),
+            subcommand: vec!["api".to_owned()],
+        },
+        Named {
+            program: "tailscale".to_owned(),
+            subcommand: Vec::new(),
+        },
+    ]);
     for (source, subject, replacement) in [
+        // A subject that provides the name
+        (
+            "repo.checkout",
+            &command("git commit"),
+            "write `git.checkout`",
+        ),
+        (
+            "repo.rebasing",
+            &command("git checkout"),
+            "write `git.rebasing`",
+        ),
+        ("repo.name", &command("git push"), "write `git.repo`"),
+        ("repo.name", &command("gh pr merge 7"), "write `gh.repo`"),
+        ("gh.read_only", &command("gh api"), "write `read_only`"),
+        ("kubectl.read_only", &Subject::Every, "write `read_only`"),
+        ("git.read_only", &Subject::Every, "write `read_only`"),
+        // A subject that does not, which the message points elsewhere
+        (
+            "repo.checkout",
+            &command("git clone"),
+            "write `git.checkout` in a rule on git's own subcommands but `init`, `clone`, \
+             `version` and `help`",
+        ),
+        (
+            "repo.name",
+            &command("git"),
+            r#"write `git.repo` in a rule on `command = "git push"`, or `gh.repo` in a rule on `command = "gh pr merge"`"#,
+        ),
+        (
+            "gh.read_only",
+            &access,
+            r#"write `read_only` in a rule on a program hellnah models, or on `command = "*"`"#,
+        ),
+        (
+            "git.read_only",
+            &unmodeled,
+            r#"write `read_only` in a rule on a program hellnah models, or on `command = "*"`"#,
+        ),
+    ] {
+        expect_that!(
+            refused(source, subject).message,
+            eq(&format!("`{source}` is retired; {replacement}")),
+            "{source} on {subject:?}"
+        );
+    }
+}
+
+/// Returns the conditions a retired name's message suggests, each with the commands of the rule
+/// it belongs in.
+fn recipe_conditions(message: &str) -> Vec<(String, Subject)> {
+    let suggested =
+        regex::Regex::new(r#"`([^`]+)`(?: reads)? in a rule on `command = (\[[^\]]*\]|"[^"]*")`"#)
+            .unwrap();
+    let quoted = regex::Regex::new(r#""([^"]*)""#).unwrap();
+    suggested
+        .captures_iter(message)
+        .map(|found| {
+            let commands = quoted
+                .captures_iter(&found[2])
+                .map(|word| named(&word[1]))
+                .collect();
+            (found[1].to_owned(), Subject::Commands(commands))
+        })
+        .collect()
+}
+
+/// A retired name that a condition or a rule replaces gets the recipe its table entry holds,
+/// whatever the subject, and every condition the recipe suggests loads on the rule it names.
+#[gtest]
+fn retired_recipes_load_where_they_say() {
+    let none = BTreeMap::new();
+    for retired in super::names::RETIRED {
+        let Replacement::Recipe(recipe) = retired.replacement else {
+            continue;
+        };
+        for subject in [command("git"), Subject::Access(vec![EffectKind::Read])] {
+            expect_that!(
+                refused(retired.name, &subject).message,
+                eq(&format!("`{}` is retired; {recipe}", retired.name)),
+                "{} on {subject:?}",
+                retired.name
+            );
+        }
+        let message = refused(retired.name, &Subject::Every).message;
+        let conditions = recipe_conditions(&message);
+        expect_that!(conditions, not(is_empty()), "{}", retired.name);
+        for (condition, subject) in conditions {
+            expect_that!(
+                Condition::compile(&condition, &subject, &none).map(|_| ()),
+                ok(anything()),
+                "{condition} on {subject:?}"
+            );
+        }
+    }
+}
+
+/// The first condition a retired fact's recipe suggests says what the fact said for the calls
+/// the recipe claims to cover.
+#[gtest]
+fn recipes_cover_what_the_retired_facts_said() {
+    let none = BTreeMap::new();
+    for (retired, subject, shell, expected) in [
         (
             "gh.delete_branch",
             "gh pr merge",
-            "write `flag(\"--delete-branch\")`",
+            "gh pr merge 7 -d",
+            Truth::Yes,
         ),
         (
             "gh.watch",
             "gh pr checks",
-            "write `flag(\"--watch\")`, or `command = \"gh run watch\"`",
+            "gh pr checks 7 --watch",
+            Truth::Yes,
+        ),
+        ("git.interactive", "git add", "git add -p", Truth::Yes),
+        (
+            "git.interactive",
+            "git commit",
+            "git commit --interactive",
+            Truth::Yes,
+        ),
+        ("git.interactive", "git stash", "git stash -p", Truth::Yes),
+        ("git.interactive", "git reset", "git reset -p", Truth::Yes),
+        (
+            "git.interactive",
+            "git checkout",
+            "git checkout -p",
+            Truth::Yes,
         ),
         (
             "git.interactive",
-            "git add",
-            "write `flag(\"--interactive\", \"--patch\")`",
+            "git restore",
+            "git restore -p",
+            Truth::Yes,
         ),
-        ("git.abort", "git rebase", "write `flag(\"--abort\")`"),
+        ("git.interactive", "git clean", "git clean -i", Truth::Yes),
+        ("git.interactive", "git add", "git add .", Truth::No),
+        ("git.abort", "git rebase", "git rebase --abort", Truth::Yes),
+        ("git.abort", "git am", "git am --abort", Truth::Yes),
+        ("git.abort", "git merge", "git merge main", Truth::No),
         (
-            "tmux.kills_default_server",
-            "tmux",
-            "write `command = \"tmux kill-server\"` with `value(\"-L\")` and `value(\"-S\")`",
-        ),
-        (
-            "git.unpinned_lease",
-            "git push",
-            "write `git.force && !git.pinned_lease`",
+            "git.sets_identity",
+            "git",
+            "git -c user.email=x commit -m m",
+            Truth::Yes,
         ),
         (
             "git.sets_identity",
             "git",
-            "write `\"user.name\" in git.config`",
+            "git config user.name x",
+            Truth::Yes,
         ),
-        ("repo.checkout", "git status", "write `git.checkout`"),
-        ("repo.rebasing", "git checkout", "write `git.rebasing`"),
         (
-            "repo.name",
-            "git push",
-            "write `git.repo` for `git push`, or `gh.repo` for `gh pr merge`",
+            "git.sets_identity",
+            "git",
+            "git -c author.name=x commit -m m",
+            Truth::Yes,
         ),
+        (
+            "git.sets_identity",
+            "git",
+            "GIT_COMMITTER_NAME=x git commit -m m",
+            Truth::Yes,
+        ),
+        ("git.sets_identity", "git", "git commit -m m", Truth::No),
     ] {
-        let message = refused(source, &command(subject)).message;
+        let message = refused(retired, &command(subject)).message;
+        let conditions = recipe_conditions(&message);
+        let Some((condition, _)) = conditions.first() else {
+            panic!("no condition in {message:?}");
+        };
         expect_that!(
-            message,
-            contains_substring(format!("`{source}` is retired; {replacement}")),
-            "{source}"
+            truth(condition, subject, &none, shell),
+            ok(eq(&expected)),
+            "{retired}: {shell}"
+        );
+    }
+}
+
+/// The condition the message for `tmux.kills_default_server` suggests holds where a
+/// `kill-server` reaches the default server, by default or by name, and not for a server a
+/// label or a socket names.
+#[gtest]
+fn the_default_server_recipe_reads_the_socket_options() {
+    let none = BTreeMap::new();
+    let message = refused("tmux.kills_default_server", &command("tmux")).message;
+    let conditions = recipe_conditions(&message);
+    let [(condition, _)] = conditions.as_slice() else {
+        panic!("one condition in {message:?}");
+    };
+    for (shell, expected) in [
+        ("tmux kill-server", Truth::Yes),
+        ("tmux -L default kill-server", Truth::Yes),
+        ("tmux -L agent-x kill-server", Truth::No),
+        ("tmux -S /tmp/s kill-server", Truth::No),
+    ] {
+        expect_that!(
+            truth(condition, "tmux kill-server", &none, shell),
+            ok(eq(&expected)),
+            "{shell}"
         );
     }
 }
@@ -338,14 +521,20 @@ fn names_load_only_where_they_are_provided() {
             "{name} on {other}"
         );
     }
-    // Every git call provides its lists, which are all a call without a repository provides.
+    // Every git call provides its lists, which are all a call without a repository adds to the
+    // names every call has.
     expect_that!(
         refused("git.checkout", &command("git clone")).message,
-        ends_with("it provides git.config, git.env")
+        ends_with("it provides dynamic_code, args, flags, read_only, git.config, git.env")
     );
     expect_that!(
         refused("gh.repo", &command("gh issue list")).message,
-        ends_with("it provides only the names every call has")
+        ends_with("it provides dynamic_code, args, flags, read_only")
+    );
+    // A program without a model provides no `read_only`.
+    expect_that!(
+        refused("git.force", &command("tailscale")).message,
+        ends_with("it provides dynamic_code, args, flags")
     );
 }
 
@@ -1192,6 +1381,13 @@ fn values_and_flags_are_read_from_the_parse() {
             "gh pr merge",
             "gh pr merge 12 --body x --bogus",
             Truth::Unknown,
+        ),
+        // A variable may take a predicate's name, which a call resolves apart.
+        (
+            "flags.all(flag, flag in [\"--squash\"])",
+            "gh pr merge",
+            "gh pr merge 12 --squash",
+            Truth::Yes,
         ),
         // A negation is its own option, which an allow names itself.
         (
