@@ -146,6 +146,36 @@ tasks:
         cmds:
             - typos
 
+    editors:check:
+        desc: "check that the tree-sitter queries inject every `when` in the policies as CEL"
+        vars:
+            GRAMMARS: "{{.ROOT_DIR}}/target/tree-sitter"
+        cmds:
+            # The TOML and CEL grammars, pinned, fetched once into the build directory.
+            - for: [
+                  "toml https://github.com/tree-sitter-grammars/tree-sitter-toml 64b56832c2cffe41758f28e05c756a3a98d16f41",
+                  "cel https://github.com/bufbuild/tree-sitter-cel fd2e8efaa07e71e46dcc1d5c4c85556a742d8c36",
+                  "toml-closing https://github.com/romnn/tree-sitter-toml 34d04b9f230128009d3874da40e091d4f3ed05c1",
+              ]
+              cmd: |
+                  set -- {{.ITEM}}
+                  dir="{{.GRAMMARS}}/$1"
+                  if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" != "$3" ]; then
+                      rm -rf "$dir" && git init -q "$dir"
+                      git -C "$dir" fetch -q --depth 1 "$2" "$3"
+                      git -C "$dir" checkout -q FETCH_HEAD
+                  fi
+            # The queries for Neovim, on TOML's grammar.
+            - >-
+                uv run --no-project python editors/tree-sitter/check.py
+                "{{.GRAMMARS}}/toml" "{{.GRAMMARS}}/cel" editors/tree-sitter/queries/hellnah
+                editors/tree-sitter/sample.toml policy/default.toml
+            # The queries for Helix, on the TOML grammar whose strings end in a node.
+            - >-
+                uv run --no-project python editors/tree-sitter/check.py
+                "{{.GRAMMARS}}/toml-closing" "{{.GRAMMARS}}/cel" editors/tree-sitter/helix/queries/hellnah
+                editors/tree-sitter/sample.toml policy/default.toml
+
     outdated:
         desc: "list outdated deps (incl. new majors): adoptable now vs still in cooldown"
         cmds:

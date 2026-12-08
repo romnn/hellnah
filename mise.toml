@@ -30,3 +30,7 @@ hugo = "latest"
 # uv runs docs/diagram.py, which draws the README's decision diagram from the site's data.
 uv = "latest"
 "github:romnn/illumine" = { version = "latest", minimum_release_age = "0" }
+
+# Editor support (editors/tree-sitter): tree-sitter checks that the queries inject every `when`
+# as CEL, with uv running the check.
+tree-sitter = "latest"
