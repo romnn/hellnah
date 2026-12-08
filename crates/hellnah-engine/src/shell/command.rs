@@ -1302,7 +1302,7 @@ impl Walker<'_, '_> {
             self.opaque_child(state, "a program runs shell code that is not literal");
             return;
         };
-        let Some(dialect) = self.dialect(state, shell) else {
+        let Some(dialects) = self.dialects(state, shell) else {
             self.opaque_child(
                 state,
                 "a program runs code in a shell the walk does not read",
@@ -1310,31 +1310,40 @@ impl Walker<'_, '_> {
             return;
         };
         let physical = self.child_directory(state, &spawn.cwd);
-        let logical = if spawn.environment_unknown {
-            Place::Unknown
-        } else {
-            self.shell_start(state, &physical, &dialect)
-        };
-        let mut child_state = State::process(Cwd { logical, physical }, state.changes.clone());
-        if made {
-            child_state.takes_made_input();
-        }
-        if spawn.environment_unknown {
-            child_state.clobber_vars();
-        }
-        let path_unknown = self.path_unknown;
-        self.path_unknown |= spawn.own_path;
-        let ran = self.run_code(code, &dialect, child_state, &Stream::Unknown);
-        self.path_unknown = path_unknown;
-        for changes in ran.outcomes.changes() {
-            state.changes.merge(changes);
+        // The code is read once in each dialect it may run in, so a rule that holds in any of
+        // them applies.
+        for dialect in dialects {
+            let logical = if spawn.environment_unknown {
+                Place::Unknown
+            } else {
+                self.shell_start(state, &physical, &dialect)
+            };
+            let cwd = Cwd {
+                logical,
+                physical: physical.clone(),
+            };
+            let mut child_state = State::process(cwd, state.changes.clone());
+            if made {
+                child_state.takes_made_input();
+            }
+            if spawn.environment_unknown {
+                child_state.clobber_vars();
+            }
+            let path_unknown = self.path_unknown;
+            self.path_unknown |= spawn.own_path;
+            let ran = self.run_code(code, &dialect, child_state, &Stream::Unknown);
+            self.path_unknown = path_unknown;
+            for changes in ran.outcomes.changes() {
+                state.changes.merge(changes);
+            }
         }
     }
 
-    /// Returns the dialect of the shell that runs a child's code: the one the program names, or
-    /// for the user's shell the one the `SHELL` the program gets names, which must be bash, zsh,
-    /// sh or dash, or `None`.
-    fn dialect(&self, state: &State, shell: Shell) -> Option<Dialect> {
+    /// Returns the dialects of the shell that runs a child's code: the one the program names,
+    /// or for the user's shell all three the walk reads, since a server such as tmux's may pick
+    /// another and `sh` may be bash, when the `SHELL` the program gets is bash, zsh, sh or dash,
+    /// and `None` otherwise.
+    fn dialects(&self, state: &State, shell: Shell) -> Option<Vec<Dialect>> {
         let Shell::Named(dialect) = shell else {
             if state.unexported("SHELL") {
                 return None;
@@ -1342,14 +1351,13 @@ impl Walker<'_, '_> {
             let Value::Literal(path) = self.var(state, "SHELL") else {
                 return None;
             };
-            return match path.rsplit('/').next() {
-                Some("bash") => Some(Dialect::Bash),
-                Some("zsh") => Some(Dialect::Zsh),
-                Some("sh" | "dash") => Some(Dialect::Sh),
-                Some(_) | None => None,
-            };
+            return matches!(
+                path.rsplit('/').next(),
+                Some("bash" | "zsh" | "sh" | "dash")
+            )
+            .then(|| vec![Dialect::Bash, Dialect::Zsh, Dialect::Sh]);
         };
-        Some(dialect)
+        Some(vec![dialect])
     }
 
     /// Returns the directory a child starts in, which a new process has only physically.

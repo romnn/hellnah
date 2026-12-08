@@ -637,42 +637,27 @@ fn systemd_run(args: &[Arg]) -> Behavior {
     ])
 }
 
-/// `screen [-dm] [-S NAME] COMMAND`, which starts a session that runs the command, detached
-/// with `-dm`, and in a new window of the current session inside one.
-///
-/// Only the forms whose command screen's own parser surely finds are read: bundles of `d`, `D`
-/// and `m` with at most one `S` at their end, which takes the next word as the session's name,
-/// and a command of two words or more after `-d` or `-D`, which screen may take as a session
-/// otherwise.
-/// Without `-D`, which waits, the call may return while the command runs.
+/// `screen -dm COMMAND` and `screen -dmS NAME COMMAND`, which start a detached session that
+/// runs the command, the only forms the model reads.
 ///
 /// screen also runs its startup files, `/etc/screenrc` and `~/.screenrc`, which are trusted as
-/// the user's own configuration, as tmux's are, while `-c FILE` names another and is opaque
-/// like every option the model does not read.
+/// the user's own configuration, as tmux's are.
 fn screen(args: &[Arg]) -> Behavior {
-    const OPTIONS: &[Opt] = &[
-        short('d', Takes::Nothing),
-        short('D', Takes::Nothing),
-        short('m', Takes::Nothing),
-        short('S', Takes::Value),
-    ];
-    let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("screen options the model does not read");
+    // screen places its command in many ways, so the model reads only the two forms agents
+    // write. With `-d`, screen takes a sole word as a session to act on, so a command has two
+    // words or more.
+    let words = match args {
+        [Arg::Literal(flag), rest @ ..] if flag == "-dm" => rest,
+        [Arg::Literal(flag), _, rest @ ..] if flag == "-dmS" => rest,
+        _ => return opaque("screen runs a command the model cannot place"),
     };
-    let plain_bundles = parsed.items.iter().all(|item| match item {
-        Item::Flag { word, .. } => {
-            word.matches('S').count() == 0 || word.ends_with('S') && word.matches('S').count() == 1
+    match words {
+        [Arg::Literal(first), _, ..] if !first.starts_with('-') => {
+            // The command's input is the session's terminal, and it runs detached.
+            start(words.to_vec(), &Stream::Unknown, true)
         }
-        Item::Operand(_) | Item::EndOfOptions => true,
-    });
-    let words = command(&parsed);
-    let detaches = parsed.has("d") || parsed.has("D");
-    // Without `-m`, `-d` and `-D` act on a running session, which an operand may name.
-    if !plain_bundles || words.is_empty() || detaches && (!parsed.has("m") || words.len() < 2) {
-        return opaque("screen runs a command the model cannot place");
+        _ => opaque("screen runs a command the model cannot place"),
     }
-    // The command's input is the session's terminal.
-    start(words, &Stream::Unknown, !parsed.has("D"))
 }
 
 /// `script -c CODE [FILE]`, which runs the code in a new terminal and writes what it shows to

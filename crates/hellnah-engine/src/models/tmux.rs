@@ -548,13 +548,13 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         }
     }
     // A call that may run a command it does not name, through a word the walk cannot read, a
-    // sequence, a command that runs others, a launch the model does not read, a format or
-    // control mode, is opaque.
+    // sequence, a command that runs others, a launch the model does not read, a format,
+    // control mode or a config file other than the user's, is opaque.
     let formats = words
         .iter()
         .any(|word| word.literal().is_none_or(runs_formats));
     let partial = matches!(behavior.subcommand, Subcommand::Partial(_));
-    if partial || delegates || unread || formats || parsed.has("C") {
+    if partial || delegates || unread || formats || parsed.has("C") || parsed.has("f") {
         behavior.children.push(Child::Opaque(
             "tmux runs commands the call does not spell out",
         ));
@@ -562,18 +562,21 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
     behavior
 }
 
-/// Returns whether a word holds a format that may run a shell command: `#()`, or a `#{…}` whose
-/// modifiers may expand an option's value as a format again, as `E:` and `T:` do, which the
-/// model takes any list of several modifiers to do too.
+/// Returns whether a word holds a format that may run a shell command: `#()`, or any `#{…}`
+/// other than a plain variable such as `#{session_name}`, since a modifier may expand a value
+/// as a format again.
 fn runs_formats(text: &str) -> bool {
     text.contains("#(")
         || text.match_indices("#{").any(|(at, _)| {
             let rest = text.get(at + 2..).unwrap_or_default();
-            let modifiers = match rest.find([':', '}']) {
-                Some(end) if rest.get(end..=end) == Some(":") => rest.get(..end),
-                Some(_) | None => None,
-            };
-            modifiers.is_some_and(|modifiers| modifiers.contains([';', 'E', 'T']))
+            rest.find('}')
+                .and_then(|end| rest.get(..end))
+                .is_none_or(|name| {
+                    name.is_empty()
+                        || !name
+                            .chars()
+                            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+                })
         })
 }
 

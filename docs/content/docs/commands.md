@@ -267,7 +267,7 @@ run:
   `watch`, whose command gets its own rules. `sudo`, and `env` when it changes the environment, also
   keep the call from being allowed, since the command then runs as another user or with variables
   `hellnah` does not see;
-- launchers, whose command gets its own rules the same way: `setsid`, `screen` and `screen -dm`,
+- launchers, whose command gets its own rules the same way: `setsid`, `screen -dm` and `screen -dmS NAME`,
   `flock FILE COMMAND` and `flock FILE -c CODE`, which also opens the lock file for writing,
   `script -c CODE [FILE]`, which writes `FILE` or `typescript`, and tmux's `new-session`,
   `new-window`, `split-window`, `respawn-pane`, `respawn-window`, `run-shell`, `if-shell`,
@@ -277,20 +277,22 @@ run:
   the call from being allowed. A tmux pane or job runs with the tmux server's environment, which
   `hellnah` does not know, so a deny still matches the programs it runs by name, but the call is
   never allowed. `hellnah` reads the code of `flock -c`, `script -c`, tmux's panes and `tmux -c`
-  in the dialect `$SHELL` names, bash, zsh, or `sh` for `sh` and `dash`, since they run it with
-  that shell, tmux through its `default-shell`, and leaves it opaque for any other shell or an
-  unknown `$SHELL`. It reads the code of `run-shell`, `if-shell` and `pipe-pane` as `sh`. A
-  command that a launcher leaves running, as `setsid` without `-w`, `screen` without `-D`, which
-  inside a session hands the command to its server, `systemd-run`, a tmux pane, `run-shell -b`,
+  as bash, zsh and `sh` at once, since they run it with the user's shell or tmux's
+  `default-shell`, and `sh` may be bash: a rule that holds in any of them applies. It does so
+  when `$SHELL` is bash, zsh, `sh` or `dash`, and leaves the code opaque for any other shell or
+  an unknown `$SHELL`. It reads the code of `run-shell`, `if-shell` and `pipe-pane` as `sh`. A
+  command that a launcher leaves running, as `setsid` without `-w`, `screen`, `systemd-run`, a
+  tmux pane, `run-shell -b`,
   `if-shell -b`, `pipe-pane` and `display-popup` without `-E` do, runs beside whatever the command
   runs next. A tmux pane named with `-c`, or respawned, starts in a directory `hellnah` does not
   know, and so do a pipe and a popup, and a `systemd-run` command without `--same-dir`. A launch
   whose command, options or mode `hellnah` cannot read, such as `script` without `-c`,
   `respawn-pane` without a command, a `run-shell` or `if-shell` command with `#` in it, a
-  `pipe-pane` command with `#` or `%`, or `screen -X`, is opaque. So is a screen call whose
-  command screen's own parser may place elsewhere: a bundle with letters after `S`, or a single
-  word after `-d` or `-D`, which screen may take as a session. The startup file `screen -c` names
-  is opaque too, while screen's own startup files are trusted as tmux's are.
+  `pipe-pane` command with `#` or `%`, or a `#{…}` format other than a plain variable such as
+  `#{session_name}`, is opaque, and so is a config file named with `tmux -f`. screen places its
+  command in many ways, so only `screen -dm COMMAND` and `screen -dmS NAME COMMAND` with a
+  command of two words or more are read, and every other screen call is opaque. screen's own
+  startup files are trusted as tmux's are.
 
 Every other program gets an `unknown` effect on each word that may be a path, which an access rule
 with `access = ["unknown"]` covers.

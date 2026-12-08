@@ -3516,7 +3516,6 @@ fn launchers_run_their_command() -> Result<()> {
         "systemd-run --user --wait -p Nice=5 git clean -fd",
         "screen -dm git clean -fd",
         "screen -dmS x git clean -fd",
-        "screen -d -m git clean -fd",
         "script -qc 'git clean -fd' /dev/null",
         "script /dev/null -q -c 'git clean -fd'",
         "flock /tmp/l git clean -fd",
@@ -3541,7 +3540,6 @@ fn launchers_run_their_command() -> Result<()> {
         // A popup's shell command is no format.
         "tmux -L agent-x display-popup -E 'git clean -fd #{x}'",
         "tmux -L agent-x pipep -o 'git clean -fd'",
-        "screen git clean -fd",
         // Several operands run as a command, without a shell.
         "tmux -L agent-x new-window -d git clean -fd",
         // Every command of a sequence, split by a `;` word or a word that ends in one
@@ -3565,9 +3563,10 @@ fn launchers_run_their_command() -> Result<()> {
         // flock creates its lock file, and script writes its typescript.
         ("flock /etc/l cargo build", Ask),
         ("script -qc 'cargo build' /etc/log", Ask),
-        // `$SHELL` is bash.
-        ("script -qc 'cargo build' log", Allow),
-        ("flock /tmp/l -c 'cargo build'", Allow),
+        // The code is also read as zsh, which may start in another directory, so a path rule
+        // cannot rule it out.
+        ("script -qc 'cargo build' log", Unknown),
+        ("flock /tmp/l -c 'cargo build'", Unknown),
     ])
 }
 
@@ -3635,6 +3634,11 @@ fn unread_launches_are_unknown() -> Result<()> {
         // screen reads a bundle with letters after `S` its own way, may take the sole word after
         // `-d` as a session, and needs a command to place.
         ("screen -dmSm git clean -fd", Unknown),
+        // Only `-dm` and `-dmS NAME` are read; screen has many ways to place a command.
+        ("screen -d -m git clean -fd", Unknown),
+        ("screen git clean -fd", Unknown),
+        ("screen -S a -S b git clean -fd", Unknown),
+        ("screen -dDm git clean -fd", Unknown),
         ("screen -dmSS x git clean -fd", Unknown),
         ("screen -S build", Unknown),
         ("screen -dm build", Unknown),
@@ -3674,13 +3678,25 @@ fn unread_launches_stay_unknown_under_a_broad_allow() -> Result<()> {
                 "tmux -L agent-x display-message '#{b;q:session_name}'",
                 Unknown,
             ),
-            ("tmux -L agent-x display-message '#{q:session_name}'", Allow),
+            // Only a plain variable is read; any modifier may expand a value again.
+            (
+                "tmux -L agent-x display-message '#{q:session_name}'",
+                Unknown,
+            ),
+            (
+                "tmux -L agent-x display-message '#{s/a#:b/c/;E:@x}'",
+                Unknown,
+            ),
+            ("tmux -L agent-x display-message '#{}'", Unknown),
+            // A config file other than the user's runs what it holds.
+            ("tmux -f \"$cfg\" start-server", Unknown),
+            ("tmux -f ./other.conf start-server", Unknown),
             ("tmux -L agent-x display-panes 'kill-server'", Unknown),
             // A pane or job runs with the server's environment, which the walk does not know.
             ("tmux -L agent-x run-shell 'cargo build'", Unknown),
             ("tmux -L agent-x new-window cargo build", Unknown),
             ("tmux -L agent-x new-w 'cargo build'", Unknown),
-            ("tmux -c 'cargo build'", Allow),
+            ("tmux -c 'cargo build'", Unknown),
             ("systemd-run --user cargo build", Unknown),
             ("flock $lock 'git clean -fd'", Unknown),
             ("micromux serve", Defer),
@@ -3691,10 +3707,11 @@ fn unread_launches_stay_unknown_under_a_broad_allow() -> Result<()> {
     )
 }
 
-/// The code flock, script and tmux hand the user's shell is read in the dialect `$SHELL` names,
+/// The code flock, script and tmux hand the user's shell is read as bash, zsh and sh at once,
+/// since a server may pick its own shell and `sh` may be bash, when `$SHELL` is one of them,
 /// and is opaque when `$SHELL` names another shell or none.
 #[gtest]
-fn user_shell_code_reads_as_shell_names_it() -> Result<()> {
+fn user_shell_code_reads_as_every_shell() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
@@ -3735,22 +3752,14 @@ fn user_shell_code_reads_as_shell_names_it() -> Result<()> {
             ]
         "#}
     };
-    // bash and zsh expand braces, which sh leaves as they are, and only bash splits an unquoted
-    // variable into words.
-    let braces = indoc! {r#"
+    // A rule applies where any of the three reads the code its way: bash and zsh expand
+    // braces, and bash splits an unquoted variable into words.
+    let family = indoc! {r#"
         { command = "flock /tmp/l -c 'rm -rf {x,.git}'", expect = "deny" },
         { command = "script -qc 'rm -rf {x,.git}' log", expect = "deny" },
         { command = "flock /tmp/l -c 'git clean -fd'", expect = "deny" },
-    "#};
-    let bash = formatdoc! {r#"
-        {braces}{{ command = "flock /tmp/l -c 'x=\"a .git\"; rm -rf $x'", expect = "deny" }},
-    "#};
-    let zsh = formatdoc! {r#"
-        {braces}{{ command = "flock /tmp/l -c 'x=\"a .git\"; rm -rf $x'", expect = "harness" }},
-    "#};
-    let literal = indoc! {r#"
-        { command = "flock /tmp/l -c 'rm -rf {x,.git}'", expect = "harness" },
-        { command = "flock /tmp/l -c 'git clean -fd'", expect = "deny" },
+        { command = "flock /tmp/l -c 'x=\"a .git\"; rm -rf $x'", expect = "deny" },
+        { command = "tmux -c 'rm -rf {x,.git}'", expect = "deny" },
     "#};
     // A shell the walk does not read, or none, leaves the code opaque.
     let opaque = indoc! {r#"
@@ -3761,10 +3770,10 @@ fn user_shell_code_reads_as_shell_names_it() -> Result<()> {
         { command = "tmux -L agent-x run-shell 'git clean -fd'", expect = "deny" },
     "#};
     let text = [
-        scenario(Some("/bin/bash"), &bash),
-        scenario(Some("/usr/bin/zsh"), &zsh),
-        scenario(Some("/bin/dash"), literal),
-        scenario(Some("/bin/sh"), literal),
+        scenario(Some("/bin/bash"), family),
+        scenario(Some("/usr/bin/zsh"), family),
+        scenario(Some("/bin/dash"), family),
+        scenario(Some("/bin/sh"), family),
         scenario(Some("/usr/bin/fish"), opaque),
         scenario(None, opaque),
     ]
@@ -3779,7 +3788,7 @@ fn user_shell_code_reads_as_shell_names_it() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(22));
+    expect_that!(corpus.cases().len(), eq(30));
     Ok(())
 }
 
@@ -3793,7 +3802,6 @@ fn detached_launches_run_beside_what_follows() -> Result<()> {
         ("setsid -f cat ./p/x; ln -sfn ./b ./p", Unknown),
         ("setsid -w cat ./p/x; ln -sfn ./b ./p", Allow),
         ("screen -dm cat ./p/x; ln -sfn ./b ./p", Unknown),
-        ("screen -Dm cat ./p/x; ln -sfn ./b ./p", Allow),
         ("flock /tmp/l cat ./p/x; ln -sfn ./b ./p", Allow),
         ("screen cat ./p/x; ln -sfn ./b ./p", Unknown),
     ])?;
