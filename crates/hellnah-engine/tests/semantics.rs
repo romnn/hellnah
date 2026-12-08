@@ -298,6 +298,9 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
         ("export FOO=1; cargo test", Unknown),
         // Before a builtin too.
         ("RUST_LOG=debug printf ok", Allow),
+        // A builtin that may read the variable, or keep it, as a special one does in `sh`.
+        ("RUST_LOG=debug eval 'printf ok'", Unknown),
+        ("RUST_LOG=debug :", Unknown),
         // A plain variable carries no code, however it gets its value.
         ("RUST_LOG=\"$(cat color.txt)\" ls", Allow),
         ("export RUST_LOG=\"$(cat color.txt)\"; ls", Allow),
