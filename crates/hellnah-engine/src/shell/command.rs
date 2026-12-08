@@ -37,11 +37,15 @@ impl Redirected {
     /// follows them, and another, which it does not, as input the command may have made when a
     /// program `reads` it.
     fn holds(&mut self, state: &mut State, fd: i32, content: Stream, reads: bool) {
-        match fd {
-            0 => self.stdin = Some(content),
-            1 => self.stdout_moved = true,
-            _ if reads && !matches!(content, Stream::Literal(_)) => state.takes_made_input(),
-            _ => {}
+        if fd == 0 {
+            self.stdin = Some(content);
+            return;
+        }
+        if fd == 1 {
+            self.stdout_moved = true;
+        }
+        if reads && !matches!(content, Stream::Literal(_)) {
+            state.takes_made_input();
         }
     }
 }

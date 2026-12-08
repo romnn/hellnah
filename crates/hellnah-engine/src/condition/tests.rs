@@ -547,6 +547,7 @@ fn made_text_reaches_dynamic_code() {
         ("bash", "cat f | bash < \"/dev/stdin\"", Truth::Yes),
         ("python3", "cat f | python3 /dev/stdin", Truth::Yes),
         ("bash", "bash /dev/fd/2 2<<<\"$(cat f)\"", Truth::Unknown),
+        ("bash", "bash /dev/fd/1 1<<<\"$(cat f)\"", Truth::Unknown),
         // A function's `local` and `unset` end with it, and the export comes back.
         (
             "mytool",
