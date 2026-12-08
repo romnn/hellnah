@@ -1989,7 +1989,7 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
         ]
 
         [fixture.scripts]
-        "/w/bin/script" = "#!/usr/bin/python3"
+        "/w/bin/launch" = "#!/usr/bin/python3"
         "/w/bin/unbuffered" = "#!/usr/bin/python3 -u"
         "/w/bin/argv0" = "#!/usr/bin/env -a"
         "/w/bin/envl" = "#!/usr/local/bin/env-local python3"
@@ -2019,11 +2019,11 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
     for (policy, command, expected) in [
         // Nothing reaches the trusted files.
         (&runs, "./bin/tool", Allow),
-        (&runs, "./bin/script", Allow),
+        (&runs, "./bin/launch", Allow),
         (&scripts, "bash ./bin/tool", Allow),
         (&runs, "printf 'echo x\\n' > ./notes.txt; ./bin/tool", Allow),
         (&runs, "./bin/tool | tee notes.txt", Allow),
-        (&runs, "printf x > ./notes.txt; ./bin/script", Allow),
+        (&runs, "printf x > ./notes.txt; ./bin/launch", Allow),
         (&runs, "./bin/envy", Allow),
         (&runs, "./bin/envl", Allow),
         // A program no directory on `PATH` holds runs nowhere, while any argument but one short
@@ -2045,10 +2045,10 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
         // `execvp` may go on to a later `python3` on `PATH`.
         (&runs, "printf x > ./py2; ./bin/envy", Defer),
         (&runs, "printf x > ./sh-copy; ./bin/envy", Defer),
-        (&runs, "printf x > ./sh-copy; ./bin/script", Allow),
+        (&runs, "printf x > ./sh-copy; ./bin/launch", Allow),
         (&runs, "./bin/envy | printf x > ./py", Unknown),
         // An interpreter given a script reads it past its `#!` line.
-        (&scripts, "printf x > ./py; bash ./bin/script", Allow),
+        (&scripts, "printf x > ./py; bash ./bin/launch", Allow),
         // A FIFO a writer feeds is no script `programs` holds.
         (&scripts, "bash ./bin/pipe", Unknown),
         // A write through another name of the file that runs.
@@ -2070,14 +2070,14 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
             Defer,
         ),
         // A write to the interpreter of the script that runs.
-        (&runs, "printf x > ./py; ./bin/script", Defer),
+        (&runs, "printf x > ./py; ./bin/launch", Defer),
         // The same writes beside the run.
         (
             &runs,
             "./bin/tool | printf 'echo x\\n' > ./bin/tool-copy",
             Unknown,
         ),
-        (&runs, "./bin/script | printf x > ./py", Unknown),
+        (&runs, "./bin/launch | printf x > ./py", Unknown),
         // `git add .` may change any file in the workspace, which reaches a program with one
         // name only through its own path, and one with two through either.
         (&runs, "git add . && git commit -m x", Allow),
@@ -3402,23 +3402,24 @@ fn tmux_default_server() -> Result<()> {
         ("tmux kill-server", Deny),
         ("tmux -q kill-server", Deny),
         ("tmux -L default kill-server", Deny),
-        // The command may be `kill-server`, which the rule cannot rule out.
-        ("tmux -NLdefault -- kill-ser", Unknown),
+        // A unique prefix names its command.
+        ("tmux -NLdefault -- kill-ser", Deny),
         ("tmux display-message ready \\; kill-server", Unknown),
         ("tmux \"$x\" kill-server", Unknown),
         ("tmux -L agent-fix kill-server", Defer),
         ("tmux -S /tmp/agent.sock -L default kill-server", Defer),
         ("tmux -L agent-fix ls", Defer),
         ("tmux ls", Defer),
-        ("tmux send-keys -t x \"$cmd\" Enter", Defer),
-        // A command that runs other tmux commands is opaque.
-        ("tmux run-shell 'tmux kill-server'", Unknown),
+        // A command that runs other tmux commands, or types into a pane, is opaque, while a
+        // shell command is read.
+        ("tmux send-keys -t x \"$cmd\" Enter", Unknown),
+        ("tmux run-shell 'tmux kill-server'", Deny),
         ("tmux source-file /tmp/x.conf", Unknown),
         ("tmux if-shell true kill-server", Unknown),
         ("tmux -L agent-x \"$subcommand\"", Unknown),
         (
             "tmux -L agent-x display-message ready \\; run-shell 'tmux kill-server'",
-            Unknown,
+            Deny,
         ),
     ] {
         expect_that!(
@@ -3427,6 +3428,453 @@ fn tmux_default_server() -> Result<()> {
             "for {command:?}"
         );
     }
+    Ok(())
+}
+
+/// A policy that denies `git clean`, deleting `kept` and reading `~/note.txt`, asks on `sudo`,
+/// and allows `cargo build` and tmux, for the launchers of #163.
+const LAUNCHERS: &str = r#"
+    [settings]
+    programs = ["/usr/bin/*"]
+
+    [let]
+    kept = ["/w/kept", "/w/kept/**"]
+    notes = ["/h/note.txt"]
+
+    [fixture]
+    paths = ["/w/a/x", "/w/b/x", "/w/kept/x", "/h/note.txt"]
+    links = { "/w/p" = "/w/a" }
+    executables = [
+      "/usr/bin/git", "/usr/bin/sudo", "/usr/bin/cargo", "/usr/bin/rm", "/usr/bin/ls",
+      "/usr/bin/cat", "/usr/bin/ln", "/usr/bin/bash", "/usr/bin/nohup", "/usr/bin/timeout",
+      "/usr/bin/setsid", "/usr/bin/flock", "/usr/bin/systemd-run", "/usr/bin/screen",
+      "/usr/bin/script", "/usr/bin/micromux", "/usr/bin/tmux",
+    ]
+
+    [[rule]]
+    command = "git clean"
+    when = "git.clean_deletes"
+    then = "deny"
+
+    [[rule]]
+    command = "sudo"
+    then = "ask"
+
+    [[rule]]
+    command = ["cargo build", "tmux", "cat", "ln"]
+    then = "allow"
+
+    [[rule]]
+    access = "delete"
+    when = "inside(kept)"
+    then = "deny"
+
+    [[rule]]
+    access = "read"
+    when = "inside(notes)"
+    then = "deny"
+"#;
+
+/// Asserts what each command gets under [`LAUNCHERS`] with a rule that asks before a write or
+/// delete outside the workspace.
+fn assert_launched(cases: &[(&str, Expect)]) -> Result<()> {
+    let outside = indoc! {r#"
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
+    "#};
+    assert_under(&format!("{LAUNCHERS}{outside}"), cases)
+}
+
+/// A screen command whose second word may vanish is unknown, since screen then takes the first
+/// as a session's name and starts a shell.
+#[gtest]
+fn screen_commands_keep_two_words() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/screen", "/usr/bin/true"]
+
+        [[rule]]
+        command = "true"
+        then = "allow"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("screen -dm true x", Allow),
+            ("screen -dm true \"$extra\"", Allow),
+            ("screen -dm true $extra", Unknown),
+        ],
+    )
+}
+
+/// Asserts what each command gets under a policy.
+fn assert_under(policy: &str, cases: &[(&str, Expect)]) -> Result<()> {
+    let policy = Policy::parse(policy)?;
+    for &(command, expected) in cases {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
+/// A command run through a launcher gets the answer it gets when it runs directly (#163).
+#[gtest]
+fn launchers_run_their_command() -> Result<()> {
+    let launched = [
+        "git clean -fd",
+        "bash -c 'git clean -fd'",
+        "nohup git clean -fd",
+        "timeout 5 git clean -fd",
+        "setsid git clean -fd",
+        "setsid -w git clean -fd",
+        "systemd-run --user git clean -fd",
+        "systemd-run --user --wait -p Nice=5 git clean -fd",
+        "screen -dm git clean -fd",
+        "screen -dmS x git clean -fd",
+        "script -qc 'git clean -fd' /dev/null",
+        "script /dev/null -q -c 'git clean -fd'",
+        "flock /tmp/l git clean -fd",
+        "flock -n /tmp/l -c 'git clean -fd'",
+        "micromux exec -- git clean -fd",
+        "micromux -v exec --session x git clean -fd",
+        "micromux --log-level debug exec -- git clean -fd",
+        // tmux's commands that start a pane or a job, by name, alias or prefix
+        "tmux -L agent-x new-session -d 'git clean -fd'",
+        "tmux -L agent-x new -d -s x -n w 'git clean -fd'",
+        "tmux -L agent-x new-window 'git clean -fd'",
+        "tmux -L agent-x neww -d -t x:1 'git clean -fd'",
+        "tmux -L agent-x new-w 'git clean -fd'",
+        "tmux -L agent-x split-window -h -l 30% 'git clean -fd'",
+        "tmux -L agent-x splitw 'git clean -fd'",
+        "tmux -L agent-x respawn-pane -k 'git clean -fd'",
+        "tmux -L agent-x respawnw -k -t x 'git clean -fd'",
+        "tmux -L agent-x run-shell 'git clean -fd'",
+        "tmux -L agent-x run -b 'git clean -fd'",
+        "tmux -L agent-x if-shell 'git clean -fd' 'display-message done'",
+        "tmux -L agent-x display-popup -E 'git clean -fd'",
+        // A popup's shell command is no format.
+        "tmux -L agent-x display-popup -E 'git clean -fd #{x}'",
+        "tmux -L agent-x pipep -o 'git clean -fd'",
+        // Several operands run as a command, without a shell.
+        "tmux -L agent-x new-window -d git clean -fd",
+        // Every command of a sequence, split by a `;` word or a word that ends in one
+        r"tmux -L agent-x display-message hi \; new-window 'git clean -fd'",
+        "tmux -L agent-x display-message 'hi;' new-window 'git clean -fd'",
+        r"tmux -L agent-x new-session -d \; split-window 'git clean -fd'",
+        "tmux -c 'git clean -fd'",
+    ];
+    let cases: Vec<(&str, Expect)> = launched.iter().map(|command| (*command, Deny)).collect();
+    assert_launched(&cases)?;
+    // A command the policy allows keeps its answer where the launcher runs it as the call
+    // would, and so does a user change.
+    assert_launched(&[
+        ("cargo build", Allow),
+        ("setsid cargo build", Allow),
+        ("screen -dmS build cargo build", Allow),
+        ("flock /tmp/build.lock cargo build", Allow),
+        ("tmux -L agent-x new-session -d -s x", Allow),
+        ("setsid sudo ls", Ask),
+        ("tmux -L agent-x new-window 'sudo ls'", Ask),
+        // flock creates its lock file, and script writes its typescript.
+        ("flock /etc/l cargo build", Ask),
+        ("script -qc 'cargo build' /etc/log", Ask),
+        // The code is also read as zsh, which may start in another directory, so a path rule
+        // cannot rule it out.
+        ("script -qc 'cargo build' log", Unknown),
+        ("flock /tmp/l -c 'cargo build'", Unknown),
+    ])
+}
+
+/// A launch whose command, environment or place the model cannot read is unknown, and so is a
+/// tmux command that types into a pane or runs a format.
+#[gtest]
+fn unread_launches_are_unknown() -> Result<()> {
+    assert_launched(&[
+        ("tmux -L agent-x new-window \"$cmd\"", Unknown),
+        ("tmux send-keys -t x 'git clean -fd' Enter", Unknown),
+        ("tmux -L agent-x paste-buffer -t x", Unknown),
+        ("tmux -L agent-x run-shell -C 'kill-server'", Unknown),
+        (
+            "tmux -L agent-x bind-key x run-shell 'cargo build'",
+            Unknown,
+        ),
+        (
+            "tmux -L agent-x new-window -e PATH=/x 'cargo build'",
+            Unknown,
+        ),
+        ("tmux -L agent-x new-window -x 'cargo build'", Unknown),
+        ("tmux -L agent-x respawn-pane -k", Unknown),
+        ("tmux -L agent-x pipe-pane -I 'cargo build'", Unknown),
+        (
+            "tmux -L agent-x run-shell 'cargo build #{pane_id}'",
+            Unknown,
+        ),
+        // pipe-pane expands its shell command with strftime too.
+        ("tmux -L agent-x pipe-pane 'git clean -fd %Y'", Unknown),
+        ("tmux -L agent-x pipe-pane 'git clean -fd #S'", Unknown),
+        // An `if-shell -F` condition is a format, which runs no shell.
+        (
+            "tmux -L agent-x if-shell -F 'git clean -fd' 'display-message x'",
+            Unknown,
+        ),
+        ("tmux -L agent-x kill-session -t \"$name\"", Unknown),
+        ("tmux -L agent-x -C attach", Unknown),
+        (
+            "tmux -L agent-x set-hook -g session-created 'kill-server'",
+            Unknown,
+        ),
+        // tmux starts a job named by `-c` in the home directory when it is missing, and a pipe
+        // where the server runs.
+        ("tmux -L agent-x run-shell 'rm -rf kept'", Deny),
+        ("tmux -L agent-x run-shell -c ./gone 'rm -rf kept'", Unknown),
+        ("tmux -L agent-x pipe-pane 'rm -rf kept'", Unknown),
+        // A job's or pane's variables come from the server, not from the call, so a program it
+        // runs is unknown.
+        ("tmux -L agent-x new-window ls", Unknown),
+        ("tmux -L agent-x new-window ls -la", Unknown),
+        ("cat \"$HOME/note.txt\"", Deny),
+        (
+            "tmux -L agent-x run-shell 'cat \"$HOME/note.txt\"'",
+            Unknown,
+        ),
+        ("tmux -L agent-x run-shell 'cat /h/note.txt'", Deny),
+        // display-panes runs its tmux command once a pane is chosen.
+        ("tmux -L agent-x display-panes 'kill-server'", Unknown),
+        ("tmux -L agent-x display-pan 'kill-server'", Unknown),
+        ("setsid -x cargo build", Unknown),
+        ("systemd-run --user cargo build", Unknown),
+        ("systemd-run --shell", Unknown),
+        ("screen -dm -L cargo build", Unknown),
+        ("screen -d build", Unknown),
+        // screen reads a bundle with letters after `S` its own way, may take the sole word after
+        // `-d` as a session, and needs a command to place.
+        ("screen -dmSm git clean -fd", Unknown),
+        // Only `-dm` and `-dmS NAME` are read; screen has many ways to place a command.
+        ("screen -d -m git clean -fd", Unknown),
+        ("screen git clean -fd", Unknown),
+        ("screen -S a -S b git clean -fd", Unknown),
+        ("screen -dDm git clean -fd", Unknown),
+        // An expansion may give none or several words, which moves the command.
+        ("screen -dmS $name cat a", Unknown),
+        ("screen -dmS \"$name\" cat a", Allow),
+        ("screen -dmSS x git clean -fd", Unknown),
+        ("screen -S build", Unknown),
+        ("screen -dm build", Unknown),
+        ("screen -dm", Unknown),
+        ("script -q /dev/null", Unknown),
+        ("script -q /dev/null -- cargo build", Unknown),
+        ("flock /tmp/l \"$x\"", Unknown),
+        ("flock $lock 'git clean -fd'", Unknown),
+        // flock refuses more than one word after `-c`.
+        ("flock /tmp/l -c 'git clean -fd' x", Defer),
+        ("flock -c 'cargo build' /tmp/l", Unknown),
+        ("micromux exec -- cargo build", Unknown),
+        ("micromux \"$x\" -- git clean -fd", Unknown),
+    ])
+}
+
+/// Without an access rule, which an unknown path leaves unsettled, a broad allow of tmux, or a
+/// program without a model, still leaves a launch the model cannot read to the harness, and a
+/// program tmux starts is not the one `programs` trusts.
+#[gtest]
+fn unread_launches_stay_unknown_under_a_broad_allow() -> Result<()> {
+    assert_under(
+        LAUNCHERS,
+        &[
+            ("tmux -L agent-x kill-session -t x", Allow),
+            ("tmux -L agent-x kill-session -t \"$name\"", Unknown),
+            (
+                "tmux -L agent-x display-message '#(git clean -fd)'",
+                Unknown,
+            ),
+            ("tmux -L agent-x display-message '#{E:@x}'", Unknown),
+            ("tmux -L agent-x display-message '#{T:@x}'", Unknown),
+            ("tmux -L agent-x display-message '#{session_name}'", Allow),
+            ("tmux -L agent-x new-window \"$cmd\"", Unknown),
+            ("tmux -L agent-x display-message '#{q;E:@x}'", Unknown),
+            (
+                "tmux -L agent-x display-message '#{b;q:session_name}'",
+                Unknown,
+            ),
+            // Only a plain variable is read; any modifier may expand a value again.
+            (
+                "tmux -L agent-x display-message '#{q:session_name}'",
+                Unknown,
+            ),
+            (
+                "tmux -L agent-x display-message '#{s/a#:b/c/;E:@x}'",
+                Unknown,
+            ),
+            ("tmux -L agent-x display-message '#{}'", Unknown),
+            // A config file other than the user's runs what it holds.
+            ("tmux -f \"$cfg\" start-server", Unknown),
+            ("tmux -f ./other.conf start-server", Unknown),
+            ("tmux -L agent-x display-panes 'kill-server'", Unknown),
+            // A pane or job runs with the server's environment, which the walk does not know.
+            ("tmux -L agent-x run-shell 'cargo build'", Unknown),
+            ("tmux -L agent-x new-window cargo build", Unknown),
+            ("tmux -L agent-x new-w 'cargo build'", Unknown),
+            ("tmux -c 'cargo build'", Unknown),
+            ("systemd-run --user cargo build", Unknown),
+            ("flock $lock 'git clean -fd'", Unknown),
+            ("micromux serve", Defer),
+            ("micromux \"$x\" -- git clean -fd", Unknown),
+            ("micromux exec --bogus git clean -fd", Unknown),
+            ("script -qc 'cargo build' -- log", Unknown),
+        ],
+    )
+}
+
+/// The code flock, script and tmux hand the user's shell is read as bash, zsh and sh at once,
+/// since a server may pick its own shell and `sh` may be bash, when `$SHELL` is one of them,
+/// and is opaque when `$SHELL` names another shell or none.
+#[gtest]
+fn user_shell_code_reads_as_every_shell() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        git_dirs = ["**/.git", "**/.git/**"]
+
+        [[rule]]
+        command = "git clean"
+        when = "git.clean_deletes"
+        then = "deny"
+
+        [[rule]]
+        access = "delete"
+        when = "inside(git_dirs)"
+        then = "deny"
+    "#})?;
+    let fixture = indoc! {r#"
+        fixture.paths = ["/w/.git/HEAD"]
+        fixture.executables = [
+          "/usr/bin/git", "/usr/bin/rm", "/usr/bin/flock", "/usr/bin/script", "/usr/bin/tmux",
+        ]
+    "#};
+    let scenario = |shell: Option<&str>, examples: &str| {
+        let environment = shell.map_or_else(String::new, |shell| {
+            format!("environment = {{ SHELL = \"{shell}\" }}")
+        });
+        formatdoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            workspace = "/w"
+            home = "/h"
+            path = "/usr/bin:/bin"
+            {environment}
+            {fixture}
+            examples = [
+            {examples}
+            ]
+        "#}
+    };
+    // A rule applies where any of the three reads the code its way: bash and zsh expand
+    // braces, and bash splits an unquoted variable into words.
+    let family = indoc! {r#"
+        { command = "flock /tmp/l -c 'rm -rf {x,.git}'", expect = "deny" },
+        { command = "script -qc 'rm -rf {x,.git}' log", expect = "deny" },
+        { command = "flock /tmp/l -c 'git clean -fd'", expect = "deny" },
+        { command = "flock /tmp/l -c 'x=\"a .git\"; rm -rf $x'", expect = "deny" },
+        { command = "tmux -c 'rm -rf {x,.git}'", expect = "deny" },
+    "#};
+    // A shell the walk does not read, or none, leaves the code opaque.
+    let opaque = indoc! {r#"
+        { command = "flock /tmp/l -c 'git clean -fd'", expect = "harness" },
+        { command = "script -qc 'git clean -fd' log", expect = "harness" },
+        { command = "tmux -c 'git clean -fd'", expect = "harness" },
+        { command = "tmux -L agent-x new-window 'git clean -fd'", expect = "harness" },
+        { command = "tmux -L agent-x run-shell 'git clean -fd'", expect = "deny" },
+    "#};
+    let text = [
+        scenario(Some("/bin/bash"), family),
+        scenario(Some("/usr/bin/zsh"), family),
+        scenario(Some("/bin/dash"), family),
+        scenario(Some("/bin/sh"), family),
+        scenario(Some("/usr/bin/fish"), opaque),
+        scenario(None, opaque),
+    ]
+    .concat();
+    let corpus = CorpusFile::parse("shells.toml", &text)?;
+    for case in corpus.cases() {
+        expect_that!(
+            case.decide(&policy, &case.action).decision,
+            eq(case.expect),
+            "line {}: {:?}",
+            case.line,
+            case.action
+        );
+    }
+    expect_that!(corpus.cases().len(), eq(30));
+    Ok(())
+}
+
+/// A launcher that returns while its command runs leaves that command beside whatever runs
+/// next, as a background job does, and one that waits for it does not.
+#[gtest]
+fn detached_launches_run_beside_what_follows() -> Result<()> {
+    assert_launched(&[
+        ("{ cat ./p/x & }; ln -sfn ./b ./p", Unknown),
+        ("setsid cat ./p/x; ln -sfn ./b ./p", Unknown),
+        ("setsid -f cat ./p/x; ln -sfn ./b ./p", Unknown),
+        ("setsid -w cat ./p/x; ln -sfn ./b ./p", Allow),
+        ("screen -dm cat ./p/x; ln -sfn ./b ./p", Unknown),
+        ("flock /tmp/l cat ./p/x; ln -sfn ./b ./p", Allow),
+        ("screen cat ./p/x; ln -sfn ./b ./p", Unknown),
+    ])?;
+    // A tmux pane, and a job in the background, run beside the commands after them, while one
+    // that tmux waits for ends before them; the unknown environment leaves each unknown.
+    let policy = Policy::parse(LAUNCHERS)?;
+    let beside = |command: &str| {
+        policy
+            .decide_example(command)
+            .reasons
+            .iter()
+            .any(|reason| reason.text.contains("steps that run at once"))
+    };
+    for (command, expected) in [
+        (
+            "tmux -L agent-x new-session -d 'cat ./p/x'; ln -sfn ./b ./p",
+            true,
+        ),
+        (
+            "tmux -L agent-x run-shell -b 'cat ./p/x'; ln -sfn ./b ./p",
+            true,
+        ),
+        (
+            "tmux -L agent-x run-shell 'cat ./p/x'; ln -sfn ./b ./p",
+            false,
+        ),
+        (
+            "tmux -L agent-x display-popup cat /w/p/x; ln -sfn ./b ./p",
+            true,
+        ),
+        (
+            "tmux -L agent-x display-popup -E cat /w/p/x; ln -sfn ./b ./p",
+            false,
+        ),
+    ] {
+        expect_that!(beside(command), eq(expected), "{command}");
+    }
+    expect_that!(
+        beside(r"tmux -L agent-x run-shell -b 'cat ./p/x' \; run-shell 'ln -sfn ./b ./p'"),
+        eq(true)
+    );
+    expect_that!(
+        beside(r"tmux -L agent-x run-shell 'cat ./p/x' \; run-shell -b 'ln -sfn ./b ./p'"),
+        eq(false)
+    );
     Ok(())
 }
 
@@ -4277,7 +4725,8 @@ fn read_only_allows_only_readers() -> Result<()> {
           "/usr/bin/cat", "/usr/bin/head", "/usr/bin/wc", "/usr/bin/rg", "/usr/bin/git",
           "/usr/bin/gh", "/usr/bin/kubectl", "/usr/bin/sed", "/usr/bin/sort", "/usr/bin/find",
           "/usr/bin/nohup", "/usr/bin/time", "/usr/bin/strace", "/usr/bin/timeout",
-          "/usr/bin/xargs", "/usr/bin/tailscale",
+          "/usr/bin/xargs", "/usr/bin/tailscale", "/usr/bin/setsid", "/usr/bin/flock",
+          "/usr/bin/screen", "/usr/bin/script",
         ]
         devices = ["/dev/null"]
 
@@ -4300,6 +4749,10 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("find . -name '*.rs' | sort", Allow),
         ("sed -n 1,5p a", Allow),
         ("rg -l x | xargs cat", Allow),
+        ("setsid cat a", Allow),
+        ("screen -dm cat a", Allow),
+        ("flock /tmp/l cat a", Allow),
+        ("script -qc 'cat a' /dev/null", Allow),
         ("timeout 5 cat a 2>/dev/null", Allow),
         // Service reads.
         ("gh pr view 7", Allow),

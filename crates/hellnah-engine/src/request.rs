@@ -82,8 +82,8 @@ pub struct Context {
     /// reports unset.
     ///
     /// `HOME` gives `~` and the `home` location, `PATH` finds programs and `CDPATH` steers
-    /// `cd`, and the variables of [`REPORTED`] choose a repository; every variable not listed
-    /// is unknown.
+    /// `cd`, and the variables of [`REPORTED`] choose a repository or a shell; every variable not
+    /// listed is unknown.
     pub environment: BTreeMap<String, Option<String>>,
     /// The names of the variables in the environment the shell starts with, which every
     /// program it runs inherits.
@@ -122,11 +122,13 @@ pub struct Environment {
 }
 
 /// The variables besides `HOME`, `PATH`, `CDPATH` and `TMPDIR` whose values a harness reports:
-/// those that choose the repository gh acts on and where git reads its user config.
+/// those that choose the repository gh acts on, where git reads its user config, and the user's
+/// shell, which runs the code flock, script and tmux get.
 pub const REPORTED: &[&str] = &[
     "GH_HOST",
     "GH_PROMPT_DISABLED",
     "GH_REPO",
+    "SHELL",
     "XDG_CONFIG_HOME",
 ];
 

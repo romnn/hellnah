@@ -82,10 +82,15 @@ for `gh pr merge`. `flag()` reads the option a call gives, whatever it does ther
 `git add -p --no-patch` gives `--patch` too, and `git add --edit` prompts without either;
 `git stash show` and `list` hand their options to diff and log, so `flag()` is unknown there. A rule
 names a command, such as `command = "gh run watch"` or `command = "tmux kill-server"`. A tmux
-command is unknown when a call may run another through a prefix, such as `kill-serv`, or a
-sequence, and a call that runs commands it does not spell out, as `run-shell`, `source-file` and
-`if-shell` do, is opaque. A command alias in tmux's own configuration is trusted, since hellnah
-cannot see it.
+command is the one a call runs, by its name, its alias or a prefix of its name that names no other
+command, as `kill-serv` names `kill-server`, and unknown when the call may run another through a
+sequence or a prefix of several names. A call that runs commands it does not spell out is opaque:
+tmux commands through `source-file`, `if-shell`, `run-shell -C`, `display-panes`, a hook or a key
+binding, keys typed into a pane through `send-keys` or `paste-buffer`, an environment set with
+`-e`, a format whose `#()` runs a shell command or whose modifiers may expand an option that holds
+one, as `E:`, `T:` and any list of several such as `q;E:` may, a word whose text is unknown, and
+control mode. A command alias in tmux's own configuration is trusted,
+since hellnah cannot see it.
 
 A rule on `git push` alone can also read what the push asks the remote for. hellnah works these
 out from the command and, for a git the policy trusts, from the repository's own settings and refs,
@@ -261,7 +266,33 @@ run:
 - wrappers that run another command, such as `timeout`, `nice`, `nohup`, `stdbuf`, `time` and
   `watch`, whose command gets its own rules. `sudo`, and `env` when it changes the environment, also
   keep the call from being allowed, since the command then runs as another user or with variables
-  `hellnah` does not see.
+  `hellnah` does not see;
+- launchers, whose command gets its own rules the same way: `setsid`, `screen -dm` and `screen -dmS NAME`,
+  `flock FILE COMMAND` and `flock FILE -c CODE`, which also opens the lock file for writing,
+  `script -c CODE [FILE]`, which writes `FILE` or `typescript`, and tmux's `new-session`,
+  `new-window`, `split-window`, `respawn-pane`, `respawn-window`, `run-shell`, `if-shell`,
+  `display-popup` and `pipe-pane`, by name, alias or prefix, in every command of a sequence, and
+  `tmux -c`. tmux runs a pane's command without a shell when it is given as several words.
+  `systemd-run` and `micromux exec` run the command with another environment, so they also keep
+  the call from being allowed. A tmux pane or job runs with the tmux server's environment, which
+  `hellnah` does not know, so a deny still matches the programs it runs by name, but the call is
+  never allowed. `hellnah` reads the code of `flock -c`, `script -c`, tmux's panes and `tmux -c`
+  as bash, zsh and `sh` at once, since they run it with the user's shell or tmux's
+  `default-shell`, and `sh` may be bash: a rule that holds in any of them applies. It does so
+  when `$SHELL` is bash, zsh, `sh` or `dash`, and leaves the code opaque for any other shell or
+  an unknown `$SHELL`. It reads the code of `run-shell`, `if-shell` and `pipe-pane` as `sh`. A
+  command that a launcher leaves running, as `setsid` without `-w`, `screen`, `systemd-run`, a
+  tmux pane, `run-shell -b`,
+  `if-shell -b`, `pipe-pane` and `display-popup` without `-E` do, runs beside whatever the command
+  runs next. A tmux pane named with `-c`, or respawned, starts in a directory `hellnah` does not
+  know, and so do a pipe and a popup, and a `systemd-run` command without `--same-dir`. A launch
+  whose command, options or mode `hellnah` cannot read, such as `script` without `-c`,
+  `respawn-pane` without a command, a `run-shell` or `if-shell` command with `#` in it, a
+  `pipe-pane` command with `#` or `%`, or a `#{…}` format other than a plain variable such as
+  `#{session_name}`, is opaque, and so is a config file named with `tmux -f`. screen places its
+  command in many ways, so only `screen -dm COMMAND` and `screen -dmS NAME COMMAND` with a
+  command of two words or more are read, and every other screen call is opaque. screen's own
+  startup files are trusted as tmux's are.
 
 Every other program gets an `unknown` effect on each word that may be a path, which an access rule
 with `access = ["unknown"]` covers.
@@ -281,7 +312,8 @@ with `access = ["unknown"]` covers.
 - `find` without an action other than `-print`, `-print0`, `-ls` and `-printf`. With `-exec`,
   `-ok`, `-delete`, `-fprint` or `-fls` it is `no` or unknown;
 - `timeout`, `nice`, `stdbuf`, `watch`, `xargs`, `nohup`, `env` that leaves the environment alone,
-  `time` and `strace`, whose own output files the access rules judge;
+  `time`, `strace`, `setsid`, `screen -dm`, `flock` and `script -c`, whose own output and lock
+  files the access rules judge;
 - git: `log`, `show`, `diff`, `status`, `rev-parse` and `ls-files` with the options that shape
   what they print, `branch` when it lists, `remote` alone or with `-v`, and the `config` reads.
   `--output`, `--ext-diff`, `--textconv`, `--show-signature`, a format other than a built-in one

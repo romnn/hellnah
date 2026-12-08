@@ -15,7 +15,7 @@ use crate::execution::{
 use crate::fs::{Entry, FsView, Rewritten, Touched};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
-use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
+use crate::models::{self, Child, ChildCwd, EffectSpec, Invocation, Link, Shell, Spawn, fallback};
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -904,11 +904,8 @@ impl Walker<'_, '_> {
                 "the command sets environment variables, which can change what a program runs",
             );
         }
-        let Behavior {
-            children, stdout, ..
-        } = behavior;
-        self.run_children(&mut state, children, assigned);
-        ProgramRun::new(state, stdout, &made)
+        self.run_children(&mut state, behavior.children, assigned);
+        ProgramRun::new(state, behavior.stdout, &made)
     }
 
     /// Returns the fields a program publishes, each file resolved as opening it resolves the
@@ -1222,6 +1219,8 @@ impl Walker<'_, '_> {
 
     /// Runs something a program starts, in a process of its own.
     /// Runs the programs a program starts, which get the variables set for it too.
+    ///
+    /// A detached child runs beside whatever the command runs next, as a background job does.
     fn run_children(
         &mut self,
         state: &mut State,
@@ -1232,7 +1231,11 @@ impl Walker<'_, '_> {
             .iter()
             .any(|(_, value)| matches!(value, Value::Unknown | Value::Integer));
         for child in children {
-            self.run_child(state, child, made);
+            if child.detached() {
+                self.in_part(Part::Started, |walker| walker.run_child(state, child, made));
+            } else {
+                self.run_child(state, child, made);
+            }
         }
     }
 
@@ -1242,12 +1245,7 @@ impl Walker<'_, '_> {
         let made = made || state.passes_made_text(&self.context.exported);
         match child {
             Child::Opaque(reason) => self.opaque_child(state, reason),
-            Child::Command {
-                argv,
-                cwd,
-                stdin,
-                own_path,
-            } => {
+            Child::Command { argv, stdin, spawn } => {
                 let Some((first, args)) = argv.split_first() else {
                     return;
                 };
@@ -1259,7 +1257,7 @@ impl Walker<'_, '_> {
                     self.opaque_child(state, "programs nest too deeply to analyze");
                     return;
                 }
-                let physical = self.child_directory(state, &cwd);
+                let physical = self.child_directory(state, &spawn.cwd);
                 let cwd = Cwd {
                     logical: physical.clone(),
                     physical,
@@ -1268,11 +1266,15 @@ impl Walker<'_, '_> {
                 if made {
                     child_state.takes_made_input();
                 }
-                // The program hands the `PWD` it received to the shells it starts.
-                child_state.set_var("PWD", self.exported_pwd(state));
+                if spawn.environment_unknown {
+                    child_state.clobber_vars();
+                } else {
+                    // The program hands the `PWD` it received to the shells it starts.
+                    child_state.set_var("PWD", self.exported_pwd(state));
+                }
                 self.depth += 1;
                 let path_unknown = self.path_unknown;
-                self.path_unknown |= own_path;
+                self.path_unknown |= spawn.own_path;
                 // The child may have failed, which the parent does not see.
                 let after = self
                     .run_program(child_state, word, args, false, &[], &stdin)
@@ -1281,24 +1283,81 @@ impl Walker<'_, '_> {
                 self.depth -= 1;
                 state.changes.merge(&after.changes);
             }
-            Child::Code { code, dialect, cwd } => {
-                let Stream::Literal(code) = code else {
-                    self.opaque_child(state, "a program runs shell code that is not literal");
-                    return;
-                };
-                let physical = self.child_directory(state, &cwd);
-                let logical = self.shell_start(state, &physical, &dialect);
-                let cwd = Cwd { logical, physical };
-                let mut child_state = State::process(cwd, state.changes.clone());
-                if made {
-                    child_state.takes_made_input();
-                }
-                let ran = self.run_code(&code, &dialect, child_state, &Stream::Unknown);
-                for changes in ran.outcomes.changes() {
-                    state.changes.merge(changes);
-                }
+            Child::Code { code, shell, spawn } => {
+                self.run_code_child(state, &code, shell, &spawn, made);
             }
         }
+    }
+
+    /// Runs shell code a program starts, in a new shell.
+    fn run_code_child(
+        &mut self,
+        state: &mut State,
+        code: &Stream,
+        shell: Shell,
+        spawn: &Spawn,
+        made: bool,
+    ) {
+        let Stream::Literal(code) = code else {
+            self.opaque_child(state, "a program runs shell code that is not literal");
+            return;
+        };
+        let Some(dialects) = self.dialects(state, shell) else {
+            self.opaque_child(
+                state,
+                "a program runs code in a shell the walk does not read",
+            );
+            return;
+        };
+        let physical = self.child_directory(state, &spawn.cwd);
+        // The code is read once in each dialect it may run in, so a rule that holds in any of
+        // them applies.
+        for dialect in dialects {
+            let logical = if spawn.environment_unknown {
+                Place::Unknown
+            } else {
+                self.shell_start(state, &physical, &dialect)
+            };
+            let cwd = Cwd {
+                logical,
+                physical: physical.clone(),
+            };
+            let mut child_state = State::process(cwd, state.changes.clone());
+            if made {
+                child_state.takes_made_input();
+            }
+            if spawn.environment_unknown {
+                child_state.clobber_vars();
+            }
+            let path_unknown = self.path_unknown;
+            self.path_unknown |= spawn.own_path;
+            let ran = self.run_code(code, &dialect, child_state, &Stream::Unknown);
+            self.path_unknown = path_unknown;
+            for changes in ran.outcomes.changes() {
+                state.changes.merge(changes);
+            }
+        }
+    }
+
+    /// Returns the dialects of the shell that runs a child's code: the one the program names,
+    /// or for the user's shell all three the walk reads, since a server such as tmux's may pick
+    /// another and `sh` may be bash, when the `SHELL` the program gets is bash, zsh, sh or dash,
+    /// and `None` otherwise.
+    fn dialects(&self, state: &State, shell: Shell) -> Option<Vec<Dialect>> {
+        let Shell::Named(dialect) = shell else {
+            if state.unexported("SHELL") {
+                return None;
+            }
+            let Value::Literal(path) = self.var(state, "SHELL") else {
+                return None;
+            };
+            return matches!(
+                path.rsplit('/').next(),
+                Some("bash" | "zsh" | "sh" | "dash")
+            )
+            .then(|| vec![Dialect::Bash, Dialect::Zsh, Dialect::Sh]);
+        };
+        Some(vec![dialect])
     }
 
     /// Returns the directory a child starts in, which a new process has only physically.

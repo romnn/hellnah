@@ -278,17 +278,14 @@ pub(crate) enum Child {
     /// A program with an argv.
     Command {
         argv: Vec<Arg>,
-        cwd: ChildCwd,
         stdin: Stream,
-        /// Whether the program looks the command up in a `PATH` of its own, which the walk
-        /// does not know.
-        own_path: bool,
+        spawn: Spawn,
     },
     /// Shell code, run by a new shell.
     Code {
         code: Stream,
-        dialect: Dialect,
-        cwd: ChildCwd,
+        shell: Shell,
+        spawn: Spawn,
     },
     /// Code the engine cannot analyze.
     Opaque(&'static str),
@@ -299,11 +296,62 @@ impl Child {
     pub(crate) fn command(argv: Vec<Arg>, stdin: &Stream) -> Self {
         Self::Command {
             argv,
-            cwd: ChildCwd::Inherit,
             stdin: stdin.clone(),
-            own_path: false,
+            spawn: Spawn::INHERIT,
         }
     }
+
+    /// Returns whether the child may still run once the call returns.
+    pub(crate) const fn detached(&self) -> bool {
+        match self {
+            Self::Command { spawn, .. } | Self::Code { spawn, .. } => spawn.detached,
+            Self::Opaque(_) => false,
+        }
+    }
+}
+
+/// Where and how a program starts a child.
+#[derive(Clone, Debug)]
+pub(crate) struct Spawn {
+    pub(crate) cwd: ChildCwd,
+    /// Whether the child looks programs up in a `PATH` the walk does not know, such as one of
+    /// the program's own or a server's.
+    pub(crate) own_path: bool,
+    /// Whether the child may still run once the call returns, beside whatever the command runs
+    /// next, as a job started with `&` does.
+    pub(crate) detached: bool,
+    /// Whether the child gets an environment the walk does not know, such as a server's, in
+    /// which every variable may hold anything.
+    pub(crate) environment_unknown: bool,
+}
+
+impl Spawn {
+    /// A child in the parent's directory and environment, which the call waits for.
+    pub(crate) const INHERIT: Self = Self {
+        cwd: ChildCwd::Inherit,
+        own_path: false,
+        detached: false,
+        environment_unknown: false,
+    };
+}
+
+/// The shell that runs a child's code.
+#[derive(Clone, Debug)]
+pub(crate) enum Shell {
+    /// A shell the program names, such as `/bin/sh`.
+    Named(Dialect),
+    /// The user's shell, which `$SHELL` names, as flock, script and tmux's `default-shell` take
+    /// it.
+    User,
+}
+
+/// Returns the child that runs a word as shell code, which the command makes while it runs when
+/// the word is not literal.
+pub(crate) fn code(word: &Arg, shell: Shell, spawn: Spawn) -> Child {
+    let code = word
+        .literal()
+        .map_or(Stream::Produced, |text| Stream::Literal(text.to_owned()));
+    Child::Code { code, shell, spawn }
 }
 
 /// The working directory of a child.
@@ -332,9 +380,11 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     let opaque = behavior.unread
         || behavior.children.iter().any(|child| match child {
             Child::Opaque(_) => true,
-            Child::Code { code, .. } => !matches!(code, Stream::Literal(_)),
-            Child::Command { argv, own_path, .. } => {
-                *own_path || argv.first().is_none_or(|word| word.literal().is_none())
+            Child::Code { code, spawn, .. } => {
+                spawn.own_path || !matches!(code, Stream::Literal(_))
+            }
+            Child::Command { argv, spawn, .. } => {
+                spawn.own_path || argv.first().is_none_or(|word| word.literal().is_none())
             }
         });
     let reports = behavior.facts.iter().any(|&(fact, _)| fact == DYNAMIC_CODE);
