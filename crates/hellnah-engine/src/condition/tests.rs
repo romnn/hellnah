@@ -496,6 +496,73 @@ fn models_publish_their_parse() {
     }
 }
 
+/// Text the command makes reaches `dynamic_code` through a child whose code or name the walk
+/// cannot read, the environment a child inherits, and a descriptor above 2, while stdin read by
+/// name stays the stream it is.
+#[gtest]
+fn made_text_reaches_dynamic_code() {
+    let none = BTreeMap::new();
+    for (subject, shell, expected) in [
+        ("watch", "watch -- date \"$x\"", Truth::Unknown),
+        ("watch", "watch date", Truth::No),
+        // The environment, inherited by the programs a program starts too.
+        ("mytool", "export X=\"$(cat f)\"; mytool", Truth::Unknown),
+        (
+            "mytool",
+            "export X=\"$(cat f)\"; timeout 1 mytool",
+            Truth::Unknown,
+        ),
+        ("mytool", "X=\"$(cat f)\" timeout 1 mytool", Truth::Unknown),
+        (
+            "mytool",
+            "export n; : \"$((n=1+2))\"; mytool",
+            Truth::Unknown,
+        ),
+        ("mytool", "X=\"$(cat f)\"; mytool", Truth::No),
+        ("mytool", "export X=1; mytool", Truth::No),
+        (
+            "mytool",
+            "export x=old; unset x; x=\"$(cat f)\"; mytool",
+            Truth::No,
+        ),
+        // A descriptor above 2 the command fills with made text.
+        ("bash", "bash /dev/fd/3 3<<<\"$(cat f)\"", Truth::Unknown),
+        ("bash", "bash -s 3<<<\"$(cat f)\" <&3", Truth::Unknown),
+        (
+            "bash",
+            "bash --rcfile /dev/fd/3 -ic 'echo main' 3<<<\"$(cat f)\"",
+            Truth::Unknown,
+        ),
+        (
+            "source",
+            "source /dev/fd/3 3<<<\"$(cat f)\"",
+            Truth::Unknown,
+        ),
+        ("bash", "bash /dev/fd/3 3<<'EOF'\necho x\nEOF", Truth::No),
+        ("bash", "bash ./build.sh", Truth::No),
+        // Stdin read by name is the stream it is.
+        ("bash", "cat f | bash /dev/stdin", Truth::Yes),
+        ("bash", "bash /dev/stdin <<< 'echo hi'", Truth::No),
+        ("jq", "jq -r . /dev/stdin <<< '{}'", Truth::No),
+        ("bash", "cat f | bash < \"/dev/stdin\"", Truth::Yes),
+        ("python3", "cat f | python3 /dev/stdin", Truth::Yes),
+        ("bash", "bash /dev/fd/2 2<<<\"$(cat f)\"", Truth::Unknown),
+        ("bash", "bash /dev/fd/1 1<<<\"$(cat f)\"", Truth::Unknown),
+        // A function's `local` and `unset` end with it, and the export comes back.
+        (
+            "mytool",
+            "export x=\"$(cat f)\"; f() { local x=literal; unset x; }; f; mytool",
+            Truth::Unknown,
+        ),
+    ] {
+        expect_that!(
+            truth("dynamic_code", subject, &none, shell),
+            ok(eq(&expected)),
+            "{shell}"
+        );
+    }
+}
+
 /// A word of the rule's command found only by its text is placed only when the run surely is
 /// that command, since otherwise the word may be an operand.
 #[gtest]

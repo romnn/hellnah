@@ -121,7 +121,7 @@ impl Walker<'_, '_> {
     ) -> Option<Ran> {
         let outcomes = match name {
             "cd" | "pushd" | "popd" | "chdir" => {
-                self.emit_builtin(&state, name, args, &[]);
+                self.emit_builtin(&state, name, args, &[], Vec::new());
                 self.cd(state, name, args)
             }
             "eval" => {
@@ -152,15 +152,22 @@ impl Walker<'_, '_> {
                     follow: true,
                     operation: Operation::Any,
                 };
-                self.emit_builtin(&state, name, args, &[execute]);
-                if matches!(args.first(), Some(Arg::Pipe(Stream::Produced))) {
-                    self.emit_dynamic_code(&state, name, args);
-                }
+                // A script made while the command runs is made code, and one read through a
+                // descriptor or the environment may be.
+                let dynamic = if matches!(args.first(), Some(Arg::Pipe(Stream::Produced))) {
+                    Truth::Yes
+                } else if state.passes_made_text(&self.context.exported) {
+                    Truth::Unknown
+                } else {
+                    Truth::No
+                };
+                let facts = vec![(crate::models::DYNAMIC_CODE, dynamic)];
+                self.emit_builtin(&state, name, args, &[execute], facts);
                 // The script runs in this shell and can change anything in it.
                 self.stop(state, "a script the walk does not read").outcomes
             }
             "exit" => {
-                self.emit_builtin(&state, name, args, &[]);
+                self.emit_builtin(&state, name, args, &[], Vec::new());
                 if let Some(succeeded) = exit_status(args) {
                     Outcomes::ended(succeeded, state.changes)
                 } else {
@@ -190,7 +197,7 @@ impl Walker<'_, '_> {
                 if adjusted == Ok(false) {
                     return None;
                 }
-                self.emit_builtin(&before, name, args, &[]);
+                self.emit_builtin(&before, name, args, &[], Vec::new());
                 match adjusted {
                     Ok(_) => Outcomes::both(vec![state]),
                     Err(reason) => self.stop(state, reason).outcomes,

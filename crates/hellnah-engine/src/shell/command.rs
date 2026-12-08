@@ -32,6 +32,24 @@ pub(super) struct Redirected {
     pub(super) stdout_moved: bool,
 }
 
+impl Redirected {
+    /// Records that descriptor `fd` holds `content` from now on: stdin and stdout as the walk
+    /// follows them, and another, which it does not, as input the command may have made when a
+    /// program `reads` it.
+    fn holds(&mut self, state: &mut State, fd: i32, content: Stream, reads: bool) {
+        if fd == 0 {
+            self.stdin = Some(content);
+            return;
+        }
+        if fd == 1 {
+            self.stdout_moved = true;
+        }
+        if reads && !matches!(content, Stream::Literal(_)) {
+            state.takes_made_input();
+        }
+    }
+}
+
 /// The builtins whose `NAME=value` arguments are assignments.
 pub(super) fn is_declaration(name: &str) -> bool {
     matches!(
@@ -340,11 +358,15 @@ impl Walker<'_, '_> {
                             Vec::new()
                         }
                     };
-                    // Whatever the target, the descriptor no longer carries what it did.
-                    match fd {
-                        0 => redirected.stdin = Some(content),
-                        1 => redirected.stdout_moved = true,
-                        _ => {}
+                    // Whatever the target, the descriptor no longer carries what it did, but for
+                    // stdin read from itself.
+                    let itself = fd == 0
+                        && matches!(
+                            paths.as_slice(),
+                            [Arg::Literal(path)] if models::is_stdin(path)
+                        );
+                    if !itself {
+                        redirected.holds(state, fd, content, reads);
                     }
                     let kinds: &[EffectKind] = match kind {
                         ast::IoFileRedirectKind::Read => &[EffectKind::Read],
@@ -371,22 +393,14 @@ impl Walker<'_, '_> {
                 }
                 ast::IoRedirect::HereDocument(fd, document) => {
                     let content = self.here_document(state, document);
-                    match fd.unwrap_or(0) {
-                        0 => redirected.stdin = Some(content),
-                        1 => redirected.stdout_moved = true,
-                        _ => {}
-                    }
+                    redirected.holds(state, fd.unwrap_or(0), content, true);
                 }
                 ast::IoRedirect::HereString(fd, word) => {
                     let content = match self.single_arg(state, &word.value) {
                         Arg::Literal(text) => Stream::Literal(format!("{text}\n")),
                         Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => Stream::Produced,
                     };
-                    match fd.unwrap_or(0) {
-                        0 => redirected.stdin = Some(content),
-                        1 => redirected.stdout_moved = true,
-                        _ => {}
-                    }
+                    redirected.holds(state, fd.unwrap_or(0), content, true);
                 }
                 ast::IoRedirect::OutputAndError(word, _) => {
                     redirected.stdout_moved = true;
@@ -753,9 +767,7 @@ impl Walker<'_, '_> {
                     Some(value) => after.set_var(&name, value),
                     None => after.forget_var(&name),
                 }
-            }
-            for (name, _) in assignments {
-                after.restore_export(name, &before);
+                after.restore_export(&name, &before);
             }
             after.locals.clone_from(&outer_locals);
             after
@@ -813,6 +825,9 @@ impl Walker<'_, '_> {
                 })
                 .collect();
             specs.extend(fallback(&values).effects);
+        }
+        if !builtin && state.passes_made_text(&self.context.exported) {
+            may_run_made_text(&mut facts);
         }
         // A variable set for the program alone may change what it does.
         let unset = Truth::from_bool(assigned.is_empty()).or(Truth::Unknown);
@@ -886,9 +901,7 @@ impl Walker<'_, '_> {
         let Behavior {
             children, stdout, ..
         } = behavior;
-        for child in children {
-            self.run_child(&mut state, child);
-        }
+        self.run_children(&mut state, children, assigned);
         ProgramRun::new(state, stdout, &made)
     }
 
@@ -1173,7 +1186,25 @@ impl Walker<'_, '_> {
     }
 
     /// Runs something a program starts, in a process of its own.
-    fn run_child(&mut self, state: &mut State, child: Child) {
+    /// Runs the programs a program starts, which get the variables set for it too.
+    fn run_children(
+        &mut self,
+        state: &mut State,
+        children: Vec<Child>,
+        assigned: &[(String, Value)],
+    ) {
+        let made = assigned
+            .iter()
+            .any(|(_, value)| matches!(value, Value::Unknown | Value::Integer));
+        for child in children {
+            self.run_child(state, child, made);
+        }
+    }
+
+    fn run_child(&mut self, state: &mut State, child: Child, made: bool) {
+        // A child inherits the environment and the descriptors, so whatever made text they may
+        // carry.
+        let made = made || state.passes_made_text(&self.context.exported);
         match child {
             Child::Opaque(reason) => self.opaque_child(state, reason),
             Child::Command {
@@ -1199,6 +1230,9 @@ impl Walker<'_, '_> {
                     physical,
                 };
                 let mut child_state = State::process(cwd, state.changes.clone());
+                if made {
+                    child_state.takes_made_input();
+                }
                 // The program hands the `PWD` it received to the shells it starts.
                 child_state.set_var("PWD", self.exported_pwd(state));
                 self.depth += 1;
@@ -1220,7 +1254,10 @@ impl Walker<'_, '_> {
                 let physical = self.child_directory(state, &cwd);
                 let logical = self.shell_start(state, &physical, &dialect);
                 let cwd = Cwd { logical, physical };
-                let child_state = State::process(cwd, state.changes.clone());
+                let mut child_state = State::process(cwd, state.changes.clone());
+                if made {
+                    child_state.takes_made_input();
+                }
                 let ran = self.run_code(&code, &dialect, child_state, &Stream::Unknown);
                 for changes in ran.outcomes.changes() {
                     state.changes.merge(changes);
@@ -1289,6 +1326,7 @@ impl Walker<'_, '_> {
         name: &str,
         args: &[Arg],
         specs: &[EffectSpec],
+        facts: Vec<(&'static str, Truth)>,
     ) {
         let effects = self.resolve_all(state, specs);
         let run = Run {
@@ -1300,7 +1338,7 @@ impl Walker<'_, '_> {
                 leading: Leading::default(),
                 identity: Identity::Builtin,
             }),
-            facts: Vec::new(),
+            facts,
             lists: Vec::new(),
             effects,
             transparent: false,
@@ -1553,6 +1591,18 @@ impl Walker<'_, '_> {
         };
         state.changes.rewrite(file);
         self.trace.touch(Touched::Rewrite(file));
+    }
+}
+
+/// Records that a program gets text the command makes, which it may run as code, so that
+/// `dynamic_code` is at least unknown.
+fn may_run_made_text(facts: &mut Vec<(&'static str, Truth)>) {
+    match facts
+        .iter_mut()
+        .find(|(fact, _)| *fact == models::DYNAMIC_CODE)
+    {
+        Some((_, truth)) => *truth = (*truth).max(Truth::Unknown),
+        None => facts.push((models::DYNAMIC_CODE, Truth::Unknown)),
     }
 }
 
