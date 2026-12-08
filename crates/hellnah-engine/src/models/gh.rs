@@ -19,8 +19,9 @@
 use std::sync::{Arc, LazyLock};
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse};
+use super::published::{self, Cleanup, Published};
 use super::{Behavior, Child, fallback, git, leading_words, literal};
-use crate::execution::{Arg, EffectKind, GhEnvironment, Recursion, Subcommand};
+use crate::execution::{Arg, EffectKind, GhEnvironment, Recursion, Stream, Subcommand};
 use crate::repo::PushState;
 use crate::truth::Truth;
 
@@ -122,15 +123,15 @@ fn dispatches(args: &[Arg], words: &[&str], partial: bool) -> bool {
 
 /// Returns what a gh call does, which runs the git its `PATH` finds to learn its repository,
 /// and at its start to tell which of its installed extensions are official.
-pub(super) fn behavior(args: &[Arg]) -> Behavior {
+pub(super) fn behavior(args: &[Arg], stdin: &Stream) -> Behavior {
     Behavior {
         from_path: &["git"],
-        ..command(args)
+        ..command(args, stdin)
     }
 }
 
 /// Returns what a gh call does apart from the git it runs.
-fn command(args: &[Arg]) -> Behavior {
+fn command(args: &[Arg], stdin: &Stream) -> Behavior {
     let Some((first, rest)) = args.split_first() else {
         return Behavior::nothing();
     };
@@ -174,8 +175,17 @@ fn command(args: &[Arg]) -> Behavior {
             behavior = behavior.on_each(EffectKind::Read, &files, Recursion::No);
             reading
         }
-        words => match view_options(words) {
-            Some(options) => {
+        words => match (publishing(words), view_options(words)) {
+            (Some(command), _) => {
+                let parsed = read_options(args, command.options);
+                behavior.published = command
+                    .fields
+                    .iter()
+                    .map(|field| (field.name, field.read(&parsed, stdin)))
+                    .collect();
+                Reading::Known(vec![parsed])
+            }
+            (None, Some(options)) => {
                 let parsed = read_options(args, options);
                 // `--web` opens a browser; the other options shape what gh prints.
                 if !parsed.uncertain() && !parsed.has("web") {
@@ -183,7 +193,7 @@ fn command(args: &[Arg]) -> Behavior {
                 }
                 Reading::Known(vec![parsed])
             }
-            None => Reading::Raw,
+            (None, None) => Reading::Raw,
         },
     };
     if changes_github(&words) {
@@ -353,6 +363,354 @@ fn changes_github(words: &[&str]) -> bool {
             | ["run", "rerun" | "cancel", ..]
     )
 }
+
+/// A gh command that publishes text: the options it reads and the fields it publishes.
+pub(crate) struct Publishing {
+    /// Its command path, such as `pr create`.
+    words: [&'static str; 2],
+    options: &'static [Opt],
+    pub(crate) fields: &'static [Field],
+}
+
+/// A field a gh command publishes, and the options that give it.
+///
+/// gh has no terminal, so it never prompts or opens an editor unless an option asks it to,
+/// and a field the call does not give is published empty.
+pub(crate) struct Field {
+    /// The field, as `gh.<name>` names it.
+    pub(crate) name: &'static str,
+    /// The option that gives the text, of which gh takes the last.
+    text: &'static str,
+    /// The option that names a file holding the text, or `-` for stdin, if there is one.
+    file: Option<&'static str>,
+    /// The options that fill the field when the call does not give it, such as `--fill`.
+    fills: &'static [&'static str],
+    /// The options that make the field anything, such as `--editor`.
+    replaces: &'static [&'static str],
+    /// Whether GitHub fills the field when the call does not give it.
+    derived: bool,
+}
+
+impl Field {
+    /// Returns the field a call publishes, or `None` where it is unknown, as when the call
+    /// gives both its text and a file, which gh refuses.
+    fn read(&self, parsed: &Parsed, stdin: &Stream) -> Option<Published<Arg>> {
+        let given = |names: &[&str]| names.iter().any(|name| parsed.has(name));
+        if parsed.uncertain() || given(self.replaces) {
+            return None;
+        }
+        let files = self.file.map_or_else(Vec::new, |file| parsed.values(file));
+        match (parsed.values(self.text).last(), files.last()) {
+            (Some(text), None) => match text.literal()? {
+                // gh leaves an empty field out, which GitHub then fills.
+                "" if self.derived => None,
+                text => Some(Published::text(text.to_owned(), Cleanup::Verbatim)),
+            },
+            (None, Some(path)) => Published::file(path, stdin, Cleanup::Verbatim),
+            (None, None) if self.derived || given(self.fills) => None,
+            (None, None) => Some(Published::text(String::new(), Cleanup::Verbatim)),
+            (Some(_), Some(_)) => None,
+        }
+    }
+}
+
+/// Returns the gh command that publishes text a command path starts with, if any.
+pub(crate) fn publishing(words: &[&str]) -> Option<&'static Publishing> {
+    PUBLISHING
+        .iter()
+        .find(|command| words.starts_with(&command.words))
+}
+
+/// The options that fill a pull request's title and body from its commits.
+const FILL: &[&str] = &["fill", "fill-first", "fill-verbose"];
+
+/// The title and body of `gh pr create`.
+const PR_CREATE_FIELDS: &[Field] = &[
+    Field {
+        name: published::TITLE,
+        text: "title",
+        file: None,
+        fills: FILL,
+        replaces: &["editor", "web", "recover"],
+        derived: false,
+    },
+    Field {
+        name: published::BODY,
+        text: "body",
+        file: Some("body-file"),
+        fills: FILL,
+        replaces: &["editor", "web", "recover", "template", "attach"],
+        derived: false,
+    },
+];
+
+/// The title and body of `gh issue create`.
+const ISSUE_CREATE_FIELDS: &[Field] = &[
+    Field {
+        name: published::TITLE,
+        text: "title",
+        file: None,
+        fills: &[],
+        replaces: &["editor", "web", "recover"],
+        derived: false,
+    },
+    Field {
+        name: published::BODY,
+        text: "body",
+        file: Some("body-file"),
+        fills: &[],
+        replaces: &["editor", "web", "recover", "template", "attach"],
+        derived: false,
+    },
+];
+
+/// The title and body of `gh pr edit` and `gh issue edit`.
+const EDIT_FIELDS: &[Field] = &[
+    Field {
+        name: published::TITLE,
+        text: "title",
+        file: None,
+        fills: &[],
+        replaces: &[],
+        derived: false,
+    },
+    Field {
+        name: published::BODY,
+        text: "body",
+        file: Some("body-file"),
+        fills: &[],
+        replaces: &["attach"],
+        derived: false,
+    },
+];
+
+/// The body of `gh pr comment` and `gh issue comment`.
+const COMMENT_FIELDS: &[Field] = &[Field {
+    name: published::BODY,
+    text: "body",
+    file: Some("body-file"),
+    fills: &[],
+    replaces: &["editor", "web", "attach"],
+    derived: false,
+}];
+
+/// The body of `gh pr review`.
+const REVIEW_FIELDS: &[Field] = &[Field {
+    name: published::BODY,
+    text: "body",
+    file: Some("body-file"),
+    fills: &[],
+    replaces: &[],
+    derived: false,
+}];
+
+/// The title and notes of `gh release create`, whose title GitHub takes from the tag or the
+/// notes it generates when the call gives none.
+const RELEASE_CREATE_FIELDS: &[Field] = &[
+    Field {
+        name: published::TITLE,
+        text: "title",
+        file: None,
+        fills: &[],
+        replaces: &[],
+        derived: true,
+    },
+    Field {
+        name: published::NOTES,
+        text: "notes",
+        file: Some("notes-file"),
+        fills: &[],
+        replaces: &["generate-notes", "notes-from-tag"],
+        derived: false,
+    },
+];
+
+/// The gh commands that publish text.
+const PUBLISHING: &[Publishing] = &[
+    Publishing {
+        words: ["pr", "create"],
+        options: PR_CREATE,
+        fields: PR_CREATE_FIELDS,
+    },
+    Publishing {
+        words: ["pr", "edit"],
+        options: PR_EDIT,
+        fields: EDIT_FIELDS,
+    },
+    Publishing {
+        words: ["pr", "comment"],
+        options: COMMENT,
+        fields: COMMENT_FIELDS,
+    },
+    Publishing {
+        words: ["pr", "review"],
+        options: PR_REVIEW,
+        fields: REVIEW_FIELDS,
+    },
+    Publishing {
+        words: ["issue", "create"],
+        options: ISSUE_CREATE,
+        fields: ISSUE_CREATE_FIELDS,
+    },
+    Publishing {
+        words: ["issue", "edit"],
+        options: ISSUE_EDIT,
+        fields: EDIT_FIELDS,
+    },
+    Publishing {
+        words: ["issue", "comment"],
+        options: COMMENT,
+        fields: COMMENT_FIELDS,
+    },
+    Publishing {
+        words: ["release", "create"],
+        options: RELEASE_CREATE,
+        fields: RELEASE_CREATE_FIELDS,
+    },
+];
+
+/// `--repo`, which every publishing command takes.
+const REPO: Opt = both('R', "repo", Takes::Value);
+
+/// `--help`, which every publishing command takes.
+const HELP: Opt = long("help", Takes::Nothing);
+
+const PR_CREATE: &[Opt] = &[
+    REPO,
+    HELP,
+    both('a', "assignee", Takes::Value),
+    long("attach", Takes::Value),
+    both('B', "base", Takes::Value),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    both('d', "draft", Takes::Nothing),
+    long("dry-run", Takes::Nothing),
+    both('e', "editor", Takes::Nothing),
+    both('f', "fill", Takes::Nothing),
+    long("fill-first", Takes::Nothing),
+    long("fill-verbose", Takes::Nothing),
+    both('H', "head", Takes::Value),
+    both('l', "label", Takes::Value),
+    both('m', "milestone", Takes::Value),
+    long("no-maintainer-edit", Takes::Nothing),
+    both('p', "project", Takes::Value),
+    long("recover", Takes::Value),
+    both('r', "reviewer", Takes::Value),
+    both('T', "template", Takes::Value),
+    both('t', "title", Takes::Value),
+    both('w', "web", Takes::Nothing),
+];
+
+const PR_EDIT: &[Opt] = &[
+    REPO,
+    HELP,
+    long("add-assignee", Takes::Value),
+    long("add-label", Takes::Value),
+    long("add-project", Takes::Value),
+    long("add-reviewer", Takes::Value),
+    long("attach", Takes::Value),
+    both('B', "base", Takes::Value),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    both('m', "milestone", Takes::Value),
+    long("remove-assignee", Takes::Value),
+    long("remove-label", Takes::Value),
+    long("remove-milestone", Takes::Nothing),
+    long("remove-project", Takes::Value),
+    long("remove-reviewer", Takes::Value),
+    both('t', "title", Takes::Value),
+];
+
+/// The options of `gh pr comment` and `gh issue comment`.
+const COMMENT: &[Opt] = &[
+    REPO,
+    HELP,
+    long("attach", Takes::Value),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    long("create-if-none", Takes::Nothing),
+    long("delete-last", Takes::Nothing),
+    long("edit-last", Takes::Nothing),
+    both('e', "editor", Takes::Nothing),
+    both('w', "web", Takes::Nothing),
+    long("yes", Takes::Nothing),
+];
+
+const PR_REVIEW: &[Opt] = &[
+    REPO,
+    HELP,
+    both('a', "approve", Takes::Nothing),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    both('c', "comment", Takes::Nothing),
+    both('r', "request-changes", Takes::Nothing),
+];
+
+const ISSUE_CREATE: &[Opt] = &[
+    REPO,
+    HELP,
+    both('a', "assignee", Takes::Value),
+    long("attach", Takes::Value),
+    long("blocked-by", Takes::Value),
+    long("blocking", Takes::Value),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    both('e', "editor", Takes::Nothing),
+    both('l', "label", Takes::Value),
+    both('m', "milestone", Takes::Value),
+    long("parent", Takes::Value),
+    both('p', "project", Takes::Value),
+    long("recover", Takes::Value),
+    both('T', "template", Takes::Value),
+    both('t', "title", Takes::Value),
+    long("type", Takes::Value),
+    both('w', "web", Takes::Nothing),
+];
+
+const ISSUE_EDIT: &[Opt] = &[
+    REPO,
+    HELP,
+    long("add-assignee", Takes::Value),
+    long("add-blocked-by", Takes::Value),
+    long("add-blocking", Takes::Value),
+    long("add-label", Takes::Value),
+    long("add-project", Takes::Value),
+    long("add-sub-issue", Takes::Value),
+    long("attach", Takes::Value),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    both('m', "milestone", Takes::Value),
+    long("parent", Takes::Value),
+    long("remove-assignee", Takes::Value),
+    long("remove-blocked-by", Takes::Value),
+    long("remove-blocking", Takes::Value),
+    long("remove-label", Takes::Value),
+    long("remove-milestone", Takes::Nothing),
+    long("remove-parent", Takes::Nothing),
+    long("remove-project", Takes::Value),
+    long("remove-sub-issue", Takes::Value),
+    long("remove-type", Takes::Nothing),
+    both('t', "title", Takes::Value),
+    long("type", Takes::Value),
+];
+
+const RELEASE_CREATE: &[Opt] = &[
+    REPO,
+    HELP,
+    long("discussion-category", Takes::Value),
+    both('d', "draft", Takes::Nothing),
+    long("fail-on-no-commits", Takes::Nothing),
+    long("generate-notes", Takes::Nothing),
+    long("latest", Takes::Nothing),
+    both('n', "notes", Takes::Value),
+    both('F', "notes-file", Takes::Value),
+    long("notes-from-tag", Takes::Nothing),
+    long("notes-start-tag", Takes::Value),
+    both('p', "prerelease", Takes::Nothing),
+    long("target", Takes::Value),
+    both('t', "title", Takes::Value),
+    long("verify-tag", Takes::Nothing),
+];
 
 /// Returns the options of a command that only reads from GitHub, and only writes gh's own
 /// caches, or `None` for any other command.

@@ -178,6 +178,66 @@ examples = [
 ]
 ```
 
+## The text a call publishes
+
+A rule can read the text a call publishes, each field as one string that `matches()` searches:
+
+| Name | Commands that provide it |
+| --- | --- |
+| `git.message` | `git commit`, and `git tag` with `-m` or `-F` |
+| `gh.title` | `gh pr create`, `gh pr edit`, `gh issue create`, `gh issue edit`, `gh release create` |
+| `gh.body` | `gh pr create`, `gh pr edit`, `gh pr comment`, `gh pr review`, `gh issue create`, `gh issue edit`, `gh issue comment` |
+| `gh.notes` | `gh release create` |
+
+A field is known only in full. Its text comes from the command, as an option's value, a heredoc or
+a `$(cat <<'EOF' … EOF)` substitution, or from a file an option names: `-F`, `--body-file` or
+`--notes-file`. `hellnah` reads such a file only when it is a regular file of at most 64 KiB of
+UTF-8 that no earlier step of the command, nor one beside it, may have written, and no earlier
+step may have changed a repository's state: a git call that does more than read, or a program
+without a model, may rewrite any file in a worktree, as `git switch` does, so
+`git add -A && git commit -F msg.txt` leaves the message unknown while
+`git status && git commit -F msg.txt` keeps it. `-` reads stdin, which is known only when it is a
+heredoc or other text the command holds.
+
+git joins repeated `-m`s into paragraphs with an empty line between them and cleans the message up
+as it does by default: it drops whitespace at the ends of lines and extra empty lines, and for a tag
+the comment lines too. A tag message with a line starting with `#` is unknown, since the comment
+character is your configuration. Settings the command gives git itself, through `-c`,
+`--config-env` or a variable set for git alone, are not, so they leave the message unknown. gh
+publishes the last `--title`, `--body` or `--notes` as given.
+gh has no terminal, so it prompts for nothing, and a field the call does not give is `""`: an edit
+leaves it alone, so `gh pr edit 12 --body-file b.md` has `gh.title` `""`, and
+`gh pr review 12 --approve` has `gh.body` `""`. `gh release create` without a title, or with an
+empty one, is the exception, since GitHub then titles the release itself.
+
+A field is unknown where the program may take its text from elsewhere:
+
+- an editor, as `git commit` without a message, `git tag -a` and `-e` open, and gh's `--editor`;
+- `git commit` `-C`, `-c`, `--amend` without a new message, `--fixup` and `--squash`;
+- `--trailer`, `--signoff`, `--template` and `--cleanup`, and `git commit --verbose`, which cuts
+  the message at a scissors line;
+- gh's `--web`, `--template`, `--recover` and `--attach`, which adds to the body, and `--fill`,
+  `--fill-first` and `--fill-verbose` for a field the call does not give;
+- `--generate-notes` and `--notes-from-tag`;
+- stdin the command does not hold, or that `git commit --pathspec-from-file=-` reads first, both a
+  text and a file option, and any word `hellnah` cannot read;
+- a variable the command line sets for the program, which may point it at other hooks.
+
+Your own configuration is trusted, as a pager is: git's `prepare-commit-msg` and `commit-msg`
+hooks, `commit.template`, `commit.cleanup` and `trailer.*` may still change the message.
+
+```toml
+[[rule]]
+command = ["gh pr create", "gh pr edit", "gh pr comment", "gh issue comment"]
+when = 'gh.body.matches("gh[pousr]_[A-Za-z0-9]{36}")'
+then = "deny"
+reason = "A GitHub token does not belong in a public text."
+examples = [
+  { command = "gh pr comment 12 --body 'token ghp_0123456789abcdefghijklmnopqrstuvwxyz'", expect = "deny" },
+  { command = "gh pr comment 12 --body 'Fixed in #13.'", expect = "harness" },
+]
+```
+
 ## Files
 
 Besides the programs above, `hellnah` knows which files these programs read, write, delete, list or

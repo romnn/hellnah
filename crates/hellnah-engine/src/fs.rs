@@ -252,8 +252,8 @@ pub(crate) struct Fixture {
     entries: BTreeMap<AbsPath, Entry>,
     /// The hard links it declares, each with the name of the file it links.
     hardlinks: BTreeMap<AbsPath, AbsPath>,
-    /// The first line of each file that has one, by the file's name.
-    lines: BTreeMap<AbsPath, String>,
+    /// What each file that has content holds, by the file's name.
+    contents: BTreeMap<AbsPath, String>,
     /// The FIFOs it declares, which name files that are not regular.
     fifos: BTreeSet<AbsPath>,
     /// The repositories it declares; a directory in none is in no repository.
@@ -301,7 +301,16 @@ impl Fixture {
     /// Adds a file the shell may execute whose first line is `line`, such as `#!/bin/sh`.
     pub(crate) fn add_script(&mut self, text: &str, line: &str) -> Option<()> {
         self.add_executable(text)?;
-        self.lines.insert(AbsPath::parse(text)?, line.to_owned());
+        self.contents
+            .insert(AbsPath::parse(text)?, format!("{line}\n"));
+        Some(())
+    }
+
+    /// Adds a file the shell may not execute that holds `content`.
+    pub(crate) fn add_file(&mut self, text: &str, content: &str) -> Option<()> {
+        self.add_path(text)?;
+        self.contents
+            .insert(AbsPath::parse(text)?, content.to_owned());
         Some(())
     }
 
@@ -410,7 +419,7 @@ impl Filesystem for Fixture {
         })
     }
 
-    /// A declared file's first line, if it has one.
+    /// A declared file's content, empty unless the fixture gives it.
     fn head(&self, path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
         let file = self.file(path);
         let Some(Entry::File { .. }) = self.entries.get(file) else {
@@ -419,13 +428,8 @@ impl Filesystem for Fixture {
         if self.fifos.contains(file) {
             return None;
         }
-        let mut head = self
-            .lines
-            .get(file)
-            .map(|line| format!("{line}\n").into_bytes())
-            .unwrap_or_default();
-        head.truncate(limit);
-        Some(head)
+        let content = self.contents.get(file).map_or(&[][..], String::as_bytes);
+        Some(content.get(..limit).unwrap_or(content).to_vec())
     }
 
     /// Every directory of a fixture is searchable.
@@ -599,6 +603,12 @@ impl Recorded {
         self.repositories = true;
     }
 
+    /// Returns whether a step may have changed a repository's state, and so any file in its
+    /// worktree.
+    fn changed_repositories(&self) -> bool {
+        self.everything || self.repositories
+    }
+
     /// Returns whether the command may have changed what git reports of any repository: it
     /// changed a path, which may be a config file or a symlink to one, or ran a program not
     /// known to leave repository state alone.
@@ -762,6 +772,8 @@ pub(crate) enum Touched {
     Everything,
     /// Read which repository a git run acts on.
     Repository,
+    /// Read a file in a worktree, which a change to a repository's state may rewrite.
+    Worktree,
     /// May have changed a git repository's state beyond the paths it reports.
     Repositories,
 }
@@ -963,6 +975,20 @@ impl FsView<'_> {
     /// the filesystem shows.
     pub(crate) fn reads_as_shown(&self, path: &AbsPath) -> bool {
         self.fs.head(path, 0).is_some() && self.unchanged(path)
+    }
+
+    /// Returns the text of the regular file at a resolved path, as [`Lookups::text`] reads it,
+    /// when no change the command made may have reached the file and no earlier step may have
+    /// changed a repository's state, as a `git switch` rewrites files outside the paths it names.
+    pub(crate) fn text(&self, path: &AbsPath) -> Option<Rc<str>> {
+        self.trace.touch(Touched::Worktree);
+        // Git updates files under its own directory as bookkeeping, even on a call that only
+        // reads, as its textconv cache does.
+        let in_git = path.components().any(|component| component == ".git");
+        if in_git || self.changes.changed_repositories() || !self.unchanged(path) {
+            return None;
+        }
+        self.trace.lookups.text(self.fs, path)
     }
 
     /// Returns whether a resolved path names an unchanged file the kernel runs itself, rather

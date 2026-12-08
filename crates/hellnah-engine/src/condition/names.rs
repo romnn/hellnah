@@ -1,7 +1,7 @@
 //! The names and predicates a condition may use, each with its type and the subjects that
 //! provide it.
 
-use crate::models;
+use crate::models::{self, published};
 use crate::policy::Named;
 
 use super::Subject;
@@ -49,6 +49,8 @@ pub(crate) enum Name {
     GhRepository,
     /// What a `git push` asks for.
     Push(PushName),
+    /// A field of text the call publishes, such as `git.message`, which its model reports.
+    Published(&'static str),
 }
 
 /// What a `git push` asks for, as `git.<name>` names it.
@@ -199,6 +201,13 @@ const GIT_PUSH: &[Provided] = &[
 /// The names of `gh pr merge`.
 const GH_PR_MERGE: &[Provided] = &[("repo", Name::GhRepository, Type::String)];
 
+/// The message of a `git commit` or `git tag`.
+const GIT_MESSAGE: &[Provided] = &[(
+    published::MESSAGE,
+    Name::Published(published::MESSAGE),
+    Type::String,
+)];
+
 /// The location of the writable roots of the harness's sandbox, which #106 promises but hellnah
 /// cannot know yet, since it reads no harness settings; the name is reserved.
 pub(crate) const WRITABLE: &str = "writable";
@@ -306,6 +315,7 @@ fn provided(named: &Named) -> Vec<(String, Name, Type)> {
     let words: Vec<&str> = named.subcommand.iter().map(String::as_str).collect();
     let values: &[&[Provided]] = match (program, words.as_slice()) {
         ("git", ["push"]) => &[GIT, GIT_REPOSITORY, GIT_PUSH],
+        ("git", ["commit" | "tag"]) => &[GIT, GIT_REPOSITORY, GIT_MESSAGE],
         ("git", [subcommand]) if models::git::acts_on_repository(subcommand) => {
             &[GIT, GIT_REPOSITORY]
         }
@@ -313,11 +323,19 @@ fn provided(named: &Named) -> Vec<(String, Name, Type)> {
         ("gh", ["pr", "merge", ..]) => &[GH_PR_MERGE],
         _ => &[],
     };
+    // The fields a gh command publishes come from its model's definition of the command.
+    let published = match program {
+        "gh" => models::gh::publishing(&words).map_or(&[][..], |command| command.fields),
+        _ => &[],
+    }
+    .iter()
+    .map(|field| (field.name, Name::Published(field.name), Type::String));
     let facts = models::declared_facts(program, &named.subcommand)
         .iter()
         .map(|&fact| (fact, Name::Fact(fact), Type::Bool));
     facts
         .chain(values.iter().flat_map(|table| table.iter().copied()))
+        .chain(published)
         .map(|(name, provided, ty)| (format!("{program}.{name}"), provided, ty))
         .collect()
 }

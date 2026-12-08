@@ -292,6 +292,17 @@ fn names_load_only_where_they_are_provided() {
         ("git.repo", "git push", "git fetch"),
         ("gh.repo", "gh pr merge", "gh issue list"),
         ("gh.repo", "gh pr merge 7", "gh pr"),
+        // Each published field loads only on the commands that publish it.
+        ("git.message", "git commit", "git push"),
+        ("git.message", "git tag", "git merge"),
+        ("git.message", "git commit", "git"),
+        ("gh.title", "gh pr create", "gh pr comment"),
+        ("gh.title", "gh issue edit", "gh pr review"),
+        ("gh.title", "gh release create", "gh release edit"),
+        ("gh.body", "gh pr edit", "gh release create"),
+        ("gh.body", "gh issue comment", "gh pr merge"),
+        ("gh.body", "gh pr review", "gh"),
+        ("gh.notes", "gh release create", "gh pr create"),
         ("git.force", "git push", "git clean"),
         ("git.clean_deletes", "git clean", "git push"),
         (

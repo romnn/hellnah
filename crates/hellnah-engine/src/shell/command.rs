@@ -14,6 +14,7 @@ use crate::execution::{
 };
 use crate::fs::{Entry, FsView, Rewritten, Touched};
 use crate::models::options::{Leading, Reading};
+use crate::models::published::Fields;
 use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
@@ -434,6 +435,7 @@ impl Walker<'_, '_> {
             repository: None,
             gh: None,
             from_path: Vec::new(),
+            published: Vec::new(),
         };
         self.emit(&state, &Execution::Run(Box::new(run.clone())));
         self.record_changes(&mut state, &run.effects, true, false);
@@ -831,6 +833,8 @@ impl Walker<'_, '_> {
         }
         // A variable set for the program alone may change what it does.
         let unset = Truth::from_bool(assigned.is_empty()).or(Truth::Unknown);
+        // A call that only reads, as `git status` does, leaves every repository as it was.
+        let keeps_repositories = behavior.keeps_repositories || behavior.read_only() == Truth::Yes;
         facts.push((models::READ_ONLY, behavior.read_only().and(unset)));
         let effects = self.resolve_all(&state, &specs);
         if !builtin {
@@ -858,6 +862,7 @@ impl Walker<'_, '_> {
             .iter()
             .find(|(name, _)| *name == "git")
             .map_or(&program.identity, |(_, git)| git);
+        let published = self.place_published(&state, &behavior.published, assigned.is_empty());
         let run = Run {
             repository: self.repository_lookup(&state, repository, lookup),
             gh: self.gh_environment(&state, name, assigned),
@@ -867,6 +872,7 @@ impl Walker<'_, '_> {
             lists: behavior.lists,
             effects: effects.clone(),
             transparent: behavior.transparent,
+            published,
         };
         self.emit(&state, &Execution::Run(Box::new(run)));
         let links: Vec<(AbsPath, String)> = behavior
@@ -875,10 +881,7 @@ impl Walker<'_, '_> {
             .filter_map(|link| self.new_link(&state, link))
             .collect();
         self.record_changes(&mut state, &effects, vouched, behavior.hard_links);
-        self.note_repositories(
-            &mut state,
-            builtin || vouched && behavior.keeps_repositories,
-        );
+        self.note_repositories(&mut state, builtin || vouched && keeps_repositories);
         self.note_scripts(&mut state, &behavior.effects);
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
@@ -903,6 +906,35 @@ impl Walker<'_, '_> {
         } = behavior;
         self.run_children(&mut state, children, assigned);
         ProgramRun::new(state, stdout, &made)
+    }
+
+    /// Returns the fields a program publishes, each file resolved as opening it resolves the
+    /// path.
+    ///
+    /// A field is unknown where its file's place is.
+    /// Every field is unknown without a `plain_environment`, since a variable the command line
+    /// sets for the program alone may point git at other hooks.
+    fn place_published(
+        &self,
+        state: &State,
+        fields: &Fields<Arg>,
+        plain_environment: bool,
+    ) -> Fields<AbsPath> {
+        let view = self.view(state);
+        let place = |path: Arg| match physical_place(&view, &state.cwd, path.literal()?, true) {
+            Place::Exact(path) => Some(path),
+            Place::Below(_) | Place::Unknown => None,
+        };
+        fields
+            .iter()
+            .map(|(name, field)| {
+                let placed = field
+                    .clone()
+                    .filter(|_| plain_environment)
+                    .and_then(|field| field.placed(place));
+                (*name, placed)
+            })
+            .collect()
     }
 
     /// Returns where a symlink a program is about to make lands, when nothing it would keep or
@@ -1345,6 +1377,7 @@ impl Walker<'_, '_> {
             repository: None,
             gh: None,
             from_path: Vec::new(),
+            published: Vec::new(),
         };
         self.emit(state, &Execution::Run(Box::new(run)));
     }
