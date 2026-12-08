@@ -1920,7 +1920,9 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
         ]
 
         [fixture.scripts]
-        "/w/bin/script" = "#!/usr/bin/python3 -u"
+        "/w/bin/script" = "#!/usr/bin/python3"
+        "/w/bin/unbuffered" = "#!/usr/bin/python3 -u"
+        "/w/bin/argv0" = "#!/usr/bin/env -a"
         "/w/bin/envl" = "#!/usr/local/bin/env-local python3"
         "/w/bin/envy" = "#!/usr/bin/env python3"
         "/w/bin/envs" = "#!/usr/bin/env -S python3 -u"
@@ -1962,6 +1964,10 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
         (&runs, "./bin/envm", Defer),
         (&runs, "./bin/envsplit", Defer),
         (&runs, "./bin/envis", Defer),
+        // An option may take the script's own path as its value, as env's `-a` does, and the
+        // walk models no interpreter's options.
+        (&runs, "./bin/unbuffered", Defer),
+        (&runs, "./bin/argv0 x", Defer),
         (&runs, "./bin/envpath", Defer),
         // A write to the program env finds, or to the `/bin/sh` it may run that through, before
         // or beside the run.

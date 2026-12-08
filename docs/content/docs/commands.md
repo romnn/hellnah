@@ -264,8 +264,8 @@ place is unknown to the steps after it, such as whatever a script may change and
 one `programs` trusts once a step before or beside it may have changed the file through another
 name, such as a hard link, or changed the interpreter its `#!` line names, any file on `PATH` of a
 program name the line passes, such as the `python3` of `#!/usr/bin/env python3`, or `/bin/sh`,
-which may run that program. A `#!` argument other than one program name or one short option
-cluster without `S`, such as `-u`, is unknown. A change that may reach a file `hellnah` cannot
+which may run that program. A `#!` argument other than one program name, such as the `-u` of
+`#!/usr/bin/python3 -u`, is unknown, since an option may take the script's path as its value. A change that may reach a file `hellnah` cannot
 name, such as `git add .`, leaves a program after it unknown when the program's file has another
 name, or when an earlier step may have given it one, as `ln`, `cp -l` and a program without a
 model may. Two limits remain. A program without a model is taken to change only the paths it

@@ -899,8 +899,7 @@ impl FsView<'_> {
     ///
     /// A file whose start cannot be read is unknown, and so is an interpreter other than an
     /// absolute path to a file that is not a script itself, which the kernel would run through
-    /// yet another interpreter, and any argument but one short option cluster or one plain
-    /// program name.
+    /// yet another interpreter, and any argument but one plain program name.
     pub(crate) fn runs_as_shown(
         &self,
         path: &AbsPath,
@@ -924,20 +923,12 @@ impl FsView<'_> {
         if !self.plain_program(&interpreter) {
             return false;
         }
-        // Kernels and env read an argument differently, so the walk knows only two: one short
-        // option cluster, without env's `-S`, which splits a command; and one plain program
-        // name, which any interpreter may run from `PATH` as env does.
+        // Kernels and interpreters read an argument differently, and an option may take the
+        // script's own path as its value, as env's `-a` does, so the walk knows only one: a
+        // plain program name, which any interpreter may run from `PATH` as env does.
         let Some(argument) = shebang.argument else {
             return true;
         };
-        if argument.strip_prefix('-').is_some_and(|options| {
-            !options.is_empty()
-                && options
-                    .chars()
-                    .all(|option| option.is_ascii_alphabetic() && option != 'S')
-        }) {
-            return true;
-        }
         let plain_name = argument.starts_with(|first: char| first.is_ascii_alphanumeric())
             && argument
                 .chars()
