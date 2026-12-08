@@ -39,7 +39,7 @@ mod truth;
 pub use decision::{Decision, Reason, Verdict};
 pub use engine::decide;
 pub use explain::explain;
-pub use fs::{Entry, Filesystem, RealFilesystem};
+pub use fs::{Entry, FileId, Filesystem, Inode, RealFilesystem};
 pub use path::AbsPath;
 pub use policy::{
     Case, CorpusFile, ExampleFailure, HarnessSettings, Mode, Policy, PolicyError, PolicyFiles,

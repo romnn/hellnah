@@ -61,6 +61,9 @@ pub(crate) struct Behavior {
     pub(crate) stdout: Stream,
     /// The symlinks it makes, which later commands resolve through.
     pub(crate) links: Vec<Link>,
+    /// Whether it may give an existing file another name, a hard link, through which a later
+    /// change the walk cannot place may reach the file, as a program without a model may.
+    pub(crate) hard_links: bool,
     /// How the model read the options in the argv.
     pub(crate) options: Reading,
     /// The options before the subcommand, which `options` leaves out.
@@ -107,6 +110,7 @@ impl Behavior {
             transparent: false,
             stdout: Stream::Unknown,
             links: Vec::new(),
+            hard_links: false,
             options: Reading::Raw,
             leading: Leading {
                 options: Parsed {
@@ -415,7 +419,10 @@ fn reads_own_options(program: &str) -> bool {
 /// What a program without a model does: an unknown effect on every path its words may name,
 /// and on that path alone, since only a model knows that a program walks a tree.
 pub(crate) fn fallback(args: &[Arg]) -> Behavior {
-    let mut behavior = Behavior::nothing();
+    let mut behavior = Behavior {
+        hard_links: true,
+        ..Behavior::nothing()
+    };
     let mut after_end = false;
     for arg in args {
         let paths = match arg {

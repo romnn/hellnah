@@ -47,8 +47,10 @@ examples = [
   `HOME`, `PATH`, `CDPATH` and `TMPDIR`; `environment`, the values of `GH_REPO`, `GH_HOST`,
   `GH_PROMPT_DISABLED` and `XDG_CONFIG_HOME`, such as `environment = { GH_PROMPT_DISABLED = "1" }`;
   `exported`, the names of other environment variables; and `fixture`, the files that exist
-  (`paths`, `executables`, `links`, `devices`) and the git `repositories`. Each repository is a
-  `worktree` with its `git_dir` when it is not `<worktree>/.git`, its main `checkout` when it is
+  (`paths`, `executables`, `links`, `devices`, `scripts`, executables with their first line such
+  as `{ "/w/run" = "#!/bin/sh" }`, and `hardlinks`, a declared file followed by its other names
+  such as `[["/w/bin/tool", "/w/bin/tool-copy"]]`) and the git `repositories`. Each repository is
+  a `worktree` with its `git_dir` when it is not `<worktree>/.git`, its main `checkout` when it is
   not the worktree, and the `head`, `config` and `refs` git reports, such as
   `config = { "remote.origin.url" = "git@github.com:me/app.git" }`.
   A directory in no repository is in none.

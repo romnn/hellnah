@@ -33,6 +33,24 @@ pub enum Entry {
     Symlink(String),
 }
 
+/// Which file a path names, the same through each of its hard links.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FileId {
+    /// The device that holds the file.
+    pub device: u64,
+    /// The file's number on its device.
+    pub inode: u64,
+}
+
+/// A file a path names, with how many hard links it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inode {
+    /// Which file it is.
+    pub file: FileId,
+    /// How many names the file has, its own included.
+    pub links: u64,
+}
+
 /// Read access to a filesystem.
 pub trait Filesystem {
     /// Returns what `path` names, without following its final component, or `None` when that
@@ -42,6 +60,18 @@ pub trait Filesystem {
     /// Returns the names in a directory, following symlinks, or `None` when it cannot be listed
     /// or holds more than `limit` names.
     fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>>;
+
+    /// Returns which file `path` names, without following its final component, with its link
+    /// count: unknown unless the filesystem can tell.
+    fn identity(&self, _path: &AbsPath) -> Option<Inode> {
+        None
+    }
+
+    /// Returns the first bytes of the regular file at `path`, at most `limit` of them: unknown
+    /// unless the filesystem can tell.
+    fn head(&self, _path: &AbsPath, _limit: usize) -> Option<Vec<u8>> {
+        None
+    }
 
     /// Returns whether the user may search the directory at `path`, so that `cd` into it
     /// works: unknown unless the filesystem can tell.
@@ -72,6 +102,14 @@ pub trait Filesystem {
 pub struct RealFilesystem;
 
 impl Filesystem for RealFilesystem {
+    fn identity(&self, path: &AbsPath) -> Option<Inode> {
+        identity(path)
+    }
+
+    fn head(&self, path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
+        head(path, limit)
+    }
+
     fn searchable(&self, path: &AbsPath) -> Truth {
         executable(path)
     }
@@ -157,12 +195,57 @@ const fn executable(_: &AbsPath) -> Truth {
     Truth::Unknown
 }
 
+#[cfg(unix)]
+fn identity(path: &AbsPath) -> Option<Inode> {
+    use std::os::unix::fs::MetadataExt as _;
+    let metadata = std::fs::symlink_metadata(path.as_str()).ok()?;
+    Some(Inode {
+        file: FileId {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        },
+        links: metadata.nlink(),
+    })
+}
+
+#[cfg(not(unix))]
+const fn identity(_: &AbsPath) -> Option<Inode> {
+    None
+}
+
+#[cfg(unix)]
+fn head(path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+
+    use rustix::fs::{Mode, OFlags, open};
+    // An open for reading waits for a writer at a FIFO, unless it is told not to.
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let file = std::fs::File::from(open(path.as_str(), flags, Mode::empty()).ok()?);
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut head = Vec::new();
+    file.take(u64::try_from(limit).ok()?)
+        .read_to_end(&mut head)
+        .ok()?;
+    Some(head)
+}
+
+#[cfg(not(unix))]
+const fn head(_: &AbsPath, _: usize) -> Option<Vec<u8>> {
+    None
+}
+
 /// An in-memory filesystem for policy examples and tests.
 ///
 /// Every ancestor of a listed path is a directory.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Fixture {
     entries: BTreeMap<AbsPath, Entry>,
+    /// The hard links it declares, each with the name of the file it links.
+    hardlinks: BTreeMap<AbsPath, AbsPath>,
+    /// The first line of each file that has one, by the file's name.
+    lines: BTreeMap<AbsPath, String>,
     /// The repositories it declares; a directory in none is in no repository.
     repositories: Vec<(Arc<Repo>, Arc<PushState>)>,
 }
@@ -203,6 +286,32 @@ impl Fixture {
         };
         self.entries.insert(AbsPath::parse(text)?, entry);
         Some(())
+    }
+
+    /// Adds a file the shell may execute whose first line is `line`, such as `#!/bin/sh`.
+    pub(crate) fn add_script(&mut self, text: &str, line: &str) -> Option<()> {
+        self.add_executable(text)?;
+        self.lines.insert(AbsPath::parse(text)?, line.to_owned());
+        Some(())
+    }
+
+    /// Adds `link` as another name of the file the fixture declares at `file`.
+    pub(crate) fn add_hardlink(&mut self, file: &str, link: &str) -> Option<()> {
+        let file = AbsPath::parse(file)?;
+        let file = self.hardlinks.get(&file).cloned().unwrap_or(file);
+        let entry = self.entries.get(&file)?.clone();
+        if !matches!(entry, Entry::File { .. }) {
+            return None;
+        }
+        let link = AbsPath::parse(link)?;
+        self.entries.insert(link.clone(), entry);
+        self.hardlinks.insert(link, file);
+        Some(())
+    }
+
+    /// Returns the name the fixture declares the file at `path` under, through its hard links.
+    fn file<'a>(&'a self, path: &'a AbsPath) -> &'a AbsPath {
+        self.hardlinks.get(path).unwrap_or(path)
     }
 
     /// Adds a character device.
@@ -265,6 +374,40 @@ impl Fixture {
 }
 
 impl Filesystem for Fixture {
+    /// A declared path, numbered among them, on device 0, with as many links as its hard link
+    /// group has names.
+    fn identity(&self, path: &AbsPath) -> Option<Inode> {
+        let file = self.file(path);
+        let inode = self.entries.keys().position(|key| key == file)?;
+        let links = 1 + self
+            .hardlinks
+            .values()
+            .filter(|linked| *linked == file)
+            .count();
+        Some(Inode {
+            file: FileId {
+                device: 0,
+                inode: u64::try_from(inode).ok()?,
+            },
+            links: u64::try_from(links).ok()?,
+        })
+    }
+
+    /// A declared file's first line, if it has one.
+    fn head(&self, path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
+        let file = self.file(path);
+        let Some(Entry::File { .. }) = self.entries.get(file) else {
+            return None;
+        };
+        let mut head = self
+            .lines
+            .get(file)
+            .map(|line| format!("{line}\n").into_bytes())
+            .unwrap_or_default();
+        head.truncate(limit);
+        Some(head)
+    }
+
     /// Every directory of a fixture is searchable.
     fn searchable(&self, _path: &AbsPath) -> Truth {
         Truth::Yes
@@ -322,16 +465,34 @@ const MAX_SYMLINK_HOPS: u32 = 40;
 /// How many directory entries one decision may read, beyond which a search is unknown.
 const MAX_ENTRIES_READ: u32 = 4096;
 
+/// How many bytes of a file Linux reads for its `#!` line.
+const SHEBANG_LIMIT: usize = 256;
+
 /// Paths that earlier commands on the same path of the walk may have changed.
 ///
 /// A write, delete or unknown effect on a path changes that path, everything below it and the
 /// listing of its parent; an opaque execution changes everything.
 /// An effect that only opens a path for output writes it instead: what the path names keeps
 /// its kind, an absent path may now be a regular file, and its parent may list it.
+///
+/// A change that may rewrite an existing file's bytes or mode is recorded by the file as well,
+/// since every hard link to it reads the change.
+/// One the walk cannot place reaches every file that has another name, while a file with one
+/// link is changed only through its own path, unless a step before may have given it another
+/// name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Changes {
     everything: bool,
     paths: BTreeSet<AbsPath>,
+    /// Files a change may have rewritten, through whichever name.
+    files: BTreeSet<FileId>,
+    /// Whether a change may have rewritten a file the walk cannot name through a name the file
+    /// had when the command started.
+    shared: bool,
+    /// Whether a change may have rewritten a file the walk cannot name, which may be any.
+    unplaced: bool,
+    /// Whether a step may have given an existing file another name, a hard link.
+    named: bool,
     /// Paths an open for output may have written, whose kind it left as it was.
     written: BTreeSet<AbsPath>,
     /// Symlinks the command made, by path, with their targets as written, which is all that
@@ -374,6 +535,27 @@ impl Changes {
         }
     }
 
+    /// Records that a change may have rewritten the bytes or mode of a file.
+    pub(crate) fn rewrite(&mut self, rewritten: Rewritten) {
+        match rewritten {
+            Rewritten::File(file) => {
+                self.files.insert(file);
+            }
+            Rewritten::Shared => self.shared = true,
+            Rewritten::Any => self.unplaced = true,
+        }
+    }
+
+    /// Records that a step may have given an existing file another name, a hard link.
+    pub(crate) fn add_names(&mut self) {
+        self.named = true;
+    }
+
+    /// Returns whether a step may have given an existing file another name.
+    pub(crate) fn added_names(&self) -> bool {
+        self.everything || self.named
+    }
+
     /// Records that an open for output may have written `path`.
     pub(crate) fn write(&mut self, path: &AbsPath) {
         if !self.everything {
@@ -406,6 +588,10 @@ impl Changes {
             .collect();
         self.programs |= other.programs;
         self.repositories |= other.repositories;
+        self.files.extend(&other.files);
+        self.shared |= other.shared;
+        self.unplaced |= other.unplaced;
+        self.named |= other.named;
         if other.everything {
             self.record_everything();
         } else {
@@ -448,6 +634,30 @@ impl Changes {
     }
 }
 
+/// A file a change may have rewritten, which every name of it reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rewritten {
+    /// The file with this identity.
+    File(FileId),
+    /// A file the walk cannot name, through a name the file had when the command started,
+    /// which only a file with more than one link has besides its own path.
+    Shared,
+    /// Any file, as through a name a step before may have given it.
+    Any,
+}
+
+impl Rewritten {
+    /// Returns whether the change may have reached the file a run read, or one the walk could
+    /// not name.
+    pub(crate) fn reaches(self, run: Option<Inode>) -> bool {
+        match (self, run) {
+            (Self::File(file), Some(run)) => file == run.file,
+            (Self::Shared, Some(run)) => run.links != 1,
+            (Self::File(_) | Self::Shared | Self::Any, None) | (Self::Any, Some(_)) => true,
+        }
+    }
+}
+
 /// What one part of a command did with a path, as [`Trace`] records it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Touched {
@@ -461,6 +671,10 @@ pub(crate) enum Touched {
     Content { path: AbsPath, creates: bool },
     /// Changed what the path, or a path below it, names.
     Names(AbsPath),
+    /// May have rewritten the bytes or mode of a file.
+    Rewrite(Rewritten),
+    /// Read a file to run as a program, or a file it cannot name.
+    Runs(Option<Inode>),
     /// May have changed any path.
     Everything,
     /// Read which repository a git run acts on.
@@ -592,6 +806,49 @@ impl FsView<'_> {
             }),
             Entry::Directory | Entry::Device | Entry::Symlink(_) => Some(entry),
         }
+    }
+
+    /// Returns whether the program file at a resolved path runs as the filesystem shows it: no
+    /// change the command made reached it through any of its names, nor the interpreter its
+    /// `#!` line names.
+    ///
+    /// A file whose start cannot be read is unknown, and so is an interpreter other than an
+    /// absolute path to a file that is not a script itself, which the kernel would run through
+    /// yet another interpreter.
+    pub(crate) fn runs_as_shown(&self, path: &AbsPath) -> bool {
+        if !self.unchanged(path) {
+            return false;
+        }
+        let Some(head) = self.fs.head(path, SHEBANG_LIMIT) else {
+            return false;
+        };
+        let Some(line) = head.strip_prefix(b"#!") else {
+            return true;
+        };
+        let Some(interpreter) = interpreter(line).and_then(|text| self.resolve(text, true)) else {
+            return false;
+        };
+        matches!(self.entry_of(&interpreter), Some(Entry::File { .. }))
+            && self
+                .fs
+                .head(&interpreter, 2)
+                .is_some_and(|head| !head.starts_with(b"#!"))
+            && self.unchanged(&interpreter)
+    }
+
+    /// Returns whether no change the command made may have rewritten the file at a resolved
+    /// path, through any of its names, and records the read.
+    fn unchanged(&self, path: &AbsPath) -> bool {
+        let run = self.fs.identity(path);
+        self.trace.touch(Touched::Runs(run));
+        let changes = self.changes;
+        let reached = |rewritten: Rewritten| rewritten.reaches(run);
+        !(changes.unplaced && reached(Rewritten::Any)
+            || changes.shared && reached(Rewritten::Shared)
+            || changes
+                .files
+                .iter()
+                .any(|&file| reached(Rewritten::File(file))))
     }
 
     /// Returns whether a resolved path names a regular file for certain.
@@ -873,6 +1130,22 @@ impl FsView<'_> {
     }
 }
 
+/// Returns the interpreter a `#!` line names, given what follows the `#!`: its first word, up
+/// to a blank, as the kernel reads it.
+///
+/// A line that does not end within what the kernel reads is unknown, and so is a relative
+/// interpreter, which the kernel looks up from the working directory.
+fn interpreter(line: &[u8]) -> Option<&str> {
+    let end = line.iter().position(|&byte| byte == b'\n')?;
+    let word = line
+        .get(..end)?
+        .split(|&byte| byte == b' ' || byte == b'\t')
+        .find(|word| !word.is_empty())?;
+    std::str::from_utf8(word)
+        .ok()
+        .filter(|text| text.starts_with('/'))
+}
+
 /// One `/`-separated component of a shell glob.
 #[derive(Clone, Debug)]
 pub(crate) enum GlobComponent {
@@ -1072,6 +1345,48 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
         let file = |executable| Some(Entry::File { executable });
         assert_eq!(entries, vec![file(Truth::Yes), file(Truth::No)]);
+    }
+
+    /// Hard links name one file and a copy another, so a change through one link reaches a run
+    /// of the other alone, and the start of a file is read but a directory's is not.
+    #[cfg(unix)]
+    #[test]
+    fn hard_links_name_one_file() {
+        use super::{Filesystem, RealFilesystem, Rewritten};
+
+        let directory = std::env::temp_dir().join(format!("hellnah-links-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let name = |file: &str| path(directory.join(file).to_str().unwrap());
+        std::fs::write(directory.join("tool"), "#!/bin/sh\necho ok\n").unwrap();
+        std::fs::hard_link(directory.join("tool"), directory.join("tool-copy")).unwrap();
+        std::fs::copy(directory.join("tool"), directory.join("other")).unwrap();
+        let identity = |file: &str| RealFilesystem.identity(&name(file));
+        let (tool, copy, other) = (identity("tool"), identity("tool-copy"), identity("other"));
+        let links = (tool.map(|tool| tool.links), other.map(|other| other.links));
+        let head = RealFilesystem.head(&name("tool"), 4);
+        let listing = RealFilesystem.head(&path(directory.to_str().unwrap()), 4);
+        let mut changes = Changes::default();
+        changes.rewrite(Rewritten::File(copy.unwrap().file));
+        let work = Cell::new(0);
+        let trace = Trace::default();
+        let view = FsView {
+            fs: &RealFilesystem,
+            changes: &changes,
+            work: &work,
+            trace: &trace,
+        };
+        let runs = (
+            view.runs_as_shown(&name("tool")),
+            view.runs_as_shown(&name("other")),
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+        assert!(tool.is_some());
+        assert_eq!(tool, copy);
+        assert_ne!(tool.map(|tool| tool.file), other.map(|other| other.file));
+        assert_eq!(links, (Some(2), Some(1)));
+        assert_eq!(head, Some(b"#!/b".to_vec()));
+        assert_eq!(listing, None);
+        assert_eq!(runs, (false, true));
     }
 
     /// Globs skip hidden names unless the pattern starts with a dot.

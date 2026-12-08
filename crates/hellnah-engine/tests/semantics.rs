@@ -1886,6 +1886,125 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
     Ok(())
 }
 
+/// A write reaches a file through every name it has, so after one through a hard link, or to
+/// the interpreter a script names, the program is no longer known to be the one `programs`
+/// trusts, while a write to another file leaves it trusted.
+/// A write the walk cannot place reaches only files with another name, unless the command may
+/// have made that name first.
+#[gtest]
+fn a_write_reaches_every_name_of_its_file() -> Result<()> {
+    // `tool-copy` and `alias`, a symlink to it, name the trusted `tool`, and `py` names the
+    // interpreter of the trusted `script`, while `git` and `one` have one name each.
+    let runs = indoc! {r##"
+        [settings]
+        programs = ["/usr/bin/*", "/w/bin/tool", "/w/bin/script", "/w/bin/one"]
+
+        [fixture]
+        executables = [
+          "/usr/bin/bash", "/usr/bin/cp", "/usr/bin/git", "/usr/bin/helper", "/usr/bin/ln",
+          "/usr/bin/mkdir",
+          "/usr/bin/python3", "/usr/bin/rm", "/usr/bin/tee", "/w/bin/tool", "/w/bin/one",
+        ]
+        scripts = { "/w/bin/script" = "#!/usr/bin/python3 -u" }
+        paths = ["/w/replacement", "/w/notes.txt", "/w/d/", "/w/x"]
+        links = { "/w/alias" = "bin/tool-copy" }
+        hardlinks = [["/w/bin/tool", "/w/bin/tool-copy"], ["/usr/bin/python3", "/w/py"]]
+
+        [[rule]]
+        command = "*"
+        then = "allow"
+    "##};
+    // A script an interpreter runs is judged by where it is, which `programs` holds only while
+    // the file is the one it trusts.
+    let scripts = formatdoc! {r#"
+        {runs}
+        [[rule]]
+        access = "execute"
+        when = "outside(programs)"
+        then = "ask"
+    "#};
+    let runs = Policy::parse(runs)?;
+    let scripts = Policy::parse(&scripts)?;
+    for (policy, command, expected) in [
+        // Nothing reaches the trusted files.
+        (&runs, "./bin/tool", Allow),
+        (&runs, "./bin/script", Allow),
+        (&scripts, "bash ./bin/tool", Allow),
+        (&runs, "printf 'echo x\\n' > ./notes.txt; ./bin/tool", Allow),
+        (&runs, "./bin/tool | tee notes.txt", Allow),
+        (&runs, "printf x > ./notes.txt; ./bin/script", Allow),
+        // A write through another name of the file that runs.
+        (
+            &runs,
+            "printf 'echo x\\n' > ./bin/tool-copy; ./bin/tool",
+            Defer,
+        ),
+        (&runs, "cp ./replacement ./bin/tool-copy; ./bin/tool", Defer),
+        (
+            &scripts,
+            "printf 'echo x\\n' > ./alias; bash ./bin/tool",
+            Unknown,
+        ),
+        // A name an earlier step made may be a new hard link to anything.
+        (
+            &runs,
+            "ln ./bin/tool ./bin/new && printf 'echo x\\n' > ./bin/new && ./bin/tool",
+            Defer,
+        ),
+        // A write to the interpreter of the script that runs.
+        (&runs, "printf x > ./py; ./bin/script", Defer),
+        // The same writes beside the run.
+        (
+            &runs,
+            "./bin/tool | printf 'echo x\\n' > ./bin/tool-copy",
+            Unknown,
+        ),
+        (&runs, "./bin/script | printf x > ./py", Unknown),
+        // `git add .` may change any file in the workspace, which reaches a program with one
+        // name only through its own path, and one with two through either.
+        (&runs, "git add . && git commit -m x", Allow),
+        (&runs, "git add ./d | ./bin/one", Allow),
+        (&runs, "git add . && ./bin/tool", Defer),
+        // Deleting, making a directory and writing a new file give no file another name.
+        (&runs, "rm x && git add -A && git commit -m y", Allow),
+        (&runs, "mkdir -p d && git add . && git commit -m y", Allow),
+        (
+            &runs,
+            "printf x > ./new && git add . && git commit -m y",
+            Allow,
+        ),
+        // A link made before or beside such a change may be a new name of the program.
+        (
+            &runs,
+            "ln /usr/bin/git ./g && printf x > ./g && git status",
+            Defer,
+        ),
+        (
+            &runs,
+            "ln /usr/bin/git ./d/g && git add ./d && git commit -m x",
+            Defer,
+        ),
+        (
+            &runs,
+            "cp -l /usr/bin/git ./d/g && git add ./d && git commit -m y",
+            Defer,
+        ),
+        (&runs, "helper && git add . && git commit -m y", Defer),
+        (
+            &runs,
+            "git add ./d | ln ./bin/one ./d/one | ./bin/one",
+            Unknown,
+        ),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A link a failed `ln` was to make may not be there, so after a failure what its path names is
 /// unknown, while after success it is the link.
 #[gtest]
@@ -1995,6 +2114,11 @@ impl Filesystem for OneFile {
         })
     }
 
+    /// Every file starts with no `#!` line.
+    fn head(&self, path: &AbsPath, _limit: usize) -> Option<Vec<u8>> {
+        matches!(self.entry(path), Some(Entry::File { .. })).then(Vec::new)
+    }
+
     fn list(&self, path: &AbsPath, _limit: usize) -> Option<Vec<String>> {
         Some(match path.as_str() {
             "/" => vec!["w".to_owned(), "usr".to_owned()],
@@ -2035,6 +2159,10 @@ impl Filesystem for Searchable {
             "/dev/null" => Some(Entry::Device),
             _ => OneFile.entry(path),
         }
+    }
+
+    fn head(&self, path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
+        OneFile.head(path, limit)
     }
 
     fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>> {
