@@ -21,3 +21,4 @@
 | [17](0017-a-push-is-the-refs-it-requests.md) | A push is the refs it requests, and the remote is trusted |
 | [18](0018-a-repository-is-the-github-name-a-call-requests.md) | A repository is the github.com name a call requests, and unknown on any doubt |
 | [19](0019-read-only-comes-from-a-complete-account.md) | `read_only` comes from a complete account, and defaults to unknown |
+| [20](0020-hellnah-decides-the-command-as-written.md) | hellnah decides the command as written, and the sandbox bounds what runs |

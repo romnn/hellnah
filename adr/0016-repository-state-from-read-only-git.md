@@ -22,14 +22,9 @@ later step reads it, as `git checkout main && git push` or `echo x > .git/HEAD; 
   (ADR 14). A probe past the deadline is killed and not waited for.
 - Only the filesystem view the walk reads through answers a lookup, once per git program,
   directory and decision. It is unknown when a step before it changed any path, since a path may
-  be a config file or a symlink to one, or ran a program not known to leave repository state
-  alone. Only the file and text models and plain wrappers are known to; every git call may run
-  helpers from its config, `uv run` may build the project first, and any program without a
-  model may do anything. So `cargo test && git push` and
-  `git status && git push` leave the push's repository unknown: an allow rests on that state as a
-  certainty.
-- A step that runs beside the lookup, in a pipeline or in the background, makes the call opaque
-  when it changes any path or may change repository state (#137).
+  be a config file or a symlink to one, or was a git or gh call not shown to only read, as in
+  `git checkout main && git push`. Every other program is taken to leave repository state alone
+  (ADR 20, X1), so `cargo test && git push` keeps the push's repository.
 - An option or variable that points git elsewhere (`--git-dir`, `--work-tree`, `-c`, a `GIT_*`
   variable other than an editor or pager) leaves the repository unknown, and so do `git init` and
   `git clone`, which act on the repository they name.
@@ -51,11 +46,11 @@ later step reads it, as `git checkout main && git push` or `echo x > .git/HEAD; 
 - #174 renamed them from `repo.checkout` and `repo.rebasing`.
 - State another process changes between the decision and the run is not seen, as for any path.
 - A local `refs/remotes/<remote>/HEAD` can lag the server's default branch; it is what git knows.
-- An unmodeled program, a git call or any change before a git call costs that call its
-  repository facts.
+- A git or gh call that may change the repository, or any named change before a git call, costs
+  that call its repository facts.
 - git sees only `HOME` from the environment, so a config that `XDG_CONFIG_HOME` supplies, such as
   a `safe.directory` exception, is missed, which leaves the answer unknown.
 
 ## References
 
-- #111, #112, #114, #137; ADR 7 (effects land on resolved paths), ADR 14 (every failure is a deny).
+- #111, #112, #114, #137; ADR 7 (effects land on resolved paths), ADR 14 (every failure is a deny), ADR 20 (the scope).
