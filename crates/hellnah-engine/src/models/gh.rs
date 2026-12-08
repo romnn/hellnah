@@ -94,8 +94,15 @@ fn command(args: &[Arg]) -> Behavior {
     if changes_github(&words) {
         behavior.other_changes = Truth::Yes;
     }
+    let known = |word: &str| COMMANDS.split_whitespace().any(|known| known == word);
+    // `gh extension exec` runs an extension, and `gh help` one that is no command of gh's.
+    let dispatches = match (&subcommand, words.as_slice()) {
+        (_, ["extension", "exec", ..]) | (Subcommand::Partial(_), ["extension" | "help"]) => true,
+        (_, ["help", topic, ..]) => !known(topic),
+        _ => !known(command),
+    };
     behavior.subcommand = subcommand;
-    if !COMMANDS.split_whitespace().any(|known| known == command) {
+    if dispatches {
         behavior
             .children
             .push(Child::Opaque("a gh alias or extension"));

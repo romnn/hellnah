@@ -353,6 +353,39 @@ fn unread_programs_may_run_made_code() -> Result<()> {
     Ok(())
 }
 
+/// An allow of gh covers none of the code its aliases and extensions run, however gh is asked
+/// to start one.
+#[gtest]
+fn gh_extensions_are_opaque() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/gh", "/usr/bin/git"]
+
+        [[rule]]
+        command = "gh"
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("gh pr view 1", Allow),
+        ("gh extension list", Allow),
+        ("gh help pr", Allow),
+        ("gh my-extension", Unknown),
+        ("gh extension exec my-extension", Unknown),
+        ("gh help my-extension", Unknown),
+        ("gh extension \"$verb\" my-extension", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// gh runs the git its `PATH` finds, so an allow of a gh command holds only where the policy
 /// trusts that git too.
 #[gtest]
