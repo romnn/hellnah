@@ -4,9 +4,11 @@
 //! wrapped command alone decides.
 //! A wrapper that changes the command's environment or user, or starts further programs the
 //! model cannot see, adds an opaque child, while its command still gets its own rules.
+//! A launcher that leaves the command running once it returns, such as `setsid` or `screen`,
+//! runs it beside whatever the command line runs next.
 
 use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, ChildCwd, Invocation, literal};
+use super::{Behavior, Child, ChildCwd, Invocation, literal, sh_code};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -25,6 +27,12 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
         "watch" => watch(args),
         "strace" => strace(args, stdin),
         "time" => time(args, stdin),
+        "setsid" => setsid(args, stdin),
+        "flock" => flock(args, stdin),
+        "systemd-run" => systemd_run(args),
+        "screen" => screen(args),
+        "script" => script(args),
+        "micromux" => return micromux(args, stdin),
         _ => return None,
     };
     Some(behavior)
@@ -486,4 +494,258 @@ fn strace(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("strace runs the command differently or pipes its trace to a program");
     }
     run(words, stdin).on_each(EffectKind::Write, outputs, Recursion::No)
+}
+
+/// `setsid COMMAND`, which runs the command in a new session, in the background unless `-w`
+/// waits for it.
+fn setsid(args: &[Arg], stdin: &Stream) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('c', "ctty", Takes::Nothing),
+        both('f', "fork", Takes::Nothing),
+        both('w', "wait", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+        both('V', "version", Takes::Nothing),
+    ];
+    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+        return opaque("setsid options the model does not read");
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    Behavior {
+        detached: !parsed.has("wait"),
+        ..run(command(&parsed), stdin)
+    }
+}
+
+/// `flock FILE COMMAND` and `flock FILE -c CODE`, which open the lock file, creating it when it
+/// is missing, and run the command while they hold the lock, while `flock FD` locks a
+/// descriptor and runs nothing.
+///
+/// flock reads `-c` only after the file and runs its code with `$SHELL -c`, read here as sh.
+fn flock(args: &[Arg], stdin: &Stream) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('s', "shared", Takes::Nothing),
+        both('x', "exclusive", Takes::Nothing),
+        short('e', Takes::Nothing),
+        both('u', "unlock", Takes::Nothing),
+        both('n', "nonblocking", Takes::Nothing).alias("nb"),
+        both('w', "timeout", Takes::Value).alias("wait"),
+        both('E', "conflict-exit-code", Takes::Value),
+        both('o', "close", Takes::Nothing),
+        both('F', "no-fork", Takes::Nothing),
+        long("verbose", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+        both('V', "version", Takes::Nothing),
+    ];
+    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+        return opaque("flock options the model does not read");
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    let operands = command(&parsed);
+    let Some((file, rest)) = operands.split_first() else {
+        return Behavior::nothing();
+    };
+    let Some((first, arguments)) = rest.split_first() else {
+        return Behavior::nothing();
+    };
+    let behavior = match (first.literal(), arguments) {
+        (Some("-c" | "--command"), [code]) => {
+            Behavior::wrapper(vec![sh_code(code, ChildCwd::Inherit)])
+        }
+        // flock refuses any other number of words after `-c`.
+        (Some("-c" | "--command"), _) if arguments.iter().all(Arg::is_one_word) => {
+            return Behavior::nothing();
+        }
+        (Some("-c" | "--command") | None, _) => {
+            return opaque("flock may run words the model cannot place as code");
+        }
+        (Some(_), _) => run(rest.to_vec(), stdin),
+    };
+    behavior.on_each_operation(EffectKind::Write, Operation::Open, [file])
+}
+
+/// `systemd-run COMMAND`, which starts the command in a transient unit, by default in the
+/// background, with the service manager's environment and `PATH`, so it adds an opaque child.
+fn systemd_run(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        long("user", Takes::Nothing),
+        long("scope", Takes::Nothing),
+        both('u', "unit", Takes::Value),
+        both('p', "property", Takes::Value),
+        long("description", Takes::Value),
+        long("slice", Takes::Value),
+        long("no-block", Takes::Nothing),
+        both('r', "remain-after-exit", Takes::Nothing),
+        long("wait", Takes::Nothing),
+        both('G', "collect", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing),
+        both('t', "pty", Takes::Nothing),
+        both('P', "pipe", Takes::Nothing),
+        both('d', "same-dir", Takes::Nothing),
+        long("working-directory", Takes::Value),
+        both('E', "setenv", Takes::Value),
+        both('h', "help", Takes::Nothing),
+        VERSION,
+    ];
+    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+        return opaque("systemd-run options the model does not read");
+    };
+    let words = command(&parsed);
+    if informational(&parsed) || words.is_empty() {
+        return Behavior::nothing();
+    }
+    // A service starts in `/` or the user's home unless told otherwise.
+    let cwd = if parsed.has("same-dir") {
+        ChildCwd::Inherit
+    } else {
+        ChildCwd::Dir(Arg::unknown())
+    };
+    // The opaque child also covers the command's running beside what follows.
+    Behavior::wrapper(vec![
+        Child::Opaque("systemd-run runs the command with the service manager's environment"),
+        Child::Command {
+            argv: words,
+            cwd,
+            stdin: Stream::Unknown,
+            own_path: true,
+        },
+    ])
+}
+
+/// `screen -dm [-S NAME] COMMAND`, which starts a detached session that runs the command.
+///
+/// screen also runs its startup files, `/etc/screenrc` and `~/.screenrc`, which are trusted as
+/// the user's own configuration, as tmux's are, while `-c FILE` names another and is opaque
+/// like every option the model does not read.
+fn screen(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        short('d', Takes::Nothing),
+        short('D', Takes::Nothing),
+        short('m', Takes::Nothing),
+        short('S', Takes::Value),
+    ];
+    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+        return opaque("screen options the model does not read");
+    };
+    // Without `-m`, `-d` and `-D` act on a running session, which the operand names.
+    if (parsed.has("d") || parsed.has("D")) && !parsed.has("m") {
+        return opaque("screen acts on a running session");
+    }
+    // The command's input is the session's terminal.
+    Behavior {
+        detached: true,
+        ..run(command(&parsed), &Stream::Unknown)
+    }
+}
+
+/// `script -c CODE [FILE]`, which runs the code in a new terminal and writes what it shows to
+/// FILE, `typescript` unless named.
+///
+/// script runs the code with `$SHELL -c`, read here as sh.
+/// Without `-c` it starts an interactive shell, which reads its input, and after `--` it joins
+/// its words into code, both of which are opaque.
+fn script(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('a', "append", Takes::Nothing),
+        both('c', "command", Takes::Value),
+        both('e', "return", Takes::Nothing),
+        both('f', "flush", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing),
+        both('E', "echo", Takes::Value),
+        both('h', "help", Takes::Nothing),
+        both('V', "version", Takes::Nothing),
+    ];
+    // script reads options after the file too.
+    let parsed = parse(
+        args,
+        &Syntax {
+            style: Style::Gnu,
+            options: OPTIONS,
+            stop_at_operand: false,
+        },
+    );
+    if parsed.uncertain() || parsed.ended_options() {
+        return opaque("script options the model does not read");
+    }
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    let operands = parsed.operands();
+    let codes = parsed.values("command");
+    let (Some(code), [] | [_]) = (codes.last(), operands.as_slice()) else {
+        return opaque("script runs an interactive shell or words the model does not read");
+    };
+    let typescript = literal("typescript");
+    let file = operands.first().copied().unwrap_or(&typescript);
+    Behavior::wrapper(vec![sh_code(code, ChildCwd::Inherit)]).on_each_operation(
+        EffectKind::Write,
+        Operation::Open,
+        [file],
+    )
+}
+
+/// `micromux exec COMMAND`, which runs the command in place with a running session's
+/// environment over its own, so it adds an opaque child.
+///
+/// micromux's other commands have no model, so the result is `None` for them.
+fn micromux(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
+    const GLOBAL: &[Opt] = &[
+        both('c', "config", Takes::Value),
+        long("strict", Takes::Value),
+        long("color", Takes::Value),
+        both('v', "verbose", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing),
+        long("log", Takes::Value),
+        long("log-file", Takes::Value),
+        long("no-pretty-json-logs", Takes::Nothing),
+        long("mouse", Takes::Value),
+        long("copy-on-select", Takes::Value),
+        long("no-control", Takes::Nothing),
+        long("proxy-port", Takes::Value),
+        both('h', "help", Takes::Nothing),
+        both('V', "version", Takes::Nothing),
+    ];
+    const EXEC: &[Opt] = &[
+        both('c', "config", Takes::Value),
+        long("session", Takes::Value),
+        long("service", Takes::Value),
+        long("if-running", Takes::Nothing),
+        both('v', "verbose", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing),
+        long("mouse", Takes::Value),
+        long("copy-on-select", Takes::Value),
+        long("proxy-port", Takes::Value),
+        both('h', "help", Takes::Nothing),
+    ];
+    // A word the model cannot place may name `exec`.
+    let Some(global) = wrapper_options(args, GLOBAL) else {
+        return Some(opaque("micromux options the model does not read"));
+    };
+    let words = command(&global);
+    let (Some("exec"), [_, rest @ ..]) = (words.first().and_then(Arg::literal), words.as_slice())
+    else {
+        return None;
+    };
+    if informational(&global) {
+        return None;
+    }
+    let Some(parsed) = wrapper_options(rest, EXEC) else {
+        return Some(opaque("micromux exec options the model does not read"));
+    };
+    let words = command(&parsed);
+    if parsed.has("help") || words.is_empty() {
+        return Some(Behavior::nothing());
+    }
+    let children = vec![
+        Child::Opaque("micromux exec runs the command with a session's environment"),
+        Child::command(words, stdin),
+    ];
+    Some(Behavior::wrapper(children).on_each(
+        EffectKind::Write,
+        global.values("log-file"),
+        Recursion::No,
+    ))
 }

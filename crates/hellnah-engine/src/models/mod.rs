@@ -62,6 +62,9 @@ pub(crate) struct Behavior {
     pub(crate) children: Vec<Child>,
     /// Whether the program only wraps its children, like `timeout`.
     pub(crate) transparent: bool,
+    /// Whether its children may still run after the call returns, beside whatever the command
+    /// runs next, as a job started with `&` does.
+    pub(crate) detached: bool,
     pub(crate) stdout: Stream,
     /// The symlinks it makes, which later commands resolve through.
     pub(crate) links: Vec<Link>,
@@ -117,6 +120,7 @@ impl Behavior {
             effects: Vec::new(),
             children: Vec::new(),
             transparent: false,
+            detached: false,
             stdout: Stream::Unknown,
             links: Vec::new(),
             hard_links: false,
@@ -303,6 +307,19 @@ impl Child {
             stdin: stdin.clone(),
             own_path: false,
         }
+    }
+}
+
+/// Returns the child that runs a word as sh code, which the command makes while it runs when
+/// the word is not literal.
+pub(crate) fn sh_code(word: &Arg, cwd: ChildCwd) -> Child {
+    let code = word
+        .literal()
+        .map_or(Stream::Produced, |text| Stream::Literal(text.to_owned()));
+    Child::Code {
+        code,
+        dialect: Dialect::Sh,
+        cwd,
     }
 }
 

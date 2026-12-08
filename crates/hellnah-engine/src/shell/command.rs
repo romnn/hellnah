@@ -15,7 +15,7 @@ use crate::execution::{
 use crate::fs::{Entry, FsView, Rewritten, Touched};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
-use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
+use crate::models::{self, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -904,11 +904,8 @@ impl Walker<'_, '_> {
                 "the command sets environment variables, which can change what a program runs",
             );
         }
-        let Behavior {
-            children, stdout, ..
-        } = behavior;
-        self.run_children(&mut state, children, assigned);
-        ProgramRun::new(state, stdout, &made)
+        self.run_children(&mut state, behavior.children, assigned, behavior.detached);
+        ProgramRun::new(state, behavior.stdout, &made)
     }
 
     /// Returns the fields a program publishes, each file resolved as opening it resolves the
@@ -1222,12 +1219,21 @@ impl Walker<'_, '_> {
 
     /// Runs something a program starts, in a process of its own.
     /// Runs the programs a program starts, which get the variables set for it too.
+    ///
+    /// Detached children run beside whatever the command runs next, as a background job does.
     fn run_children(
         &mut self,
         state: &mut State,
         children: Vec<Child>,
         assigned: &[(String, Value)],
+        detached: bool,
     ) {
+        if detached {
+            self.in_part(Part::Started, |walker| {
+                walker.run_children(state, children, assigned, false);
+            });
+            return;
+        }
         let made = assigned
             .iter()
             .any(|(_, value)| matches!(value, Value::Unknown | Value::Integer));

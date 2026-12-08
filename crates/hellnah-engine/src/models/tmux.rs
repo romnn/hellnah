@@ -7,12 +7,17 @@
 //! its name or an alias, and otherwise a rule's command matches it as unknown.
 //! Configuration can still change what any call does: an alias, a config file, a command that
 //! runs other commands or types into a pane, or the end of the last session can stop a server.
-//! The model does not read what a command runs, such as the shell command of `new-window` or
-//! the keys `send-keys` types, so every call is unread.
+//!
+//! The commands that start a pane or a job run their shell command as `sh -c` does, in every
+//! command of a sequence, and `tmux -c` runs its own.
+//! Their command keeps running beside whatever the command line runs next.
+//! Any other way a call may run a shell command makes it opaque: a format, whose `#()` runs
+//! one, a word whose text is unknown, which may be such a format, or control mode, which reads
+//! commands from stdin.
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, parse, short};
-use super::{Behavior, Child, Leading, unread};
-use crate::execution::{Arg, Subcommand};
+use super::{Behavior, Child, ChildCwd, Leading, fallback, literal, sh_code};
+use crate::execution::{Arg, Stream, Subcommand};
 
 /// tmux's global options, before its first command: `2c:CDdf:hlL:NqS:T:uUvV`.
 const GLOBAL: &[Opt] = &[
@@ -58,13 +63,11 @@ const COMMANDS: &str = "\
     suspend-client suspendc swap-pane swapp swap-window swapw switch-client switchc \
     switch-mode unbind-key unbind unlink-window unlinkw wait-for wait";
 
-/// The commands that run other tmux commands, from a file, a shell's output, a key or a prompt,
-/// with their built-in aliases.
+/// The commands that run other tmux commands, from a file, a key, a prompt, a hook or a
+/// binding, or that type into a pane, with their built-in aliases.
 const DELEGATES: &[&str] = &[
     "source-file",
     "source",
-    "run-shell",
-    "run",
     "if-shell",
     "if",
     "confirm-before",
@@ -72,9 +75,230 @@ const DELEGATES: &[&str] = &[
     "command-prompt",
     "display-menu",
     "menu",
-    "display-popup",
-    "popup",
+    "send-keys",
+    "send",
+    "paste-buffer",
+    "pasteb",
+    "set-hook",
+    "bind-key",
+    "bind",
 ];
+
+/// How a command that starts a pane or a job reads its shell command.
+struct Launcher {
+    options: &'static [Opt],
+    /// The options the model does not read: an environment for the command, or a mode that runs
+    /// tmux commands or types the command's output into a pane.
+    unread: &'static [&'static str],
+    /// Whether several operands are a command and its arguments, which tmux runs without a
+    /// shell.
+    argv: bool,
+    /// Whether tmux expands the shell command as a format first.
+    formats: bool,
+    /// Whether the command starts in the caller's directory unless `-c` names another, which
+    /// tmux leaves for the home directory when it is missing.
+    caller_directory: bool,
+    /// Whether it runs the pane's previous command when given none.
+    reruns: bool,
+}
+
+/// Returns how a command, by its name or alias, starts a pane or a job, or `None` for a command
+/// that runs no shell command.
+///
+/// The options are those of tmux 3.9, a superset of older versions', which refuse an option they
+/// lack before any command of the call runs.
+fn launcher(name: &str) -> Option<Launcher> {
+    let pane = |options| Launcher {
+        options,
+        unread: &["e"],
+        argv: true,
+        formats: false,
+        caller_directory: true,
+        reruns: false,
+    };
+    let job = |options, unread| Launcher {
+        options,
+        unread,
+        argv: false,
+        formats: true,
+        caller_directory: true,
+        reruns: false,
+    };
+    let launcher = match name {
+        "new-session" | "new" => pane(NEW_SESSION),
+        "new-window" | "neww" => pane(NEW_WINDOW),
+        "split-window" | "splitw" => pane(SPLIT_WINDOW),
+        "new-pane" | "newp" => pane(NEW_PANE),
+        "respawn-pane" | "respawnp" | "respawn-window" | "respawnw" => Launcher {
+            caller_directory: false,
+            reruns: true,
+            ..pane(RESPAWN)
+        },
+        // Whether tmux expands a popup's shell command as a format is unconfirmed, so the model
+        // takes it as one.
+        "display-popup" | "popup" => Launcher {
+            formats: true,
+            caller_directory: false,
+            ..pane(POPUP)
+        },
+        "run-shell" | "run" => job(RUN_SHELL, &["C"]),
+        "if-shell" | "if" => job(IF_SHELL, &[]),
+        "pipe-pane" | "pipep" => Launcher {
+            caller_directory: false,
+            ..job(PIPE_PANE, &["I"])
+        },
+        _ => return None,
+    };
+    Some(launcher)
+}
+
+const fn flag(letter: char) -> Opt {
+    short(letter, Takes::Nothing)
+}
+
+const fn value(letter: char) -> Opt {
+    short(letter, Takes::Value)
+}
+
+/// `new-session`'s options: `AdDEPXc:e:F:f:n:s:t:x:y:`.
+const NEW_SESSION: &[Opt] = &[
+    flag('A'),
+    flag('d'),
+    flag('D'),
+    flag('E'),
+    flag('P'),
+    flag('X'),
+    value('c'),
+    value('e'),
+    value('F'),
+    value('f'),
+    value('n'),
+    value('s'),
+    value('t'),
+    value('x'),
+    value('y'),
+];
+
+// spellcheck:ignore-next-line
+/// `new-window`'s options: `abdEkPSc:e:F:n:t:`.
+const NEW_WINDOW: &[Opt] = &[
+    flag('a'),
+    flag('b'),
+    flag('d'),
+    flag('E'),
+    flag('k'),
+    flag('P'),
+    flag('S'),
+    value('c'),
+    value('e'),
+    value('F'),
+    value('n'),
+    value('t'),
+];
+
+/// `split-window`'s options: `bdEfhIkPvWZB:c:e:F:l:m:p:s:S:R:T:t:`.
+const SPLIT_WINDOW: &[Opt] = &[
+    flag('b'),
+    flag('d'),
+    flag('E'),
+    flag('f'),
+    flag('h'),
+    flag('I'),
+    flag('k'),
+    flag('P'),
+    flag('v'),
+    flag('W'),
+    flag('Z'),
+    value('B'),
+    value('c'),
+    value('e'),
+    value('F'),
+    value('l'),
+    value('m'),
+    value('p'),
+    value('s'),
+    value('S'),
+    value('R'),
+    value('T'),
+    value('t'),
+];
+
+/// `new-pane`'s options: `AbCDdEfhIkKLMOPvWZB:c:e:F:l:m:p:s:S:R:T:x:y:X:Y:t:`.
+const NEW_PANE: &[Opt] = &[
+    flag('A'),
+    flag('b'),
+    flag('C'),
+    flag('D'),
+    flag('d'),
+    flag('E'),
+    flag('f'),
+    flag('h'),
+    flag('I'),
+    flag('k'),
+    flag('K'),
+    flag('L'),
+    flag('M'),
+    flag('O'),
+    flag('P'),
+    flag('v'),
+    flag('W'),
+    flag('Z'),
+    value('B'),
+    value('c'),
+    value('e'),
+    value('F'),
+    value('l'),
+    value('m'),
+    value('p'),
+    value('s'),
+    value('S'),
+    value('R'),
+    value('T'),
+    value('x'),
+    value('y'),
+    value('X'),
+    value('Y'),
+    value('t'),
+];
+
+/// `respawn-pane`'s and `respawn-window`'s options: `Ekc:e:t:`.
+const RESPAWN: &[Opt] = &[flag('E'), flag('k'), value('c'), value('e'), value('t')];
+
+/// `display-popup`'s options: `BCEkb:c:d:e:h:s:S:t:T:w:x:y:`.
+const POPUP: &[Opt] = &[
+    flag('B'),
+    flag('C'),
+    flag('E'),
+    flag('k'),
+    value('b'),
+    value('c'),
+    value('d'),
+    value('e'),
+    value('h'),
+    value('s'),
+    value('S'),
+    value('t'),
+    value('T'),
+    value('w'),
+    value('x'),
+    value('y'),
+];
+
+/// `run-shell`'s options: `bCEc:d:t:`.
+const RUN_SHELL: &[Opt] = &[
+    flag('b'),
+    flag('C'),
+    flag('E'),
+    value('c'),
+    value('d'),
+    value('t'),
+];
+
+/// `if-shell`'s options: `bFt:`.
+const IF_SHELL: &[Opt] = &[flag('b'), flag('F'), value('t')];
+
+/// `pipe-pane`'s options: `IOot:`.
+const PIPE_PANE: &[Opt] = &[flag('I'), flag('O'), flag('o'), value('t')];
 
 /// What a tmux call does.
 pub(super) fn behavior(args: &[Arg]) -> Behavior {
@@ -86,7 +310,13 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
             stop_at_operand: true,
         },
     );
-    let mut behavior = unread(args);
+    let mut behavior = fallback(args);
+    // Every word from the first command on is an operand of its own.
+    let words = if parsed.uncertain() {
+        Vec::new()
+    } else {
+        parsed.operands()
+    };
     // The global options come before the first command, which a rule names as the subcommand;
     // the command's own options are left to the policy's `[options]` table.
     let first = parsed
@@ -95,9 +325,7 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         .position(|item| matches!(item, Item::Operand(_)));
     match first {
         Some(first) if !parsed.uncertain() => {
-            // Every word from the first command on is an operand of its own.
             let command = args.len() - (parsed.items.len() - first);
-            let words = parsed.operands();
             behavior.subcommand = subcommand(&words);
             let items = parsed.items.get(..first).unwrap_or_default().to_vec();
             behavior.leading = Leading {
@@ -116,23 +344,113 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         // Options alone, such as `tmux -V`, read with no command.
         _ => {
             behavior.subcommand = Subcommand::Known(Vec::new());
-            behavior.options = Reading::Known(vec![parsed]);
+            behavior.options = Reading::Known(vec![parsed.clone()]);
         }
     }
+    // The shell commands the call runs: `-c`'s, which the client runs itself, and those of each
+    // command in the sequence.
+    let mut unread = false;
+    if !parsed.uncertain() {
+        for code in parsed.values("c") {
+            behavior.children.push(sh_code(code, ChildCwd::Inherit));
+        }
+        for command in sequence(&words) {
+            match launched(&command) {
+                Some(children) => behavior.children.extend(children),
+                None => unread = true,
+            }
+        }
+    }
+    behavior.detached = !behavior.children.is_empty();
     // A call that may run a command it does not name, through a word the walk cannot read, a
-    // sequence, or a command that runs others, is opaque.
+    // sequence, a command that runs others, a launch the model does not read, a format or
+    // control mode, is opaque.
     let named = match &behavior.subcommand {
         Subcommand::Known(name) => name
             .first()
             .is_none_or(|name| !DELEGATES.contains(&name.as_str())),
         Subcommand::Partial(_) => false,
     };
-    if !named {
+    let formats = words
+        .iter()
+        .any(|word| word.literal().is_none_or(|text| text.contains("#(")));
+    if !named || unread || formats || parsed.has("C") {
         behavior.children.push(Child::Opaque(
             "tmux runs commands the call does not spell out",
         ));
     }
     behavior
+}
+
+/// Splits the words from the first command on into commands, as tmux does: at a `;` word or a
+/// word that ends in `;`, which it drops, while a word that ends in `\;` keeps a `;` instead.
+///
+/// A word whose text is unknown stays a word, which makes the call opaque.
+fn sequence(words: &[&Arg]) -> Vec<Vec<Arg>> {
+    let mut commands = vec![Vec::new()];
+    for &word in words {
+        let (word, ends) = match word.literal().and_then(|text| text.strip_suffix(';')) {
+            Some(text) => match text.strip_suffix('\\') {
+                Some(escaped) => (Some(literal(&format!("{escaped};"))), false),
+                None => ((!text.is_empty()).then(|| literal(text)), true),
+            },
+            None => (Some(word.clone()), false),
+        };
+        if let Some(command) = commands.last_mut() {
+            command.extend(word);
+        }
+        if ends {
+            commands.push(Vec::new());
+        }
+    }
+    commands
+}
+
+/// Returns what one command runs as shell code or as a command, or `None` when the model cannot
+/// read that.
+fn launched(command: &[Arg]) -> Option<Vec<Child>> {
+    let Some((name, args)) = command.split_first() else {
+        return Some(Vec::new());
+    };
+    let Some(launcher) = name.literal().and_then(launcher) else {
+        return Some(Vec::new());
+    };
+    let parsed = parse(
+        args,
+        &Syntax {
+            style: Style::Gnu,
+            options: launcher.options,
+            stop_at_operand: true,
+        },
+    );
+    if parsed.uncertain() || launcher.unread.iter().any(|name| parsed.has(name)) {
+        return None;
+    }
+    let cwd = if launcher.caller_directory && parsed.values("c").is_empty() {
+        ChildCwd::Inherit
+    } else {
+        ChildCwd::Dir(Arg::unknown())
+    };
+    let operands: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
+    let child = match operands.as_slice() {
+        [] if launcher.reruns => return None,
+        // The configured default command, or the shell, starts with no input from the call.
+        [] => return Some(Vec::new()),
+        [code, ..] if !launcher.argv || operands.len() == 1 => {
+            let formatted = code.literal().is_some_and(|text| text.contains('#'));
+            if launcher.formats && formatted {
+                return None;
+            }
+            sh_code(code, cwd)
+        }
+        words => Child::Command {
+            argv: words.to_vec(),
+            cwd,
+            stdin: Stream::Unknown,
+            own_path: false,
+        },
+    };
+    Some(vec![child])
 }
 
 /// Returns the command a call runs from its first command on, as a rule matches it: its name,
@@ -182,7 +500,7 @@ fn runs_more(words: &[&Arg]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::behavior;
+    use super::{behavior, sequence};
     use crate::execution::{Arg, Subcommand};
     use crate::models::Child;
 
@@ -218,7 +536,13 @@ mod tests {
         assert!(!opaque(&[Some("kill-server")]));
         assert!(!opaque(&[Some("-L"), Some("agent-x"), Some("ls")]));
         assert!(!opaque(&[Some("-V")]));
-        assert!(opaque(&[Some("run-shell"), Some("tmux kill-server")]));
+        assert!(!opaque(&[Some("run-shell"), Some("tmux kill-server")]));
+        assert!(opaque(&[
+            Some("run-shell"),
+            Some("-C"),
+            Some("kill-server")
+        ]));
+        assert!(opaque(&[Some("send-keys"), Some("ls"), Some("Enter")]));
         assert!(opaque(&[Some("-L"), Some("agent-x"), None]));
         assert!(opaque(&[
             Some("display-message"),
@@ -293,5 +617,34 @@ mod tests {
             known("send-keys")
         );
         assert_eq!(behavior(&args(one, "kill-server")).subcommand, unknown);
+    }
+
+    /// tmux ends a command at a `;` word or a word that ends in `;`, and keeps the `;` of a
+    /// word that ends in `\;`.
+    #[test]
+    fn splits_a_sequence_as_tmux_does() {
+        let words = |texts: &[&str]| -> Vec<Arg> {
+            texts
+                .iter()
+                .map(|text| Arg::Literal((*text).to_owned()))
+                .collect()
+        };
+        let split = |texts: &[&str]| {
+            let args = words(texts);
+            let args: Vec<&Arg> = args.iter().collect();
+            sequence(&args)
+        };
+        assert_eq!(
+            split(&["neww", "a", ";", "splitw", "b"]),
+            vec![words(&["neww", "a"]), words(&["splitw", "b"])]
+        );
+        assert_eq!(
+            split(&["neww", "a;", "splitw"]),
+            vec![words(&["neww", "a"]), words(&["splitw"])]
+        );
+        assert_eq!(
+            split(&["neww", r"a\;", r"\;"]),
+            vec![words(&["neww", "a;", ";"])]
+        );
     }
 }
