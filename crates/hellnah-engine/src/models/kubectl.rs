@@ -307,10 +307,11 @@ static EXPLAIN: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     ])
 });
 
-/// Returns the options of a command, which only the global ones stand for when the model has
-/// no table for it, so that its own options make the parse uncertain.
-fn table(verb: &str, second: Option<&str>) -> &'static [Opt] {
-    match (verb, second) {
+/// Returns the options of a command, or `None` when the model has no table for it, where only
+/// the global ones stand for them, so that its own options make the parse uncertain, though a
+/// short one may be read as a global one.
+fn table(verb: &str, second: Option<&str>) -> Option<&'static [Opt]> {
+    Some(match (verb, second) {
         ("get", _) => &GET,
         ("config", Some("view")) => &CONFIG_VIEW,
         ("exec", _) => &EXEC,
@@ -326,8 +327,8 @@ fn table(verb: &str, second: Option<&str>) -> &'static [Opt] {
         ("auth", Some("can-i")) => &AUTH_CAN_I,
         ("api-resources", _) => &API_RESOURCES,
         ("explain", _) => &EXPLAIN,
-        _ => GLOBAL,
-    }
+        _ => return None,
+    })
 }
 
 /// Returns the path `kubectl get --raw` requests, unless the last `--raw` is empty, which
@@ -348,17 +349,13 @@ const CREDENTIALS: &str = "a kubeconfig or kuberc the command names can run a cr
 
 pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let mut behavior = fallback(args);
-    let before = parse(
-        args,
-        &Syntax {
-            style: Style::Pflag,
-            options: GLOBAL,
-            stop_at_operand: true,
-        },
-    );
+    let before = globals(args);
     let operands: Vec<Arg> = before.operands().into_iter().cloned().collect();
     let verb = match operands.split_first() {
-        Some((Arg::Literal(verb), rest)) if !before.uncertain() => Some((verb.as_str(), rest)),
+        // cobra looks for no command after `--`.
+        Some((Arg::Literal(verb), rest)) if !before.uncertain() && !ended(&before) => {
+            Some((verb.as_str(), rest))
+        }
         Some(_) => None,
         None if before.uncertain() => None,
         None => {
@@ -391,11 +388,12 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         (subcommand, _) => subcommand,
     };
     // cobra hands every option, before the verb and after it, to the command it chose.
+    let own = table(verb, second);
     let parsed = parse(
         args,
         &Syntax {
             style: Style::Pflag,
-            options: table(verb, second),
+            options: own.unwrap_or(GLOBAL),
             stop_at_operand: false,
         },
     );
@@ -457,17 +455,39 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
             .on_each(EffectKind::Write, directory, Recursion::Following)
             .on_each(EffectKind::Write, [&Arg::unknown()], Recursion::No);
     }
-    behavior.options = reading(certain, plugin);
+    behavior.options = reading(parsed, own.is_some() && !plugin);
     behavior
 }
 
-/// Returns how conditions read a call's options: as the model parsed them, unless the parse is
-/// uncertain or the verb is a plugin, whose own options are not kubectl's.
-fn reading(certain: Option<&Parsed>, plugin: bool) -> Reading {
-    match certain {
-        Some(parsed) if !plugin => Reading::Known(vec![parsed.clone()]),
-        Some(_) | None => Reading::Raw,
+/// Returns how conditions read a call's options: as the model parsed them, where it has the
+/// command's own table, as far as the parse is certain, and otherwise as raw words.
+fn reading(parsed: Parsed, published: bool) -> Reading {
+    if published {
+        Reading::Known(vec![parsed])
+    } else {
+        Reading::Raw
     }
+}
+
+/// Reads the global options up to the first operand, which names the command.
+fn globals(args: &[Arg]) -> Parsed {
+    parse(
+        args,
+        &Syntax {
+            style: Style::Pflag,
+            options: GLOBAL,
+            stop_at_operand: true,
+        },
+    )
+}
+
+/// Returns whether `--` comes before the first operand of a parse.
+fn ended(parsed: &Parsed) -> bool {
+    parsed
+        .items
+        .iter()
+        .find(|item| !matches!(item, Item::Flag { .. }))
+        .is_some_and(|item| matches!(item, Item::EndOfOptions))
 }
 
 /// Returns whether `cluster-info dump` writes files: unless the last `--output-directory` is
@@ -519,14 +539,7 @@ fn may_name_kuberc(args: &[Arg], assigned: &[String]) -> bool {
 /// it and short of a `--`, after which cobra looks for none, or `None` when there is no such
 /// word or it is uncertain which word it is.
 fn second_word(rest: &[Arg]) -> Option<String> {
-    let parsed = parse(
-        rest,
-        &Syntax {
-            style: Style::Pflag,
-            options: GLOBAL,
-            stop_at_operand: true,
-        },
-    );
+    let parsed = globals(rest);
     if parsed.uncertain() {
         return None;
     }

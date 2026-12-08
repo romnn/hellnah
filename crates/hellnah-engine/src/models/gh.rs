@@ -465,7 +465,11 @@ fn api(args: &[Arg]) -> Behavior {
         },
     );
     if parsed.uncertain() {
-        return Behavior::unknown(Subcommand::Known(Vec::new()), &[], args);
+        // The options placed before a word it cannot read stay given.
+        return Behavior {
+            options: Reading::Known(vec![parsed]),
+            ..Behavior::unknown(Subcommand::Known(Vec::new()), &[], args)
+        };
     }
     // `--cache` with a positive duration, or an `X-GH-CACHE-TTL` header, writes the response
     // into gh's cache directory.

@@ -459,6 +459,34 @@ fn models_publish_their_parse() {
             "kubectl get pods",
             Truth::No,
         ),
+        // A verb without a table of the model's own keeps its raw words, since a short option
+        // of its own may read as a global one: `-l` is `--labels` here, not `--selector`.
+        (
+            "flag(\"--selector\")",
+            "kubectl expose",
+            "kubectl expose deployment demo -l app=demo",
+            Truth::Unknown,
+        ),
+        // cobra looks for no verb after `--`.
+        (
+            "arg(\"pods\")",
+            "kubectl get",
+            "kubectl -- get pods",
+            Truth::Unknown,
+        ),
+        // An option placed before a word the parse cannot read stays given.
+        (
+            "flag(\"--method\")",
+            "gh api",
+            "gh api -X GET \"$endpoint\"",
+            Truth::Yes,
+        ),
+        (
+            "flag(\"--namespace\")",
+            "kubectl get",
+            "kubectl -n default get pods \"$flag\"",
+            Truth::Yes,
+        ),
     ] {
         expect_that!(
             truth(source, subject, &none, shell),
