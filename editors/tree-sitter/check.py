@@ -21,8 +21,11 @@ CAPTURE = re.compile(
     r"capture: (?:\d+ - )?(injection\.content|child), start: \((\d+), (\d+)\), "
     r"end: \((\d+), (\d+)\)"
 )
-OFFSET = re.compile(r"#offset! @injection\.content (-?\d+) (-?\d+) (-?\d+) (-?\d+)")
-LANGUAGE = re.compile(r'#set! "?injection\.language"? "?([^")\s]*)')
+OFFSET = re.compile(r"#offset!\s+@injection\.content\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)")
+# A directive and its arguments, up to the parenthesis that closes it.
+DIRECTIVE = re.compile(r"\(\s*(#[\w-]+[!?])([^()]*)\)")
+# The predicates a pattern may test, which set nothing an editor reads.
+PREDICATES = {"#eq?", "#any-of?", "#match?", "#not-match?"}
 ESCAPE = re.compile(r'\\([btnfr"\\]|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[ \t]*\r?\n)')
 
 
@@ -117,8 +120,18 @@ def main() -> None:
     failures, offsets = [], []
     for index, pattern in enumerate(patterns(query)):
         found = OFFSET.findall(pattern)
-        if LANGUAGE.findall(pattern) != ["cel"] or len(found) > 1:
-            failures.append(f"pattern {index} must inject cel, with at most one offset")
+        # Every directive but the predicates, each as its words without quotes.
+        settings = [
+            [name, *arguments.replace('"', " ").split()]
+            for name, arguments in DIRECTIVE.findall(pattern)
+            if name not in PREDICATES
+        ]
+        sets = [words for words in settings if words[0] == "#set!"]
+        others = [words for words in settings if words[0] not in ("#set!", "#offset!")]
+        if sets != [["#set!", "injection.language", "cel"]] or others or len(found) > 1:
+            failures.append(
+                f"pattern {index} must set only injection.language to cel, with at most one offset"
+            )
         offsets.append(tuple(map(int, found[0])) if found else None)
     with tempfile.TemporaryDirectory() as scratch:
         values = []
