@@ -4448,6 +4448,22 @@ fn git_message_is_the_whole_message() -> Result<()> {
             ("git commit -F missing", Ask),
             ("git commit -F pipe", Ask),
             ("git commit -F big", Ask),
+            // git reads the pathspecs from stdin first.
+            (
+                "git commit --pathspec-from-file=- -F - <<'EOF'\nfix: y\nEOF",
+                Ask,
+            ),
+            (
+                "git commit --pathspec-from-file=list -F - <<'EOF'\nfix: y\nEOF",
+                Defer,
+            ),
+            // A step that changes a repository's state may rewrite any file in its worktree,
+            // while text in the command stays as it is.
+            ("git switch preview; git commit -F plain", Ask),
+            ("cargo fmt && git commit -F plain", Ask),
+            ("git switch preview; git commit -m 'fix: y'", Defer),
+            ("git switch preview & git commit -F plain", Ask),
+            ("git commit -F plain & git switch preview", Unknown),
             // A file the same command writes, or one a step beside it may.
             ("printf 'fix: y\\n' > plain; git commit -F plain", Ask),
             ("echo x >> plain && git commit -F plain", Ask),
@@ -4465,6 +4481,9 @@ fn git_message_is_the_whole_message() -> Result<()> {
             ("git commit --squash=HEAD -m 'fix: y'", Ask),
             ("git commit -t plain -m 'fix: y'", Ask),
             ("git commit -s -m 'fix: y'", Ask),
+            // `--verbose` cuts the message at a scissors line.
+            ("git commit -v -F plain", Ask),
+            ("git commit --verbose -m 'fix: y'", Ask),
             (
                 "git commit --trailer 'Co-authored-by: Claude' -m 'fix: y'",
                 Ask,
@@ -4507,12 +4526,15 @@ fn published_files_are_read_within_a_budget() -> Result<()> {
         when = 'git.message.matches("wip")'
         then = "ask"
     "#, files = files.join(", ")})?;
+    // Each arm reads its file before any git call changes the repository.
     let commits = |count: usize| -> String {
-        (1..=count)
-            .map(|index| format!("git commit -F p{index}"))
-            .chain(["git commit -F credited".to_owned()])
-            .collect::<Vec<_>>()
-            .join("; ")
+        let arms: Vec<String> = (1..=count)
+            .map(|index| format!("{index}) git commit -F p{index};;"))
+            .collect();
+        format!(
+            "case $x in {} *) git commit -F credited;; esac",
+            arms.join(" ")
+        )
     };
     // Fifteen files fit, the sixteenth does not.
     let fifteen = commits(14);
@@ -4522,8 +4544,9 @@ fn published_files_are_read_within_a_budget() -> Result<()> {
 }
 
 /// `gh.title`, `gh.body` and `gh.notes` are the fields a gh call publishes: the last value of
-/// the option, or all of the file it names, and unknown where gh may take a field from a prompt,
-/// an editor, the browser, a template or commits.
+/// the option, all of the file it names, or empty when the call gives neither, since gh has no
+/// terminal to prompt on. A field is unknown where an option makes gh take it from an editor,
+/// the browser, a template, commits or attachments.
 #[gtest]
 fn gh_fields_are_whole() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -4576,10 +4599,10 @@ fn gh_fields_are_whole() -> Result<()> {
                 "gh pr create -t x -b \"$(cat <<'EOF'\nsee ghp_abcdefgh\nEOF\n)\"",
                 Deny,
             ),
-            // An edit publishes nothing of a field it leaves alone, unless it sets none.
+            // An edit publishes nothing of a field it leaves alone.
             ("gh pr edit 5 -b fine", Defer),
             ("gh issue edit 5 -t 'fix: y'", Defer),
-            ("gh pr edit 5 --add-label x", Ask),
+            ("gh pr edit 5 --add-label x", Defer),
             ("gh pr edit 5 -t fine -b \"$body\"", Ask),
             // A part hellnah cannot read
             ("gh pr create -t x -b \"$body\"", Ask),
@@ -4588,16 +4611,29 @@ fn gh_fields_are_whole() -> Result<()> {
             ("gh pr create -t x -F missing", Ask),
             ("gh pr comment 5 -b fine -F clean", Ask),
             ("printf ghp_abcdefgh > clean; gh pr comment 5 -F clean", Ask),
+            // gh has no terminal, so a field the call does not give is empty.
+            ("gh pr create -b fine", Defer),
+            ("gh issue comment 5 --delete-last --yes", Defer),
+            // `--fill` fills only the fields the call does not give.
+            ("gh pr create --fill -t 'Claude did it'", Deny),
+            ("gh pr create --fill -t fine -b fine", Defer),
+            ("gh pr create --fill-verbose -t fine", Ask),
+            // `--attach` adds to the body.
+            ("gh pr create -t x -b fine --attach a.png", Ask),
+            ("gh issue create -t x -b fine --attach a.png", Ask),
+            ("gh issue edit 5 -b fine --attach a.png", Ask),
+            ("gh pr comment 5 -b fine --attach a.png", Ask),
+            // GitHub titles a release without one.
+            ("gh release create v1 -n fine", Ask),
             // Sources hellnah does not read
-            ("gh pr create -b fine", Ask),
             ("gh pr create -t x --fill", Ask),
-            ("gh pr create -t x -b fine --fill-first", Ask),
+            ("gh pr create -t x -b fine --fill-first", Defer),
             ("gh pr create -t x -b fine --recover f", Ask),
             ("gh pr create -t x -b fine --web", Ask),
             ("gh pr create -t x -b fine -T tpl", Ask),
             ("gh issue create -t x -b fine --editor", Ask),
             ("gh pr comment 5 --editor", Ask),
-            ("gh pr review 5 --approve", Ask),
+            ("gh pr review 5 --approve", Defer),
             ("gh release create v1 -t v1 --generate-notes", Ask),
             ("gh release create v1 -t v1 -n x --notes-from-tag", Ask),
         ],

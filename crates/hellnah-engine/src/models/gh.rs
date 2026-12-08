@@ -19,7 +19,7 @@
 use std::sync::{Arc, LazyLock};
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse};
-use super::published::{self, Cleanup, Fields, Published};
+use super::published::{self, Cleanup, Published};
 use super::{Behavior, Child, fallback, git, leading_words, literal};
 use crate::execution::{Arg, EffectKind, GhEnvironment, Recursion, Stream, Subcommand};
 use crate::repo::PushState;
@@ -175,10 +175,14 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
             behavior = behavior.on_each(EffectKind::Read, &files, Recursion::No);
             reading
         }
-        words => match (publishing_options(words), view_options(words)) {
-            (Some(options), _) => {
-                let parsed = read_options(args, options);
-                behavior.published = fields(words, &parsed, stdin);
+        words => match (publishing(words), view_options(words)) {
+            (Some(command), _) => {
+                let parsed = read_options(args, command.options);
+                behavior.published = command
+                    .fields
+                    .iter()
+                    .map(|field| (field.name, field.read(&parsed, stdin)))
+                    .collect();
                 Reading::Known(vec![parsed])
             }
             (None, Some(options)) => {
@@ -360,248 +364,352 @@ fn changes_github(words: &[&str]) -> bool {
     )
 }
 
-/// Returns the options of a command that publishes text, or `None` for any other command.
-fn publishing_options(words: &[&str]) -> Option<&'static [Opt]> {
-    Some(match words {
-        ["pr", "create", ..] => &PR_CREATE,
-        ["pr", "edit", ..] => &PR_EDIT,
-        ["pr" | "issue", "comment", ..] => &COMMENT,
-        ["pr", "review", ..] => &PR_REVIEW,
-        ["issue", "create", ..] => &ISSUE_CREATE,
-        ["issue", "edit", ..] => &ISSUE_EDIT,
-        ["release", "create", ..] => &RELEASE_CREATE,
-        _ => return None,
-    })
+/// A gh command that publishes text: the options it reads and the fields it publishes.
+pub(crate) struct Publishing {
+    /// Its command path, such as `pr create`.
+    words: [&'static str; 2],
+    options: &'static [Opt],
+    pub(crate) fields: &'static [Field],
 }
 
-/// Returns the fields a command that publishes text sets, from its parsed options.
+/// A field a gh command publishes, and the options that give it.
 ///
-/// Every field is unknown where gh may take one from elsewhere: a prompt, an editor, the
-/// browser, a template, commits, a failed run, or the notes GitHub generates.
-/// An edit leaves alone a field it does not set, which so publishes nothing, `""`, unless it
-/// sets no field at all and so prompts for them.
-fn fields(words: &[&str], parsed: &Parsed, stdin: &Stream) -> Fields<Arg> {
-    let title = || given(parsed, "title", None, stdin);
-    let body = || given(parsed, "body", Some("body-file"), stdin);
-    let (fields, elsewhere): (Vec<(&'static str, Given)>, &[&str]) = match words {
-        ["pr" | "issue", "create", ..] => (
-            vec![(published::TITLE, title()), (published::BODY, body())],
-            &[
-                "editor",
-                "web",
-                "fill",
-                "fill-first",
-                "fill-verbose",
-                "recover",
-                "template",
-            ],
-        ),
-        ["pr" | "issue", "edit", ..] => (
-            vec![(published::TITLE, title()), (published::BODY, body())],
-            &[],
-        ),
-        ["release", "create", ..] => (
-            vec![
-                (published::TITLE, title()),
-                (
-                    published::NOTES,
-                    given(parsed, "notes", Some("notes-file"), stdin),
-                ),
-            ],
-            &["generate-notes", "notes-from-tag"],
-        ),
-        _ => (vec![(published::BODY, body())], &["editor", "web"]),
-    };
-    let unread = parsed.uncertain() || elsewhere.iter().any(|name| parsed.has(name));
-    let edits_some = words.get(1) == Some(&"edit")
-        && fields
-            .iter()
-            .any(|(_, given)| matches!(given, Given::Field(_)));
-    fields
-        .into_iter()
-        .map(|(name, given)| {
-            let field = match given {
-                _ if unread => None,
-                Given::Field(field) => Some(field),
-                Given::Nothing if edits_some => {
-                    Some(Published::text(String::new(), Cleanup::Verbatim))
-                }
-                Given::Nothing | Given::Unknown => None,
-            };
-            (name, field)
-        })
-        .collect()
+/// gh has no terminal, so it never prompts or opens an editor unless an option asks it to,
+/// and a field the call does not give is published empty.
+pub(crate) struct Field {
+    /// The field, as `gh.<name>` names it.
+    pub(crate) name: &'static str,
+    /// The option that gives the text, of which gh takes the last.
+    text: &'static str,
+    /// The option that names a file holding the text, or `-` for stdin, if there is one.
+    file: Option<&'static str>,
+    /// The options that fill the field when the call does not give it, such as `--fill`.
+    fills: &'static [&'static str],
+    /// The options that make the field anything, such as `--editor`.
+    replaces: &'static [&'static str],
+    /// Whether GitHub fills the field when the call does not give it.
+    derived: bool,
 }
 
-/// What a call gives of a field.
-enum Given {
-    Nothing,
-    Field(Published<Arg>),
-    /// Text hellnah cannot read.
-    Unknown,
-}
-
-/// Returns what a call gives of a field: the last value of the option `text`, or of the option
-/// `file`, which names a file, or stdin as `-`; gh refuses both.
-fn given(parsed: &Parsed, text: &str, file: Option<&str>, stdin: &Stream) -> Given {
-    let files = file.map_or_else(Vec::new, |file| parsed.values(file));
-    match (parsed.values(text).last(), files.last()) {
-        (Some(value), None) => value.literal().map_or(Given::Unknown, |text| {
-            Given::Field(Published::text(text.to_owned(), Cleanup::Verbatim))
-        }),
-        (None, Some(path)) => {
-            Published::file(path, stdin, Cleanup::Verbatim).map_or(Given::Unknown, Given::Field)
+impl Field {
+    /// Returns the field a call publishes, or `None` where it is unknown, as when the call
+    /// gives both its text and a file, which gh refuses.
+    fn read(&self, parsed: &Parsed, stdin: &Stream) -> Option<Published<Arg>> {
+        let given = |names: &[&str]| names.iter().any(|name| parsed.has(name));
+        if parsed.uncertain() || given(self.replaces) {
+            return None;
         }
-        (None, None) => Given::Nothing,
-        (Some(_), Some(_)) => Given::Unknown,
+        let files = self.file.map_or_else(Vec::new, |file| parsed.values(file));
+        match (parsed.values(self.text).last(), files.last()) {
+            (Some(text), None) => Some(Published::text(
+                text.literal()?.to_owned(),
+                Cleanup::Verbatim,
+            )),
+            (None, Some(path)) => Published::file(path, stdin, Cleanup::Verbatim),
+            (None, None) if self.derived || given(self.fills) => None,
+            (None, None) => Some(Published::text(String::new(), Cleanup::Verbatim)),
+            (Some(_), Some(_)) => None,
+        }
     }
 }
 
-/// Returns a publishing command's table: its own options, `--repo` and `--help`.
-fn publishing(own: &[Opt]) -> Vec<Opt> {
-    let shared = [
-        both('R', "repo", Takes::Value),
-        long("help", Takes::Nothing),
-    ];
-    [&shared, own].concat()
+/// Returns the gh command that publishes text a command path starts with, if any.
+pub(crate) fn publishing(words: &[&str]) -> Option<&'static Publishing> {
+    PUBLISHING
+        .iter()
+        .find(|command| words.starts_with(&command.words))
 }
 
-static PR_CREATE: LazyLock<Vec<Opt>> = LazyLock::new(|| {
-    publishing(&[
-        both('a', "assignee", Takes::Value),
-        long("attach", Takes::Value),
-        both('B', "base", Takes::Value),
-        both('b', "body", Takes::Value),
-        both('F', "body-file", Takes::Value),
-        both('d', "draft", Takes::Nothing),
-        long("dry-run", Takes::Nothing),
-        both('e', "editor", Takes::Nothing),
-        both('f', "fill", Takes::Nothing),
-        long("fill-first", Takes::Nothing),
-        long("fill-verbose", Takes::Nothing),
-        both('H', "head", Takes::Value),
-        both('l', "label", Takes::Value),
-        both('m', "milestone", Takes::Value),
-        long("no-maintainer-edit", Takes::Nothing),
-        both('p', "project", Takes::Value),
-        long("recover", Takes::Value),
-        both('r', "reviewer", Takes::Value),
-        both('T', "template", Takes::Value),
-        both('t', "title", Takes::Value),
-        both('w', "web", Takes::Nothing),
-    ])
-});
+/// The options that fill a pull request's title and body from its commits.
+const FILL: &[&str] = &["fill", "fill-first", "fill-verbose"];
 
-static PR_EDIT: LazyLock<Vec<Opt>> = LazyLock::new(|| {
-    publishing(&[
-        long("add-assignee", Takes::Value),
-        long("add-label", Takes::Value),
-        long("add-project", Takes::Value),
-        long("add-reviewer", Takes::Value),
-        long("attach", Takes::Value),
-        both('B', "base", Takes::Value),
-        both('b', "body", Takes::Value),
-        both('F', "body-file", Takes::Value),
-        both('m', "milestone", Takes::Value),
-        long("remove-assignee", Takes::Value),
-        long("remove-label", Takes::Value),
-        long("remove-milestone", Takes::Nothing),
-        long("remove-project", Takes::Value),
-        long("remove-reviewer", Takes::Value),
-        both('t', "title", Takes::Value),
-    ])
-});
+/// The title and body of `gh pr create`.
+const PR_CREATE_FIELDS: &[Field] = &[
+    Field {
+        name: published::TITLE,
+        text: "title",
+        file: None,
+        fills: FILL,
+        replaces: &["editor", "web", "recover"],
+        derived: false,
+    },
+    Field {
+        name: published::BODY,
+        text: "body",
+        file: Some("body-file"),
+        fills: FILL,
+        replaces: &["editor", "web", "recover", "template", "attach"],
+        derived: false,
+    },
+];
+
+/// The title and body of `gh issue create`.
+const ISSUE_CREATE_FIELDS: &[Field] = &[
+    Field {
+        name: published::TITLE,
+        text: "title",
+        file: None,
+        fills: &[],
+        replaces: &["editor", "web", "recover"],
+        derived: false,
+    },
+    Field {
+        name: published::BODY,
+        text: "body",
+        file: Some("body-file"),
+        fills: &[],
+        replaces: &["editor", "web", "recover", "template", "attach"],
+        derived: false,
+    },
+];
+
+/// The title and body of `gh pr edit` and `gh issue edit`.
+const EDIT_FIELDS: &[Field] = &[
+    Field {
+        name: published::TITLE,
+        text: "title",
+        file: None,
+        fills: &[],
+        replaces: &[],
+        derived: false,
+    },
+    Field {
+        name: published::BODY,
+        text: "body",
+        file: Some("body-file"),
+        fills: &[],
+        replaces: &["attach"],
+        derived: false,
+    },
+];
+
+/// The body of `gh pr comment` and `gh issue comment`.
+const COMMENT_FIELDS: &[Field] = &[Field {
+    name: published::BODY,
+    text: "body",
+    file: Some("body-file"),
+    fills: &[],
+    replaces: &["editor", "web", "attach"],
+    derived: false,
+}];
+
+/// The body of `gh pr review`.
+const REVIEW_FIELDS: &[Field] = &[Field {
+    name: published::BODY,
+    text: "body",
+    file: Some("body-file"),
+    fills: &[],
+    replaces: &[],
+    derived: false,
+}];
+
+/// The title and notes of `gh release create`, whose title GitHub takes from the tag or the
+/// notes it generates when the call gives none.
+const RELEASE_CREATE_FIELDS: &[Field] = &[
+    Field {
+        name: published::TITLE,
+        text: "title",
+        file: None,
+        fills: &[],
+        replaces: &[],
+        derived: true,
+    },
+    Field {
+        name: published::NOTES,
+        text: "notes",
+        file: Some("notes-file"),
+        fills: &[],
+        replaces: &["generate-notes", "notes-from-tag"],
+        derived: false,
+    },
+];
+
+/// The gh commands that publish text.
+const PUBLISHING: &[Publishing] = &[
+    Publishing {
+        words: ["pr", "create"],
+        options: PR_CREATE,
+        fields: PR_CREATE_FIELDS,
+    },
+    Publishing {
+        words: ["pr", "edit"],
+        options: PR_EDIT,
+        fields: EDIT_FIELDS,
+    },
+    Publishing {
+        words: ["pr", "comment"],
+        options: COMMENT,
+        fields: COMMENT_FIELDS,
+    },
+    Publishing {
+        words: ["pr", "review"],
+        options: PR_REVIEW,
+        fields: REVIEW_FIELDS,
+    },
+    Publishing {
+        words: ["issue", "create"],
+        options: ISSUE_CREATE,
+        fields: ISSUE_CREATE_FIELDS,
+    },
+    Publishing {
+        words: ["issue", "edit"],
+        options: ISSUE_EDIT,
+        fields: EDIT_FIELDS,
+    },
+    Publishing {
+        words: ["issue", "comment"],
+        options: COMMENT,
+        fields: COMMENT_FIELDS,
+    },
+    Publishing {
+        words: ["release", "create"],
+        options: RELEASE_CREATE,
+        fields: RELEASE_CREATE_FIELDS,
+    },
+];
+
+/// `--repo`, which every publishing command takes.
+const REPO: Opt = both('R', "repo", Takes::Value);
+
+/// `--help`, which every publishing command takes.
+const HELP: Opt = long("help", Takes::Nothing);
+
+const PR_CREATE: &[Opt] = &[
+    REPO,
+    HELP,
+    both('a', "assignee", Takes::Value),
+    long("attach", Takes::Value),
+    both('B', "base", Takes::Value),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    both('d', "draft", Takes::Nothing),
+    long("dry-run", Takes::Nothing),
+    both('e', "editor", Takes::Nothing),
+    both('f', "fill", Takes::Nothing),
+    long("fill-first", Takes::Nothing),
+    long("fill-verbose", Takes::Nothing),
+    both('H', "head", Takes::Value),
+    both('l', "label", Takes::Value),
+    both('m', "milestone", Takes::Value),
+    long("no-maintainer-edit", Takes::Nothing),
+    both('p', "project", Takes::Value),
+    long("recover", Takes::Value),
+    both('r', "reviewer", Takes::Value),
+    both('T', "template", Takes::Value),
+    both('t', "title", Takes::Value),
+    both('w', "web", Takes::Nothing),
+];
+
+const PR_EDIT: &[Opt] = &[
+    REPO,
+    HELP,
+    long("add-assignee", Takes::Value),
+    long("add-label", Takes::Value),
+    long("add-project", Takes::Value),
+    long("add-reviewer", Takes::Value),
+    long("attach", Takes::Value),
+    both('B', "base", Takes::Value),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    both('m', "milestone", Takes::Value),
+    long("remove-assignee", Takes::Value),
+    long("remove-label", Takes::Value),
+    long("remove-milestone", Takes::Nothing),
+    long("remove-project", Takes::Value),
+    long("remove-reviewer", Takes::Value),
+    both('t', "title", Takes::Value),
+];
 
 /// The options of `gh pr comment` and `gh issue comment`.
-static COMMENT: LazyLock<Vec<Opt>> = LazyLock::new(|| {
-    publishing(&[
-        long("attach", Takes::Value),
-        both('b', "body", Takes::Value),
-        both('F', "body-file", Takes::Value),
-        long("create-if-none", Takes::Nothing),
-        long("delete-last", Takes::Nothing),
-        long("edit-last", Takes::Nothing),
-        both('e', "editor", Takes::Nothing),
-        both('w', "web", Takes::Nothing),
-        long("yes", Takes::Nothing),
-    ])
-});
+const COMMENT: &[Opt] = &[
+    REPO,
+    HELP,
+    long("attach", Takes::Value),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    long("create-if-none", Takes::Nothing),
+    long("delete-last", Takes::Nothing),
+    long("edit-last", Takes::Nothing),
+    both('e', "editor", Takes::Nothing),
+    both('w', "web", Takes::Nothing),
+    long("yes", Takes::Nothing),
+];
 
-static PR_REVIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
-    publishing(&[
-        both('a', "approve", Takes::Nothing),
-        both('b', "body", Takes::Value),
-        both('F', "body-file", Takes::Value),
-        both('c', "comment", Takes::Nothing),
-        both('r', "request-changes", Takes::Nothing),
-    ])
-});
+const PR_REVIEW: &[Opt] = &[
+    REPO,
+    HELP,
+    both('a', "approve", Takes::Nothing),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    both('c', "comment", Takes::Nothing),
+    both('r', "request-changes", Takes::Nothing),
+];
 
-static ISSUE_CREATE: LazyLock<Vec<Opt>> = LazyLock::new(|| {
-    publishing(&[
-        both('a', "assignee", Takes::Value),
-        long("attach", Takes::Value),
-        long("blocked-by", Takes::Value),
-        long("blocking", Takes::Value),
-        both('b', "body", Takes::Value),
-        both('F', "body-file", Takes::Value),
-        both('e', "editor", Takes::Nothing),
-        both('l', "label", Takes::Value),
-        both('m', "milestone", Takes::Value),
-        long("parent", Takes::Value),
-        both('p', "project", Takes::Value),
-        long("recover", Takes::Value),
-        both('T', "template", Takes::Value),
-        both('t', "title", Takes::Value),
-        long("type", Takes::Value),
-        both('w', "web", Takes::Nothing),
-    ])
-});
+const ISSUE_CREATE: &[Opt] = &[
+    REPO,
+    HELP,
+    both('a', "assignee", Takes::Value),
+    long("attach", Takes::Value),
+    long("blocked-by", Takes::Value),
+    long("blocking", Takes::Value),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    both('e', "editor", Takes::Nothing),
+    both('l', "label", Takes::Value),
+    both('m', "milestone", Takes::Value),
+    long("parent", Takes::Value),
+    both('p', "project", Takes::Value),
+    long("recover", Takes::Value),
+    both('T', "template", Takes::Value),
+    both('t', "title", Takes::Value),
+    long("type", Takes::Value),
+    both('w', "web", Takes::Nothing),
+];
 
-static ISSUE_EDIT: LazyLock<Vec<Opt>> = LazyLock::new(|| {
-    publishing(&[
-        long("add-assignee", Takes::Value),
-        long("add-blocked-by", Takes::Value),
-        long("add-blocking", Takes::Value),
-        long("add-label", Takes::Value),
-        long("add-project", Takes::Value),
-        long("add-sub-issue", Takes::Value),
-        long("attach", Takes::Value),
-        both('b', "body", Takes::Value),
-        both('F', "body-file", Takes::Value),
-        both('m', "milestone", Takes::Value),
-        long("parent", Takes::Value),
-        long("remove-assignee", Takes::Value),
-        long("remove-blocked-by", Takes::Value),
-        long("remove-blocking", Takes::Value),
-        long("remove-label", Takes::Value),
-        long("remove-milestone", Takes::Nothing),
-        long("remove-parent", Takes::Nothing),
-        long("remove-project", Takes::Value),
-        long("remove-sub-issue", Takes::Value),
-        long("remove-type", Takes::Nothing),
-        both('t', "title", Takes::Value),
-        long("type", Takes::Value),
-    ])
-});
+const ISSUE_EDIT: &[Opt] = &[
+    REPO,
+    HELP,
+    long("add-assignee", Takes::Value),
+    long("add-blocked-by", Takes::Value),
+    long("add-blocking", Takes::Value),
+    long("add-label", Takes::Value),
+    long("add-project", Takes::Value),
+    long("add-sub-issue", Takes::Value),
+    long("attach", Takes::Value),
+    both('b', "body", Takes::Value),
+    both('F', "body-file", Takes::Value),
+    both('m', "milestone", Takes::Value),
+    long("parent", Takes::Value),
+    long("remove-assignee", Takes::Value),
+    long("remove-blocked-by", Takes::Value),
+    long("remove-blocking", Takes::Value),
+    long("remove-label", Takes::Value),
+    long("remove-milestone", Takes::Nothing),
+    long("remove-parent", Takes::Nothing),
+    long("remove-project", Takes::Value),
+    long("remove-sub-issue", Takes::Value),
+    long("remove-type", Takes::Nothing),
+    both('t', "title", Takes::Value),
+    long("type", Takes::Value),
+];
 
-static RELEASE_CREATE: LazyLock<Vec<Opt>> = LazyLock::new(|| {
-    publishing(&[
-        long("discussion-category", Takes::Value),
-        both('d', "draft", Takes::Nothing),
-        long("fail-on-no-commits", Takes::Nothing),
-        long("generate-notes", Takes::Nothing),
-        long("latest", Takes::Nothing),
-        both('n', "notes", Takes::Value),
-        both('F', "notes-file", Takes::Value),
-        long("notes-from-tag", Takes::Nothing),
-        long("notes-start-tag", Takes::Value),
-        both('p', "prerelease", Takes::Nothing),
-        long("target", Takes::Value),
-        both('t', "title", Takes::Value),
-        long("verify-tag", Takes::Nothing),
-    ])
-});
+const RELEASE_CREATE: &[Opt] = &[
+    REPO,
+    HELP,
+    long("discussion-category", Takes::Value),
+    both('d', "draft", Takes::Nothing),
+    long("fail-on-no-commits", Takes::Nothing),
+    long("generate-notes", Takes::Nothing),
+    long("latest", Takes::Nothing),
+    both('n', "notes", Takes::Value),
+    both('F', "notes-file", Takes::Value),
+    long("notes-from-tag", Takes::Nothing),
+    long("notes-start-tag", Takes::Value),
+    both('p', "prerelease", Takes::Nothing),
+    long("target", Takes::Value),
+    both('t', "title", Takes::Value),
+    long("verify-tag", Takes::Nothing),
+];
 
 /// Returns the options of a command that only reads from GitHub, and only writes gh's own
 /// caches, or `None` for any other command.

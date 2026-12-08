@@ -75,6 +75,10 @@ fn same_setting(one: &str, other: &str) -> bool {
     }
 }
 
+/// How many bytes of text one file may hold for a field a call publishes, beyond which the
+/// field is unknown.
+const TEXT_LIMIT: usize = 64 * 1024;
+
 /// How many bytes of files a decision may read, beyond which a read gives no answer.
 const MAX_BYTES_READ: usize = 1024 * 1024;
 
@@ -84,9 +88,6 @@ const BUDGET: Duration = Duration::from_secs(1);
 /// A push lookup: where git starts, and the names the push's sources give.
 type PushQuery = (Probe, Vec<String>);
 
-/// A read of a file's start: its path, and the most bytes read.
-type HeadQuery = (AbsPath, usize);
-
 /// The repositories and files a decision has looked up, across every shell reading of its
 /// command, so that each is asked once and all of them within one budget.
 #[derive(Default)]
@@ -94,8 +95,8 @@ pub(crate) struct Lookups {
     answers: RefCell<BTreeMap<Probe, Option<Arc<Repo>>>>,
     /// What a push reads, by probe and the names its sources give.
     pushes: RefCell<BTreeMap<PushQuery, Option<Arc<PushState>>>>,
-    /// The start of each file read.
-    heads: RefCell<BTreeMap<HeadQuery, Option<Rc<[u8]>>>>,
+    /// The text of each file read, by its resolved path.
+    texts: RefCell<BTreeMap<AbsPath, Option<Rc<str>>>>,
     /// How many bytes the reads of files have taken.
     bytes_spent: Cell<usize>,
     /// When the lookups give up, set by the first.
@@ -132,26 +133,25 @@ impl Lookups {
         answer
     }
 
-    /// Returns the first bytes of the regular file at `path`, at most `limit` of them, asking
-    /// `fs` the first time, or `None` once the reads would take more than [`MAX_BYTES_READ`].
-    pub(crate) fn head(
-        &self,
-        fs: &dyn Filesystem,
-        path: &AbsPath,
-        limit: usize,
-    ) -> Option<Rc<[u8]>> {
-        let key = (path.clone(), limit);
-        if let Some(head) = self.heads.borrow().get(&key) {
-            return head.clone();
+    /// Returns the text of the regular file at a resolved path, when it holds at most
+    /// [`TEXT_LIMIT`] bytes of UTF-8, asking `fs` the first time, or `None` once the reads would
+    /// take more than [`MAX_BYTES_READ`].
+    pub(crate) fn text(&self, fs: &dyn Filesystem, path: &AbsPath) -> Option<Rc<str>> {
+        if let Some(text) = self.texts.borrow().get(path) {
+            return text.clone();
         }
-        let spent = self.bytes_spent.get().saturating_add(limit);
+        let spent = self.bytes_spent.get().saturating_add(TEXT_LIMIT + 1);
         if spent > MAX_BYTES_READ {
             return None;
         }
         self.bytes_spent.set(spent);
-        let head: Option<Rc<[u8]>> = fs.head(path, limit).map(Rc::from);
-        self.heads.borrow_mut().insert(key, head.clone());
-        head
+        let text = fs
+            .head(path, TEXT_LIMIT + 1)
+            .filter(|head| head.len() <= TEXT_LIMIT)
+            .and_then(|head| String::from_utf8(head).ok())
+            .map(Rc::from);
+        self.texts.borrow_mut().insert(path.clone(), text.clone());
+        text
     }
 
     /// Returns when the decision's lookups give up, which the first sets.

@@ -208,29 +208,6 @@ const GIT_MESSAGE: &[Provided] = &[(
     Type::String,
 )];
 
-/// The title of a gh call that creates or edits a pull request or an issue, or creates a
-/// release.
-const GH_TITLE: &[Provided] = &[(
-    published::TITLE,
-    Name::Published(published::TITLE),
-    Type::String,
-)];
-
-/// The body of a gh call that creates or edits a pull request or an issue, comments on one, or
-/// reviews a pull request.
-const GH_BODY: &[Provided] = &[(
-    published::BODY,
-    Name::Published(published::BODY),
-    Type::String,
-)];
-
-/// The notes of `gh release create`.
-const GH_NOTES: &[Provided] = &[(
-    published::NOTES,
-    Name::Published(published::NOTES),
-    Type::String,
-)];
-
 /// The location of the writable roots of the harness's sandbox, which #106 promises but hellnah
 /// cannot know yet, since it reads no harness settings; the name is reserved.
 pub(crate) const WRITABLE: &str = "writable";
@@ -344,16 +321,21 @@ fn provided(named: &Named) -> Vec<(String, Name, Type)> {
         }
         ("git", _) => &[GIT],
         ("gh", ["pr", "merge", ..]) => &[GH_PR_MERGE],
-        ("gh", ["pr" | "issue", "create" | "edit", ..]) => &[GH_TITLE, GH_BODY],
-        ("gh", ["pr", "comment" | "review", ..] | ["issue", "comment", ..]) => &[GH_BODY],
-        ("gh", ["release", "create", ..]) => &[GH_TITLE, GH_NOTES],
         _ => &[],
     };
+    // The fields a gh command publishes come from its model's definition of the command.
+    let published = match program {
+        "gh" => models::gh::publishing(&words).map_or(&[][..], |command| command.fields),
+        _ => &[],
+    }
+    .iter()
+    .map(|field| (field.name, Name::Published(field.name), Type::String));
     let facts = models::declared_facts(program, &named.subcommand)
         .iter()
         .map(|&fact| (fact, Name::Fact(fact), Type::Bool));
     facts
         .chain(values.iter().flat_map(|table| table.iter().copied()))
+        .chain(published)
         .map(|(name, provided, ty)| (format!("{program}.{name}"), provided, ty))
         .collect()
 }

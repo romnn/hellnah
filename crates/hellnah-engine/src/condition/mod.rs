@@ -514,13 +514,10 @@ fn gh_repository(run: &Run, fs: &FsView<'_>) -> Option<String> {
     })
 }
 
-/// Returns the text a run publishes in a field, reading a file the field comes from with a
-/// budget of its own, as [`located`] does, so that it cannot spend the walk's.
+/// Returns the text a run publishes in a field, reading the file it may come from.
 fn published(run: &Run, field: &str, fs: &FsView<'_>) -> Option<String> {
     let (_, published) = run.published.iter().find(|(name, _)| *name == field)?;
-    let work = std::cell::Cell::new(0);
-    let own = FsView { work: &work, ..*fs };
-    published.as_ref()?.published(|path| own.text(path))
+    published.as_ref()?.published(|path| fs.text(path))
 }
 
 /// Returns whether a rebase is in progress in a worktree, as git tells: `rebase-apply` in its

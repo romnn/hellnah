@@ -4,6 +4,8 @@
 //! A field is known only in full: from text in the command, or from the one file or stdin that
 //! holds all of it.
 
+use std::rc::Rc;
+
 use crate::execution::{Arg, Stream};
 
 /// The message of a commit or an annotated tag.
@@ -87,17 +89,21 @@ impl<Path> Published<Path> {
 
     /// Returns the text the field publishes, reading its file with `read`, or `None` where it
     /// is unknown.
-    pub(crate) fn published(&self, read: impl FnOnce(&Path) -> Option<String>) -> Option<String> {
+    pub(crate) fn published(&self, read: impl FnOnce(&Path) -> Option<Rc<str>>) -> Option<String> {
+        let file;
         let text = match &self.source {
-            Source::Text(text) => text.clone(),
-            Source::File(path) => read(path)?,
+            Source::Text(text) => text.as_str(),
+            Source::File(path) => {
+                file = read(path)?;
+                &*file
+            }
         };
         match self.cleanup {
-            Cleanup::Verbatim => Some(text),
+            Cleanup::Verbatim => Some(text.to_owned()),
             // The comment character is `core.commentChar`, which hellnah does not read, so a
             // line git may keep or drop leaves the message unknown.
             Cleanup::Strip if text.lines().any(|line| line.starts_with('#')) => None,
-            Cleanup::Whitespace | Cleanup::Strip => Some(strip_space(&text)),
+            Cleanup::Whitespace | Cleanup::Strip => Some(strip_space(text)),
         }
     }
 }

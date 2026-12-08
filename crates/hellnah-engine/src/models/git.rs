@@ -1454,9 +1454,10 @@ const COMMIT: &[Opt] = &[
 ];
 
 /// The options of `git commit` that take the message from a source hellnah does not read, or
-/// add to it: an earlier commit, an editor, a template, trailers, or a cleanup other than the
-/// default.
+/// change it: an earlier commit, an editor, a template, trailers, a cleanup other than the
+/// default, or `--verbose`, which cuts the message at a scissors line.
 const COMMIT_UNREAD: &[&str] = &[
+    "verbose",
     "reuse-message",
     "reedit-message",
     "fixup",
@@ -1522,6 +1523,16 @@ fn message(command: &str, parsed: &Parsed, stdin: &Stream) -> Option<Published<A
         .into_iter()
         .map(Arg::literal)
         .collect::<Option<_>>()?;
+    // `git commit` reads its pathspecs from stdin before its message.
+    let pathspecs_from_stdin = parsed
+        .values("pathspec-from-file")
+        .iter()
+        .any(|file| file.literal().is_none_or(|file| file == "-"));
+    let stdin = if pathspecs_from_stdin {
+        &Stream::Unknown
+    } else {
+        stdin
+    };
     match (parsed.values("file").last(), messages.is_empty()) {
         (Some(file), true) => return Published::file(file, stdin, cleanup),
         (None, false) => {}

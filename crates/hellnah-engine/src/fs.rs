@@ -428,13 +428,8 @@ impl Filesystem for Fixture {
         if self.fifos.contains(file) {
             return None;
         }
-        let mut head = self
-            .contents
-            .get(file)
-            .map(|content| content.clone().into_bytes())
-            .unwrap_or_default();
-        head.truncate(limit);
-        Some(head)
+        let content = self.contents.get(file).map_or(&[][..], String::as_bytes);
+        Some(content.get(..limit).unwrap_or(content).to_vec())
     }
 
     /// Every directory of a fixture is searchable.
@@ -496,10 +491,6 @@ const MAX_ENTRIES_READ: u32 = 4096;
 
 /// How many bytes of a file Linux reads for its `#!` line.
 const SHEBANG_LIMIT: usize = 256;
-
-/// How many bytes of text one file may hold for a field a call publishes, beyond which the
-/// field is unknown.
-const TEXT_LIMIT: usize = 64 * 1024;
 
 /// Paths that earlier commands on the same path of the walk may have changed.
 ///
@@ -610,6 +601,12 @@ impl Recorded {
     /// Records that a program may have changed a git repository's state.
     pub(crate) fn change_repositories(&mut self) {
         self.repositories = true;
+    }
+
+    /// Returns whether a step may have changed a repository's state, and so any file in its
+    /// worktree.
+    fn changed_repositories(&self) -> bool {
+        self.everything || self.repositories
     }
 
     /// Returns whether the command may have changed what git reports of any repository: it
@@ -978,17 +975,15 @@ impl FsView<'_> {
         self.fs.head(path, 0).is_some() && self.unchanged(path)
     }
 
-    /// Returns the text of the regular file at a resolved path, when no change the command made
-    /// may have reached it and it holds at most [`TEXT_LIMIT`] bytes of UTF-8.
-    pub(crate) fn text(&self, path: &AbsPath) -> Option<String> {
-        if !self.unchanged(path) {
+    /// Returns the text of the regular file at a resolved path, as [`Lookups::text`] reads it,
+    /// when no change the command made may have reached the file and no earlier step may have
+    /// changed a repository's state, as a `git switch` rewrites files outside the paths it names.
+    pub(crate) fn text(&self, path: &AbsPath) -> Option<Rc<str>> {
+        self.trace.touch(Touched::Repository);
+        if self.changes.changed_repositories() || !self.unchanged(path) {
             return None;
         }
-        let head = self.trace.lookups.head(self.fs, path, TEXT_LIMIT + 1)?;
-        if head.len() > TEXT_LIMIT {
-            return None;
-        }
-        String::from_utf8(head.to_vec()).ok()
+        self.trace.lookups.text(self.fs, path)
     }
 
     /// Returns whether a resolved path names an unchanged file the kernel runs itself, rather

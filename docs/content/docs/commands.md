@@ -192,25 +192,31 @@ A rule can read the text a call publishes, each field as one string that `matche
 A field is known only in full. Its text comes from the command, as an option's value, a heredoc or
 a `$(cat <<'EOF' … EOF)` substitution, or from a file an option names: `-F`, `--body-file` or
 `--notes-file`. `hellnah` reads such a file only when it is a regular file of at most 64 KiB of
-UTF-8 that no earlier step of the command, nor one beside it, may have written. `-` reads stdin,
-which is known only when it is a heredoc or other text the command holds.
+UTF-8 that no earlier step of the command, nor one beside it, may have written, and no earlier
+step may have changed a repository's state: a git call or a program without a model may rewrite
+any file in a worktree, as `git switch` does. `-` reads stdin, which is known only when it is a
+heredoc or other text the command holds.
 
 git joins repeated `-m`s into paragraphs with an empty line between them and cleans the message up
 as it does by default: it drops whitespace at the ends of lines and extra empty lines, and for a tag
 the comment lines too. A tag message with a line starting with `#` is unknown, since the comment
 character is your configuration. gh publishes the last `--title`, `--body` or `--notes` as given.
-An edit publishes nothing of a field it leaves alone, so `gh pr edit 12 --body-file b.md` has
-`gh.title` `""`, unless it sets neither field and so prompts for them.
+gh has no terminal, so it prompts for nothing, and a field the call does not give is `""`: an edit
+leaves it alone, so `gh pr edit 12 --body-file b.md` has `gh.title` `""`, and
+`gh pr review 12 --approve` has `gh.body` `""`. `gh release create` without `--title` is the
+exception, since GitHub then titles the release itself.
 
 A field is unknown where the program may take its text from elsewhere:
 
 - an editor, as `git commit` without a message, `git tag -a` and `-e` open, and gh's `--editor`;
 - `git commit` `-C`, `-c`, `--amend` without a new message, `--fixup` and `--squash`;
-- `--trailer`, `--signoff`, `--template` and `--cleanup`;
-- gh's prompts, `--web`, `--fill`, `--fill-first`, `--fill-verbose`, `--template` and `--recover`;
+- `--trailer`, `--signoff`, `--template` and `--cleanup`, and `git commit --verbose`, which cuts
+  the message at a scissors line;
+- gh's `--web`, `--template`, `--recover` and `--attach`, which adds to the body, and `--fill`,
+  `--fill-first` and `--fill-verbose` for a field the call does not give;
 - `--generate-notes` and `--notes-from-tag`;
-- stdin the command does not hold, both a text and a file option, and any word `hellnah` cannot
-  read;
+- stdin the command does not hold, or that `git commit --pathspec-from-file=-` reads first, both a
+  text and a file option, and any word `hellnah` cannot read;
 - a variable the command line sets for the program, which may point it at other hooks.
 
 Your own configuration is trusted, as a pager is: git's `prepare-commit-msg` and `commit-msg`
