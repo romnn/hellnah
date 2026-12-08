@@ -95,28 +95,52 @@ impl Settings {
     }
 }
 
-/// Returns whether a policy may declare a variable plain: a variable name that neither the shell
-/// nor the dynamic loader reads to decide what runs.
+/// Returns whether a policy may declare a variable plain: a variable name that neither hellnah
+/// reads for itself nor the shell, the dynamic loader or a program reads to choose what runs.
 fn may_be_plain(name: &str) -> bool {
-    const SHELL: &[&str] = &[
+    // The names hellnah reads, which keep their meaning however a policy calls them.
+    const READ: &[&str] = &["POSIXLY_CORRECT", "RIPGREP_CONFIG_PATH"];
+    const READ_PREFIXES: &[&str] = &["GH_", "GIT_", "KUBE"];
+    // The names that choose code: the shells', the loader's, and the programs a program runs.
+    const RUNS: &[&str] = &[
+        "BASH_CMDS",
         "BASH_ENV",
+        "BASH_LOADABLES_PATH",
         "BASHOPTS",
+        "BROWSER",
+        "EDITOR",
         "ENV",
+        "EXECIGNORE",
+        "FCEDIT",
         "FIGNORE",
+        "FPATH",
+        "GCONV_PATH",
+        "GLIBC_TUNABLES",
         "GLOBIGNORE",
-        "POSIXLY_CORRECT",
+        "LOCPATH",
+        "MODULE_PATH",
+        "NLSPATH",
+        "NULLCMD",
+        "PAGER",
         "PROMPT_COMMAND",
         "PS4",
+        "READNULLCMD",
         "SHELLOPTS",
+        "VISUAL",
         "ZDOTDIR",
     ];
+    const RUNS_PREFIXES: &[&str] = &["DYLD_", "LD_", "MALLOC_"];
     let mut characters = name.chars();
     characters
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
         && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
         && !crate::shell::shell_reads(name)
-        && !SHELL.contains(&name)
-        && !name.starts_with("LD_")
-        && !name.starts_with("DYLD_")
+        && !crate::request::REPORTED.contains(&name)
+        && !READ.contains(&name)
+        && !RUNS.contains(&name)
+        && !READ_PREFIXES
+            .iter()
+            .chain(RUNS_PREFIXES)
+            .any(|prefix| name.starts_with(prefix))
 }

@@ -231,10 +231,16 @@ impl State {
     /// Returns whether programs this shell starts may get text the command makes, which they
     /// may run as code: through a descriptor above 2 or the environment, as a value the walk
     /// cannot read in a variable this shell exports, or after code it could not analyze ran.
-    pub(crate) fn passes_made_text(&self, exported: &BTreeSet<String>) -> bool {
+    /// A variable the policy calls plain carries no code, whatever its value.
+    pub(crate) fn passes_made_text(
+        &self,
+        exported: &BTreeSet<String>,
+        plain: &BTreeSet<String>,
+    ) -> bool {
         let exports = |name: &String| {
             (self.exported.contains(name) || exported.contains(name))
                 && !self.unexported.contains(name)
+                && !plain.contains(name)
         };
         self.clobbered
             || self.made_input

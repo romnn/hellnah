@@ -262,10 +262,29 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
         plain_variables = ["RUST_LOG", "NO_COLOR"]
 
         [fixture]
-        executables = ["/usr/bin/cargo", "/usr/bin/ls", "/usr/bin/timeout"]
+        executables = [
+          "/usr/bin/cargo", "/usr/bin/cat", "/usr/bin/git", "/usr/bin/ls", "/usr/bin/timeout",
+        ]
+        paths = ["/w/color.txt"]
 
         [[rule]]
-        command = ["cargo test", "export", "ls", "timeout"]
+        command = ["cargo test", "cat", "export", "printf", "timeout"]
+        then = "allow"
+
+        [[rule]]
+        command = "ls"
+        when = "!dynamic_code"
+        then = "allow"
+
+        [[rule]]
+        command = "git status"
+        when = '"RUST_LOG" in git.env'
+        then = "ask"
+        else = "allow"
+
+        [[rule]]
+        command = "gh pr merge"
+        when = 'gh.repo == "o/r"'
         then = "allow"
     "#})?;
     for (command, expected) in [
@@ -277,12 +296,48 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
         ("FOO=1 cargo test", Defer),
         ("RUST_LOG=debug FOO=1 cargo test", Defer),
         ("export FOO=1; cargo test", Unknown),
+        // Before a builtin too.
+        ("RUST_LOG=debug printf ok", Allow),
+        // A plain variable carries no code, however it gets its value.
+        ("RUST_LOG=\"$(cat color.txt)\" ls", Allow),
+        ("export RUST_LOG=\"$(cat color.txt)\"; ls", Allow),
+        ("export RUST_LOG+=\"$(cat color.txt)\"; ls", Allow),
+        ("FOO=\"$(cat color.txt)\" ls", Defer),
+        // What a call is given stays a fact a rule reads.
+        ("RUST_LOG=debug git status", Ask),
+        ("git status", Allow),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(
             outcome(&verdict),
             eq(expected),
             "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    // gh still reads the repository the harness reported past a plain variable.
+    let corpus = CorpusFile::parse(
+        "gh.toml",
+        indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            workspace = "/w"
+            path = "/usr/bin"
+            environment = { GH_REPO = "github.com/o/r" }
+            fixture.executables = ["/usr/bin/gh", "/usr/bin/git"]
+            examples = [
+              { command = "NO_COLOR=1 gh pr merge 1", expect = "allow" },
+              { command = "FOO=1 gh pr merge 1", expect = "harness" },
+            ]
+        "#},
+    )?;
+    for case in corpus.cases() {
+        let verdict = case.decide(&policy, &case.action);
+        expect_that!(
+            verdict.decision,
+            eq(case.expect),
+            "line {}: {:?}",
+            case.line,
             verdict.reasons
         );
     }
@@ -296,6 +351,13 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
         "path",
         "1X",
         "A-B",
+        "SHELL",
+        "GIT_DIR",
+        "GH_REPO",
+        "KUBECONFIG",
+        "EDITOR",
+        "GCONV_PATH",
+        "EXECIGNORE",
     ] {
         let error = Policy::parse(&format!("[settings]\nplain_variables = [{name:?}]\n"))
             .err()

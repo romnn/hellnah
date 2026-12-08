@@ -156,7 +156,7 @@ impl Walker<'_, '_> {
                 // descriptor or the environment may be.
                 let dynamic = if matches!(args.first(), Some(Arg::Pipe(Stream::Produced))) {
                     Truth::Yes
-                } else if state.passes_made_text(&self.context.exported) {
+                } else if self.passes_made_text(&state) {
                     Truth::Unknown
                 } else {
                     Truth::No
@@ -454,7 +454,11 @@ fn declare(state: &mut State, name: &str, args: &[Arg]) -> Result<(), &'static s
                 }
             }
             Arg::Unknown { prefix, .. } if prefix.contains('=') => {
-                let variable = prefix.split('=').next().unwrap_or_default();
+                let variable = prefix
+                    .split('=')
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches('+');
                 if name != "export" {
                     state.locals.insert(variable.to_owned());
                 }
