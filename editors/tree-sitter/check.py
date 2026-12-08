@@ -2,9 +2,10 @@
 
 Usage: check.py TOML_GRAMMAR CEL_GRAMMAR QUERIES POLICY...
 
-The query runs over each policy with the TOML grammar. The check then requires every pattern to
-inject CEL, one injected range for each `when` the TOML holds, each range to be the text between
-the string's quotes, and each value to parse as CEL without an error.
+The query runs over each policy with the TOML grammar. The check then requires each pattern to
+inject CEL with one offset, one injected range for each `when` the TOML holds, each range to be
+the text between the string's quotes, and each value to parse as CEL without an error. The query
+Helix gets, without its offsets, must inject one range for each `when` too.
 """
 
 import re
@@ -18,7 +19,6 @@ PATTERN = re.compile(r"^\s*pattern: (\d+)$")
 CAPTURE = re.compile(
     r"capture: (?:\d+ - )?injection\.content, start: \((\d+), (\d+)\), end: \((\d+), (\d+)\)"
 )
-# The offsets each pattern applies to its range, in order; the CLI reports ranges without them.
 OFFSET = re.compile(r"#offset! @injection\.content (-?\d+) (-?\d+) (-?\d+) (-?\d+)")
 LANGUAGE = re.compile(r'#set! injection\.language "([^"]*)"')
 
@@ -36,10 +36,23 @@ def whens(value: object) -> int:
     return 0
 
 
-def injected(toml: Path, queries: Path, policy: Path) -> list[tuple[str, str]]:
-    """Returns each range the query injects as CEL, as written and with its offsets applied."""
-    query = queries / "injections.scm"
-    offsets = [tuple(map(int, found)) for found in OFFSET.findall(query.read_text())]
+def patterns(query: str) -> list[str]:
+    """Returns the query's top-level patterns, in order, without comments."""
+    found, depth, current = [], 0, ""
+    for line in query.splitlines():
+        for character in line.split(";", 1)[0]:
+            depth += (character == "(") - (character == ")")
+            current += character
+            if depth == 0 and current.strip():
+                found.append(current.strip())
+                current = ""
+        current += "\n" if depth else ""
+    return found
+
+
+def injected(toml: Path, query: Path, policy: Path, offsets: list) -> list[tuple[str, str]]:
+    """Returns each range the query injects as CEL, as written and with its pattern's offsets
+    applied; the CLI reports ranges without them."""
     result = tree_sitter("query", "-p", str(toml), str(query), str(policy))
     if result.returncode != 0:
         sys.exit(f"tree-sitter query failed on {policy}:\n{result.stderr}")
@@ -74,18 +87,27 @@ def text(rows: list[bytes], start_row: int, start_column: int, end_row: int, end
 
 def main() -> None:
     toml, cel, queries, *policies = map(Path, sys.argv[1:])
-    query = (queries / "injections.scm").read_text()
-    languages = LANGUAGE.findall(query)
-    failures = []
-    if languages != ["cel"] * len(OFFSET.findall(query)):
-        failures.append(f"every pattern must inject cel, not {languages}")
+    query = queries / "injections.scm"
+    failures, offsets = [], []
+    for index, pattern in enumerate(patterns(query.read_text())):
+        found = OFFSET.findall(pattern)
+        if LANGUAGE.findall(pattern) != ["cel"] or len(found) != 1:
+            failures.append(f"pattern {index} must inject cel with one offset")
+        offsets.append(tuple(map(int, found[0])) if found else (0, 0, 0, 0))
     with tempfile.TemporaryDirectory() as scratch:
+        # What Helix runs: the query without its offsets, which Helix rejects.
+        helix = Path(scratch) / "helix.scm"
+        helix.write_text("".join(
+            line for line in query.read_text().splitlines(keepends=True) if "#offset!" not in line
+        ))
         values = []
         for policy in policies:
             expected = whens(tomllib.loads(policy.read_text()))
-            found = injected(toml, queries, policy)
+            found = injected(toml, query, policy, offsets)
             if len(found) != expected:
                 failures.append(f"{policy}: {expected} `when` values, {len(found)} injected")
+            if len(injected(toml, helix, policy, [(0, 0, 0, 0)] * len(offsets))) != expected:
+                failures.append(f"{policy}: the query without offsets misses a `when`")
             for raw, shown in found:
                 quotes = 3 if raw.startswith(("'''", '"""')) else 1
                 if shown != raw[quotes:-quotes]:

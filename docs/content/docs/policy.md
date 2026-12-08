@@ -359,8 +359,7 @@ tree-sitter queries in
 [`editors/tree-sitter/queries/hellnah`](https://github.com/romnn/hellnah/tree/main/editors/tree-sitter/queries/hellnah)
 that keep TOML's highlighting and mark the value of every `when` as CEL, which the
 [tree-sitter-cel](https://github.com/bufbuild/tree-sitter-cel) grammar parses. They need a `hellnah`
-language that reuses the TOML grammar, so the injection applies to policy files only, and an
-editor that strips the string's quotes with the `#offset!` directive, as Neovim does.
+language that reuses the TOML grammar, so the injection applies to policy files only.
 
 In Neovim, install the TOML parser, for example with nvim-treesitter's `:TSInstall toml`, then
 build the CEL parser into your runtime path, with its highlights:
@@ -388,13 +387,45 @@ vim.api.nvim_create_autocmd("FileType", {
 })
 ```
 
-Helix rejects a query with `#offset!`, and without it the quotes would reach the CEL parser, so
-Helix keeps showing a `when` as a TOML string. Another editor that runs `#offset!` but cannot load
-the TOML grammar under a second name can add `injections.scm` to its TOML queries instead, which
-marks every `when` in any TOML file as CEL.
+Helix rejects the `#offset!` directive, so it takes the query without it, and leaves out the
+quotes of a single-line string by itself, while a multi-line string keeps its closing quotes,
+which the CEL parser then marks. Install the query and the CEL highlights:
 
-The editor shows a `when` as written, so a basic string's escapes, such as `\"`, reach the CEL
-parser as they are: write a condition that holds a double quote in a literal string, `'…'`.
+```sh
+mkdir -p ~/.config/helix/runtime/queries/hellnah ~/.config/helix/runtime/queries/cel
+grep -v '#offset!' editors/tree-sitter/queries/hellnah/injections.scm \
+  > ~/.config/helix/runtime/queries/hellnah/injections.scm
+cp editors/tree-sitter/queries/hellnah/highlights.scm ~/.config/helix/runtime/queries/hellnah/
+curl -fsSL https://raw.githubusercontent.com/bufbuild/tree-sitter-cel/fd2e8efaa07e71e46dcc1d5c4c85556a742d8c36/queries/highlights.scm \
+  > ~/.config/helix/runtime/queries/cel/highlights.scm
+```
+
+then add both languages, and build the grammar with `hx --grammar fetch && hx --grammar build`:
+
+```toml {title="~/.config/helix/languages.toml"}
+[[language]]
+name = "hellnah"
+scope = "source.hellnah"
+file-types = [{ glob = "**/hellnah/*.toml" }]
+grammar = "toml"
+comment-token = "#"
+
+[[language]]
+name = "cel"
+scope = "source.cel"
+file-types = ["cel"]
+
+[[grammar]]
+name = "cel"
+source = { git = "https://github.com/bufbuild/tree-sitter-cel", rev = "fd2e8efaa07e71e46dcc1d5c4c85556a742d8c36" }
+```
+
+Another editor that cannot load the TOML grammar under a second name can add `injections.scm` to
+its TOML queries instead, which marks every `when` in any TOML file as CEL.
+
+The editors leave a basic string's escapes out of what they highlight as CEL, so
+`"\"a\" == \"a\""` reads as `a == a`: write a condition that holds a double quote in a literal
+string, `'…'`.
 
 [Troubleshooting]({{< ref "troubleshooting.md" >}}) shows what to do when `hellnah` cannot settle
 a rule.
