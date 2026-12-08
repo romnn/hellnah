@@ -33,6 +33,24 @@ pub enum Entry {
     Symlink(String),
 }
 
+/// Which file a path names, the same through each of its hard links.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FileId {
+    /// The device that holds the file.
+    pub device: u64,
+    /// The file's number on its device.
+    pub inode: u64,
+}
+
+/// A file a path names, with how many hard links it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inode {
+    /// Which file it is.
+    pub file: FileId,
+    /// How many names the file has, its own included.
+    pub links: u64,
+}
+
 /// Read access to a filesystem.
 pub trait Filesystem {
     /// Returns what `path` names, without following its final component, or `None` when that
@@ -42,6 +60,18 @@ pub trait Filesystem {
     /// Returns the names in a directory, following symlinks, or `None` when it cannot be listed
     /// or holds more than `limit` names.
     fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>>;
+
+    /// Returns which file `path` names, without following its final component, with its link
+    /// count: unknown unless the filesystem can tell.
+    fn identity(&self, _path: &AbsPath) -> Option<Inode> {
+        None
+    }
+
+    /// Returns the first bytes of the regular file at `path`, at most `limit` of them: unknown
+    /// unless the filesystem can tell.
+    fn head(&self, _path: &AbsPath, _limit: usize) -> Option<Vec<u8>> {
+        None
+    }
 
     /// Returns whether the user may search the directory at `path`, so that `cd` into it
     /// works: unknown unless the filesystem can tell.
@@ -72,6 +102,14 @@ pub trait Filesystem {
 pub struct RealFilesystem;
 
 impl Filesystem for RealFilesystem {
+    fn identity(&self, path: &AbsPath) -> Option<Inode> {
+        identity(path)
+    }
+
+    fn head(&self, path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
+        head(path, limit)
+    }
+
     fn searchable(&self, path: &AbsPath) -> Truth {
         executable(path)
     }
@@ -157,12 +195,67 @@ const fn executable(_: &AbsPath) -> Truth {
     Truth::Unknown
 }
 
+#[cfg(unix)]
+fn identity(path: &AbsPath) -> Option<Inode> {
+    use std::os::unix::fs::MetadataExt as _;
+    let metadata = std::fs::symlink_metadata(path.as_str()).ok()?;
+    Some(Inode {
+        file: FileId {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        },
+        links: metadata.nlink(),
+    })
+}
+
+#[cfg(not(unix))]
+const fn identity(_: &AbsPath) -> Option<Inode> {
+    None
+}
+
+/// Reads only a regular file: opening a FIFO, a device or a socket may block or act on
+/// hardware, so the type is checked before the open, and the open file must be the one checked.
+#[cfg(unix)]
+fn head(path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    use std::os::unix::fs::MetadataExt as _;
+
+    use rustix::fs::{Mode, OFlags, open};
+    let checked = std::fs::symlink_metadata(path.as_str()).ok()?;
+    if !checked.is_file() {
+        return None;
+    }
+    // Should the path change kind after the check, the open neither follows a link nor waits.
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let file = std::fs::File::from(open(path.as_str(), flags, Mode::empty()).ok()?);
+    let opened = file.metadata().ok()?;
+    if !opened.is_file() || (opened.dev(), opened.ino()) != (checked.dev(), checked.ino()) {
+        return None;
+    }
+    let mut head = Vec::new();
+    file.take(u64::try_from(limit).ok()?)
+        .read_to_end(&mut head)
+        .ok()?;
+    Some(head)
+}
+
+#[cfg(not(unix))]
+const fn head(_: &AbsPath, _: usize) -> Option<Vec<u8>> {
+    None
+}
+
 /// An in-memory filesystem for policy examples and tests.
 ///
 /// Every ancestor of a listed path is a directory.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Fixture {
     entries: BTreeMap<AbsPath, Entry>,
+    /// The hard links it declares, each with the name of the file it links.
+    hardlinks: BTreeMap<AbsPath, AbsPath>,
+    /// The first line of each file that has one, by the file's name.
+    lines: BTreeMap<AbsPath, String>,
+    /// The FIFOs it declares, which name files that are not regular.
+    fifos: BTreeSet<AbsPath>,
     /// The repositories it declares; a directory in none is in no repository.
     repositories: Vec<(Arc<Repo>, Arc<PushState>)>,
 }
@@ -205,9 +298,42 @@ impl Fixture {
         Some(())
     }
 
+    /// Adds a file the shell may execute whose first line is `line`, such as `#!/bin/sh`.
+    pub(crate) fn add_script(&mut self, text: &str, line: &str) -> Option<()> {
+        self.add_executable(text)?;
+        self.lines.insert(AbsPath::parse(text)?, line.to_owned());
+        Some(())
+    }
+
+    /// Adds `link` as another name of the file the fixture declares at `file`.
+    pub(crate) fn add_hardlink(&mut self, file: &str, link: &str) -> Option<()> {
+        let file = AbsPath::parse(file)?;
+        let file = self.hardlinks.get(&file).cloned().unwrap_or(file);
+        let entry = self.entries.get(&file)?.clone();
+        if !matches!(entry, Entry::File { .. }) {
+            return None;
+        }
+        let link = AbsPath::parse(link)?;
+        self.entries.insert(link.clone(), entry);
+        self.hardlinks.insert(link, file);
+        Some(())
+    }
+
+    /// Returns the name the fixture declares the file at `path` under, through its hard links.
+    fn file<'a>(&'a self, path: &'a AbsPath) -> &'a AbsPath {
+        self.hardlinks.get(path).unwrap_or(path)
+    }
+
     /// Adds a character device.
     pub(crate) fn add_device(&mut self, text: &str) -> Option<()> {
         self.entries.insert(AbsPath::parse(text)?, Entry::Device);
+        Some(())
+    }
+
+    /// Adds a FIFO, which nobody may execute.
+    pub(crate) fn add_fifo(&mut self, text: &str) -> Option<()> {
+        self.add_path(text)?;
+        self.fifos.insert(AbsPath::parse(text)?);
         Some(())
     }
 
@@ -265,6 +391,43 @@ impl Fixture {
 }
 
 impl Filesystem for Fixture {
+    /// A declared path, numbered among them, on device 0, with as many links as its hard link
+    /// group has names.
+    fn identity(&self, path: &AbsPath) -> Option<Inode> {
+        let file = self.file(path);
+        let inode = self.entries.keys().position(|key| key == file)?;
+        let links = 1 + self
+            .hardlinks
+            .values()
+            .filter(|linked| *linked == file)
+            .count();
+        Some(Inode {
+            file: FileId {
+                device: 0,
+                inode: u64::try_from(inode).ok()?,
+            },
+            links: u64::try_from(links).ok()?,
+        })
+    }
+
+    /// A declared file's first line, if it has one.
+    fn head(&self, path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
+        let file = self.file(path);
+        let Some(Entry::File { .. }) = self.entries.get(file) else {
+            return None;
+        };
+        if self.fifos.contains(file) {
+            return None;
+        }
+        let mut head = self
+            .lines
+            .get(file)
+            .map(|line| format!("{line}\n").into_bytes())
+            .unwrap_or_default();
+        head.truncate(limit);
+        Some(head)
+    }
+
     /// Every directory of a fixture is searchable.
     fn searchable(&self, _path: &AbsPath) -> Truth {
         Truth::Yes
@@ -322,16 +485,97 @@ const MAX_SYMLINK_HOPS: u32 = 40;
 /// How many directory entries one decision may read, beyond which a search is unknown.
 const MAX_ENTRIES_READ: u32 = 4096;
 
+/// How many bytes of a file Linux reads for its `#!` line.
+const SHEBANG_LIMIT: usize = 256;
+
 /// Paths that earlier commands on the same path of the walk may have changed.
 ///
 /// A write, delete or unknown effect on a path changes that path, everything below it and the
 /// listing of its parent; an opaque execution changes everything.
 /// An effect that only opens a path for output writes it instead: what the path names keeps
 /// its kind, an absent path may now be a regular file, and its parent may list it.
+///
+/// A change that may rewrite an existing file's bytes or mode is recorded by the file as well,
+/// since every hard link to it reads the change.
+/// One the walk cannot place reaches every file that has another name, while a file with one
+/// link is changed only through its own path, unless a step before may have given it another
+/// name.
+///
+/// What it records lives on the heap, and only once something changed: the walk's recursion
+/// keeps many states on the stack, which every byte of this grows.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Changes(Option<Box<Recorded>>);
+
+const _: () = assert!(std::mem::size_of::<Changes>() == std::mem::size_of::<usize>());
+
+/// What [`Changes`] records, which it reads as nothing until a first change.
+static NOTHING: Recorded = Recorded {
+    everything: false,
+    paths: BTreeSet::new(),
+    files: BTreeSet::new(),
+    shared: false,
+    unplaced: false,
+    named: false,
+    written: BTreeSet::new(),
+    links: BTreeMap::new(),
+    programs: false,
+    repositories: false,
+};
+
+impl std::ops::Deref for Changes {
+    type Target = Recorded;
+
+    fn deref(&self) -> &Recorded {
+        self.0.as_deref().unwrap_or(&NOTHING)
+    }
+}
+
+impl std::ops::DerefMut for Changes {
+    fn deref_mut(&mut self) -> &mut Recorded {
+        self.0.get_or_insert_with(Box::default)
+    }
+}
+
+impl PartialEq for Changes {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for Changes {}
+
+impl PartialOrd for Changes {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Changes {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (**self).cmp(&**other)
+    }
+}
+
+impl std::hash::Hash for Changes {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (**self).hash(state);
+    }
+}
+
+/// The changes a command made, as [`Changes`] holds them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Changes {
+pub(crate) struct Recorded {
     everything: bool,
     paths: BTreeSet<AbsPath>,
+    /// Files a change may have rewritten, through whichever name.
+    files: BTreeSet<FileId>,
+    /// Whether a change may have rewritten a file the walk cannot name through a name the file
+    /// had when the command started.
+    shared: bool,
+    /// Whether a change may have rewritten a file the walk cannot name, which may be any.
+    unplaced: bool,
+    /// Whether a step may have given an existing file another name, a hard link.
+    named: bool,
     /// Paths an open for output may have written, whose kind it left as it was.
     written: BTreeSet<AbsPath>,
     /// Symlinks the command made, by path, with their targets as written, which is all that
@@ -344,7 +588,7 @@ pub(crate) struct Changes {
     repositories: bool,
 }
 
-impl Changes {
+impl Recorded {
     /// Records that a program ran.
     pub(crate) fn ran_program(&mut self) {
         self.programs = true;
@@ -372,6 +616,27 @@ impl Changes {
             self.paths.insert(path.clone());
             self.links.retain(|link, _| !link.is_at_or_below(path));
         }
+    }
+
+    /// Records that a change may have rewritten the bytes or mode of a file.
+    pub(crate) fn rewrite(&mut self, rewritten: Rewritten) {
+        match rewritten {
+            Rewritten::File(file) => {
+                self.files.insert(file);
+            }
+            Rewritten::Shared => self.shared = true,
+            Rewritten::Any => self.unplaced = true,
+        }
+    }
+
+    /// Records that a step may have given an existing file another name, a hard link.
+    pub(crate) fn add_names(&mut self) {
+        self.named = true;
+    }
+
+    /// Returns whether a step may have given an existing file another name.
+    pub(crate) fn added_names(&self) -> bool {
+        self.everything || self.named
     }
 
     /// Records that an open for output may have written `path`.
@@ -406,6 +671,10 @@ impl Changes {
             .collect();
         self.programs |= other.programs;
         self.repositories |= other.repositories;
+        self.files.extend(&other.files);
+        self.shared |= other.shared;
+        self.unplaced |= other.unplaced;
+        self.named |= other.named;
         if other.everything {
             self.record_everything();
         } else {
@@ -448,6 +717,30 @@ impl Changes {
     }
 }
 
+/// A file a change may have rewritten, which every name of it reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rewritten {
+    /// The file with this identity.
+    File(FileId),
+    /// A file the walk cannot name, through a name the file had when the command started,
+    /// which only a file with more than one link has besides its own path.
+    Shared,
+    /// Any file, as through a name a step before may have given it.
+    Any,
+}
+
+impl Rewritten {
+    /// Returns whether the change may have reached the file a run read, or one the walk could
+    /// not name.
+    pub(crate) fn reaches(self, run: Option<Inode>) -> bool {
+        match (self, run) {
+            (Self::File(file), Some(run)) => file == run.file,
+            (Self::Shared, Some(run)) => run.links != 1,
+            (Self::File(_) | Self::Shared | Self::Any, None) | (Self::Any, Some(_)) => true,
+        }
+    }
+}
+
 /// What one part of a command did with a path, as [`Trace`] records it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Touched {
@@ -461,6 +754,10 @@ pub(crate) enum Touched {
     Content { path: AbsPath, creates: bool },
     /// Changed what the path, or a path below it, names.
     Names(AbsPath),
+    /// May have rewritten the bytes or mode of a file.
+    Rewrite(Rewritten),
+    /// Read a file to run as a program, or a file it cannot name.
+    Runs(Option<Inode>),
     /// May have changed any path.
     Everything,
     /// Read which repository a git run acts on.
@@ -592,6 +889,106 @@ impl FsView<'_> {
             }),
             Entry::Directory | Entry::Device | Entry::Symlink(_) => Some(entry),
         }
+    }
+
+    /// Returns whether the program file at a resolved path runs as the filesystem shows it when
+    /// the kernel runs it: the file is unchanged, and so is the interpreter its `#!` line names.
+    /// Where the line's argument is a plain program name, every file of that name on `PATH`,
+    /// which `path_files` lists as the walk reads `PATH`, must be unchanged too, and so must
+    /// `/bin/sh` when there is one.
+    ///
+    /// A file whose start cannot be read is unknown, and so is an interpreter other than an
+    /// absolute path to a file that is not a script itself, which the kernel would run through
+    /// yet another interpreter, and any argument but one plain program name.
+    pub(crate) fn runs_as_shown(
+        &self,
+        path: &AbsPath,
+        path_files: &dyn Fn(&str) -> Option<Vec<AbsPath>>,
+    ) -> bool {
+        if !self.unchanged(path) {
+            return false;
+        }
+        let Some(head) = self.fs.head(path, SHEBANG_LIMIT) else {
+            return false;
+        };
+        let Some(line) = head.strip_prefix(b"#!") else {
+            return true;
+        };
+        let Some(shebang) = Shebang::parse(line) else {
+            return false;
+        };
+        let Some(interpreter) = self.resolve(shebang.interpreter, true) else {
+            return false;
+        };
+        if !self.plain_program(&interpreter) {
+            return false;
+        }
+        // Kernels and interpreters read an argument differently, and an option may take the
+        // script's own path as its value, as env's `-a` does, so the walk knows only one: a
+        // plain program name, which any interpreter may run from `PATH` as env does.
+        let Some(argument) = shebang.argument else {
+            return true;
+        };
+        let plain_name = argument.starts_with(|first: char| first.is_ascii_alphanumeric())
+            && argument
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || "._+".contains(character));
+        if !plain_name {
+            return false;
+        }
+        // `execvp` may go on to a later file of the name, and runs one it cannot run itself
+        // with `/bin/sh`.
+        let Some(programs) = path_files(argument) else {
+            return false;
+        };
+        programs.iter().all(|program| self.plain_program(program))
+            && (programs.is_empty() || self.fallback_shell_unchanged())
+    }
+
+    /// Returns whether `/bin/sh`, through which `execvp` runs a file it cannot run itself, is
+    /// unchanged or absent.
+    fn fallback_shell_unchanged(&self) -> bool {
+        let Some(shell) = self.resolve("/bin/sh", true) else {
+            return false;
+        };
+        match self.entry_of(&shell) {
+            Some(Entry::Missing) => true,
+            Some(Entry::File { .. }) => self.unchanged(&shell),
+            Some(Entry::Directory | Entry::Device | Entry::Symlink(_)) | None => false,
+        }
+    }
+
+    /// Returns whether the file at a resolved path is a regular file that no change the
+    /// command made reached through any of its names, so that a program reading it reads what
+    /// the filesystem shows.
+    pub(crate) fn reads_as_shown(&self, path: &AbsPath) -> bool {
+        self.fs.head(path, 0).is_some() && self.unchanged(path)
+    }
+
+    /// Returns whether a resolved path names an unchanged file the kernel runs itself, rather
+    /// than through an interpreter its `#!` line names.
+    fn plain_program(&self, path: &AbsPath) -> bool {
+        matches!(self.entry_of(path), Some(Entry::File { .. }))
+            && self
+                .fs
+                .head(path, 2)
+                .is_some_and(|head| !head.starts_with(b"#!"))
+            && self.unchanged(path)
+    }
+
+    /// Returns whether no change the command made may have rewritten the bytes or mode of the
+    /// file at a resolved path, through any of its names, and records the read.
+    pub(crate) fn unchanged(&self, path: &AbsPath) -> bool {
+        let run = self.fs.identity(path);
+        self.trace.touch(Touched::Runs(run));
+        let changes = self.changes;
+        let reached = |rewritten: Rewritten| rewritten.reaches(run);
+        !(changes.unplaced && reached(Rewritten::Any)
+            || changes.shared && reached(Rewritten::Shared)
+            || changes
+                .files
+                .iter()
+                .any(|&file| reached(Rewritten::File(file))))
     }
 
     /// Returns whether a resolved path names a regular file for certain.
@@ -873,6 +1270,34 @@ impl FsView<'_> {
     }
 }
 
+/// A script's `#!` line, as the kernel reads it.
+struct Shebang<'a> {
+    /// The program that runs the script, the first word.
+    interpreter: &'a str,
+    /// The rest of the line without its surrounding blanks, which the kernel passes as one
+    /// argument.
+    argument: Option<&'a str>,
+}
+
+impl<'a> Shebang<'a> {
+    /// Reads what follows the `#!`.
+    ///
+    /// A line that does not end within what the kernel reads is unknown, and so is a relative
+    /// interpreter, which the kernel looks up from the working directory.
+    fn parse(line: &'a [u8]) -> Option<Self> {
+        let end = line.iter().position(|&byte| byte == b'\n')?;
+        let line = std::str::from_utf8(line.get(..end)?)
+            .ok()?
+            .trim_matches([' ', '\t']);
+        let (interpreter, argument) = line.split_once([' ', '\t']).unwrap_or((line, ""));
+        let argument = argument.trim_matches([' ', '\t']);
+        interpreter.starts_with('/').then_some(Self {
+            interpreter,
+            argument: (!argument.is_empty()).then_some(argument),
+        })
+    }
+}
+
 /// One `/`-separated component of a shell glob.
 #[derive(Clone, Debug)]
 pub(crate) enum GlobComponent {
@@ -1072,6 +1497,64 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
         let file = |executable| Some(Entry::File { executable });
         assert_eq!(entries, vec![file(Truth::Yes), file(Truth::No)]);
+    }
+
+    /// Hard links name one file and a copy another, so a change through one link reaches a run
+    /// of the other alone, and the start of a file is read but a directory's is not.
+    #[cfg(unix)]
+    #[test]
+    fn hard_links_name_one_file() {
+        use super::{Filesystem, RealFilesystem, Rewritten};
+
+        let directory = std::env::temp_dir().join(format!("hellnah-links-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let name = |file: &str| path(directory.join(file).to_str().unwrap());
+        std::fs::write(directory.join("tool"), "#!/bin/sh\necho ok\n").unwrap();
+        std::fs::hard_link(directory.join("tool"), directory.join("tool-copy")).unwrap();
+        std::fs::copy(directory.join("tool"), directory.join("other")).unwrap();
+        let identity = |file: &str| RealFilesystem.identity(&name(file));
+        let (tool, copy, other) = (identity("tool"), identity("tool-copy"), identity("other"));
+        let links = (tool.map(|tool| tool.links), other.map(|other| other.links));
+        let head = RealFilesystem.head(&name("tool"), 4);
+        let listing = RealFilesystem.head(&path(directory.to_str().unwrap()), 4);
+        let mut changes = Changes::default();
+        changes.rewrite(Rewritten::File(copy.unwrap().file));
+        let work = Cell::new(0);
+        let trace = Trace::default();
+        let view = FsView {
+            fs: &RealFilesystem,
+            changes: &changes,
+            work: &work,
+            trace: &trace,
+        };
+        let nowhere = |_: &str| None;
+        let runs = (
+            view.runs_as_shown(&name("tool"), &nowhere),
+            view.runs_as_shown(&name("other"), &nowhere),
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+        assert!(tool.is_some());
+        assert_eq!(tool, copy);
+        assert_ne!(tool.map(|tool| tool.file), other.map(|other| other.file));
+        assert_eq!(links, (Some(2), Some(1)));
+        assert_eq!(head, Some(b"#!/b".to_vec()));
+        assert_eq!(listing, None);
+        assert_eq!(runs, (false, true));
+    }
+
+    /// The start of a FIFO is never read, since opening one waits for a writer.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn heads_skip_fifos() {
+        use rustix::fs::{CWD, FileType, Mode, mknodat};
+
+        use super::{Filesystem, RealFilesystem};
+
+        let fifo = std::env::temp_dir().join(format!("hellnah-fifo-{}", std::process::id()));
+        mknodat(CWD, &fifo, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+        let head = RealFilesystem.head(&path(fifo.to_str().unwrap()), 4);
+        std::fs::remove_file(&fifo).unwrap();
+        assert_eq!(head, None);
     }
 
     /// Globs skip hidden names unless the pattern starts with a dot.

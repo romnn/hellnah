@@ -1090,6 +1090,10 @@ impl Filesystem for Counting<'_> {
         self.inner.entry(path)
     }
 
+    fn head(&self, path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
+        self.inner.head(path, limit)
+    }
+
     fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>> {
         self.listed.borrow_mut().push(path.as_str().to_owned());
         self.inner.list(path, limit)

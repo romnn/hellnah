@@ -156,12 +156,21 @@ struct FixtureFile {
     /// Files every user may execute.
     #[serde(default)]
     executables: Vec<String>,
+    /// Files every user may execute, with their first line, such as `#!/bin/sh`.
+    #[serde(default)]
+    scripts: BTreeMap<String, String>,
     /// Symlinks and their targets.
     #[serde(default)]
     links: BTreeMap<String, String>,
     /// Character devices, such as `/dev/null`.
     #[serde(default)]
     devices: Vec<String>,
+    /// FIFOs, which are files but not regular ones.
+    #[serde(default)]
+    fifos: Vec<String>,
+    /// Hard links, each a file declared above followed by its other names.
+    #[serde(default)]
+    hardlinks: Vec<Vec<String>>,
     /// The git repositories in it, as git reports them; a directory in none is in no
     /// repository.
     #[serde(default)]
@@ -561,6 +570,11 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
             .add_executable(path)
             .ok_or_else(|| absolute("executable", path))?;
     }
+    for (path, line) in &file.scripts {
+        fixture
+            .add_script(path, line)
+            .ok_or_else(|| absolute("script", path))?;
+    }
     for (link, target) in &file.links {
         fixture
             .add_link(link, target)
@@ -570,6 +584,27 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
         fixture
             .add_device(device)
             .ok_or_else(|| absolute("device", device))?;
+    }
+    for fifo in &file.fifos {
+        fixture
+            .add_fifo(fifo)
+            .ok_or_else(|| absolute("fifo", fifo))?;
+    }
+    for group in &file.hardlinks {
+        let Some((target, links)) = group.split_first() else {
+            continue;
+        };
+        for link in links {
+            fixture.add_hardlink(target, link).ok_or_else(|| {
+                invalid(
+                    "fixture".to_owned(),
+                    format!(
+                        "hard link {link:?} must be absolute, to {target:?}, a file the fixture \
+                         declares"
+                    ),
+                )
+            })?;
+        }
     }
     for repository in &file.repositories {
         let path = |text: &str| AbsPath::parse(text).ok_or_else(|| absolute("repository", text));
