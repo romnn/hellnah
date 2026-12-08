@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::execution::Probe;
-use crate::path::{AbsPath, Place};
+use crate::path::AbsPath;
 use crate::pattern::{Glob, PathPattern};
 use crate::repo::{self, Lookups, PushState, Repo};
 use crate::truth::Truth;
@@ -488,16 +488,15 @@ const MAX_ENTRIES_READ: u32 = 4096;
 /// How many bytes of a file Linux reads for its `#!` line.
 const SHEBANG_LIMIT: usize = 256;
 
-/// How binaries the kernel runs itself start: ELF, and Mach-O, thin in either byte order and
-/// fat.
-const BINARY_MAGICS: [&[u8]; 6] = [
-    b"\x7fELF",
-    b"\xfe\xed\xfa\xce",
-    b"\xfe\xed\xfa\xcf",
-    b"\xce\xfa\xed\xfe",
-    b"\xcf\xfa\xed\xfe",
-    b"\xca\xfe\xba\xbe",
-];
+/// What a `PATH` search for a program finds.
+pub(crate) enum Search {
+    /// The file that runs.
+    Found(AbsPath),
+    /// Nothing: no directory on `PATH` holds a file of that name every user may execute.
+    Missing,
+    /// What runs depends on something the walk does not know.
+    Unknown,
+}
 
 /// Paths that earlier commands on the same path of the walk may have changed.
 ///
@@ -840,13 +839,15 @@ impl FsView<'_> {
     }
 
     /// Returns whether the program file at a resolved path runs as the filesystem shows it when
-    /// the kernel runs it: the file is unchanged, and so is the interpreter its `#!` line names,
-    /// or for `env` the program env finds through `PATH`, which `locate` finds as the walk does.
+    /// the kernel runs it: the file is unchanged, and so is the interpreter its `#!` line names.
+    /// A word of the line's argument that names a program the interpreter may run from `PATH`,
+    /// as env does, is found as `locate` finds it, the walk's own search, and that program and
+    /// `/bin/sh` must be unchanged too.
     ///
     /// A file whose start cannot be read is unknown, and so is an interpreter other than an
     /// absolute path to a file that is not a script itself, which the kernel would run through
-    /// yet another interpreter, and an `env` given options or a program it may not find.
-    pub(crate) fn runs_as_shown(&self, path: &AbsPath, locate: &dyn Fn(&str) -> Place) -> bool {
+    /// yet another interpreter, and a word that may split into a command or names a path.
+    pub(crate) fn runs_as_shown(&self, path: &AbsPath, locate: &dyn Fn(&str) -> Search) -> bool {
         if !self.unchanged(path) {
             return false;
         }
@@ -865,26 +866,41 @@ impl FsView<'_> {
         if !self.plain_program(&interpreter) {
             return false;
         }
-        // A multi-call program acts as its name as written, as the kernel passes it, and a
-        // link may give env another name.
-        let env = Some("env");
-        if shebang.interpreter.rsplit('/').next() != env && interpreter.file_name() != env {
-            return true;
-        }
-        let program = shebang
-            .argument
-            .filter(|word| !word.starts_with('-') && !word.contains([' ', '\t', '/', '=']));
-        // `execvp` runs a file it cannot run itself with `/bin/sh`, an interpreter the walk
-        // does not check, so the program must be a binary.
-        match program.map(locate) {
-            Some(Place::Exact(program)) => {
-                self.plain_program(&program)
-                    && self
-                        .fs
-                        .head(&program, 4)
-                        .is_some_and(|head| BINARY_MAGICS.contains(&head.as_slice()))
+        // Any interpreter may run a word of its argument as a program from `PATH`, as env
+        // does, and macOS passes each word apart. `-S` makes env split a word into a command.
+        let mut runs_programs = false;
+        let words = shebang.argument.unwrap_or_default().split([' ', '\t']);
+        for word in words.filter(|word| !word.is_empty()) {
+            if word.starts_with("--split-string")
+                || word.starts_with('-') && !word.starts_with("--") && word.contains('S')
+            {
+                return false;
             }
-            Some(Place::Below(_) | Place::Unknown) | None => false,
+            if word.starts_with('-') || !word.contains('/') && word.contains('=') {
+                continue;
+            }
+            if word.contains('/') {
+                return false;
+            }
+            match locate(word) {
+                Search::Found(program) if self.plain_program(&program) => runs_programs = true,
+                Search::Missing => {}
+                Search::Found(_) | Search::Unknown => return false,
+            }
+        }
+        !runs_programs || self.fallback_shell_unchanged()
+    }
+
+    /// Returns whether `/bin/sh`, through which `execvp` runs a file it cannot run itself, is
+    /// unchanged or absent.
+    fn fallback_shell_unchanged(&self) -> bool {
+        let Some(shell) = self.resolve("/bin/sh", true) else {
+            return false;
+        };
+        match self.entry_of(&shell) {
+            Some(Entry::Missing) => true,
+            Some(Entry::File { .. }) => self.unchanged(&shell),
+            Some(Entry::Directory | Entry::Device | Entry::Symlink(_)) | None => false,
         }
     }
 
@@ -1434,7 +1450,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn hard_links_name_one_file() {
-        use super::{Filesystem, Place, RealFilesystem, Rewritten};
+        use super::{Filesystem, RealFilesystem, Rewritten, Search};
 
         let directory = std::env::temp_dir().join(format!("hellnah-links-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -1457,7 +1473,7 @@ mod tests {
             work: &work,
             trace: &trace,
         };
-        let nowhere = |_: &str| Place::Unknown;
+        let nowhere = |_: &str| Search::Unknown;
         let runs = (
             view.runs_as_shown(&name("tool"), &nowhere),
             view.runs_as_shown(&name("other"), &nowhere),

@@ -12,7 +12,7 @@ use crate::execution::{
     Arg, Effect, EffectKind, Execution, GhEnvironment, Identity, Operation, Probe, Program,
     Recursion, Run, Stream, Subcommand, Target,
 };
-use crate::fs::{Entry, FsView, Rewritten, Touched};
+use crate::fs::{Entry, FsView, Rewritten, Search, Touched};
 use crate::models::options::{Leading, Reading};
 use crate::models::{self, Behavior, Child, ChildCwd, EffectSpec, Invocation, Link, fallback};
 use crate::path::{AbsPath, Place};
@@ -1084,25 +1084,23 @@ impl Walker<'_, '_> {
     fn locate(&self, state: &State, name: &str) -> Place {
         let view = self.view(state);
         match self.search(state, name) {
-            Place::Exact(path) if view.runs_as_shown(&path, &|name| self.search(state, name)) => {
+            Search::Found(path) if view.runs_as_shown(&path, &|name| self.search(state, name)) => {
                 Place::Exact(path)
             }
-            Place::Exact(_) | Place::Below(_) | Place::Unknown => Place::Unknown,
+            Search::Found(_) | Search::Missing | Search::Unknown => Place::Unknown,
         }
     }
 
-    /// Returns the object of the first file in `PATH` named `name` that every user may execute,
-    /// or unknown when the search depends on something the walk does not know or finds
-    /// nothing.
+    /// Returns the object of the first file in `PATH` named `name` that every user may execute.
     ///
     /// The shell passes over a file nobody may execute, as it passes over a directory, unless a
     /// step may have changed its mode through another name.
-    fn search(&self, state: &State, name: &str) -> Place {
+    fn search(&self, state: &State, name: &str) -> Search {
         if self.path_unknown {
-            return Place::Unknown;
+            return Search::Unknown;
         }
         let Value::Literal(path) = self.var(state, "PATH") else {
-            return Place::Unknown;
+            return Search::Unknown;
         };
         let view = self.view(state);
         for directory in path.split(':') {
@@ -1110,15 +1108,15 @@ impl Walker<'_, '_> {
             let directory = if directory.is_empty() { "." } else { directory };
             let candidate = format!("{}/{name}", directory.trim_end_matches('/'));
             let Place::Exact(physical) = physical_place(&view, &state.cwd, &candidate, true) else {
-                return Place::Unknown;
+                return Search::Unknown;
             };
             match view.entry_of(&physical) {
                 Some(Entry::File {
                     executable: Truth::Yes,
-                }) => return Place::Exact(physical),
+                }) => return Search::Found(physical),
                 Some(Entry::File {
                     executable: Truth::No,
-                }) if !view.unchanged(&physical) => return Place::Unknown,
+                }) if !view.unchanged(&physical) => return Search::Unknown,
                 Some(
                     Entry::Missing
                     | Entry::Directory
@@ -1133,10 +1131,10 @@ impl Walker<'_, '_> {
                         executable: Truth::Unknown,
                     },
                 )
-                | None => return Place::Unknown,
+                | None => return Search::Unknown,
             }
         }
-        Place::Unknown
+        Search::Missing
     }
 
     /// Runs something a program starts, in a process of its own.
