@@ -5,7 +5,7 @@
 //! effect, and every other way of giving an interpreter code is opaque.
 //! Startup files are the user's own configuration, as for the shell the harness runs.
 
-use super::{Behavior, Child, ChildCwd, DYNAMIC_CODE, Invocation, fallback};
+use super::{Behavior, Child, DYNAMIC_CODE, Invocation, Spawn, fallback};
 use crate::execution::{Arg, EffectKind, Recursion, Stream};
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -164,8 +164,8 @@ fn code_child(code: Stream, dialect: &Dialect) -> Child {
         Dialect::Unmodeled(_) => Child::Opaque("code for a shell the engine does not model"),
         Dialect::Bash | Dialect::Zsh | Dialect::Sh => Child::Code {
             code,
-            dialect: dialect.clone(),
-            cwd: ChildCwd::Inherit,
+            dialects: vec![dialect.clone()],
+            spawn: Spawn::INHERIT,
         },
     }
 }

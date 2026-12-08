@@ -8,7 +8,7 @@
 //! runs it beside whatever the command line runs next.
 
 use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, ChildCwd, Invocation, literal, sh_code};
+use super::{Behavior, Child, ChildCwd, Invocation, Shell, Spawn, code, literal};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -82,10 +82,23 @@ fn command(parsed: &Parsed) -> Vec<Arg> {
 
 /// Runs the command, or does nothing when there is none.
 fn run(command: Vec<Arg>, stdin: &Stream) -> Behavior {
+    start(command, stdin, false)
+}
+
+/// Runs the command, which may still run once the call returns when it is `detached`, or does
+/// nothing when there is none.
+fn start(command: Vec<Arg>, stdin: &Stream, detached: bool) -> Behavior {
     if command.is_empty() {
         return Behavior::nothing();
     }
-    Behavior::wrapper(vec![Child::command(command, stdin)])
+    Behavior::wrapper(vec![Child::Command {
+        argv: command,
+        stdin: stdin.clone(),
+        spawn: Spawn {
+            detached,
+            ..Spawn::INHERIT
+        },
+    }])
 }
 
 /// `uv run COMMAND`, which runs the command in the project's environment once it is in sync:
@@ -162,9 +175,12 @@ fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
         other_changes: Truth::Unknown,
         ..Behavior::wrapper(vec![Child::Command {
             argv: words,
-            cwd,
             stdin: stdin.clone(),
-            own_path: true,
+            spawn: Spawn {
+                cwd,
+                own_path: true,
+                detached: false,
+            },
         }])
     }
 }
@@ -276,9 +292,11 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         });
     let mut children = vec![Child::Command {
         argv: words.to_vec(),
-        cwd,
         stdin: stdin.clone(),
-        own_path: false,
+        spawn: Spawn {
+            cwd,
+            ..Spawn::INHERIT
+        },
     }];
     if assignments > 0
         || empties
@@ -340,9 +358,11 @@ fn sudo(args: &[Arg], stdin: &Stream) -> Behavior {
         // The opaque child already leaves everything unknown, the lookup included.
         children.push(Child::Command {
             argv: words,
-            cwd,
             stdin: stdin.clone(),
-            own_path: false,
+            spawn: Spawn {
+                cwd,
+                ..Spawn::INHERIT
+            },
         });
     } else if !parsed.has("login") && !parsed.has("shell") {
         // Listing, validating or forgetting credentials runs nothing.
@@ -405,8 +425,8 @@ fn watch(args: &[Arg]) -> Behavior {
     let code = texts.map_or(Stream::Unknown, |texts| Stream::Literal(texts.join(" ")));
     Behavior::wrapper(vec![Child::Code {
         code,
-        dialect: Dialect::Sh,
-        cwd: ChildCwd::Inherit,
+        dialects: vec![Dialect::Sh],
+        spawn: Spawn::INHERIT,
     }])
 }
 
@@ -498,6 +518,8 @@ fn strace(args: &[Arg], stdin: &Stream) -> Behavior {
 
 /// `setsid COMMAND`, which runs the command in a new session, in the background unless `-w`
 /// waits for it.
+///
+/// Without `-f`, setsid forks only when it leads a process group, which the model does not know.
 fn setsid(args: &[Arg], stdin: &Stream) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('c', "ctty", Takes::Nothing),
@@ -512,17 +534,14 @@ fn setsid(args: &[Arg], stdin: &Stream) -> Behavior {
     if informational(&parsed) {
         return Behavior::nothing();
     }
-    Behavior {
-        detached: !parsed.has("wait"),
-        ..run(command(&parsed), stdin)
-    }
+    start(command(&parsed), stdin, !parsed.has("wait"))
 }
 
 /// `flock FILE COMMAND` and `flock FILE -c CODE`, which open the lock file, creating it when it
 /// is missing, and run the command while they hold the lock, while `flock FD` locks a
 /// descriptor and runs nothing.
 ///
-/// flock reads `-c` only after the file and runs its code with `$SHELL -c`, read here as sh.
+/// flock reads `-c` only after the file and runs its code with `$SHELL -c`.
 fn flock(args: &[Arg], stdin: &Stream) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('s', "shared", Takes::Nothing),
@@ -552,8 +571,8 @@ fn flock(args: &[Arg], stdin: &Stream) -> Behavior {
         return Behavior::nothing();
     };
     let behavior = match (first.literal(), arguments) {
-        (Some("-c" | "--command"), [code]) => {
-            Behavior::wrapper(vec![sh_code(code, ChildCwd::Inherit)])
+        (Some("-c" | "--command"), [word]) => {
+            Behavior::wrapper(vec![code(word, Shell::User, Spawn::INHERIT)])
         }
         // flock refuses any other number of words after `-c`.
         (Some("-c" | "--command"), _) if arguments.iter().all(Arg::is_one_word) => {
@@ -608,14 +627,21 @@ fn systemd_run(args: &[Arg]) -> Behavior {
         Child::Opaque("systemd-run runs the command with the service manager's environment"),
         Child::Command {
             argv: words,
-            cwd,
             stdin: Stream::Unknown,
-            own_path: true,
+            spawn: Spawn {
+                cwd,
+                own_path: true,
+                detached: false,
+            },
         },
     ])
 }
 
-/// `screen -dm [-S NAME] COMMAND`, which starts a detached session that runs the command.
+/// `screen -dm [-S NAME] COMMAND`, which starts a detached session that runs the command, and
+/// waits for it with `-Dm`.
+///
+/// screen reads a value attached to `-S` its own way, so a bundle with letters after `S`, such
+/// as `-dmSm`, is opaque.
 ///
 /// screen also runs its startup files, `/etc/screenrc` and `~/.screenrc`, which are trusted as
 /// the user's own configuration, as tmux's are, while `-c FILE` names another and is opaque
@@ -630,21 +656,26 @@ fn screen(args: &[Arg]) -> Behavior {
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
         return opaque("screen options the model does not read");
     };
-    // Without `-m`, `-d` and `-D` act on a running session, which the operand names.
-    if (parsed.has("d") || parsed.has("D")) && !parsed.has("m") {
-        return opaque("screen acts on a running session");
+    let attached = parsed.items.iter().any(
+        |item| matches!(item, Item::Flag { option, word, .. } if option.is("S") && !word.ends_with('S')),
+    );
+    let words = command(&parsed);
+    // Without `-m`, `-d` and `-D` act on a running session, which the operand names, and so may
+    // `-S` with nothing to run.
+    if attached
+        || (parsed.has("d") || parsed.has("D")) && !parsed.has("m")
+        || parsed.has("S") && words.is_empty()
+    {
+        return opaque("screen options the model does not read");
     }
     // The command's input is the session's terminal.
-    Behavior {
-        detached: true,
-        ..run(command(&parsed), &Stream::Unknown)
-    }
+    start(words, &Stream::Unknown, parsed.has("d"))
 }
 
 /// `script -c CODE [FILE]`, which runs the code in a new terminal and writes what it shows to
 /// FILE, `typescript` unless named.
 ///
-/// script runs the code with `$SHELL -c`, read here as sh.
+/// script runs the code with `$SHELL -c`.
 /// Without `-c` it starts an interactive shell, which reads its input, and after `--` it joins
 /// its words into code, both of which are opaque.
 fn script(args: &[Arg]) -> Behavior {
@@ -675,12 +706,12 @@ fn script(args: &[Arg]) -> Behavior {
     }
     let operands = parsed.operands();
     let codes = parsed.values("command");
-    let (Some(code), [] | [_]) = (codes.last(), operands.as_slice()) else {
+    let (Some(word), [] | [_]) = (codes.last(), operands.as_slice()) else {
         return opaque("script runs an interactive shell or words the model does not read");
     };
     let typescript = literal("typescript");
     let file = operands.first().copied().unwrap_or(&typescript);
-    Behavior::wrapper(vec![sh_code(code, ChildCwd::Inherit)]).on_each_operation(
+    Behavior::wrapper(vec![code(word, Shell::User, Spawn::INHERIT)]).on_each_operation(
         EffectKind::Write,
         Operation::Open,
         [file],
@@ -698,7 +729,7 @@ fn micromux(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         long("color", Takes::Value),
         both('v', "verbose", Takes::Nothing),
         both('q', "quiet", Takes::Nothing),
-        long("log", Takes::Value),
+        long("log", Takes::Value).alias("log-level"),
         long("log-file", Takes::Value),
         long("no-pretty-json-logs", Takes::Nothing),
         long("mouse", Takes::Value),
@@ -743,9 +774,5 @@ fn micromux(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         Child::Opaque("micromux exec runs the command with a session's environment"),
         Child::command(words, stdin),
     ];
-    Some(Behavior::wrapper(children).on_each(
-        EffectKind::Write,
-        global.values("log-file"),
-        Recursion::No,
-    ))
+    Some(Behavior::wrapper(children))
 }

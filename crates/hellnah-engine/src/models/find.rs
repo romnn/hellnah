@@ -1,7 +1,7 @@
 //! Models for `find` and `xargs`, which run other programs on paths they find or read.
 
 use super::options::{Opt, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, ChildCwd, Invocation, literal};
+use super::{Behavior, Child, ChildCwd, Invocation, Spawn, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Stream};
 use crate::pattern::Glob;
 use crate::truth::Truth;
@@ -377,9 +377,11 @@ fn exec_children(action: &ExecAction, matches: &[Arg], stdin: &Stream) -> Vec<Ch
                 let (relative, cwd) = in_directory(found);
                 Child::Command {
                     argv: substitute(&relative),
-                    cwd,
                     stdin: stdin.clone(),
-                    own_path: false,
+                    spawn: Spawn {
+                        cwd,
+                        ..Spawn::INHERIT
+                    },
                 }
             } else {
                 Child::command(substitute(found), stdin)

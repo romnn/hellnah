@@ -82,12 +82,14 @@ for `gh pr merge`. `flag()` reads the option a call gives, whatever it does ther
 `git add -p --no-patch` gives `--patch` too, and `git add --edit` prompts without either;
 `git stash show` and `list` hand their options to diff and log, so `flag()` is unknown there. A rule
 names a command, such as `command = "gh run watch"` or `command = "tmux kill-server"`. A tmux
-command is unknown when a call may run another through a prefix, such as `kill-serv`, or a
-sequence. A call that runs commands it does not spell out is opaque: tmux commands through
-`source-file`, `if-shell`, `run-shell -C`, a hook or a key binding, keys typed into a pane through
-`send-keys` or `paste-buffer`, an environment set with `-e`, a format, whose `#()` runs a shell
-command, a word whose text is unknown, and control mode. A command alias in tmux's own
-configuration is trusted, since hellnah cannot see it.
+command is the one a call runs, by its name, its alias or a prefix of its name that names no other
+command, as `kill-serv` names `kill-server`, and unknown when the call may run another through a
+sequence or a prefix of several names. A call that runs commands it does not spell out is opaque:
+tmux commands through `source-file`, `if-shell`, `run-shell -C`, a hook or a key binding, keys
+typed into a pane through `send-keys` or `paste-buffer`, an environment set with `-e`, a format
+whose `#()` runs a shell command or whose `E:` or `T:` expands an option that may hold one, a word
+whose text is unknown, and control mode. A command alias in tmux's own configuration is trusted,
+since hellnah cannot see it.
 
 A rule on `git push` alone can also read what the push asks the remote for. hellnah works these
 out from the command and, for a git the policy trusts, from the repository's own settings and refs,
@@ -268,17 +270,22 @@ run:
   `flock FILE COMMAND` and `flock FILE -c CODE`, which also opens the lock file for writing,
   `script -c CODE [FILE]`, which writes `FILE` or `typescript`, and tmux's `new-session`,
   `new-window`, `split-window`, `respawn-pane`, `respawn-window`, `run-shell`, `if-shell`,
-  `display-popup` and `pipe-pane`, by name or alias, in every command of a sequence, and
+  `display-popup` and `pipe-pane`, by name, alias or prefix, in every command of a sequence, and
   `tmux -c`. tmux runs a pane's command without a shell when it is given as several words.
   `systemd-run` and `micromux exec` run the command with another environment, so they also keep
-  the call from being allowed. A command that a launcher leaves running, as `setsid` without `-w`,
-  `screen`, `systemd-run` and tmux do, runs beside whatever the command runs next. `hellnah` reads
-  the code of `flock -c`, `script -c` and tmux as `sh`, though flock and script run it with
-  `$SHELL` and a tmux pane with tmux's `default-shell`. A tmux pane named with `-c`, or respawned,
-  starts in a directory `hellnah` does not know, and so does a `systemd-run` command without
-  `--same-dir`. A launch whose command, options or mode `hellnah` cannot read, such as `script`
-  without `-c`, `respawn-pane` without a command or `screen -X`, is opaque, and so is the startup
-  file `screen -c` names, while screen's own startup files are trusted as tmux's are.
+  the call from being allowed. A tmux pane or job runs with the tmux server's environment, so the
+  programs it runs are looked up on a `PATH` `hellnah` does not know: a deny still matches them by
+  name, but no allow does. `hellnah` reads the code of `flock -c`, `script -c`, tmux's panes and
+  `tmux -c` as bash and as zsh, since `$SHELL` and tmux's `default-shell` may be either, and the
+  code of `run-shell`, `if-shell` and `pipe-pane` as `sh`. A command that a launcher leaves
+  running, as `setsid` without `-w`, `screen -dm`, `systemd-run`, a tmux pane, `run-shell -b`,
+  `if-shell -b`, `pipe-pane` and `display-popup` without `-E` do, runs beside whatever the command
+  runs next. A tmux pane named with `-c`, or respawned, starts in a directory `hellnah` does not
+  know, and so do a pipe and a popup, and a `systemd-run` command without `--same-dir`. A launch
+  whose command, options or mode `hellnah` cannot read, such as `script` without `-c`,
+  `respawn-pane` without a command, a `run-shell` or `if-shell` command with `#` in it, a
+  `pipe-pane` command with `#` or `%`, or `screen -X`, is opaque, and so is the startup file
+  `screen -c` names, while screen's own startup files are trusted as tmux's are.
 
 Every other program gets an `unknown` effect on each word that may be a path, which an access rule
 with `access = ["unknown"]` covers.

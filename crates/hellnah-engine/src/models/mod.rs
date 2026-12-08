@@ -62,9 +62,6 @@ pub(crate) struct Behavior {
     pub(crate) children: Vec<Child>,
     /// Whether the program only wraps its children, like `timeout`.
     pub(crate) transparent: bool,
-    /// Whether its children may still run after the call returns, beside whatever the command
-    /// runs next, as a job started with `&` does.
-    pub(crate) detached: bool,
     pub(crate) stdout: Stream,
     /// The symlinks it makes, which later commands resolve through.
     pub(crate) links: Vec<Link>,
@@ -120,7 +117,6 @@ impl Behavior {
             effects: Vec::new(),
             children: Vec::new(),
             transparent: false,
-            detached: false,
             stdout: Stream::Unknown,
             links: Vec::new(),
             hard_links: false,
@@ -282,17 +278,14 @@ pub(crate) enum Child {
     /// A program with an argv.
     Command {
         argv: Vec<Arg>,
-        cwd: ChildCwd,
         stdin: Stream,
-        /// Whether the program looks the command up in a `PATH` of its own, which the walk
-        /// does not know.
-        own_path: bool,
+        spawn: Spawn,
     },
-    /// Shell code, run by a new shell.
+    /// Shell code, run by a new shell, which may read it in any of these dialects.
     Code {
         code: Stream,
-        dialect: Dialect,
-        cwd: ChildCwd,
+        dialects: Vec<Dialect>,
+        spawn: Spawn,
     },
     /// Code the engine cannot analyze.
     Opaque(&'static str),
@@ -303,23 +296,65 @@ impl Child {
     pub(crate) fn command(argv: Vec<Arg>, stdin: &Stream) -> Self {
         Self::Command {
             argv,
-            cwd: ChildCwd::Inherit,
             stdin: stdin.clone(),
-            own_path: false,
+            spawn: Spawn::INHERIT,
+        }
+    }
+
+    /// Returns whether the child may still run once the call returns.
+    pub(crate) const fn detached(&self) -> bool {
+        match self {
+            Self::Command { spawn, .. } | Self::Code { spawn, .. } => spawn.detached,
+            Self::Opaque(_) => false,
         }
     }
 }
 
-/// Returns the child that runs a word as sh code, which the command makes while it runs when
+/// Where and how a program starts a child.
+#[derive(Clone, Debug)]
+pub(crate) struct Spawn {
+    pub(crate) cwd: ChildCwd,
+    /// Whether the child looks programs up in a `PATH` the walk does not know, such as one of
+    /// the program's own or a server's.
+    pub(crate) own_path: bool,
+    /// Whether the child may still run once the call returns, beside whatever the command runs
+    /// next, as a job started with `&` does.
+    pub(crate) detached: bool,
+}
+
+impl Spawn {
+    /// A child in the parent's directory and environment, which the call waits for.
+    pub(crate) const INHERIT: Self = Self {
+        cwd: ChildCwd::Inherit,
+        own_path: false,
+        detached: false,
+    };
+}
+
+/// The shell that runs a launcher's code.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Shell {
+    /// `/bin/sh`.
+    Sh,
+    /// The user's shell, `$SHELL` or tmux's `default-shell`, which the walk reads as bash and as
+    /// zsh, as it reads the shell the harness runs.
+    User,
+}
+
+/// Returns the child that runs a word as shell code, which the command makes while it runs when
 /// the word is not literal.
-pub(crate) fn sh_code(word: &Arg, cwd: ChildCwd) -> Child {
+pub(crate) fn code(word: &Arg, shell: Shell, spawn: Spawn) -> Child {
     let code = word
         .literal()
         .map_or(Stream::Produced, |text| Stream::Literal(text.to_owned()));
+    let dialects = match shell {
+        Shell::Sh => vec![Dialect::Sh],
+        Shell::User => vec![Dialect::Bash, Dialect::Zsh],
+    };
     Child::Code {
         code,
-        dialect: Dialect::Sh,
-        cwd,
+        dialects,
+        spawn,
     }
 }
 
