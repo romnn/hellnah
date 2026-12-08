@@ -1969,7 +1969,7 @@ fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
             programs = ["/usr/bin/*", "/w/bin/*"]
 
             [let]
-            secrets = ["/h/**"]
+            kept = ["/h/**"]
 
             [fixture]
             case_insensitive = {fold}
@@ -1978,7 +1978,7 @@ fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
               "/usr/bin/mv",
               "/usr/bin/rm", "/w/bin/tool",
             ]
-            paths = ["/w/evil", "/w/notes.txt"]
+            paths = ["/w/replacement", "/w/notes.txt"]
 
             [[rule]]
             command = "*"
@@ -1986,7 +1986,7 @@ fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
 
             [[rule]]
             access = "read"
-            when = "inside(secrets)"
+            when = "inside(kept)"
             then = "deny"
         "#}
     };
@@ -1999,7 +1999,7 @@ fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
         (&folding, "cp -r ./notes.txt ./BIN/ && ./bin/tool", Defer),
         (
             &folding,
-            "mv ./BIN ./old; ln -s /evil ./BIN; ./bin/tool",
+            "mv ./BIN ./old; ln -s /elsewhere ./BIN; ./bin/tool",
             Defer,
         ),
         (&folding, "./bin/tool | rm ./BIN/tool", Unknown),
@@ -2008,18 +2008,26 @@ fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
         // A link made under another name replaces the one the walk remembers.
         (
             &folding,
-            "ln -s ./notes.txt ./new; ln -sfn /h/secret ./NEW; cat ./new",
+            "ln -s ./notes.txt ./new; ln -sfn /h/notes ./NEW; cat ./new",
             Unknown,
         ),
         // A part reads as missing a name another part makes under another spelling.
-        (&folding, "cat ./new.txt | cp ./evil ./NEW.txt", Unknown),
+        (
+            &folding,
+            "cat ./new.txt | cp ./replacement ./NEW.txt",
+            Unknown,
+        ),
         (&folding, "cat ./new.txt | printf x > ./NEW.txt", Unknown),
         (&folding, "cat ./new/x | mkdir ./NEW", Unknown),
-        (&folding, "cat ./new.txt | cp ./evil ./other.txt", Allow),
+        (
+            &folding,
+            "cat ./new.txt | cp ./replacement ./other.txt",
+            Allow,
+        ),
         // A name made beside one the walk reads as missing.
         (
             &folding,
-            "mkdir ./Build && cp ./evil ./Build/tool && ./build/tool",
+            "mkdir ./Build && cp ./replacement ./Build/tool && ./build/tool",
             Defer,
         ),
         // Commands that name each entry one way keep their answers.
@@ -2052,10 +2060,10 @@ fn another_name_of_an_entry_is_no_other_entry() -> Result<()> {
             path = "/w/bin:/usr/bin"
             fixture.case_insensitive = true
             fixture.executables = ["/usr/bin/cp", "/usr/bin/git", "/w/bin/tool"]
-            fixture.paths = ["/w/evil"]
+            fixture.paths = ["/w/replacement"]
             examples = [
-              { command = "cp ./evil ./bin/GIT && git status", expect = "harness" },
-              { command = "cp ./evil ./bin/other && git status", expect = "allow" },
+              { command = "cp ./replacement ./bin/GIT && git status", expect = "harness" },
+              { command = "cp ./replacement ./bin/other && git status", expect = "allow" },
             ]
         "#},
     )?;
