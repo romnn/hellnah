@@ -24,12 +24,86 @@ use crate::execution::{Arg, EffectKind, GhEnvironment, Recursion, Subcommand};
 use crate::repo::PushState;
 use crate::truth::Truth;
 
-/// gh's own commands, which no alias can hide; any other name may be an alias or an
-/// extension, which can run anything.
-const COMMANDS: &str = "\
-    alias api attestation auth browse cache codespace completion config extension gist \
-    gpg-key help issue label org pr project release repo ruleset run search secret ssh-key \
-    status variable version workflow";
+/// gh's own commands that take no subcommand, which no alias or extension can hide.
+const LEAVES: &[&str] = &["api", "browse", "completion", "status", "version"];
+
+/// gh's own commands with subcommands, and those subcommands, which no alias or extension can
+/// hide either. Any other word may name an alias or an extension, which can run anything, and
+/// so may `help`, which an extension of that name replaces. `extension`'s `create`, `exec`,
+/// `install` and `upgrade` are left out: they run or fetch code no model reads.
+const GROUPS: &[(&str, &str)] = &[
+    ("alias", "delete import list set"),
+    ("attestation", "download trusted-root verify"),
+    ("auth", "login logout refresh setup-git status switch token"),
+    ("cache", "delete list"),
+    (
+        "codespace",
+        "code cp create delete edit jupyter list logs ports rebuild select ssh stop view",
+    ),
+    ("config", "clear-cache get list set"),
+    ("extension", "browse list remove search"),
+    ("gist", "clone create delete edit list rename view"),
+    ("gpg-key", "add delete list"),
+    (
+        "issue",
+        "close comment create delete develop edit list lock pin reopen status transfer unlock \
+         unpin view",
+    ),
+    ("label", "clone create delete edit list"),
+    ("org", "list"),
+    (
+        "pr",
+        "checkout checks close comment create diff edit list lock merge ready reopen revert \
+         review status unlock update-branch view",
+    ),
+    (
+        "project",
+        "close copy create delete edit field-create field-delete field-list item-add \
+         item-archive item-create item-delete item-edit item-list link list mark-template \
+         unlink view",
+    ),
+    (
+        "release",
+        "create delete delete-asset download edit list upload verify verify-asset view",
+    ),
+    (
+        "repo",
+        "archive autolink clone create delete deploy-key edit fork gitignore license list \
+         rename set-default sync unarchive view",
+    ),
+    ("ruleset", "check list view"),
+    ("run", "cancel delete download list rerun view watch"),
+    ("search", "code commits issues prs repos"),
+    ("secret", "delete list set"),
+    ("ssh-key", "add delete list"),
+    ("variable", "delete get list set"),
+    ("workflow", "disable enable list run view"),
+];
+
+/// Returns whether a call may run an alias or an extension rather than one of gh's own
+/// commands: unless its words name a command of gh's and, for one with subcommands, one of
+/// those or nothing, or only ask for its help.
+fn dispatches(args: &[Arg], words: &[&str], partial: bool) -> bool {
+    let Some((command, rest)) = words.split_first() else {
+        return true;
+    };
+    if LEAVES.contains(command) {
+        return false;
+    }
+    let Some((_, subcommands)) = GROUPS.iter().find(|(group, _)| group == command) else {
+        return true;
+    };
+    match rest.first() {
+        Some(subcommand) => !subcommands
+            .split_whitespace()
+            .any(|known| known == *subcommand),
+        None if partial => !matches!(
+            args.get(1..),
+            Some([Arg::Literal(flag)]) if matches!(flag.as_str(), "--help" | "-h")
+        ),
+        None => false,
+    }
+}
 
 /// Returns what a gh call does, which runs the git its `PATH` finds to learn its repository,
 /// and at its start to tell which of its installed extensions are official.
@@ -94,13 +168,8 @@ fn command(args: &[Arg]) -> Behavior {
     if changes_github(&words) {
         behavior.other_changes = Truth::Yes;
     }
-    let known = |word: &str| COMMANDS.split_whitespace().any(|known| known == word);
-    // `gh extension exec` runs an extension, and `gh help` one that is no command of gh's.
-    let dispatches = match (&subcommand, words.as_slice()) {
-        (_, ["extension", "exec", ..]) | (Subcommand::Partial(_), ["extension" | "help"]) => true,
-        (_, ["help", topic, ..]) => !known(topic),
-        _ => !known(command),
-    };
+    let partial = matches!(subcommand, Subcommand::Partial(_));
+    let dispatches = dispatches(args, &words, partial);
     behavior.subcommand = subcommand;
     if dispatches {
         behavior

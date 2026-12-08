@@ -353,8 +353,8 @@ fn unread_programs_may_run_made_code() -> Result<()> {
     Ok(())
 }
 
-/// An allow of gh covers none of the code its aliases and extensions run, however gh is asked
-/// to start one.
+/// An allow of gh covers only gh's own commands: any other words may name an alias or an
+/// extension, which can run anything.
 #[gtest]
 fn gh_extensions_are_opaque() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -370,12 +370,23 @@ fn gh_extensions_are_opaque() -> Result<()> {
     "#})?;
     for (command, expected) in [
         ("gh pr view 1", Allow),
+        ("gh pr", Allow),
+        ("gh pr --help", Allow),
         ("gh extension list", Allow),
-        ("gh help pr", Allow),
+        ("gh extension --help", Allow),
+        ("gh status", Allow),
         ("gh my-extension", Unknown),
+        // An alias may sit under one of gh's commands.
+        ("gh pr mine", Unknown),
         ("gh extension exec my-extension", Unknown),
-        ("gh help my-extension", Unknown),
+        ("gh extension '' exec my-extension", Unknown),
+        ("gh extension --help exec my-extension", Unknown),
         ("gh extension \"$verb\" my-extension", Unknown),
+        // `create`, `install` and `upgrade` run or fetch code no model reads.
+        ("gh extension create --precompiled=go my-extension", Unknown),
+        ("gh extension install owner/gh-x", Unknown),
+        // An extension named `help` replaces gh's.
+        ("gh help pr", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
