@@ -327,12 +327,15 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
         behavior.subcommand = leading_words(invocation.args);
     }
     // A call whose model does not read what it runs, or one that runs something its model does
-    // not spell out, may run as code the text the command makes while it runs, when it gets any.
+    // not spell out, such as a program its own `PATH` finds, may run as code the text the
+    // command makes while it runs, when it gets any.
     let opaque = behavior.unread
         || behavior.children.iter().any(|child| match child {
             Child::Opaque(_) => true,
             Child::Code { code, .. } => !matches!(code, Stream::Literal(_)),
-            Child::Command { argv, .. } => argv.first().is_none_or(|word| word.literal().is_none()),
+            Child::Command { argv, own_path, .. } => {
+                *own_path || argv.first().is_none_or(|word| word.literal().is_none())
+            }
         });
     let reports = behavior.facts.iter().any(|&(fact, _)| fact == DYNAMIC_CODE);
     if !reports && opaque && gets_made_text(invocation.args, invocation.stdin) {

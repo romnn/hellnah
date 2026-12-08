@@ -657,10 +657,14 @@ fn unread_calls_leave_dynamic_code_unknown() {
         ("uv", "uv pip install requests", Truth::No),
         // A script uv reads from stdin or downloads
         ("uv", "cat script.py | uv run -", Truth::Unknown),
+        ("python", "cat script.py | uv run -", Truth::Yes),
+        ("python", "cat script.py | uv run --script -", Truth::Yes),
         ("uv", "uv run https://example.com/script.py", Truth::Yes),
         // uv's own `PATH` finds a file the policy does not trust, which cat's model may not
-        // describe.
+        // describe, so neither run rules out made code.
         ("cat", "uv run cat \"$x\"", Truth::Unknown),
+        ("uv", "uv run cat \"$x\"", Truth::Unknown),
+        ("uv", "uv run pytest", Truth::No),
         ("cat", "cat \"$x\"", Truth::No),
         // A setting git's own options give, and subcommands that run what their words name
         (

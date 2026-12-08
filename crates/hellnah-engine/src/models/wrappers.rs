@@ -129,9 +129,6 @@ fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
     let Some(first) = words.first() else {
         return Behavior::nothing();
     };
-    if first.literal() == Some("-") {
-        return opaque("uv run runs a Python script from stdin");
-    }
     if first.literal().is_some_and(|word| word.contains("://")) {
         return Behavior {
             facts: vec![(super::DYNAMIC_CODE, Truth::Yes)],
@@ -140,7 +137,8 @@ fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
     }
     if parsed.has("module") {
         words.splice(0..0, [literal("python"), literal("-m")]);
-    } else if parsed.has("script") {
+    } else if parsed.has("script") || words.first().and_then(Arg::literal) == Some("-") {
+        // uv runs `-` as a Python script read from stdin, as `--script` runs its file.
         words.insert(0, literal("python"));
     }
     let cwd = parsed
