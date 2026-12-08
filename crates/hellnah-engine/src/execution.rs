@@ -101,6 +101,8 @@ pub(crate) struct Run {
     /// What a gh run reads from the environment to choose its repository, or `None` when that
     /// is unknown or the run is no gh call.
     pub(crate) gh: Option<GhEnvironment>,
+    /// The programs the run starts by name from its `PATH`, with the file each one is.
+    pub(crate) from_path: Vec<(&'static str, Identity)>,
 }
 
 /// What gh reads from the environment to choose the repository it acts on.

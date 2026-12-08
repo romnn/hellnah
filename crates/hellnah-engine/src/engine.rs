@@ -100,6 +100,7 @@ pub(crate) fn decide_outcome(
                 transparent: false,
                 repository: None,
                 gh: None,
+                from_path: Vec::new(),
             };
             let mut evaluator = new_evaluator();
             evaluator.observe(&Execution::Run(Box::new(run)), view);
