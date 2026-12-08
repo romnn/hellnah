@@ -168,6 +168,11 @@ impl State {
         self.clobbered
     }
 
+    /// Returns whether this shell exported a variable itself.
+    pub(crate) fn exports(&self, name: &str) -> bool {
+        self.exported.contains(name)
+    }
+
     /// Marks a variable as exported to the programs this shell starts.
     pub(crate) fn export(&mut self, name: &str) {
         self.exported.insert(name.to_owned());

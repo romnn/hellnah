@@ -353,6 +353,62 @@ fn unread_programs_may_run_made_code() -> Result<()> {
     Ok(())
 }
 
+/// A child shell names its starting directory as `PWD` does when `PWD` is exported and names it,
+/// and by its physical path otherwise, so its `cd ..` follows that name.
+#[gtest]
+fn a_child_shell_starts_where_pwd_says() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        under_var = ["/var/**"]
+
+        [fixture]
+        executables = ["/usr/bin/sh", "/usr/bin/rm"]
+        paths = ["/run/", "/var/"]
+        links = { "/var/run" = "/run" }
+
+        [[rule]]
+        access = "delete"
+        when = "inside(under_var)"
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        // `cd` keeps the name it took, which an exported `PWD` hands to the child.
+        (
+            "cd /var/run && export PWD && sh -c 'cd .. && rm -rf x'",
+            Deny,
+        ),
+        // Without `PWD` the child has only the physical directory, `/run`.
+        (
+            "cd /var/run && unset PWD && sh -c 'cd .. && rm -rf x'",
+            Defer,
+        ),
+        // An exported `PWD` naming the same directory by another path is the child's name.
+        (
+            "cd /run && export PWD=/var/run && sh -c 'cd .. && rm -rf x'",
+            Deny,
+        ),
+        // One naming another directory is not.
+        (
+            "cd /run && export PWD=/var && sh -c 'cd .. && rm -rf x'",
+            Defer,
+        ),
+        (
+            "cd /run && export PWD=\"$p\" && sh -c 'cd .. && rm -rf x'",
+            Unknown,
+        ),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Environment changes reach the programs a command runs, which no model covers, and a
 /// trap runs later in a state the walk cannot see.
 #[gtest]

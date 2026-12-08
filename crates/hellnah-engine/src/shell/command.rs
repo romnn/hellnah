@@ -1151,7 +1151,7 @@ impl Walker<'_, '_> {
     /// relative path from it can reach any object through a symlink there.
     fn child_cwd(&self, state: &State, cwd: &ChildCwd) -> Cwd {
         let place = match cwd {
-            ChildCwd::Inherit => return state.cwd.clone(),
+            ChildCwd::Inherit => return self.inherited_cwd(state),
             ChildCwd::Dir(Arg::Literal(text)) => {
                 physical_place(&self.view(state), &state.cwd, text, true)
             }
@@ -1161,6 +1161,42 @@ impl Walker<'_, '_> {
             logical: place.clone(),
             physical: place,
         }
+    }
+
+    /// Returns the working directory a child starts in when it inherits this shell's: the
+    /// physical directory, named as `PWD` names it when `PWD` is exported, absolute, free of `.`
+    /// and `..`, and names that same directory, as a shell child keeps it, and by its physical
+    /// path otherwise.
+    fn inherited_cwd(&self, state: &State) -> Cwd {
+        let physical = state.cwd.physical.clone();
+        let exported = self.context.exported.contains("PWD") || state.exports("PWD");
+        let logical = match self.var(state, "PWD") {
+            _ if !exported => physical.clone(),
+            Value::Literal(pwd) => {
+                let plain =
+                    pwd.starts_with('/') && !pwd.split('/').any(|part| matches!(part, "." | ".."));
+                let named = match AbsPath::parse(&pwd) {
+                    Some(path) if plain => Some(path),
+                    Some(_) | None => None,
+                };
+                match named {
+                    Some(path) => {
+                        let resolved = physical_place(&self.view(state), &state.cwd, &pwd, true);
+                        match (&resolved, &physical) {
+                            (Place::Exact(_), Place::Exact(_)) if resolved == physical => {
+                                Place::Exact(path)
+                            }
+                            (Place::Exact(_), Place::Exact(_)) => physical.clone(),
+                            _ => Place::Unknown,
+                        }
+                    }
+                    None => physical.clone(),
+                }
+            }
+            Value::Unset => physical.clone(),
+            Value::Unknown | Value::Integer => Place::Unknown,
+        };
+        Cwd { logical, physical }
     }
 
     /// Emits a builtin as an execution of its own name.
