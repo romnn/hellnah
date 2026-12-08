@@ -48,3 +48,16 @@ path = "/usr/bin:/bin"
 exported = ["pager"]
 fixture.executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/timeout"]
 examples = [{ command = "pager=cat; gh api repos/o/r/pulls", expect = "harness" }]
+
+# gh runs the git its `PATH` finds, and an entry with `..` may lead its lookup to another git
+# than the one hellnah finds.
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/local/../bin:/usr/bin"
+fixture.executables = ["/usr/bin/gh", "/usr/bin/git"]
+examples = [
+  { command = "gh api repos/{owner}/{repo}/pulls", expect = "harness" },
+  { command = "gh api repos/o/r/pulls", expect = "harness" },
+]

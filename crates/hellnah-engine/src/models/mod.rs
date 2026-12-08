@@ -79,6 +79,9 @@ pub(crate) struct Behavior {
     /// the call does, apart from bookkeeping such as a cache the program rebuilds by itself.
     /// An empty list of effects alone proves nothing, so the default is `Unknown`.
     pub(crate) other_changes: Truth,
+    /// The programs the call runs by name from its `PATH` beside its children, such as the git
+    /// gh asks for its repository, which must be ones the policy trusts.
+    pub(crate) from_path: &'static [&'static str],
 }
 
 /// A symlink a program makes.
@@ -117,6 +120,7 @@ impl Behavior {
             repository: None,
             keeps_repositories: false,
             other_changes: Truth::Unknown,
+            from_path: &[],
         }
     }
 

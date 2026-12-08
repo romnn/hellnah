@@ -353,6 +353,38 @@ fn unread_programs_may_run_made_code() -> Result<()> {
     Ok(())
 }
 
+/// gh runs the git its `PATH` finds, so an allow of a gh command holds only where the policy
+/// trusts that git too.
+#[gtest]
+fn gh_runs_a_trusted_git() -> Result<()> {
+    let policy = |programs: &str| {
+        Policy::parse(&formatdoc! {r#"
+            [settings]
+            programs = {programs}
+
+            [fixture]
+            executables = ["/usr/bin/gh", "/usr/bin/git"]
+
+            [[rule]]
+            command = ["gh pr view", "gh api"]
+            then = "allow"
+        "#})
+    };
+    let both = policy(r#"["/usr/bin/gh", "/usr/bin/git"]"#)?;
+    let gh_alone = policy(r#"["/usr/bin/gh"]"#)?;
+    expect_that!(outcome(&both.decide_example("gh pr view 1")), eq(Allow));
+    expect_that!(outcome(&gh_alone.decide_example("gh pr view 1")), eq(Defer));
+    // gh may run git at its start, whatever the command.
+    for command in ["gh api user", "gh api repos/{owner}/{repo}/pulls"] {
+        expect_that!(
+            outcome(&gh_alone.decide_example(command)),
+            eq(Defer),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A shell starts under the name the `PWD` it receives gives its directory, and a plain
 /// program only in the directory, handing `PWD` on to the shells it starts.
 #[gtest]

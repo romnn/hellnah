@@ -31,7 +31,17 @@ const COMMANDS: &str = "\
     gpg-key help issue label org pr project release repo ruleset run search secret ssh-key \
     status variable version workflow";
 
+/// Returns what a gh call does, which runs the git its `PATH` finds to learn its repository,
+/// and at its start to tell which of its installed extensions are official.
 pub(super) fn behavior(args: &[Arg]) -> Behavior {
+    Behavior {
+        from_path: &["git"],
+        ..command(args)
+    }
+}
+
+/// Returns what a gh call does apart from the git it runs.
+fn command(args: &[Arg]) -> Behavior {
     let Some((first, rest)) = args.split_first() else {
         return Behavior::nothing();
     };
