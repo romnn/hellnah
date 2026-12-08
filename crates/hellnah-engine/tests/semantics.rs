@@ -366,7 +366,7 @@ fn gh_runs_a_trusted_git() -> Result<()> {
             executables = ["/usr/bin/gh", "/usr/bin/git"]
 
             [[rule]]
-            command = "gh pr view"
+            command = ["gh pr view", "gh api"]
             then = "allow"
         "#})
     };
@@ -374,6 +374,19 @@ fn gh_runs_a_trusted_git() -> Result<()> {
     let gh_alone = policy(r#"["/usr/bin/gh"]"#)?;
     expect_that!(outcome(&both.decide_example("gh pr view 1")), eq(Allow));
     expect_that!(outcome(&gh_alone.decide_example("gh pr view 1")), eq(Defer));
+    // gh api runs git only to fill in a placeholder for the repository.
+    expect_that!(outcome(&gh_alone.decide_example("gh api user")), eq(Allow));
+    for command in [
+        "gh api repos/{owner}/{repo}/pulls",
+        "gh api repos/:owner/x",
+        "gh api \"$endpoint\"",
+    ] {
+        expect_that!(
+            outcome(&gh_alone.decide_example(command)),
+            eq(Defer),
+            "for {command:?}"
+        );
+    }
     Ok(())
 }
 

@@ -31,7 +31,21 @@ const COMMANDS: &str = "\
     gpg-key help issue label org pr project release repo ruleset run search secret ssh-key \
     status variable version workflow";
 
+/// Returns what a gh call does, which runs the git its `PATH` finds to learn its repository,
+/// unless it is a `gh api` call with no placeholder for one, such as `{owner}` or `:repo`.
 pub(super) fn behavior(args: &[Arg]) -> Behavior {
+    let placeholders = args
+        .iter()
+        .any(|arg| arg.literal().is_none_or(|text| text.contains(['{', ':'])));
+    let api = args.first().and_then(Arg::literal) == Some("api");
+    Behavior {
+        from_path: if api && !placeholders { &[] } else { &["git"] },
+        ..command(args)
+    }
+}
+
+/// Returns what a gh call does apart from the git it runs.
+fn command(args: &[Arg]) -> Behavior {
     let Some((first, rest)) = args.split_first() else {
         return Behavior::nothing();
     };

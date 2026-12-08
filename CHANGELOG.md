@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **gh needs a trusted git (#181).** gh runs the `git` its `PATH` finds to look up its repository, so an allow of a gh command now holds only when that git is in `programs` too.
+- **gh needs a trusted git (#181).** gh runs the `git` its `PATH` finds to look up its repository, so an allow of a gh command now holds only when that git is in `programs` too. A `gh api` call with no placeholder for the repository, such as `{owner}`, runs no git.
 - **A child shell starts where `PWD` says (#170).** A program the command starts now has only the physical directory, and a shell such as `sh -c` names it as the `PWD` it receives does, as bash, dash and zsh do. So after `unset PWD`, a `cd ..` in the child leads to the physical parent, and a `PWD` handed on through `timeout` or another shell still reaches it.
 - **`flag()`, `value()`, `flags` and `args` read one scope of a call (#175).** `flag()` now reads the options before a subcommand too, as `value()` and `flags` do, so under `command = "git reset"`, `git -C . reset --soft` gives `flag("-C")` true; a long name such as `--force-create` names only the subcommand's own option. `flag("--name=value")` matches an option an `[options]` table reads however the value is attached. `args` keeps the options before a subcommand, so it is known for `git -C . reset --soft`.
 - **`dynamic_code` is unknown where no model can rule it out (#176).** A program without a model, or one that runs a command its model does not spell out, such as `tmux run-shell "$script"`, may run as code the text the command makes, so it is unknown there instead of `no` when it gets such text, and a `dynamic_code` rule no longer misses it.

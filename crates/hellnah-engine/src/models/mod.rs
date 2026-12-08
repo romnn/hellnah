@@ -354,10 +354,7 @@ fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
                 invocation.assigned,
                 invocation.exported,
             )),
-            "gh" => Some(Behavior {
-                from_path: &["git"],
-                ..gh::behavior(args)
-            }),
+            "gh" => Some(gh::behavior(args)),
             "kubectl" => Some(kubectl::behavior(args, invocation.assigned)),
             "tmux" => Some(tmux::behavior(args)),
             "uv" => Some(wrappers::uv(args, invocation.stdin)),

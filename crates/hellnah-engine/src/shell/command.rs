@@ -833,10 +833,20 @@ impl Walker<'_, '_> {
         let vouched = self.trusted(&program.identity);
         // Only the program a model describes looks its repository up as the model says.
         let repository = behavior.repository.as_ref().filter(|_| vouched);
+        let from_path: Vec<(&'static str, Identity)> = behavior
+            .from_path
+            .iter()
+            .map(|name| (*name, self.path_program(&state, name)))
+            .collect();
+        // gh looks its repository up with the git its `PATH` finds, and git with itself.
+        let lookup = from_path
+            .iter()
+            .find(|(name, _)| *name == "git")
+            .map_or(&program.identity, |(_, git)| git);
         let run = Run {
-            repository: self.repository_lookup(&state, repository, name, &program.identity),
+            repository: self.repository_lookup(&state, repository, lookup),
             gh: self.gh_environment(&state, name, assigned),
-            from_path: self.path_programs(&state, behavior.from_path),
+            from_path,
             program: Some(program),
             facts,
             lists: behavior.lists,
@@ -935,9 +945,6 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Returns how to ask which repository a run of `program` acts on: in the directory its
-    /// model names, with the git it runs, and only where the policy trusts that git and nothing
-    /// in the environment points it elsewhere.
     /// Returns what runs for a command named `word`, adding to `specs` that running a program
     /// named by a path executes that file.
     fn identity(
@@ -963,37 +970,31 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Returns each of the programs a run starts by name from its `PATH`, with its file.
-    fn path_programs(
-        &self,
-        state: &State,
-        names: &[&'static str],
-    ) -> Vec<(&'static str, Identity)> {
-        names
-            .iter()
-            .map(|name| (*name, self.path_program(state, name)))
-            .collect()
-    }
-
     /// Returns the file a program finds as `name` on its `PATH`, unknown where an entry is
-    /// relative, which gh refuses to run from.
+    /// empty, relative or holds `.` or `..`, which a program's own lookup may read apart from
+    /// the walk's.
     fn path_program(&self, state: &State, name: &str) -> Identity {
-        let absolute = matches!(
+        let plain = |entry: &str| {
+            entry.starts_with('/') && !entry.split('/').any(|part| matches!(part, "." | ".."))
+        };
+        let plain = matches!(
             self.var(state, "PATH"),
-            Value::Literal(path) if path.split(':').all(|entry| entry.starts_with('/'))
+            Value::Literal(path) if path.split(':').all(plain)
         );
-        Identity::File(if absolute {
+        Identity::File(if plain {
             self.locate(state, name)
         } else {
             Place::Unknown
         })
     }
 
+    /// Returns how to ask which repository a run acts on: in the directory its model names,
+    /// with the git that runs the lookup, and only where the policy trusts that git and nothing
+    /// in the environment points it elsewhere.
     fn repository_lookup(
         &self,
         state: &State,
         directory: Option<&Arg>,
-        program: &str,
         identity: &Identity,
     ) -> Option<Probe> {
         /// The variables git reads that leave which repository it acts on, and its config, alone.
@@ -1004,10 +1005,6 @@ impl Walker<'_, '_> {
             "GIT_TERMINAL_PROMPT",
         ];
         let directory = directory?.literal()?;
-        // gh looks its repository up with the git its `PATH` finds. The lookup runs that git,
-        // which it may only when the policy trusts it.
-        let located = (program == "gh").then(|| self.path_program(state, "git"));
-        let identity = located.as_ref().unwrap_or(identity);
         if !self.trusted(identity) {
             return None;
         }
