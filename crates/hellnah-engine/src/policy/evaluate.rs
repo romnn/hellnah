@@ -19,6 +19,7 @@ use crate::fs::FsView;
 use crate::models;
 use crate::request::Dialect;
 use crate::truth::Truth;
+use std::collections::BTreeSet;
 
 /// The decision for a call and how far it reached each rule's branches.
 #[derive(Clone, Debug)]
@@ -271,6 +272,11 @@ impl<'policy> Evaluator<'policy> {
                 );
             }
         }
+    }
+
+    /// Returns the variables the policy calls plain, which change what no command does.
+    pub(crate) const fn plain_variables(&self) -> &'policy BTreeSet<String> {
+        &self.policy.plain_variables
     }
 
     /// Returns whether what runs is a builtin or a file the policy trusts.

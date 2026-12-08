@@ -27,6 +27,9 @@ examples = [
   { command = "timeout 5 gh api repos/{owner}/{repo}/pulls", expect = "allow" },
   { command = "gh api repos/o/r/pulls", expect = "allow" },
   { command = "pager=cat; gh api repos/o/r/pulls", expect = "allow" },
+  # A plain variable changes nothing gh does, while any other may.
+  { command = "NO_COLOR=1 gh api repos/o/r/pulls", expect = "allow" },
+  { command = "FOO=1 gh api repos/o/r/pulls", expect = "ask" },
 ]
 
 # An allow needs gh found in an installed place.

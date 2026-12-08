@@ -251,6 +251,126 @@ fn redirections_act_on_their_own() -> Result<()> {
     Ok(())
 }
 
+/// A variable the policy calls plain changes what no command does, so assigning it, before a
+/// program's name or in the shell, leaves the command as decidable as without it, while any
+/// other assignment keeps it from being allowed (#91).
+#[gtest]
+fn plain_variables_leave_a_command_decidable() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+        plain_variables = ["RUST_LOG", "NO_COLOR"]
+
+        [fixture]
+        executables = [
+          "/usr/bin/cargo", "/usr/bin/cat", "/usr/bin/git", "/usr/bin/ls", "/usr/bin/timeout",
+        ]
+        paths = ["/w/color.txt"]
+
+        [[rule]]
+        command = ["cargo test", "cat", "export", "printf", "timeout"]
+        then = "allow"
+
+        [[rule]]
+        command = "ls"
+        when = "!dynamic_code"
+        then = "allow"
+
+        [[rule]]
+        command = "git status"
+        when = '"RUST_LOG" in git.env'
+        then = "ask"
+        else = "allow"
+
+        [[rule]]
+        command = "gh pr merge"
+        when = 'gh.repo == "o/r"'
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("RUST_LOG=debug cargo test", Allow),
+        ("NO_COLOR=1 RUST_LOG=debug cargo test", Allow),
+        ("export RUST_LOG=debug; cargo test", Allow),
+        ("RUST_LOG=debug; cargo test", Allow),
+        ("NO_COLOR=1 timeout 5 ls", Allow),
+        ("FOO=1 cargo test", Defer),
+        ("RUST_LOG=debug FOO=1 cargo test", Defer),
+        ("export FOO=1; cargo test", Unknown),
+        // Not before a builtin, which may read any variable.
+        ("RUST_LOG=debug printf ok", Unknown),
+        // A plain variable carries no code, however it gets its value.
+        ("RUST_LOG=\"$(cat color.txt)\" ls", Allow),
+        ("export RUST_LOG=\"$(cat color.txt)\"; ls", Allow),
+        ("export RUST_LOG+=\"$(cat color.txt)\"; ls", Allow),
+        ("FOO=\"$(cat color.txt)\" ls", Defer),
+        // What a call is given stays a fact a rule reads.
+        ("RUST_LOG=debug git status", Ask),
+        ("git status", Allow),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    // gh still reads the repository the harness reported past a plain variable.
+    let corpus = CorpusFile::parse(
+        "gh.toml",
+        indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            workspace = "/w"
+            path = "/usr/bin"
+            environment = { GH_REPO = "github.com/o/r" }
+            fixture.executables = ["/usr/bin/gh", "/usr/bin/git"]
+            examples = [
+              { command = "NO_COLOR=1 gh pr merge 1", expect = "allow" },
+              { command = "FOO=1 gh pr merge 1", expect = "harness" },
+            ]
+        "#},
+    )?;
+    for case in corpus.cases() {
+        let verdict = case.decide(&policy, &case.action);
+        expect_that!(
+            verdict.decision,
+            eq(case.expect),
+            "line {}: {:?}",
+            case.line,
+            verdict.reasons
+        );
+    }
+    // A variable the shell or the loader reads to decide what runs is never plain.
+    for name in [
+        "PATH",
+        "IFS",
+        "BASH_ENV",
+        "LD_PRELOAD",
+        "DYLD_INSERT_LIBRARIES",
+        "path",
+        "1X",
+        "A-B",
+        "SHELL",
+        "GIT_DIR",
+        "GH_REPO",
+        "KUBECONFIG",
+        "EDITOR",
+        "GCONV_PATH",
+        "EXECIGNORE",
+    ] {
+        let error = Policy::parse(&format!("[settings]\nplain_variables = [{name:?}]\n"))
+            .err()
+            .map(|error| error.to_string());
+        expect_that!(
+            error,
+            some(contains_substring("plain_variables cannot hold")),
+            "for {name}"
+        );
+    }
+    Ok(())
+}
+
 /// A variable set before a program's name reaches only that program, so the run stays visible:
 /// what its argv proves still decides, any other fact becomes unknown, and no allow holds, since
 /// the variable may change which code runs.

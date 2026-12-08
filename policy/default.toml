@@ -20,6 +20,9 @@
 # different from running by name.
 # A program matches by the file a symlink to it leads to, and Homebrew links its programs from
 # its cellar.
+# Variables whose assignment changes what no command does, so `RUST_LOG=debug cargo test` is
+# decided as `cargo test` is.
+plain_variables = ["NO_COLOR", "RUST_BACKTRACE", "RUST_LOG"]
 programs = [
   "/bin/*",
   "/sbin/*",

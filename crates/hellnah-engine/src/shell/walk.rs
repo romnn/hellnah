@@ -8,6 +8,7 @@
 //! is opaque.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use brush_parser::ast;
@@ -225,6 +226,32 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     /// Returns whether the policy trusts what runs to be the program its name says.
     pub(super) fn trusted(&self, identity: &crate::execution::Identity) -> bool {
         self.evaluator.trusted(identity)
+    }
+
+    /// Returns the variables the policy calls plain.
+    pub(super) fn plain_variables(&self) -> &BTreeSet<String> {
+        self.evaluator.plain_variables()
+    }
+
+    /// Returns the assignments of variables the policy does not call plain.
+    pub(super) fn unplain(&self, assigned: &[(String, Value)]) -> Vec<(String, Value)> {
+        assigned
+            .iter()
+            .filter(|(name, _)| !self.plain_variables().contains(name))
+            .cloned()
+            .collect()
+    }
+
+    /// Returns whether the programs a state starts may get text the command makes, other than
+    /// through a variable the policy calls plain.
+    pub(super) fn passes_made_text(&self, state: &State) -> bool {
+        state.passes_made_text(&self.context.exported, self.plain_variables())
+    }
+
+    /// Returns whether the programs a state starts may get another environment than the shell
+    /// started with, beyond the variables the policy calls plain.
+    pub(super) fn environment_changed(&self, state: &State) -> bool {
+        state.environment_changed(&self.context.exported, self.plain_variables())
     }
 
     /// Hands an execution to the evaluator.

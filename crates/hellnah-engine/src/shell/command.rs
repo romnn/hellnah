@@ -661,7 +661,8 @@ impl Walker<'_, '_> {
         }
         if lookup.finds_builtins() && self.is_builtin(&name) {
             // Assignments before a builtin last while it runs, or after it before a special
-            // builtin in POSIX `sh`, which the walk does not follow.
+            // builtin in POSIX `sh`, which the walk does not follow, even of a plain variable,
+            // which a builtin may read, as `printf -v 'a[i=VAR]'` does.
             if !assignments.is_empty() {
                 return self.stop(state, "assignments before a builtin");
             }
@@ -799,6 +800,9 @@ impl Walker<'_, '_> {
         stdin: &Stream,
     ) -> ProgramRun {
         let name = word.rsplit('/').next().unwrap_or(word);
+        // The assignments that may change what the program does: all but those of variables
+        // the policy calls plain, which still reach the models and facts that read them.
+        let unplain = self.unplain(assigned);
         let names: Vec<String> = assigned.iter().map(|(name, _)| name.clone()).collect();
         let behavior = models::behavior(&Invocation {
             name,
@@ -806,19 +810,19 @@ impl Walker<'_, '_> {
             stdin,
             exported: &self.context.exported,
             assigned: &names,
-            environment_changed: state.environment_changed(&self.context.exported),
+            environment_changed: self.environment_changed(&state),
         });
         let mut specs = behavior.effects.clone();
         let mut facts = behavior.facts.clone();
         let mut identity = self.identity(&state, word, builtin, &mut specs);
         let shell_reads_one = assigned.iter().any(|(name, _)| shell_reads(name));
-        if !assigned.is_empty() && !shell_reads_one {
+        if !unplain.is_empty() && !shell_reads_one {
             // A variable may change what the program does, even which code it loads, so only
             // what the argv proves still holds, and a value may name a file it uses.
-            let produced = assigned.iter().any(|(_, value)| *value == Value::Unknown);
+            let produced = unplain.iter().any(|(_, value)| *value == Value::Unknown);
             facts = open_facts(name, &behavior.subcommand, &facts, produced);
             identity = Identity::File(Place::Unknown);
-            let values: Vec<Arg> = assigned
+            let values: Vec<Arg> = unplain
                 .iter()
                 .filter_map(|(_, value)| match value {
                     Value::Literal(text) => Some(Arg::Literal(text.clone())),
@@ -832,12 +836,12 @@ impl Walker<'_, '_> {
         // another file may run as code the text the command makes.
         let vouched = self.trusted(&identity);
         if (!vouched && models::gets_made_text(args, stdin))
-            || (!builtin && state.passes_made_text(&self.context.exported))
+            || (!builtin && self.passes_made_text(&state))
         {
             may_run_made_text(&mut facts);
         }
         // A variable set for the program alone may change what it does.
-        let unset = Truth::from_bool(assigned.is_empty()).or(Truth::Unknown);
+        let unset = Truth::from_bool(unplain.is_empty()).or(Truth::Unknown);
         // A call that only reads, as `git status` does, leaves every repository as it was.
         let keeps_repositories = behavior.keeps_repositories || behavior.read_only() == Truth::Yes;
         facts.push((models::READ_ONLY, behavior.read_only().and(unset)));
@@ -865,10 +869,10 @@ impl Walker<'_, '_> {
             .iter()
             .find(|(name, _)| *name == "git")
             .map_or(&program.identity, |(_, git)| git);
-        let published = self.place_published(&state, &behavior.published, assigned.is_empty());
+        let published = self.place_published(&state, &behavior.published, unplain.is_empty());
         let run = Run {
             repository: self.repository_lookup(&state, repository, lookup),
-            gh: self.gh_environment(&state, name, assigned),
+            gh: self.gh_environment(&state, name, &unplain),
             from_path,
             program: Some(program),
             facts,
@@ -892,19 +896,15 @@ impl Walker<'_, '_> {
         }
         // A variable set for a program also reaches the programs it starts, which the walk
         // reads without it.
-        let reaches_children = !assigned.is_empty() && !behavior.children.is_empty();
+        let reaches_children = !unplain.is_empty() && !behavior.children.is_empty();
         // A builtin runs in the shell, which no environment variable redirects.
-        if !builtin
-            && (shell_reads_one
-                || reaches_children
-                || state.environment_changed(&self.context.exported))
-        {
+        if !builtin && (shell_reads_one || reaches_children || self.environment_changed(&state)) {
             self.opaque_child(
                 &mut state,
                 "the command sets environment variables, which can change what a program runs",
             );
         }
-        self.run_children(&mut state, behavior.children, assigned);
+        self.run_children(&mut state, behavior.children, &unplain);
         ProgramRun::new(state, behavior.stdout, &made)
     }
 
@@ -1057,7 +1057,7 @@ impl Walker<'_, '_> {
         let Identity::File(Place::Exact(git)) = identity else {
             return None;
         };
-        let moved = state.environment_changed(&self.context.exported)
+        let moved = self.environment_changed(state)
             || self
                 .context
                 .exported
@@ -1093,18 +1093,16 @@ impl Walker<'_, '_> {
     }
 
     /// Returns what a gh run reads from the environment the shell started with, or `None` for
-    /// another `program`, or when the command line sets variables for it, may have changed the
-    /// environment, or the harness did not report a value.
+    /// another `program`, or when the command line sets variables for it other than plain ones,
+    /// which are never gh's, may have changed the environment, or the harness did not report a
+    /// value.
     fn gh_environment(
         &self,
         state: &State,
         program: &str,
         assigned: &[(String, Value)],
     ) -> Option<GhEnvironment> {
-        if program != "gh"
-            || !assigned.is_empty()
-            || state.environment_changed(&self.context.exported)
-        {
+        if program != "gh" || !assigned.is_empty() || self.environment_changed(state) {
             return None;
         }
         // gh takes an empty value as unset.
@@ -1242,7 +1240,7 @@ impl Walker<'_, '_> {
     fn run_child(&mut self, state: &mut State, child: Child, made: bool) {
         // A child inherits the environment and the descriptors, so whatever made text they may
         // carry.
-        let made = made || state.passes_made_text(&self.context.exported);
+        let made = made || self.passes_made_text(state);
         match child {
             Child::Opaque(reason) => self.opaque_child(state, reason),
             Child::Command { argv, stdin, spawn } => {

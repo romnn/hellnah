@@ -19,6 +19,7 @@ use crate::policy::Evaluator;
 use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
 
+pub(crate) use state::shell_reads;
 use state::{Cwd, Function, State};
 use walk::Walker;
 

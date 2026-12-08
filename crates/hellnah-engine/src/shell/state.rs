@@ -213,23 +213,34 @@ impl State {
     /// The shell exports every variable it started with, those in `exported`, so assigning or
     /// unsetting one changes the environment, as exporting any variable does.
     /// Any other assignment stays in the shell, unless the name may be one the shell reads.
-    pub(crate) fn environment_changed(&self, exported: &BTreeSet<String>) -> bool {
+    /// A variable the policy calls plain changes nothing.
+    pub(crate) fn environment_changed(
+        &self,
+        exported: &BTreeSet<String>,
+        plain: &BTreeSet<String>,
+    ) -> bool {
         let inherited = |name: &&String| exported.contains(*name) || may_be_special(name);
         self.clobbered
             || self
                 .exported
                 .iter()
                 .chain(self.vars.keys().filter(inherited))
-                .any(|name| !matches!(name.as_str(), "PWD" | "OLDPWD"))
+                .any(|name| !matches!(name.as_str(), "PWD" | "OLDPWD") && !plain.contains(name))
     }
 
     /// Returns whether programs this shell starts may get text the command makes, which they
     /// may run as code: through a descriptor above 2 or the environment, as a value the walk
     /// cannot read in a variable this shell exports, or after code it could not analyze ran.
-    pub(crate) fn passes_made_text(&self, exported: &BTreeSet<String>) -> bool {
+    /// A variable the policy calls plain carries no code, whatever its value.
+    pub(crate) fn passes_made_text(
+        &self,
+        exported: &BTreeSet<String>,
+        plain: &BTreeSet<String>,
+    ) -> bool {
         let exports = |name: &String| {
             (self.exported.contains(name) || exported.contains(name))
                 && !self.unexported.contains(name)
+                && !plain.contains(name)
         };
         self.clobbered
             || self.made_input

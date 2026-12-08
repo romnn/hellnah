@@ -12,7 +12,7 @@ mod examples;
 mod locations;
 mod settings;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
@@ -45,6 +45,8 @@ pub struct Policy {
     fixture: Fixture,
     /// How many words the options of programs without a model take.
     arities: Arities,
+    /// The variables whose assignment changes what no command does.
+    plain_variables: BTreeSet<String>,
     rules: Vec<Rule>,
 }
 
@@ -503,6 +505,7 @@ impl PolicyFiles {
             locations,
             fixture,
             arities,
+            plain_variables: self.settings.plain_variables,
             rules,
         })
     }
