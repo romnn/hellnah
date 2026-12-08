@@ -4,7 +4,7 @@
 use crate::models::{self, published};
 use crate::policy::Named;
 
-use super::{Subject, check};
+use super::Subject;
 
 /// The type of a value a condition reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,169 +137,142 @@ impl Predicate {
 /// `<program>.<name>`.
 const NAMESPACES: &[&str] = &["git", "gh", "kubectl"];
 
-/// A name hellnah no longer knows, with what a rule writes instead.
+/// A name hellnah no longer knows, with what replaces it.
 pub(super) struct Retired {
     pub(super) name: &'static str,
-    pub(super) instead: &'static [Instead],
+    pub(super) replacement: Replacement,
 }
 
-/// What a rule writes instead of a retired name.
-pub(super) enum Instead {
-    /// A condition that takes the name's place where the rule's subject loads it, and a
-    /// `command` it loads on, which the message names where the subject does not load it.
-    When {
-        condition: &'static str,
-        loads_on: &'static str,
-    },
-    /// A rule of its own on another `command`, with the condition it needs, if any.
-    Rule {
-        command: &'static str,
-        condition: Option<&'static str>,
-    },
+/// What replaces a retired name.
+pub(super) enum Replacement {
+    /// Names that say what it said, which a message suggests where the rule's subject provides
+    /// them, and otherwise with where they are provided.
+    Names(&'static [Renamed]),
+    /// A recipe that says what it said: a condition or a rule, the command it is for, and what
+    /// it misses.
+    Recipe(&'static str),
 }
 
-/// The names hellnah no longer knows.
+/// A name that replaces a retired one, and the rules whose subject provides it.
+pub(super) struct Renamed {
+    pub(super) name: &'static str,
+    pub(super) provided_on: &'static str,
+}
+
+/// What replaces `<program>.read_only`, for every program.
+const READ_ONLY: Replacement = Replacement::Names(&[Renamed {
+    name: models::READ_ONLY,
+    provided_on: r#"a program hellnah models, or on `command = "*"`"#,
+}]);
+
+/// The names hellnah no longer knows, but `<program>.read_only`.
 pub(super) const RETIRED: &[Retired] = &[
     Retired {
         name: "gh.delete_branch",
-        instead: &[Instead::When {
-            condition: r#"flag("--delete-branch")"#,
-            loads_on: "gh pr merge",
-        }],
+        replacement: Replacement::Recipe(
+            r#"write `flag("--delete-branch")` in a rule on `command = "gh pr merge"`"#,
+        ),
     },
     Retired {
         name: "gh.watch",
-        instead: &[
-            Instead::When {
-                condition: r#"flag("--watch")"#,
-                loads_on: "gh pr checks",
-            },
-            Instead::Rule {
-                command: "gh run watch",
-                condition: None,
-            },
-        ],
+        replacement: Replacement::Recipe(
+            r#"write `flag("--watch")` in a rule on `command = "gh pr checks"`; a rule on `command = "gh run watch"` needs no `when`, since that command always watches"#,
+        ),
     },
     Retired {
         name: "git.interactive",
-        instead: &[Instead::When {
-            condition: r#"flag("--interactive", "--patch")"#,
-            loads_on: "git add",
-        }],
+        replacement: Replacement::Recipe(
+            r#"write `flag("--interactive", "--patch")` in a rule on `command = ["git add", "git commit", "git stash", "git reset", "git checkout", "git restore", "git clean"]`; it misses `git add --edit`, which `flag("--edit")` reads"#,
+        ),
     },
     Retired {
         name: "git.abort",
-        instead: &[Instead::When {
-            condition: r#"flag("--abort")"#,
-            loads_on: "git rebase",
-        }],
+        replacement: Replacement::Recipe(
+            r#"write `flag("--abort")` in a rule on `command = ["git rebase", "git merge", "git cherry-pick", "git revert", "git am"]`"#,
+        ),
     },
     Retired {
         name: "tmux.kills_default_server",
-        instead: &[Instead::Rule {
-            command: "tmux kill-server",
-            condition: Some(r#"value("-L") in ["", "default"] && value("-S") == """#),
-        }],
+        replacement: Replacement::Recipe(
+            r#"write `value("-L") in ["", "default"] && value("-S") == ""` in a rule on `command = "tmux kill-server"`; it covers a direct, unambiguous `tmux kill-server` call, not a prefix such as `kill-serv`, a command sequence or a repeated `-L`"#,
+        ),
     },
     Retired {
         name: "git.unpinned_lease",
-        instead: &[Instead::When {
-            condition: "git.force && !git.pinned_lease",
-            loads_on: "git push",
-        }],
+        replacement: Replacement::Recipe(
+            r#"write `git.force && !git.pinned_lease` in a rule on `command = "git push"`, which also holds for a push that forces without a lease"#,
+        ),
     },
     Retired {
         name: "git.sets_identity",
-        instead: &[
-            Instead::When {
-                condition: r#""user.name" in git.config || git.env.exists(v, v.startsWith("GIT_AUTHOR_"))"#,
-                loads_on: "git",
-            },
-            Instead::When {
-                condition: r#"flag("--author")"#,
-                loads_on: "git commit",
-            },
-        ],
-    },
-    Retired {
-        name: "gh.read_only",
-        instead: &[Instead::When {
-            condition: "read_only",
-            loads_on: "*",
-        }],
-    },
-    Retired {
-        name: "kubectl.read_only",
-        instead: &[Instead::When {
-            condition: "read_only",
-            loads_on: "*",
-        }],
+        replacement: Replacement::Recipe(
+            r#"write `git.config.exists(k, k.startsWith("user.") || k.startsWith("author.") || k.startsWith("committer.")) || git.env.exists(v, v.startsWith("GIT_AUTHOR_") || v.startsWith("GIT_COMMITTER_"))` in a rule on `command = "git"`; it misses `git commit --author`, which `flag("--author")` reads in a rule on `command = "git commit"`"#,
+        ),
     },
     Retired {
         name: "repo.checkout",
-        instead: &[Instead::When {
-            condition: "git.checkout",
-            loads_on: "git status",
-        }],
+        replacement: Replacement::Names(&[Renamed {
+            name: "git.checkout",
+            provided_on: "git's own subcommands but `init`, `clone`, `version` and `help`",
+        }]),
     },
     Retired {
         name: "repo.rebasing",
-        instead: &[Instead::When {
-            condition: "git.rebasing",
-            loads_on: "git status",
-        }],
+        replacement: Replacement::Names(&[Renamed {
+            name: "git.rebasing",
+            provided_on: "git's own subcommands but `init`, `clone`, `version` and `help`",
+        }]),
     },
     Retired {
         name: "repo.name",
-        instead: &[
-            Instead::When {
-                condition: "git.repo",
-                loads_on: "git push",
+        replacement: Replacement::Names(&[
+            Renamed {
+                name: "git.repo",
+                provided_on: r#"`command = "git push"`"#,
             },
-            Instead::When {
-                condition: "gh.repo",
-                loads_on: "gh pr merge",
+            Renamed {
+                name: "gh.repo",
+                provided_on: r#"`command = "gh pr merge"`"#,
             },
-        ],
+        ]),
     },
 ];
 
-/// Returns what a rule on the subject writes instead of a retired name: the conditions that
-/// load on the subject, or else each condition with a command it loads on, and any rules of
-/// their own.
-fn replacement(retired: &Retired, subject: &Subject) -> String {
-    let loads = |instead: &Instead| matches!(instead, Instead::When { condition, .. } if check::loads(condition, subject));
-    let any_loads = retired.instead.iter().any(loads);
-    let written: Vec<String> = retired
-        .instead
+/// Returns what replaces a name hellnah no longer knows, if it is one.
+fn replacement_of(spelling: &str) -> Option<&'static Replacement> {
+    let read_only = spelling
+        .split_once('.')
+        .is_some_and(|(program, name)| NAMESPACES.contains(&program) && name == models::READ_ONLY);
+    if read_only {
+        return Some(&READ_ONLY);
+    }
+    RETIRED
         .iter()
-        .filter_map(|instead| match *instead {
-            Instead::When { condition, .. } if any_loads => {
-                loads(instead).then(|| format!("`{condition}`"))
-            }
-            Instead::When {
-                condition,
-                loads_on,
-            } => Some(format!(
-                r#"`{condition}`, which loads on `command = "{loads_on}"`"#
-            )),
-            Instead::Rule {
-                command,
-                condition: None,
-            } => Some(format!(r#"`command = "{command}"`"#)),
-            Instead::Rule {
-                command,
-                condition: Some(condition),
-            } => Some(format!(
-                r#"`command = "{command}"` with `when = '{condition}'`"#
-            )),
-        })
+        .find(|retired| retired.name == spelling)
+        .map(|retired| &retired.replacement)
+}
+
+/// Returns what a rule on the subject writes instead of a retired name: the names that replace
+/// it which the subject provides, or else each with where it is provided, or the recipe.
+fn instead(replacement: &Replacement, subject: &Subject) -> String {
+    let names = match replacement {
+        Replacement::Recipe(recipe) => return (*recipe).to_owned(),
+        Replacement::Names(names) => names,
+    };
+    let provided: Vec<String> = names
+        .iter()
+        .filter(|renamed| resolve(renamed.name, subject).is_ok())
+        .map(|renamed| format!("`{}`", renamed.name))
         .collect();
-    format!(
-        "`{}` is retired; write {}",
-        retired.name,
-        written.join(", or ")
-    )
+    let written = if provided.is_empty() {
+        names
+            .iter()
+            .map(|renamed| format!("`{}` in a rule on {}", renamed.name, renamed.provided_on))
+            .collect()
+    } else {
+        provided
+    };
+    format!("write {}", written.join(", or "))
 }
 
 /// A name a rule may read: how a condition spells it, without its program's namespace, what it
@@ -376,8 +349,11 @@ pub(crate) fn is_built_in(name: &str) -> bool {
 /// Returns the name a spelling such as `git.force` stands for and its type, or why the subject
 /// cannot use it, with the fix.
 pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type), String> {
-    if let Some(retired) = RETIRED.iter().find(|retired| retired.name == spelling) {
-        return Err(replacement(retired, subject));
+    if let Some(replacement) = replacement_of(spelling) {
+        return Err(format!(
+            "`{spelling}` is retired; {}",
+            instead(replacement, subject)
+        ));
     }
     let every_call = EVERY_CALL.iter().find(|(name, ..)| *name == spelling);
     let namespaced = spelling

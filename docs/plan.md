@@ -475,8 +475,8 @@ examples = [
 
 The examples prove one rule; the corpus proves the whole policy. It is every `*.toml` file
 directly in `corpus/` beside the policy, which users commit and grow with it, usually by having
-their agent collect cases from their session transcripts. Each case is one hook call and the
-decision the policy must give it, matched exactly, whichever rule supplies it:
+their agent collect examples from their session transcripts. Each example is one hook call and
+the answer the policy must give it, matched exactly, whichever rule supplies it:
 
 ```toml
 [[scenario]]
@@ -484,40 +484,41 @@ cwd = "/home/me/dev/app"
 workspace = "/home/me/dev/app"
 home = "/home/me"
 path = "/usr/bin:/bin"
+tmpdir = "/scratch/agent"
 fixture.paths = ["/home/me/dev/app/.env"]
-cases = [
-  { command = "cat .env", expect = "ask_user" },
-  { command = "rm -rf ../etc", expect = "let_harness_decide", cwd = "/home/me/dev/app/src" },
-  { write = "/scratch/agent/out.txt", expect = "let_harness_decide", tmpdir = "/scratch/agent" },
+examples = [
+  { command = "cat .env", expect = "ask" },
+  { command = "rm -rf ../etc", expect = "harness", cwd = "/home/me/dev/app/src" },
+  { access = "write", path = "/scratch/agent/out.txt", expect = "harness" },
 ]
 ```
 
 - **A scenario is what the hook is told, and nothing else.** A file holds one or more
-  `[[scenario]]` tables, each with its fields and its `cases`. The fields are the hook's inputs:
+  `[[scenario]]` tables, each with its fields and its `examples`. The fields are the hook's inputs:
   `cwd`, the call's working directory; `workspace`, the directory the session started in;
   `home`, `path`, `cdpath` and `tmpdir`, the values of `HOME`, `PATH`, `CDPATH` and `TMPDIR`;
-  `exported`, the names of the other variables in the environment, whose values the hook never
+  `environment`, the values of the variables the hook reports, such as `GH_REPO`; `exported`, the names of the other variables in the environment, whose values the hook never
   sees; and `fixture`, of the policy fixture's shape, the filesystem. They become a request
-  through `Context::reported`, the same function the Claude Code adapter uses, so a case knows
+  through `Context::reported`, the same function the Claude Code adapter uses, so an example knows
   no more than the hook does. It gets the hook's decision when its fixture also holds the files
   that decision depends on, such as a symlink a path goes through.
 - **There is no default.** A field left out is one the harness did not report: `HOME` and
   `PATH` are then unknown, `CDPATH` is unset, the workspace has no root, and `/tmp` is the only
   temporary directory. Without a fixture the filesystem holds only the working directory, the
   workspace, the temporary directories and home, as empty directories, so a scenario declares
-  every file its cases name. `cwd` is required, from the scenario or the case.
-- **Each file reads on its own.** A scenario's fields sit right above its cases, and no file
+  every file its examples name. `cwd` is required, from the scenario or the example.
+- **Each file reads on its own.** A scenario's fields sit right above its examples, and no file
   refers to another.
-- **A case** is one line: a `command`, run as the Claude Code `Bash` tool runs it, or a file-tool
-  call, `read`, `write`, `search` or `list` with its path; an `expect`, which may be any of the
-  four decisions; and any scenario field the case gives itself, which replaces the scenario's for
-  that case, as a case taken from a session gives `cwd` once the agent changed directory.
+- **An example** is one line: a `command`, run as the Claude Code `Bash` tool runs it, or a
+  file-tool call, an `access` of `read`, `write`, `search`, `list` or `delete` with its `path`; an
+  `expect` of `deny`, `ask`, `allow` or `harness`; and its own `cwd`, which replaces the
+  scenario's, as an example taken from a session gives once the agent changed directory.
 
 A `corpus/` directory without a `*.toml` file fails the check, so a corpus that went missing does
 not pass unnoticed. `policy/corpus/` is the example policy's corpus.
 
-`hellnah test` runs the examples and the corpus, and names each failure's file, and line for a
-case; chezmoi and CI run it before deploying.
+`hellnah test` runs the examples and the corpus, and names each failure's file, and line for an
+example; chezmoi and CI run it before deploying.
 
 ## Testing
 

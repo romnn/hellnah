@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use googletest::prelude::*;
 use indoc::indoc;
 
-use super::names::Instead;
+use super::names::Replacement;
 use super::{Condition, ConditionError, Subject, View};
 use crate::execution::{EffectKind, Execution, Run};
 use crate::fs::{Changes, Entry, Filesystem, FsView};
@@ -22,12 +22,17 @@ const POLICY: &str = indoc! {r#"
 
 /// The subject `command = "<program> <subcommand…>"`.
 fn command(words: &str) -> Subject {
+    Subject::Commands(vec![named(words)])
+}
+
+/// The command `"<program> <subcommand…>"` a rule names.
+fn named(words: &str) -> Named {
     let mut words = words.split(' ').map(str::to_owned);
     let program = words.next().unwrap_or_default();
-    Subject::Commands(vec![Named {
+    Named {
         program,
         subcommand: words.collect(),
-    }])
+    }
 }
 
 fn lets(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
@@ -169,16 +174,13 @@ fn conditions_outside_the_subset_do_not_load() {
             "`tailscale` has no model; use `command = \"*\"`",
         ),
         (
-            "git.read_only",
-            &push,
-            "does not provide `git.read_only`; it provides dynamic_code, args, flags, read_only,",
-        ),
-        (
             "git.force",
             &Subject::Every,
             "name them in the rule's `command`",
         ),
         ("nonsense", &push, "knows no name `nonsense`"),
+        // Only a program's namespace held `read_only` once.
+        ("repo.read_only", &push, "knows no name `repo.read_only`"),
         (
             "has(git.force)",
             &push,
@@ -239,10 +241,10 @@ fn conditions_outside_the_subset_do_not_load() {
     }
 }
 
-/// A retired name fails to load with what a rule on its subject writes instead: only the
-/// conditions the subject loads, or else each condition with a command it loads on.
+/// A retired name that another name replaces suggests that name only where the rule's subject
+/// provides it, and otherwise says where it is provided.
 #[gtest]
-fn retired_names_suggest_what_the_subject_loads() {
+fn retired_names_suggest_a_name_the_subject_provides() {
     let access = Subject::Access(vec![EffectKind::Read]);
     let unmodeled = Subject::Commands(vec![
         Named {
@@ -255,39 +257,7 @@ fn retired_names_suggest_what_the_subject_loads() {
         },
     ]);
     for (source, subject, replacement) in [
-        // A subject that loads the replacement
-        (
-            "gh.delete_branch",
-            &command("gh pr merge"),
-            r#"write `flag("--delete-branch")`"#,
-        ),
-        (
-            "gh.watch",
-            &command("gh pr checks"),
-            r#"write `flag("--watch")`, or `command = "gh run watch"`"#,
-        ),
-        (
-            "git.interactive",
-            &command("git add"),
-            r#"write `flag("--interactive", "--patch")`"#,
-        ),
-        (
-            "git.abort",
-            &command("git rebase"),
-            r#"write `flag("--abort")`"#,
-        ),
-        (
-            "git.unpinned_lease",
-            &command("git push"),
-            "write `git.force && !git.pinned_lease`",
-        ),
-        (
-            "git.sets_identity",
-            &command("git commit"),
-            r#"write `"user.name" in git.config || git.env.exists(v, v.startsWith("GIT_AUTHOR_"))`, or `flag("--author")`"#,
-        ),
-        ("gh.read_only", &command("gh api"), "write `read_only`"),
-        ("kubectl.read_only", &Subject::Every, "write `read_only`"),
+        // A subject that provides the name
         (
             "repo.checkout",
             &command("git commit"),
@@ -298,45 +268,32 @@ fn retired_names_suggest_what_the_subject_loads() {
             &command("git checkout"),
             "write `git.rebasing`",
         ),
-        // Of two replacements, only the one the subject loads
         ("repo.name", &command("git push"), "write `git.repo`"),
         ("repo.name", &command("gh pr merge 7"), "write `gh.repo`"),
-        // A subject that loads no replacement, which a message points elsewhere
-        (
-            "git.unpinned_lease",
-            &command("git clean"),
-            r#"write `git.force && !git.pinned_lease`, which loads on `command = "git push"`"#,
-        ),
-        (
-            "gh.read_only",
-            &unmodeled,
-            r#"write `read_only`, which loads on `command = "*"`"#,
-        ),
-        (
-            "gh.read_only",
-            &access,
-            r#"write `read_only`, which loads on `command = "*"`"#,
-        ),
+        ("gh.read_only", &command("gh api"), "write `read_only`"),
+        ("kubectl.read_only", &Subject::Every, "write `read_only`"),
+        ("git.read_only", &Subject::Every, "write `read_only`"),
+        // A subject that does not, which the message points elsewhere
         (
             "repo.checkout",
             &command("git clone"),
-            r#"write `git.checkout`, which loads on `command = "git status"`"#,
+            "write `git.checkout` in a rule on git's own subcommands but `init`, `clone`, \
+             `version` and `help`",
         ),
         (
             "repo.name",
             &command("git"),
-            r#"write `git.repo`, which loads on `command = "git push"`, or `gh.repo`, which loads on `command = "gh pr merge"`"#,
+            r#"write `git.repo` in a rule on `command = "git push"`, or `gh.repo` in a rule on `command = "gh pr merge"`"#,
         ),
         (
-            "gh.watch",
+            "gh.read_only",
             &access,
-            r#"write `flag("--watch")`, which loads on `command = "gh pr checks"`, or `command = "gh run watch"`"#,
+            r#"write `read_only` in a rule on a program hellnah models, or on `command = "*"`"#,
         ),
-        // A replacement that is a rule of its own, whatever the subject
         (
-            "tmux.kills_default_server",
-            &command("tmux"),
-            r#"write `command = "tmux kill-server"` with `when = 'value("-L") in ["", "default"] && value("-S") == ""'`"#,
+            "git.read_only",
+            &unmodeled,
+            r#"write `read_only` in a rule on a program hellnah models, or on `command = "*"`"#,
         ),
     ] {
         expect_that!(
@@ -347,42 +304,149 @@ fn retired_names_suggest_what_the_subject_loads() {
     }
 }
 
-/// Each replacement a retired name suggests loads on the command its message names, so the
-/// message never points at a rule that fails to load.
+/// Returns the conditions a retired name's message suggests, each with the commands of the rule
+/// it belongs in.
+fn recipe_conditions(message: &str) -> Vec<(String, Subject)> {
+    let suggested =
+        regex::Regex::new(r#"`([^`]+)`(?: reads)? in a rule on `command = (\[[^\]]*\]|"[^"]*")`"#)
+            .unwrap();
+    let quoted = regex::Regex::new(r#""([^"]*)""#).unwrap();
+    suggested
+        .captures_iter(message)
+        .map(|found| {
+            let commands = quoted
+                .captures_iter(&found[2])
+                .map(|word| named(&word[1]))
+                .collect();
+            (found[1].to_owned(), Subject::Commands(commands))
+        })
+        .collect()
+}
+
+/// A retired name that a condition or a rule replaces gets the recipe its table entry holds,
+/// whatever the subject, and every condition the recipe suggests loads on the rule it names.
 #[gtest]
-fn retired_replacements_load_where_they_say() {
+fn retired_recipes_load_where_they_say() {
+    let none = BTreeMap::new();
     for retired in super::names::RETIRED {
-        for instead in retired.instead {
-            let (source, words) = match *instead {
-                Instead::When {
-                    condition,
-                    loads_on,
-                } => (condition, loads_on),
-                Instead::Rule { command, condition } => (condition.unwrap_or("true"), command),
-            };
-            let subject = if words == "*" {
-                Subject::Every
-            } else {
-                command(words)
-            };
-            // Compared with itself, an expression of any type makes a condition.
-            let compared = format!("({source}) == ({source})");
+        let Replacement::Recipe(recipe) = retired.replacement else {
+            continue;
+        };
+        for subject in [command("git"), Subject::Access(vec![EffectKind::Read])] {
             expect_that!(
-                Condition::compile(&compared, &subject, &BTreeMap::new()).map(|_| ()),
-                ok(anything()),
-                "{} on {words}",
+                refused(retired.name, &subject).message,
+                eq(&format!("`{}` is retired; {recipe}", retired.name)),
+                "{} on {subject:?}",
                 retired.name
+            );
+        }
+        let message = refused(retired.name, &Subject::Every).message;
+        let conditions = recipe_conditions(&message);
+        expect_that!(conditions, not(is_empty()), "{}", retired.name);
+        for (condition, subject) in conditions {
+            expect_that!(
+                Condition::compile(&condition, &subject, &none).map(|_| ()),
+                ok(anything()),
+                "{condition} on {subject:?}"
             );
         }
     }
 }
 
-/// The condition that replaces `tmux.kills_default_server` holds where a `kill-server` reaches
-/// the default server, by default or by name, and not for a server a label names.
+/// The first condition a retired fact's recipe suggests says what the fact said for the calls
+/// the recipe claims to cover.
 #[gtest]
-fn the_default_server_replacement_reads_the_socket_options() {
+fn recipes_cover_what_the_retired_facts_said() {
     let none = BTreeMap::new();
-    let condition = r#"value("-L") in ["", "default"] && value("-S") == """#;
+    for (retired, subject, shell, expected) in [
+        (
+            "gh.delete_branch",
+            "gh pr merge",
+            "gh pr merge 7 -d",
+            Truth::Yes,
+        ),
+        (
+            "gh.watch",
+            "gh pr checks",
+            "gh pr checks 7 --watch",
+            Truth::Yes,
+        ),
+        ("git.interactive", "git add", "git add -p", Truth::Yes),
+        (
+            "git.interactive",
+            "git commit",
+            "git commit --interactive",
+            Truth::Yes,
+        ),
+        ("git.interactive", "git stash", "git stash -p", Truth::Yes),
+        ("git.interactive", "git reset", "git reset -p", Truth::Yes),
+        (
+            "git.interactive",
+            "git checkout",
+            "git checkout -p",
+            Truth::Yes,
+        ),
+        (
+            "git.interactive",
+            "git restore",
+            "git restore -p",
+            Truth::Yes,
+        ),
+        ("git.interactive", "git clean", "git clean -i", Truth::Yes),
+        ("git.interactive", "git add", "git add .", Truth::No),
+        ("git.abort", "git rebase", "git rebase --abort", Truth::Yes),
+        ("git.abort", "git am", "git am --abort", Truth::Yes),
+        ("git.abort", "git merge", "git merge main", Truth::No),
+        (
+            "git.sets_identity",
+            "git",
+            "git -c user.email=x commit -m m",
+            Truth::Yes,
+        ),
+        (
+            "git.sets_identity",
+            "git",
+            "git config user.name x",
+            Truth::Yes,
+        ),
+        (
+            "git.sets_identity",
+            "git",
+            "git -c author.name=x commit -m m",
+            Truth::Yes,
+        ),
+        (
+            "git.sets_identity",
+            "git",
+            "GIT_COMMITTER_NAME=x git commit -m m",
+            Truth::Yes,
+        ),
+        ("git.sets_identity", "git", "git commit -m m", Truth::No),
+    ] {
+        let message = refused(retired, &command(subject)).message;
+        let conditions = recipe_conditions(&message);
+        let Some((condition, _)) = conditions.first() else {
+            panic!("no condition in {message:?}");
+        };
+        expect_that!(
+            truth(condition, subject, &none, shell),
+            ok(eq(&expected)),
+            "{retired}: {shell}"
+        );
+    }
+}
+
+/// The condition the message for `tmux.kills_default_server` suggests holds where a
+/// `kill-server` reaches the default server, by default or by name, and not for a server a
+/// label or a socket names.
+#[gtest]
+fn the_default_server_recipe_reads_the_socket_options() {
+    let none = BTreeMap::new();
+    let message = refused("tmux.kills_default_server", &command("tmux")).message;
+    let conditions = recipe_conditions(&message);
+    let [(condition, _)] = conditions.as_slice() else {
+        panic!("one condition in {message:?}");
+    };
     for (shell, expected) in [
         ("tmux kill-server", Truth::Yes),
         ("tmux -L default kill-server", Truth::Yes),

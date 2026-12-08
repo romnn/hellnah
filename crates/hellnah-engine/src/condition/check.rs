@@ -341,13 +341,6 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// Returns whether an expression of any type, such as `git.repo`, loads on a subject.
-pub(super) fn loads(source: &str, subject: &Subject) -> bool {
-    let lets = BTreeMap::new();
-    cel::Program::compile(source)
-        .is_ok_and(|program| Walk::new(subject, &lets).expr(program.expression()).is_ok())
-}
-
 /// A predicate's argument as the condition writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Argument {
