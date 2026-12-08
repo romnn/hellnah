@@ -165,6 +165,9 @@ struct FixtureFile {
     /// Character devices, such as `/dev/null`.
     #[serde(default)]
     devices: Vec<String>,
+    /// FIFOs, which are files but not regular ones.
+    #[serde(default)]
+    fifos: Vec<String>,
     /// Hard links, each a file declared above followed by its other names.
     #[serde(default)]
     hardlinks: Vec<Vec<String>>,
@@ -581,6 +584,11 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
         fixture
             .add_device(device)
             .ok_or_else(|| absolute("device", device))?;
+    }
+    for fifo in &file.fifos {
+        fixture
+            .add_fifo(fifo)
+            .ok_or_else(|| absolute("fifo", fifo))?;
     }
     for group in &file.hardlinks {
         let Some((target, links)) = group.split_first() else {

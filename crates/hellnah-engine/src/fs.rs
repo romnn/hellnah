@@ -254,6 +254,8 @@ pub(crate) struct Fixture {
     hardlinks: BTreeMap<AbsPath, AbsPath>,
     /// The first line of each file that has one, by the file's name.
     lines: BTreeMap<AbsPath, String>,
+    /// The FIFOs it declares, which name files that are not regular.
+    fifos: BTreeSet<AbsPath>,
     /// The repositories it declares; a directory in none is in no repository.
     repositories: Vec<(Arc<Repo>, Arc<PushState>)>,
 }
@@ -325,6 +327,13 @@ impl Fixture {
     /// Adds a character device.
     pub(crate) fn add_device(&mut self, text: &str) -> Option<()> {
         self.entries.insert(AbsPath::parse(text)?, Entry::Device);
+        Some(())
+    }
+
+    /// Adds a FIFO, which nobody may execute.
+    pub(crate) fn add_fifo(&mut self, text: &str) -> Option<()> {
+        self.add_path(text)?;
+        self.fifos.insert(AbsPath::parse(text)?);
         Some(())
     }
 
@@ -407,6 +416,9 @@ impl Filesystem for Fixture {
         let Some(Entry::File { .. }) = self.entries.get(file) else {
             return None;
         };
+        if self.fifos.contains(file) {
+            return None;
+        }
         let mut head = self
             .lines
             .get(file)
@@ -475,6 +487,17 @@ const MAX_ENTRIES_READ: u32 = 4096;
 
 /// How many bytes of a file Linux reads for its `#!` line.
 const SHEBANG_LIMIT: usize = 256;
+
+/// How binaries the kernel runs itself start: ELF, and Mach-O, thin in either byte order and
+/// fat.
+const BINARY_MAGICS: [&[u8]; 6] = [
+    b"\x7fELF",
+    b"\xfe\xed\xfa\xce",
+    b"\xfe\xed\xfa\xcf",
+    b"\xce\xfa\xed\xfe",
+    b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe",
+];
 
 /// Paths that earlier commands on the same path of the walk may have changed.
 ///
@@ -842,17 +865,34 @@ impl FsView<'_> {
         if !self.plain_program(&interpreter) {
             return false;
         }
-        // A multi-call program acts as its name as written, as the kernel passes it.
-        if shebang.interpreter.rsplit('/').next() != Some("env") {
+        // A multi-call program acts as its name as written, as the kernel passes it, and a
+        // link may give env another name.
+        let env = Some("env");
+        if shebang.interpreter.rsplit('/').next() != env && interpreter.file_name() != env {
             return true;
         }
         let program = shebang
             .argument
             .filter(|word| !word.starts_with('-') && !word.contains([' ', '\t', '/', '=']));
+        // `execvp` runs a file it cannot run itself with `/bin/sh`, an interpreter the walk
+        // does not check, so the program must be a binary.
         match program.map(locate) {
-            Some(Place::Exact(program)) => self.plain_program(&program),
+            Some(Place::Exact(program)) => {
+                self.plain_program(&program)
+                    && self
+                        .fs
+                        .head(&program, 4)
+                        .is_some_and(|head| BINARY_MAGICS.contains(&head.as_slice()))
+            }
             Some(Place::Below(_) | Place::Unknown) | None => false,
         }
+    }
+
+    /// Returns whether the file at a resolved path is a regular file that no change the
+    /// command made reached through any of its names, so that a program reading it reads what
+    /// the filesystem shows.
+    pub(crate) fn reads_as_shown(&self, path: &AbsPath) -> bool {
+        self.fs.head(path, 0).is_some() && self.unchanged(path)
     }
 
     /// Returns whether a resolved path names an unchanged file the kernel runs itself, rather

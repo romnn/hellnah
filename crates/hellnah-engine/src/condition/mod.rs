@@ -677,9 +677,10 @@ fn located(
         }
         Place::Exact(_) | Place::Below(_) | Place::Unknown => return truth,
     };
-    if !own.unchanged(runs) {
-        // `programs` holds a file only while it is the one the filesystem shows, so an answer
-        // about one a step may have changed stands only where `programs` does not decide it.
+    if !own.reads_as_shown(runs) {
+        // `programs` holds a file only while it is the regular file the filesystem shows, so an
+        // answer about one a step may have changed, or a FIFO a writer feeds, stands only where
+        // `programs` does not decide it.
         // An interpreter reads a script itself, past its `#!` line, and a file the kernel runs
         // has its interpreter checked where the walk places the run.
         let others: Vec<String> = names

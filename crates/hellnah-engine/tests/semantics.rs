@@ -1894,8 +1894,9 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
 #[gtest]
 fn a_write_reaches_every_name_of_its_file() -> Result<()> {
     // `tool-copy` and `alias`, a symlink to it, name the trusted `tool`, and `py` names the
-    // interpreter of the trusted `script` and the program env finds for `envy`, while `git`
-    // and `one` have one name each.
+    // interpreter of the trusted `script` and the program env finds for `envy` and for `envl`,
+    // whose `env-local` is a link to env, while `git` and `one` have one name each. `textual`
+    // is no binary, and `pipe` is a FIFO.
     let runs = indoc! {r##"
         [settings]
         programs = ["/usr/bin/*", "/w/bin/*"]
@@ -1904,14 +1905,18 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
         executables = [
           "/usr/bin/bash", "/usr/bin/cp", "/usr/bin/env", "/usr/bin/git", "/usr/bin/helper",
           "/usr/bin/ln", "/usr/bin/mkdir", "/usr/bin/python3", "/usr/bin/rm", "/usr/bin/tee",
-          "/w/bin/tool", "/w/bin/one",
+          "/usr/bin/textual", "/w/bin/tool", "/w/bin/one",
         ]
+        fifos = ["/w/bin/pipe"]
         paths = ["/w/replacement", "/w/notes.txt", "/w/d/", "/w/x"]
-        links = { "/w/alias" = "bin/tool-copy" }
+        links = { "/w/alias" = "bin/tool-copy", "/usr/local/bin/env-local" = "/usr/bin/env" }
         hardlinks = [["/w/bin/tool", "/w/bin/tool-copy"], ["/usr/bin/python3", "/w/py"]]
 
         [fixture.scripts]
+        "/usr/bin/python3" = "\u007fELF"
         "/w/bin/script" = "#!/usr/bin/python3 -u"
+        "/w/bin/envl" = "#!/usr/local/bin/env-local python3"
+        "/w/bin/envt" = "#!/usr/bin/env textual"
         "/w/bin/envy" = "#!/usr/bin/env python3"
         "/w/bin/envs" = "#!/usr/bin/env -S python3 -u"
         "/w/bin/nowhere" = "#!/usr/bin/env missing"
@@ -1940,14 +1945,20 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
         (&runs, "./bin/tool | tee notes.txt", Allow),
         (&runs, "printf x > ./notes.txt; ./bin/script", Allow),
         (&runs, "./bin/envy", Allow),
+        (&runs, "./bin/envl", Allow),
+        // env runs a file without a binary's magic through `/bin/sh`.
+        (&runs, "./bin/envt", Defer),
         // env with options, or with a program it may not find, runs something unknown.
         (&runs, "./bin/envs", Defer),
         (&runs, "./bin/nowhere", Defer),
         // A write to the program env finds, before or beside the run.
         (&runs, "printf x > ./py; ./bin/envy", Defer),
+        (&runs, "printf x > ./py; ./bin/envl", Defer),
         (&runs, "./bin/envy | printf x > ./py", Unknown),
         // An interpreter given a script reads it past its `#!` line.
         (&scripts, "printf x > ./py; bash ./bin/script", Allow),
+        // A FIFO a writer feeds is no script `programs` holds.
+        (&scripts, "bash ./bin/pipe", Unknown),
         // A write through another name of the file that runs.
         (
             &runs,
