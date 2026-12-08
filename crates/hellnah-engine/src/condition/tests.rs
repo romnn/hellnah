@@ -516,6 +516,9 @@ fn made_text_reaches_dynamic_code() {
     for (subject, shell, expected) in [
         ("watch", "watch -- date \"$x\"", Truth::Unknown),
         ("watch", "watch date", Truth::No),
+        // A form uv's model does not read is read as a program without a model.
+        ("uv", "uv pip install \"$x\"", Truth::Unknown),
+        ("uv", "uv pip install requests", Truth::No),
         // The environment, inherited by the programs a program starts too.
         ("mytool", "export X=\"$(cat f)\"; mytool", Truth::Unknown),
         (

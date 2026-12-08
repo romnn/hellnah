@@ -38,7 +38,13 @@ pub(super) fn uv(args: &[Arg], stdin: &Stream) -> Behavior {
     if args.first().and_then(Arg::literal) == Some("run") {
         uv_run(args.get(1..).unwrap_or_default(), stdin)
     } else {
-        super::fallback(args)
+        // A form the model does not read may run the text the command makes, as a program
+        // without a model may.
+        let mut behavior = super::fallback(args);
+        if super::gets_made_text(args, stdin) {
+            behavior.facts.push((super::DYNAMIC_CODE, Truth::Unknown));
+        }
+        behavior
     }
 }
 

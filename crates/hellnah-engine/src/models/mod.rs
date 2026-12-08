@@ -327,9 +327,7 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
         Child::Command { argv, .. } => argv.first().is_none_or(|word| word.literal().is_none()),
     });
     let reports = behavior.facts.iter().any(|&(fact, _)| fact == DYNAMIC_CODE);
-    let gets_made_text = *invocation.stdin == Stream::Produced
-        || invocation.args.iter().any(|arg| arg.literal().is_none());
-    if !reports && gets_made_text && (opaque || !model) {
+    if !reports && gets_made_text(invocation.args, invocation.stdin) && (opaque || !model) {
         behavior.facts.push((DYNAMIC_CODE, Truth::Unknown));
     }
     behavior
@@ -402,6 +400,12 @@ pub(crate) fn leading_words(args: &[Arg]) -> Subcommand {
 /// runs, such as a download piped into a shell or `eval "$cmd"`, rather than code written out
 /// in the command or kept in a file.
 pub(crate) const DYNAMIC_CODE: &str = "dynamic_code";
+
+/// Returns whether a program gets text the command makes while it runs, through its stdin or a
+/// word the walk cannot read.
+pub(crate) fn gets_made_text(args: &[Arg], stdin: &Stream) -> bool {
+    *stdin == Stream::Produced || args.iter().any(|arg| arg.literal().is_none())
+}
 
 /// Returns whether a path names the process's own stdin.
 pub(crate) fn is_stdin(path: &str) -> bool {
