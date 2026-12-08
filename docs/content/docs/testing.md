@@ -45,7 +45,8 @@ examples = [
 - **The scenario's fields** are the hook's inputs: `cwd`, the call's working directory; `workspace`,
   the directory the session started in; `home`, `path`, `cdpath` and `tmpdir`, the values of
   `HOME`, `PATH`, `CDPATH` and `TMPDIR`; `environment`, the values of `GH_REPO`, `GH_HOST`,
-  `GH_PROMPT_DISABLED` and `XDG_CONFIG_HOME`, such as `environment = { GH_PROMPT_DISABLED = "1" }`;
+  `GH_PROMPT_DISABLED`, `SHELL` and `XDG_CONFIG_HOME`, such as
+  `environment = { GH_PROMPT_DISABLED = "1" }`;
   `exported`, the names of other environment variables; and `fixture`, the files that exist
   (`paths`, `executables`, `links`, `devices`, `fifos`, `scripts`, executables with their first
   line such as `{ "/w/run" = "#!/bin/sh" }`, `files`, files with what they hold such as

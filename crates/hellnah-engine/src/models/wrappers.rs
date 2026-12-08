@@ -179,7 +179,7 @@ fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
             spawn: Spawn {
                 cwd,
                 own_path: true,
-                detached: false,
+                ..Spawn::INHERIT
             },
         }])
     }
@@ -425,7 +425,7 @@ fn watch(args: &[Arg]) -> Behavior {
     let code = texts.map_or(Stream::Unknown, |texts| Stream::Literal(texts.join(" ")));
     Behavior::wrapper(vec![Child::Code {
         code,
-        dialects: vec![Dialect::Sh],
+        shell: Shell::Named(Dialect::Sh),
         spawn: Spawn::INHERIT,
     }])
 }
@@ -631,17 +631,20 @@ fn systemd_run(args: &[Arg]) -> Behavior {
             spawn: Spawn {
                 cwd,
                 own_path: true,
-                detached: false,
+                ..Spawn::INHERIT
             },
         },
     ])
 }
 
-/// `screen -dm [-S NAME] COMMAND`, which starts a detached session that runs the command, and
-/// waits for it with `-Dm`.
+/// `screen [-dm] [-S NAME] COMMAND`, which starts a session that runs the command, detached
+/// with `-dm`, and in a new window of the current session inside one.
 ///
-/// screen reads a value attached to `-S` its own way, so a bundle with letters after `S`, such
-/// as `-dmSm`, is opaque.
+/// Only the forms whose command screen's own parser surely finds are read: bundles of `d`, `D`
+/// and `m` with at most one `S` at their end, which takes the next word as the session's name,
+/// and a command of two words or more after `-d` or `-D`, which screen may take as a session
+/// otherwise.
+/// Without `-D`, which waits, the call may return while the command runs.
 ///
 /// screen also runs its startup files, `/etc/screenrc` and `~/.screenrc`, which are trusted as
 /// the user's own configuration, as tmux's are, while `-c FILE` names another and is opaque
@@ -656,20 +659,20 @@ fn screen(args: &[Arg]) -> Behavior {
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
         return opaque("screen options the model does not read");
     };
-    let attached = parsed.items.iter().any(
-        |item| matches!(item, Item::Flag { option, word, .. } if option.is("S") && !word.ends_with('S')),
-    );
+    let plain_bundles = parsed.items.iter().all(|item| match item {
+        Item::Flag { word, .. } => {
+            word.matches('S').count() == 0 || word.ends_with('S') && word.matches('S').count() == 1
+        }
+        Item::Operand(_) | Item::EndOfOptions => true,
+    });
     let words = command(&parsed);
-    // Without `-m`, `-d` and `-D` act on a running session, which the operand names, and so may
-    // `-S` with nothing to run.
-    if attached
-        || (parsed.has("d") || parsed.has("D")) && !parsed.has("m")
-        || parsed.has("S") && words.is_empty()
-    {
-        return opaque("screen options the model does not read");
+    let detaches = parsed.has("d") || parsed.has("D");
+    // Without `-m`, `-d` and `-D` act on a running session, which an operand may name.
+    if !plain_bundles || words.is_empty() || detaches && (!parsed.has("m") || words.len() < 2) {
+        return opaque("screen runs a command the model cannot place");
     }
     // The command's input is the session's terminal.
-    start(words, &Stream::Unknown, parsed.has("d"))
+    start(words, &Stream::Unknown, !parsed.has("D"))
 }
 
 /// `script -c CODE [FILE]`, which runs the code in a new terminal and writes what it shows to

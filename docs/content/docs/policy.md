@@ -343,7 +343,8 @@ it.
 or `harness` for none: a `command`, or an `access` and a `path` for a file tool. A rule needs an
 example that surely reaches `then`, and one that reaches `else` if it has one. They run when you
 run `hellnah test`, in a fixed context: working directory and workspace `/w`, home `/h`, `PATH`
-set to `/usr/bin:/bin`, and an empty filesystem unless the policy declares a `[fixture]`:
+set to `/usr/bin:/bin`, `SHELL` to `/bin/bash`, and an empty filesystem unless the policy declares
+a `[fixture]`:
 
 ```toml
 [fixture]

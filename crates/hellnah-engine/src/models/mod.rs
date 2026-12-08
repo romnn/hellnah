@@ -281,10 +281,10 @@ pub(crate) enum Child {
         stdin: Stream,
         spawn: Spawn,
     },
-    /// Shell code, run by a new shell, which may read it in any of these dialects.
+    /// Shell code, run by a new shell.
     Code {
         code: Stream,
-        dialects: Vec<Dialect>,
+        shell: Shell,
         spawn: Spawn,
     },
     /// Code the engine cannot analyze.
@@ -320,6 +320,9 @@ pub(crate) struct Spawn {
     /// Whether the child may still run once the call returns, beside whatever the command runs
     /// next, as a job started with `&` does.
     pub(crate) detached: bool,
+    /// Whether the child gets an environment the walk does not know, such as a server's, in
+    /// which every variable may hold anything.
+    pub(crate) environment_unknown: bool,
 }
 
 impl Spawn {
@@ -328,16 +331,17 @@ impl Spawn {
         cwd: ChildCwd::Inherit,
         own_path: false,
         detached: false,
+        environment_unknown: false,
     };
 }
 
-/// The shell that runs a launcher's code.
-#[derive(Clone, Copy, Debug)]
+/// The shell that runs a child's code.
+#[derive(Clone, Debug)]
 pub(crate) enum Shell {
-    /// `/bin/sh`.
-    Sh,
-    /// The user's shell, `$SHELL` or tmux's `default-shell`, which the walk reads as bash and as
-    /// zsh, as it reads the shell the harness runs.
+    /// A shell the program names, such as `/bin/sh`.
+    Named(Dialect),
+    /// The user's shell, which `$SHELL` names, as flock, script and tmux's `default-shell` take
+    /// it.
     User,
 }
 
@@ -347,15 +351,7 @@ pub(crate) fn code(word: &Arg, shell: Shell, spawn: Spawn) -> Child {
     let code = word
         .literal()
         .map_or(Stream::Produced, |text| Stream::Literal(text.to_owned()));
-    let dialects = match shell {
-        Shell::Sh => vec![Dialect::Sh],
-        Shell::User => vec![Dialect::Bash, Dialect::Zsh],
-    };
-    Child::Code {
-        code,
-        dialects,
-        spawn,
-    }
+    Child::Code { code, shell, spawn }
 }
 
 /// The working directory of a child.

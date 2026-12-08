@@ -77,8 +77,8 @@ impl World {
     }
 
     /// The world rule examples run in: workspace and working directory `/w`, home `/h`,
-    /// `PATH` set to `/usr/bin:/bin`, `CDPATH` unset, no other variable in the environment but
-    /// the one naming the workspace, and the policy's fixture.
+    /// `PATH` set to `/usr/bin:/bin`, `SHELL` to `/bin/bash`, `CDPATH` unset, no other variable
+    /// in the environment but the one naming the workspace, and the policy's fixture.
     pub(crate) fn example(policy: &Policy) -> Self {
         Self::example_in(policy, None)
     }
@@ -89,7 +89,8 @@ impl World {
             home: Some("/h".to_owned()),
             path: Some("/usr/bin:/bin".to_owned()),
             project_dir: Some("/w".to_owned()),
-            names: ["HOME", "PATH", "CLAUDE_PROJECT_DIR"]
+            values: [("SHELL".to_owned(), "/bin/bash".to_owned())].into(),
+            names: ["HOME", "PATH", "SHELL", "CLAUDE_PROJECT_DIR"]
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
@@ -382,6 +383,7 @@ mod tests {
             workspace: Some("/w".to_owned()),
             home: Some("/h".to_owned()),
             path: Some("/usr/bin:/bin".to_owned()),
+            environment: Some([("SHELL".to_owned(), "/bin/bash".to_owned())].into()),
             ..ContextToml::default()
         };
         let policy = Policy::parse("").map_err(|err| err.to_string())?;

@@ -11,15 +11,17 @@
 //!
 //! The commands that start a pane or a job run their shell command, in every command of a
 //! sequence, and `tmux -c` runs its own.
-//! A pane runs it with tmux's `default-shell`, read as bash and as zsh, and a job with
-//! `/bin/sh`, both with the server's environment, whose `PATH` the walk does not know.
+//! A pane runs it with tmux's `default-shell`, read as the shell `$SHELL` names, and a job with
+//! `/bin/sh`, both with the server's environment, none of whose variables the walk knows.
 //! Any other way a call may run a shell command makes it opaque: a format, whose `#()` runs
-//! one and whose `E:` and `T:` modifiers expand options that may hold one, a word whose text is
-//! unknown, which may be such a format, or control mode, which reads commands from stdin.
+//! one and whose modifiers, such as `E:` and `T:`, expand options that may hold one, a word
+//! whose text is unknown, which may be such a format, or control mode, which reads commands from
+//! stdin.
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, parse, short};
 use super::{Behavior, Child, ChildCwd, Leading, Shell, Spawn, code, fallback, literal};
 use crate::execution::{Arg, Stream, Subcommand};
+use crate::request::Dialect;
 
 /// tmux's global options, before its first command: `2c:CDdf:hlL:NqS:T:uUvV`.
 const GLOBAL: &[Opt] = &[
@@ -114,7 +116,8 @@ const COMMANDS: &[Command] = &[
             ..pane(POPUP)
         },
     ),
-    plain("display-panes", Some("displayp")),
+    // It runs its tmux command once a pane is chosen.
+    delegate("display-panes", Some("displayp")),
     plain("find-window", Some("findw")),
     plain("has-session", Some("has")),
     launch(
@@ -226,7 +229,8 @@ struct Launch {
     format_with: &'static [&'static str],
     /// Whether it also runs tmux commands.
     delegates: bool,
-    shell: Shell,
+    /// Whether `default-shell` runs one operand, rather than `/bin/sh`.
+    user_shell: bool,
     /// Whether several operands are a command and its arguments, which tmux runs without a
     /// shell.
     argv: bool,
@@ -258,7 +262,7 @@ const fn pane(options: &'static [Opt]) -> Launch {
         unread: &["e"],
         format_with: &[],
         delegates: false,
-        shell: Shell::User,
+        user_shell: true,
         argv: true,
         expands: &[],
         caller_directory: true,
@@ -284,7 +288,7 @@ const fn job(options: &'static [Opt]) -> Launch {
         unread: &[],
         format_with: &[],
         delegates: false,
-        shell: Shell::Sh,
+        user_shell: false,
         argv: false,
         expands: &['#'],
         caller_directory: true,
@@ -546,10 +550,9 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
     // A call that may run a command it does not name, through a word the walk cannot read, a
     // sequence, a command that runs others, a launch the model does not read, a format or
     // control mode, is opaque.
-    let formats = words.iter().any(|word| {
-        word.literal()
-            .is_none_or(|text| ["#(", "#{E:", "#{T:"].iter().any(|job| text.contains(job)))
-    });
+    let formats = words
+        .iter()
+        .any(|word| word.literal().is_none_or(runs_formats));
     let partial = matches!(behavior.subcommand, Subcommand::Partial(_));
     if partial || delegates || unread || formats || parsed.has("C") {
         behavior.children.push(Child::Opaque(
@@ -557,6 +560,21 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         ));
     }
     behavior
+}
+
+/// Returns whether a word holds a format that may run a shell command: `#()`, or a `#{…}` whose
+/// modifiers may expand an option's value as a format again, as `E:` and `T:` do, which the
+/// model takes any list of several modifiers to do too.
+fn runs_formats(text: &str) -> bool {
+    text.contains("#(")
+        || text.match_indices("#{").any(|(at, _)| {
+            let rest = text.get(at + 2..).unwrap_or_default();
+            let modifiers = match rest.find([':', '}']) {
+                Some(end) if rest.get(end..=end) == Some(":") => rest.get(..end),
+                Some(_) | None => None,
+            };
+            modifiers.is_some_and(|modifiers| modifiers.contains([';', 'E', 'T']))
+        })
 }
 
 /// A call's commands, from its first on, split as tmux splits them.
@@ -692,11 +710,19 @@ fn launched(launch: &Launch, args: &[Arg]) -> Option<Vec<Child>> {
         Waits::Unless(name) => parsed.has(name),
         Waits::With(name) => !parsed.has(name),
     };
-    // A pane or a job gets the server's environment, so the walk does not know its `PATH`.
+    // A pane or a job gets the server's environment, so the walk knows none of its variables,
+    // `PATH` among them.
     let spawn = Spawn {
         cwd,
         own_path: true,
         detached,
+        environment_unknown: true,
+    };
+    // tmux's `default-shell` is `$SHELL` unless its configuration says otherwise.
+    let shell = if launch.user_shell {
+        Shell::User
+    } else {
+        Shell::Named(Dialect::Sh)
     };
     let operands: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
     match operands.as_slice() {
@@ -707,7 +733,7 @@ fn launched(launch: &Launch, args: &[Arg]) -> Option<Vec<Child>> {
             let expanded = word
                 .literal()
                 .is_some_and(|text| text.contains(launch.expands));
-            (!expanded).then(|| vec![code(word, launch.shell, spawn)])
+            (!expanded).then(|| vec![code(word, shell, spawn)])
         }
         words => Some(vec![Child::Command {
             argv: words.to_vec(),
