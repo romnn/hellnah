@@ -317,13 +317,13 @@ impl<'a> Walk<'a> {
             )
         })?;
         self.expect(&comprehension.iter_range, Type::Strings)?;
-        // A variable never hides a built-in name, so a name means the same everywhere in a
-        // condition.
-        if names::is_built_in(&comprehension.iter_var) {
+        // A variable never hides a name or a namespace, so a name means the same everywhere in
+        // a condition. A predicate's name is free, since a call resolves it apart.
+        if names::is_name(&comprehension.iter_var) {
             return Err(reject(
                 node,
                 format!(
-                    "`{}` is a built-in name; give the variable another",
+                    "`{}` is a name a condition reads; give the variable another",
                     comprehension.iter_var
                 ),
             ));

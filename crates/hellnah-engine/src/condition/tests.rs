@@ -218,12 +218,12 @@ fn conditions_outside_the_subset_do_not_load() {
         (
             "args.exists(git, git.force)",
             &push,
-            "`git` is a built-in name; give the variable another",
+            "`git` is a name a condition reads; give the variable another",
         ),
         (
             "args.exists(read_only, read_only == \"x\")",
             &push,
-            "`read_only` is a built-in name; give the variable another",
+            "`read_only` is a name a condition reads; give the variable another",
         ),
         ("args.exists(a, flag(a))", &push, "changes with the list"),
         (
@@ -1381,6 +1381,13 @@ fn values_and_flags_are_read_from_the_parse() {
             "gh pr merge",
             "gh pr merge 12 --body x --bogus",
             Truth::Unknown,
+        ),
+        // A variable may take a predicate's name, which a call resolves apart.
+        (
+            "flags.all(flag, flag in [\"--squash\"])",
+            "gh pr merge",
+            "gh pr merge 12 --squash",
+            Truth::Yes,
         ),
         // A negation is its own option, which an allow names itself.
         (

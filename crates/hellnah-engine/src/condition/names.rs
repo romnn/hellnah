@@ -337,13 +337,15 @@ pub(crate) fn is_location(name: &str) -> bool {
     crate::policy::BUILT_IN_LOCATIONS.contains(&name) || name == crate::policy::PROGRAMS
 }
 
+/// Returns whether a condition reads a word as a name, or as the namespace of one such as
+/// `git` in `git.force`.
+pub(crate) fn is_name(name: &str) -> bool {
+    EVERY_CALL.iter().any(|(every, ..)| *every == name) || NAMESPACES.contains(&name)
+}
+
 /// The names built into hellnah, which no `[let]` list may take.
 pub(crate) fn is_built_in(name: &str) -> bool {
-    name == WRITABLE
-        || EVERY_CALL.iter().any(|(every, ..)| *every == name)
-        || NAMESPACES.contains(&name)
-        || is_location(name)
-        || Predicate::named(name).is_some()
+    name == WRITABLE || is_name(name) || is_location(name) || Predicate::named(name).is_some()
 }
 
 /// Returns the name a spelling such as `git.force` stands for and its type, or why the subject
