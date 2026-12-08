@@ -247,7 +247,7 @@ const RG_OPTIONS: &[Opt] = &[
 /// `--count`, sets rg's mode, so with both it may search.
 /// A configuration file that `RIPGREP_CONFIG_PATH` names can add any option, so it makes the
 /// run opaque, while `--pre-glob`, `--search-zip` and every option the model does not list
-/// make its effects unknown.
+/// make its effects unknown and leave what it runs unread, such as the program `--pre` names.
 fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
     const SEARCHES: &[&str] = &[
         "count",
@@ -257,7 +257,10 @@ fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
         "json",
     ];
     let Some(parsed) = gnu(args, RG_OPTIONS) else {
-        return fallback_tree(args);
+        return Behavior {
+            unread: true,
+            ..fallback_tree(args)
+        };
     };
     let listing = parsed.has("files");
     let types = parsed.has("type-list");

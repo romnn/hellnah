@@ -33,12 +33,11 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
 /// Returns the behavior of `uv`, which may build and run project code of its own before the
 /// command it runs, so it is no plain wrapper.
 pub(super) fn uv(args: &[Arg], stdin: &Stream) -> Behavior {
-    // Only `uv run` runs a command; the model owns every other form too, which the fallback
-    // describes.
+    // The model reads only `uv run`, though it owns every other form too.
     if args.first().and_then(Arg::literal) == Some("run") {
         uv_run(args.get(1..).unwrap_or_default(), stdin)
     } else {
-        super::fallback(args)
+        super::unread(args)
     }
 }
 
@@ -85,6 +84,8 @@ fn run(command: Vec<Arg>, stdin: &Stream) -> Behavior {
 /// a Python module with `--module`, a Python script with `--script`, and in the directory
 /// `--directory` names.
 ///
+/// A command `-` is a Python script read from stdin, and a URL one uv downloads, so either is
+/// opaque, and a download is code the command makes.
 /// Unlike the other wrappers it is a run of its own, which an allow must cover.
 fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
     const OPTIONS: &[Opt] = &[
@@ -125,12 +126,19 @@ fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
         return Behavior::nothing();
     }
     let mut words = command(&parsed);
-    if words.is_empty() {
+    let Some(first) = words.first() else {
         return Behavior::nothing();
+    };
+    if first.literal().is_some_and(|word| word.contains("://")) {
+        return Behavior {
+            facts: vec![(super::DYNAMIC_CODE, Truth::Yes)],
+            ..opaque("uv run downloads a script and runs it")
+        };
     }
     if parsed.has("module") {
         words.splice(0..0, [literal("python"), literal("-m")]);
-    } else if parsed.has("script") {
+    } else if parsed.has("script") || words.first().and_then(Arg::literal) == Some("-") {
+        // uv runs `-` as a Python script read from stdin, as `--script` runs its file.
         words.insert(0, literal("python"));
     }
     let cwd = parsed

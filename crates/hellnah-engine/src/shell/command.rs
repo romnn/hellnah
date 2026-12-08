@@ -828,7 +828,12 @@ impl Walker<'_, '_> {
                 .collect();
             specs.extend(fallback(&values).effects);
         }
-        if !builtin && state.passes_made_text(&self.context.exported) {
+        // A model describes the program it is named after, which only a trusted file is, so
+        // another file may run as code the text the command makes.
+        let vouched = self.trusted(&identity);
+        if (!vouched && models::gets_made_text(args, stdin))
+            || (!builtin && state.passes_made_text(&self.context.exported))
+        {
             may_run_made_text(&mut facts);
         }
         // A variable set for the program alone may change what it does.
@@ -848,8 +853,6 @@ impl Walker<'_, '_> {
             leading: behavior.leading,
             identity,
         };
-        // A model describes the program it is named after, which only a trusted file is.
-        let vouched = self.trusted(&program.identity);
         // Only the program a model describes looks its repository up as the model says.
         let repository = behavior.repository.as_ref().filter(|_| vouched);
         let from_path: Vec<(&'static str, Identity)> = behavior

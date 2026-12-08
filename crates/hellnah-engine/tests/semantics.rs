@@ -323,12 +323,19 @@ fn a_listed_option_matches_its_value() -> Result<()> {
     Ok(())
 }
 
-/// A program without a model, or one that runs a command its model does not spell out, may run
-/// the text the command makes as code, so `dynamic_code` is unknown there and never `no`.
+/// A program without a model, one that runs a command its model does not spell out, or a file
+/// the policy does not trust may run the text the command makes as code, so `dynamic_code` is
+/// unknown there and never `no`.
 #[gtest]
 fn unread_programs_may_run_made_code() -> Result<()> {
     let policy = Policy::parse(
         r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/cat"]
+
         [[rule]]
         command = "*"
         when = "dynamic_code"
@@ -343,6 +350,7 @@ fn unread_programs_may_run_made_code() -> Result<()> {
         ("node build.js", Defer),
         ("cargo test", Defer),
         ("cat \"$file\"", Defer),
+        ("./cat \"$file\"", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
