@@ -645,10 +645,11 @@ fn systemd_run(args: &[Arg]) -> Behavior {
 fn screen(args: &[Arg]) -> Behavior {
     // screen places its command in many ways, so the model reads only the two forms agents
     // write. With `-d`, screen takes a sole word as a session to act on, so a command has two
-    // words or more.
+    // words or more. The name is literal, since an expansion may give none or several words,
+    // which would move the command.
     let words = match args {
         [Arg::Literal(flag), rest @ ..] if flag == "-dm" => rest,
-        [Arg::Literal(flag), _, rest @ ..] if flag == "-dmS" => rest,
+        [Arg::Literal(flag), Arg::Literal(_), rest @ ..] if flag == "-dmS" => rest,
         _ => return opaque("screen runs a command the model cannot place"),
     };
     match words {

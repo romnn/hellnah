@@ -3639,6 +3639,8 @@ fn unread_launches_are_unknown() -> Result<()> {
         ("screen git clean -fd", Unknown),
         ("screen -S a -S b git clean -fd", Unknown),
         ("screen -dDm git clean -fd", Unknown),
+        // An expansion may give none or several words, which moves the command.
+        ("screen -dmS $name cat a", Unknown),
         ("screen -dmSS x git clean -fd", Unknown),
         ("screen -S build", Unknown),
         ("screen -dm build", Unknown),
