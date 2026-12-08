@@ -213,14 +213,19 @@ impl State {
     /// The shell exports every variable it started with, those in `exported`, so assigning or
     /// unsetting one changes the environment, as exporting any variable does.
     /// Any other assignment stays in the shell, unless the name may be one the shell reads.
-    pub(crate) fn environment_changed(&self, exported: &BTreeSet<String>) -> bool {
+    /// A variable the policy calls plain changes nothing.
+    pub(crate) fn environment_changed(
+        &self,
+        exported: &BTreeSet<String>,
+        plain: &BTreeSet<String>,
+    ) -> bool {
         let inherited = |name: &&String| exported.contains(*name) || may_be_special(name);
         self.clobbered
             || self
                 .exported
                 .iter()
                 .chain(self.vars.keys().filter(inherited))
-                .any(|name| !matches!(name.as_str(), "PWD" | "OLDPWD"))
+                .any(|name| !matches!(name.as_str(), "PWD" | "OLDPWD") && !plain.contains(name))
     }
 
     /// Returns whether programs this shell starts may get text the command makes, which they

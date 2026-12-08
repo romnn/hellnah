@@ -52,6 +52,9 @@ One file of the policy holds a `[settings]` table: how the hook runs, rather tha
 programs = ["/bin/*", "/usr/bin/*", "/usr/local/bin/*", "/opt/homebrew/Cellar/*/*/bin/*"]
 # Every decision is appended here, one JSON object per line.
 log = "~/.local/state/hellnah/decisions.jsonl"
+# Variables that change what no command does, so `RUST_LOG=debug cargo test` is decided as
+# `cargo test` is.
+plain_variables = ["RUST_LOG", "NO_COLOR", "CI"]
 
 # A harness in log-only mode is told nothing: the call goes on, and the decision is only logged.
 [settings.codex]
@@ -61,6 +64,10 @@ mode = "log_only"
 - `programs`: the files an allow may run. A policy with an allow rule needs it.
 - `log`: an absolute path, or one under `~/`. `hellnah` logs every call it decides while it is
   set, and [log-only mode]({{< ref "log-only.md" >}}) shows what each line holds.
+- `plain_variables`: variables whose assignment, before a program's name or in the shell, changes
+  what no command does. Any other assignment keeps a command from being allowed, since a variable
+  may change which code a program runs. The list cannot hold a variable the shell or the dynamic
+  loader reads to decide what runs, such as `PATH`, `IFS`, `BASH_ENV` or `LD_PRELOAD`.
 - `[settings.<harness>]`, for `claude`, `codex`, `agy`, `opencode` and `pi`: `mode` is `"answer"`,
   the default, or `"log_only"`, which needs `log`.
 

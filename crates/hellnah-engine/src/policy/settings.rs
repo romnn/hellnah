@@ -1,5 +1,6 @@
 //! The `[settings]` table: how the hook runs, as opposed to what the rules decide.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -32,6 +33,10 @@ pub struct Settings {
     pub log: Option<String>,
     /// The files an allow may run, which become the built-in `programs` location.
     pub(super) programs: Option<Vec<String>>,
+    /// Environment variables that change what no command does, such as `RUST_LOG`, whose
+    /// assignment leaves a command as decidable as without it.
+    #[serde(default)]
+    pub(crate) plain_variables: BTreeSet<String>,
     /// Claude Code's settings.
     #[serde(default)]
     pub claude: HarnessSettings,
@@ -64,6 +69,12 @@ impl Settings {
                 return Err(format!("log {log:?} must not be a `*.toml` file"));
             }
         }
+        if let Some(name) = self.plain_variables.iter().find(|name| !may_be_plain(name)) {
+            return Err(format!(
+                "plain_variables cannot hold {name:?}: it is no variable name, or the shell or \
+                 the loader reads it to decide what runs"
+            ));
+        }
         let harnesses = [
             ("claude", self.claude),
             ("codex", self.codex),
@@ -82,4 +93,30 @@ impl Settings {
         }
         Ok(())
     }
+}
+
+/// Returns whether a policy may declare a variable plain: a variable name that neither the shell
+/// nor the dynamic loader reads to decide what runs.
+fn may_be_plain(name: &str) -> bool {
+    const SHELL: &[&str] = &[
+        "BASH_ENV",
+        "BASHOPTS",
+        "ENV",
+        "FIGNORE",
+        "GLOBIGNORE",
+        "POSIXLY_CORRECT",
+        "PROMPT_COMMAND",
+        "PS4",
+        "SHELLOPTS",
+        "ZDOTDIR",
+    ];
+    let mut characters = name.chars();
+    characters
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+        && !crate::shell::shell_reads(name)
+        && !SHELL.contains(&name)
+        && !name.starts_with("LD_")
+        && !name.starts_with("DYLD_")
 }

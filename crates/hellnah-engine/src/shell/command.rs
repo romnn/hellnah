@@ -799,6 +799,13 @@ impl Walker<'_, '_> {
         stdin: &Stream,
     ) -> ProgramRun {
         let name = word.rsplit('/').next().unwrap_or(word);
+        // A variable the policy calls plain changes nothing a program does.
+        let assigned: Vec<(String, Value)> = assigned
+            .iter()
+            .filter(|(name, _)| !self.plain_variables().contains(name))
+            .cloned()
+            .collect();
+        let assigned = assigned.as_slice();
         let names: Vec<String> = assigned.iter().map(|(name, _)| name.clone()).collect();
         let behavior = models::behavior(&Invocation {
             name,
@@ -806,7 +813,7 @@ impl Walker<'_, '_> {
             stdin,
             exported: &self.context.exported,
             assigned: &names,
-            environment_changed: state.environment_changed(&self.context.exported),
+            environment_changed: self.environment_changed(&state),
         });
         let mut specs = behavior.effects.clone();
         let mut facts = behavior.facts.clone();
@@ -894,11 +901,7 @@ impl Walker<'_, '_> {
         // reads without it.
         let reaches_children = !assigned.is_empty() && !behavior.children.is_empty();
         // A builtin runs in the shell, which no environment variable redirects.
-        if !builtin
-            && (shell_reads_one
-                || reaches_children
-                || state.environment_changed(&self.context.exported))
-        {
+        if !builtin && (shell_reads_one || reaches_children || self.environment_changed(&state)) {
             self.opaque_child(
                 &mut state,
                 "the command sets environment variables, which can change what a program runs",
@@ -1057,7 +1060,7 @@ impl Walker<'_, '_> {
         let Identity::File(Place::Exact(git)) = identity else {
             return None;
         };
-        let moved = state.environment_changed(&self.context.exported)
+        let moved = self.environment_changed(state)
             || self
                 .context
                 .exported
@@ -1101,10 +1104,7 @@ impl Walker<'_, '_> {
         program: &str,
         assigned: &[(String, Value)],
     ) -> Option<GhEnvironment> {
-        if program != "gh"
-            || !assigned.is_empty()
-            || state.environment_changed(&self.context.exported)
-        {
+        if program != "gh" || !assigned.is_empty() || self.environment_changed(state) {
             return None;
         }
         // gh takes an empty value as unset.
