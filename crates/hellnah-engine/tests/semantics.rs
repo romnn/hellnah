@@ -387,6 +387,16 @@ fn gh_extensions_are_opaque() -> Result<()> {
         ("gh extension install owner/gh-x", Unknown),
         // An extension named `help` replaces gh's.
         ("gh help pr", Unknown),
+        // Groups nest, and an alias may sit under the inner one too.
+        ("gh repo autolink list", Allow),
+        ("gh repo autolink mine", Unknown),
+        ("gh repo deploy-key", Allow),
+        // A command gh may not read as its own.
+        ("gh \"$verb\"", Unknown),
+        ("gh --help my-extension", Unknown),
+        ("gh --version", Allow),
+        // Browsing extensions can install one.
+        ("gh extension browse", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
