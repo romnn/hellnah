@@ -380,9 +380,11 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     let opaque = behavior.unread
         || behavior.children.iter().any(|child| match child {
             Child::Opaque(_) => true,
-            Child::Code { code, .. } => !matches!(code, Stream::Literal(_)),
-            Child::Command { argv, own_path, .. } => {
-                *own_path || argv.first().is_none_or(|word| word.literal().is_none())
+            Child::Code { code, spawn, .. } => {
+                spawn.own_path || !matches!(code, Stream::Literal(_))
+            }
+            Child::Command { argv, spawn, .. } => {
+                spawn.own_path || argv.first().is_none_or(|word| word.literal().is_none())
             }
         });
     let reports = behavior.facts.iter().any(|&(fact, _)| fact == DYNAMIC_CODE);
