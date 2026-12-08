@@ -1,0 +1,26 @@
+# A policy that writes `when` in every form of TOML string, which `task editors:check` checks the
+# injection query against.
+
+[[rule]]
+command = "git push"
+when = 'git.force && !git.pinned_lease'
+then = "deny"
+
+[[rule]]
+command = "gh pr merge"
+when = '''
+  flag("--squash")
+  && gh.repo in squash_repos
+'''
+then = "allow"
+
+[[rule]]
+access = "write"
+when = "inside(workspace) && \"a\" == \"a\""
+then = "ask"
+
+[[rule]]
+command = "x"
+when = """
+  flag("-y")"""
+then = "ask"

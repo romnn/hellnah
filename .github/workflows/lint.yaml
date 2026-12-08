@@ -60,3 +60,17 @@ jobs:
             - run: mise install task typos
             - name: Spellcheck
               run: task spellcheck
+
+    editors:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v7
+            - uses: jdx/mise-action@v5
+              with:
+                  install: false
+                  cache: true
+                  env: false
+            - run: mise install task uv tree-sitter
+            - name: Check the tree-sitter queries
+              run: task editors:check
