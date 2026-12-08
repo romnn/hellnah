@@ -317,7 +317,12 @@ then = "deny"
 
 Arithmetic, `?:`, `has()`, indexing such as `args[0]` and building strings fail the load, as do a
 name the subject does not provide, a value of the wrong type and a pattern that does not compile.
-A misspelled or misplaced name therefore never leaves a rule silently unable to answer.
+A misspelled or misplaced name therefore never leaves a rule silently unable to answer, and a
+retired name fails with what replaces it.
+
+Options are checked only for their form: `flag("--sqaush")` loads on `gh pr merge`, and is never
+given. Give the rule an example that uses each option its `when` names, so a misspelling shows as
+an example that fails or a branch no example reaches.
 
 On a file-tool call, a `"*"` rule's `flag()`, `arg()` and `dynamic_code` are false, `flags` is empty,
 `value()` is `""` and `args` is unknown.

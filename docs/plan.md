@@ -128,8 +128,8 @@ A transparent wrapper such as `timeout 5` or `nice` is not an execution of its o
 It contributes only its own effects, so an allow for `git branch --show-current` also covers
 `timeout 5 git branch --show-current`.
 
-Rules have no order and no priority. An exception is written as two rules that test the same fact
-in opposite ways (`allow gh api if read_only`, `ask_user gh api unless read_only`).
+Rules have no order and no priority. An exception is written as one rule's `else`, as in
+`command = "gh api"` with `when = "read_only"`, `then = "allow"` and `else = "ask"`.
 
 ### The walk
 
@@ -211,20 +211,16 @@ parser rejects is opaque.
 A command model says what one program does with its argv, and is the only place spelling lives.
 Models are compiled into the binary, not configured. Each model turns an argv and its context into:
 
-- **facts:** named, typed meanings, such as `force` for `git push` (from `-f`, `--force`, bundled
-  `-fu`, an abbreviation such as `--forc`, or a `+refspec` operand, including after `--`), and
-  `unpinned_lease` separately, for a `--force-with-lease` whose expected value a fetch or a ref
-  can move, unknown for one that expects an object id, full or abbreviated; or `read_only` for `gh api`, proven by the same checks as the
-  current Python hook. git also reads `interactive` (`add -p`, `commit -p`, `stash -p` and kin),
-  `abort` (`rebase --abort` and kin), `changes_branches` (`branch -d`, `-m`, `-u` and kin) and
-  `sets_identity` (`commit --author`, `-c user.*`, a `GIT_AUTHOR_*` assignment, `git config
-  user.email …`); gh reads `delete_branch` for `pr merge` and `watch` for `pr checks` and
-  `run watch`; kubectl reads `read_only`, `yes` only for a fixed list of reading commands, and
-  `reads_secrets`, for `get` of secrets in an output that shows their data; tmux reads
-  `kills_default_server`, yes for `kill-server` or an unambiguous prefix of it anywhere in a
-  command sequence sent to the default server and unknown for every other call, since aliases,
-  config files, nested commands, the end of the last session and a socket that leads to the
-  default one can stop it too;
+- **facts:** named, typed meanings in the program's namespace, such as `git.force` for `git push`
+  (from `-f`, `--force`, bundled `-fu`, or a `+refspec` operand, including after `--`), and
+  `git.pinned_lease`, whether it forces only through leases that pin what the remote ref must be;
+  or `read_only`, which every call has, proven for `gh api` by the same checks as the current
+  Python hook. git also reads `git.hard` for `reset`,
+  `git.discards_changes` for `checkout`, `restore`, `switch` and `checkout-index`,
+  `git.changes_branches` (`branch -d`, `-m`, `-u` and kin) and `git.clean_deletes`, and lists
+  `git.config` and `git.env`, the config keys and variables a call sets; kubectl reads
+  `kubectl.reads_secrets`, for `get` of secrets in an output that shows their data. A rule reads
+  an option itself with `flag()`, so no fact repeats one (#131);
 - **path effects:** read, write, delete, execute, list, each on a resolved path, recursive or not;
 - **child executions:** what it runs, with their own context. This covers what the first draft
   called wrappers: `timeout` and `nice` run their operand; `env` runs its operand with assignments,
@@ -243,7 +239,7 @@ runs, such as a download piped into a shell, a process substitution, or an expan
 `bash -c` or `eval`. Code written out in the command or kept in a file is not dynamic, and neither
 is a command name that is not literal: expansion makes words, not shell syntax, so it runs an
 unknown program, which is opaque. The fact is `yes` even though the code itself is opaque, so a policy can
-ask about it with `run = "*"`.
+ask about it with `command = "*"`.
 
 Most models are a table: flags with aliases, which take values, the argument convention (GNU, git,
 pflag) and which operands are paths with which effect. A model that needs more, such as `gh api`'s
@@ -380,65 +376,81 @@ without a `*.toml` file. Rules have no order, so neither do the files. There is 
 and subdirectories are not read.
 
 ```toml
-[locations]
+[settings]
+programs = ["/bin/*", "/usr/bin/*"]
+
+[let]
 secrets = ["~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "**/.env", "**/.env.*"]
 writable_roots = ["~/.cache/**", "/srv/cargo-targets/**"]
 
+[fixture]
+executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/timeout"]
+
 [[rule]]
-decision = "always_deny"
-run = "git push"
-if_any = ["force", "unpinned_lease"]
+command = "git push"
+when = "git.force && !git.pinned_lease"
+then = "deny"
 reason = "Force pushes rewrite shared history."
-match = ["git push -fu origin main", "git push -- origin +main", "timeout 5 git push --forc"]
-not_match = ["git push origin main", "git push --follow-tags"]
+examples = [
+  { command = "git push -fu origin main", expect = "deny" },
+  { command = "git push -- origin +main", expect = "deny" },
+  { command = "timeout 5 git push --force", expect = "deny" },
+  { command = "git push --recurse-submodules=no origin main:main", expect = "harness" },
+]
 
 [[rule]]
-decision = "allow"
-run = "gh api"
-if_any = ["read_only"]
-match = ["gh api repos/o/r/pulls"]
-not_match = ["gh api -X POST repos/o/r/issues"]
-
-[[rule]]
-decision = "ask_user"
-run = "gh api"
-unless_any = ["read_only"]
+command = "gh api"
+when = "read_only"
+then = "allow"
+else = "ask"
 reason = "gh api can write through any endpoint."
-match = ["gh api -X POST repos/o/r/issues", "gh api repos/o/r --jq env"]
+examples = [
+  { command = "gh api repos/o/r/pulls", expect = "allow" },
+  { command = "gh api -X POST repos/o/r/issues", expect = "ask" },
+  { command = "gh api repos/o/r --jq env", expect = "ask" },
+]
 
-[[path]]
-decision = "ask_user"
-effect = ["write", "delete"]
-outside = ["workspace", "tmp", "writable_roots"]
-match = ["rm -rf ../x", "echo hi > ~/notes.txt", "find .. -delete", "env -C .. rm -rf x"]
-not_match = ["rm -rf build", "find . -name '*.o' -delete"]
+[[rule]]
+access = ["write", "delete"]
+when = "outside(workspace, tmp, writable_roots)"
+then = "ask"
+reason = "This changes files outside the workspace."
+examples = [
+  { command = "rm -rf ../x", expect = "ask" },
+  { command = "echo hi > ~/notes.txt", expect = "ask" },
+  { command = "env -C .. rm -rf x", expect = "ask" },
+  { command = "rm -rf build", expect = "harness" },
+  { command = "find . -name '*.o' -delete", expect = "harness" },
+]
 
-[[path]]
-decision = "ask_user"
-effect = ["read", "unknown"]
-inside = "secrets"
-match = ["cat $HOME/.ssh/id_ed25519", "scp ~/.ssh/id_ed25519 host:", "bash -c 'head .env'"]
-not_match = ["ls ~/.ssh", "cat README.md"]
+[[rule]]
+access = ["read", "unknown"]
+when = "inside(secrets)"
+then = "ask"
+reason = "This reads secrets."
+examples = [
+  { command = "cat $HOME/.ssh/id_ed25519", expect = "ask" },
+  { command = "scp ~/.ssh/id_ed25519 host:", expect = "ask" },
+  { command = "bash -c 'head .env'", expect = "ask" },
+  { command = "ls ~/.ssh", expect = "harness" },
+  { command = "cat README.md", expect = "harness" },
+]
 ```
 
-- **`run`** names a program and subcommand, or a list of them; the model skips global flags before
-  the subcommand. For a program whose model reads no subcommands, the words after the name are
-  read front to back, past the options the `[options]` table lists, so `run = "docker volume rm"`
-  works without a docker model. An option the table does not list, `-`, `--` or an unreadable
-  word stops the reading; the match is then `unknown` while the missing words still occur in order
-  after it, and `no` when they cannot, so `codex --version` is no `codex exec`. `*` names every
-  execution.
-- **`if_option`** names options. For `git add`, `git stash push` and `save`, `git branch` and
-  `grep`, the model reads them as the program does: `yes` when the program takes one of them as an
-  option, however it is spelled, so `--patc` and the `p` in `-vp` give `--patch`, while
-  `--no-patch` gives only itself and `--name=value` also asks for that value; `no` when it does
-  not, as for `git add --end-of-options --patch`; and `unknown` when the model cannot read the
-  argv. For any other program they are read as raw words up to `--`: `yes` when a word is one or
-  `--long=value` for one, `unknown` when a bundle of short options holds a listed letter, a word
-  abbreviates a listed long option, or a word is not literal, and `no` otherwise. For a program
-  the `[options]` table lists, a listed option the reading met gives it and a value an option took
-  never does; in the unread rest, a word that may give it, or a `--`, makes it `unknown`, since an
-  option there that the table does not list may take that word as its value.
+- **`command`** names a program and subcommand, or a list of them; the model skips global options
+  before the subcommand. For a program whose model reads no subcommands, the words after the name
+  are read front to back, past the options the `[options]` table lists, so
+  `command = "docker volume rm"` works without a docker model. An option the table does not list,
+  `-`, `--` or an unreadable word stops the reading; the match is then `unknown` while the missing
+  words still occur in order after it, and `no` when they cannot, so `codex --version` is no
+  `codex exec`. `"*"` names every execution.
+- **`access`** names effect kinds: `read`, `write`, `delete`, `execute`, `list`, and `unknown`,
+  the effect of a program without a model.
+- **`when`** is one expression in a checked subset of CEL over the call, as ADR 2 decides: names
+  such as `git.force` and `read_only`, and the predicates `flag()`, `value()`, `arg()`, `inside()`
+  and `outside()`. A name the rule's subject does not provide fails the load.
+- **`then`** and **`else`** are `deny`, `ask` or `allow`, where `when` holds and where it does
+  not.
 - **`[options]`** is optional and only makes matches more precise. Each entry names a command
   prefix and maps option spellings at that prefix to the words they take, `0` for a switch and
   `1` for an option with a value, which may also start with a dash; a long option of arity `1`
@@ -452,22 +464,12 @@ not_match = ["ls ~/.ssh", "cat README.md"]
   codex = { "-m" = 1, "--model" = 1 }
   agentmux = { "--json" = 0 }
   ```
-- **`unless_args`** names exact argument lists, each written as words separated by spaces, that
-  excuse a call when they are all that follows the rule's `run` words, as
-  `unless_args = ["--help"]` lets `agentmux start --help` through a rule on `agentmux start`.
-  Any other word, an option before the `run` words included, leaves the rule to apply, and a word
-  the walk cannot read leaves it unknown, since a raw `--help` elsewhere may be an option's value.
-- **`if_any`** and **`unless_any`** name facts of that program's model. A name the model does not
-  define fails the load.
-- **`effect`** names effect kinds: `read`, `write`, `delete`, `execute`, `list`, and `unknown`,
-  the effect of a program without a model.
 - **`reason`** goes back to the agent, which is how the standing rules keep teaching it.
-- **Examples** run against the whole policy in a fixed context: working directory and workspace
-  `/w`, home `/h`, `PATH` set to `/usr/bin:/bin`, `CDPATH` unset, and an empty filesystem unless
-  the policy declares a fixture. Each `match` example must get exactly the rule's
-  decision *and* be decided by this rule; each `not_match` example must not be decided by it.
-  An example may expect `unknown`: the rule matches it as unknown and never as `yes`, which leaves
-  it to the harness.
+- **`examples`** each run against their rule alone in a fixed context: working directory and
+  workspace `/w`, home `/h`, `PATH` set to `/usr/bin:/bin`, `CDPATH` unset, and an empty
+  filesystem unless the policy declares a fixture. Each must get the answer it expects, `deny`,
+  `ask`, `allow` or `harness` for none, and a rule needs an example that surely reaches `then`,
+  and one that reaches `else` if it has one.
 
 ### Corpus
 

@@ -4,7 +4,7 @@
 use crate::models::{self, published};
 use crate::policy::Named;
 
-use super::Subject;
+use super::{Subject, check};
 
 /// The type of a value a condition reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,36 +137,182 @@ impl Predicate {
 /// `<program>.<name>`.
 const NAMESPACES: &[&str] = &["git", "gh", "kubectl"];
 
-/// The names hellnah no longer knows, each with what a rule writes instead.
-const RETIRED: &[(&str, &str)] = &[
-    ("gh.delete_branch", "`flag(\"--delete-branch\")`"),
-    (
-        "gh.watch",
-        "`flag(\"--watch\")`, or `command = \"gh run watch\"`",
-    ),
-    ("git.interactive", "`flag(\"--interactive\", \"--patch\")`"),
-    ("git.abort", "`flag(\"--abort\")`"),
-    (
-        "tmux.kills_default_server",
-        "`command = \"tmux kill-server\"` with `value(\"-L\")` and `value(\"-S\")`",
-    ),
-    ("git.unpinned_lease", "`git.force && !git.pinned_lease`"),
-    (
-        "git.sets_identity",
-        "`\"user.name\" in git.config`, with `git.env` for `GIT_AUTHOR_*` variables and \
-         `flag(\"--author\")` for `git commit`",
-    ),
-    ("repo.checkout", "`git.checkout`"),
-    ("repo.rebasing", "`git.rebasing`"),
-    (
-        "repo.name",
-        "`git.repo` for `git push`, or `gh.repo` for `gh pr merge`",
-    ),
+/// A name hellnah no longer knows, with what a rule writes instead.
+pub(super) struct Retired {
+    pub(super) name: &'static str,
+    pub(super) instead: &'static [Instead],
+}
+
+/// What a rule writes instead of a retired name.
+pub(super) enum Instead {
+    /// A condition that takes the name's place where the rule's subject loads it, and a
+    /// `command` it loads on, which the message names where the subject does not load it.
+    When {
+        condition: &'static str,
+        loads_on: &'static str,
+    },
+    /// A rule of its own on another `command`, with the condition it needs, if any.
+    Rule {
+        command: &'static str,
+        condition: Option<&'static str>,
+    },
+}
+
+/// The names hellnah no longer knows.
+pub(super) const RETIRED: &[Retired] = &[
+    Retired {
+        name: "gh.delete_branch",
+        instead: &[Instead::When {
+            condition: r#"flag("--delete-branch")"#,
+            loads_on: "gh pr merge",
+        }],
+    },
+    Retired {
+        name: "gh.watch",
+        instead: &[
+            Instead::When {
+                condition: r#"flag("--watch")"#,
+                loads_on: "gh pr checks",
+            },
+            Instead::Rule {
+                command: "gh run watch",
+                condition: None,
+            },
+        ],
+    },
+    Retired {
+        name: "git.interactive",
+        instead: &[Instead::When {
+            condition: r#"flag("--interactive", "--patch")"#,
+            loads_on: "git add",
+        }],
+    },
+    Retired {
+        name: "git.abort",
+        instead: &[Instead::When {
+            condition: r#"flag("--abort")"#,
+            loads_on: "git rebase",
+        }],
+    },
+    Retired {
+        name: "tmux.kills_default_server",
+        instead: &[Instead::Rule {
+            command: "tmux kill-server",
+            condition: Some(r#"value("-L") in ["", "default"] && value("-S") == """#),
+        }],
+    },
+    Retired {
+        name: "git.unpinned_lease",
+        instead: &[Instead::When {
+            condition: "git.force && !git.pinned_lease",
+            loads_on: "git push",
+        }],
+    },
+    Retired {
+        name: "git.sets_identity",
+        instead: &[
+            Instead::When {
+                condition: r#""user.name" in git.config || git.env.exists(v, v.startsWith("GIT_AUTHOR_"))"#,
+                loads_on: "git",
+            },
+            Instead::When {
+                condition: r#"flag("--author")"#,
+                loads_on: "git commit",
+            },
+        ],
+    },
+    Retired {
+        name: "gh.read_only",
+        instead: &[Instead::When {
+            condition: "read_only",
+            loads_on: "*",
+        }],
+    },
+    Retired {
+        name: "kubectl.read_only",
+        instead: &[Instead::When {
+            condition: "read_only",
+            loads_on: "*",
+        }],
+    },
+    Retired {
+        name: "repo.checkout",
+        instead: &[Instead::When {
+            condition: "git.checkout",
+            loads_on: "git status",
+        }],
+    },
+    Retired {
+        name: "repo.rebasing",
+        instead: &[Instead::When {
+            condition: "git.rebasing",
+            loads_on: "git status",
+        }],
+    },
+    Retired {
+        name: "repo.name",
+        instead: &[
+            Instead::When {
+                condition: "git.repo",
+                loads_on: "git push",
+            },
+            Instead::When {
+                condition: "gh.repo",
+                loads_on: "gh pr merge",
+            },
+        ],
+    },
 ];
 
-/// A name a command provides beyond those every call has: how its program's namespace spells
-/// it, what it stands for and its type.
+/// Returns what a rule on the subject writes instead of a retired name: the conditions that
+/// load on the subject, or else each condition with a command it loads on, and any rules of
+/// their own.
+fn replacement(retired: &Retired, subject: &Subject) -> String {
+    let loads = |instead: &Instead| matches!(instead, Instead::When { condition, .. } if check::loads(condition, subject));
+    let any_loads = retired.instead.iter().any(loads);
+    let written: Vec<String> = retired
+        .instead
+        .iter()
+        .filter_map(|instead| match *instead {
+            Instead::When { condition, .. } if any_loads => {
+                loads(instead).then(|| format!("`{condition}`"))
+            }
+            Instead::When {
+                condition,
+                loads_on,
+            } => Some(format!(
+                r#"`{condition}`, which loads on `command = "{loads_on}"`"#
+            )),
+            Instead::Rule {
+                command,
+                condition: None,
+            } => Some(format!(r#"`command = "{command}"`"#)),
+            Instead::Rule {
+                command,
+                condition: Some(condition),
+            } => Some(format!(
+                r#"`command = "{command}"` with `when = '{condition}'`"#
+            )),
+        })
+        .collect();
+    format!(
+        "`{}` is retired; write {}",
+        retired.name,
+        written.join(", or ")
+    )
+}
+
+/// A name a rule may read: how a condition spells it, without its program's namespace, what it
+/// stands for and its type.
 type Provided = (&'static str, Name, Type);
+
+/// The names every call has, which a `"*"` rule may read too.
+const EVERY_CALL: &[Provided] = &[
+    (models::DYNAMIC_CODE, Name::DynamicCode, Type::Bool),
+    ("args", Name::Args, Type::Strings),
+    ("flags", Name::Flags, Type::Strings),
+    (models::READ_ONLY, Name::Fact(models::READ_ONLY), Type::Bool),
+];
 
 /// The names every git call provides.
 const GIT: &[Provided] = &[
@@ -220,10 +366,9 @@ pub(crate) fn is_location(name: &str) -> bool {
 
 /// The names built into hellnah, which no `[let]` list may take.
 pub(crate) fn is_built_in(name: &str) -> bool {
-    matches!(
-        name,
-        "dynamic_code" | "args" | "flags" | "read_only" | WRITABLE
-    ) || NAMESPACES.contains(&name)
+    name == WRITABLE
+        || EVERY_CALL.iter().any(|(every, ..)| *every == name)
+        || NAMESPACES.contains(&name)
         || is_location(name)
         || Predicate::named(name).is_some()
 }
@@ -231,73 +376,49 @@ pub(crate) fn is_built_in(name: &str) -> bool {
 /// Returns the name a spelling such as `git.force` stands for and its type, or why the subject
 /// cannot use it, with the fix.
 pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type), String> {
-    if let Some((_, replacement)) = RETIRED.iter().find(|(name, _)| *name == spelling) {
-        return Err(format!("`{spelling}` is retired; write {replacement}"));
+    if let Some(retired) = RETIRED.iter().find(|retired| retired.name == spelling) {
+        return Err(replacement(retired, subject));
     }
-    match spelling {
-        "dynamic_code" | "args" | "flags" | "read_only" => {
-            if matches!(subject, Subject::Access(_)) {
-                return Err(format!(
-                    "`{spelling}` is about the program that runs; an `access` rule is about a path"
-                ));
-            }
-            // Only a model can say that a program only reads, so a rule that names a program
-            // without one could never allow it.
-            if spelling == "read_only"
-                && let Subject::Commands(commands) = subject
-                && let Some(named) = commands
-                    .iter()
-                    .find(|named| !models::has_model(&named.program))
-            {
+    let every_call = EVERY_CALL.iter().find(|(name, ..)| *name == spelling);
+    let namespaced = spelling
+        .split_once('.')
+        .is_some_and(|(program, _)| NAMESPACES.contains(&program));
+    match (subject, every_call) {
+        (_, None) if !namespaced => Err(format!("hellnah knows no name `{spelling}`")),
+        (Subject::Commands(commands), _) => provided_by_all(spelling, commands),
+        (Subject::Every, Some(&(_, name, ty))) => Ok((name, ty)),
+        (Subject::Access(_), Some(_)) => Err(format!(
+            "`{spelling}` is about the program that runs; an `access` rule is about a path"
+        )),
+        (Subject::Every | Subject::Access(_), None) => Err(format!(
+            "`{spelling}` is known only for some commands; name them in the rule's `command`"
+        )),
+    }
+}
+
+/// Returns what a name stands for and its type when every command provides it, or why one does
+/// not, with the names it provides.
+fn provided_by_all(spelling: &str, commands: &[Named]) -> Result<(Name, Type), String> {
+    let mut found = None;
+    for named in commands {
+        let names = provided(named);
+        let Some(&(_, name, ty)) = names.iter().find(|(provided, ..)| provided == spelling) else {
+            // Every program provides `read_only` but one without a model.
+            if spelling == models::READ_ONLY {
                 return Err(format!(
                     "`read_only` is known only for programs hellnah models, and `{}` has no \
                      model; use `command = \"*\"` to allow every program that only reads",
                     named.program
                 ));
             }
-            Ok(match spelling {
-                "args" => (Name::Args, Type::Strings),
-                "flags" => (Name::Flags, Type::Strings),
-                "read_only" => (Name::Fact(models::READ_ONLY), Type::Bool),
-                _ => (Name::DynamicCode, Type::Bool),
-            })
-        }
-        _ => match spelling.split_once('.') {
-            Some((program, "read_only")) if NAMESPACES.contains(&program) => {
-                Err(format!("write `read_only`, not `{spelling}`"))
-            }
-            Some((program, _)) if NAMESPACES.contains(&program) => {
-                provided_by_all(spelling, subject)
-            }
-            _ => Err(format!("hellnah knows no name `{spelling}`")),
-        },
-    }
-}
-
-/// Returns what a name stands for and its type when every command of the subject provides it,
-/// or why one does not, with the names it provides.
-fn provided_by_all(spelling: &str, subject: &Subject) -> Result<(Name, Type), String> {
-    let Subject::Commands(commands) = subject else {
-        return Err(format!(
-            "`{spelling}` is known only for some commands; name them in the rule's `command`"
-        ));
-    };
-    let mut found = None;
-    for named in commands {
-        let names = provided(named);
-        let Some(&(_, name, ty)) = names.iter().find(|(provided, ..)| provided == spelling) else {
             let spelled: Vec<&str> = names
                 .iter()
                 .map(|(provided, ..)| provided.as_str())
                 .collect();
-            let provides = if spelled.is_empty() {
-                "provides only the names every call has".to_owned()
-            } else {
-                format!("provides {}", spelled.join(", "))
-            };
             return Err(format!(
-                "`{}` does not provide `{spelling}`; it {provides}",
-                command(named)
+                "`{}` does not provide `{spelling}`; it provides {}",
+                command(named),
+                spelled.join(", ")
             ));
         };
         found = Some((name, ty));
@@ -305,11 +426,12 @@ fn provided_by_all(spelling: &str, subject: &Subject) -> Result<(Name, Type), St
     found.ok_or_else(|| format!("`{spelling}` needs a command that provides it"))
 }
 
-/// Returns every name a command a rule names provides beyond those every call has, by spelling:
-/// the facts its model declares, and the values hellnah works out for it.
+/// Returns every name a rule on a command may read, by spelling: those every call has, the
+/// facts its model declares, and the values hellnah works out for it.
 ///
 /// It is the one list of which commands provide which names: the load checks a condition
-/// against it, and each name it gives decides what the evaluation reads.
+/// against it, a load error lists what it holds, and each name it gives decides what the
+/// evaluation reads.
 fn provided(named: &Named) -> Vec<(String, Name, Type)> {
     let program = named.program.as_str();
     let words: Vec<&str> = named.subcommand.iter().map(String::as_str).collect();
@@ -333,10 +455,18 @@ fn provided(named: &Named) -> Vec<(String, Name, Type)> {
     let facts = models::declared_facts(program, &named.subcommand)
         .iter()
         .map(|&fact| (fact, Name::Fact(fact), Type::Bool));
-    facts
+    let namespaced = facts
         .chain(values.iter().flat_map(|table| table.iter().copied()))
         .chain(published)
-        .map(|(name, provided, ty)| (format!("{program}.{name}"), provided, ty))
+        .map(|(name, provided, ty)| (format!("{program}.{name}"), provided, ty));
+    // Only a model can say that a program only reads, so a rule that names a program without
+    // one could never allow it.
+    let modeled = models::has_model(program);
+    EVERY_CALL
+        .iter()
+        .filter(|(name, ..)| modeled || *name != models::READ_ONLY)
+        .map(|&(name, provided, ty)| (name.to_owned(), provided, ty))
+        .chain(namespaced)
         .collect()
 }
 

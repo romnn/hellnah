@@ -13,8 +13,8 @@ policy syntax, and the syntax never stopped growing.
 Names that only some programs provide made rules that silently never fire. A misspelled or
 misplaced fact or option leaves a deny rule unable to match, and nothing says so.
 
-Issues: #106 (the rule language), #89 (what an undecided rule does), #79, #111, #112, #118, #125,
-#130, #131, #132 and #105 (the names and predicates it reads).
+Issues: #106 (the rule language), #89 (what an undecided rule does), #79, #111, #112, #118, #130,
+#131 and #132 (the names and predicates it reads), and #105 (a proposed predicate).
 
 ## Decision
 
@@ -38,11 +38,15 @@ these bad forms", so an option nobody listed falls to `else`.
 `when` is one expression in a checked subset of [CEL](https://cel.dev):
 
 - `&&`, `||`, `!` and parentheses;
-- hellnah's predicates, each taking strings or a `[let]` list and meaning "any of": `flag()` and
-  `value()`, `arg()`, `runs_in()`, `inside()` for an `access` rule's path, and `check()`;
+- hellnah's predicates: `flag()`, `value()` and `arg()` for a `command` rule, and `inside()` and
+  `outside()` for an `access` rule's path. `flag()` and `arg()` take strings in quotes or `[let]`
+  lists and mean "any of", `value()` takes one option in quotes and gives its value, and
+  `inside()` and `outside()` take `[let]` lists and built-in locations. These five are all the
+  load accepts; `check()`, which would ask a check program of the user's, is proposed in #105;
 - typed names: those every call has, such as `flags`, `args`, `read_only` and `dynamic_code`, and
   names in a namespace of the program that provides them, such as `git.force`, `git.pushed`,
   `git.checkout` and the text a call publishes, such as `git.message`;
+- strings in quotes, `true`, `false` and lists of strings in quotes;
 - `in` against a list, `==` and `!=` between a name and a value of its type, `.all()` and
   `.exists()` over a list name, and `startsWith`, `endsWith` and `matches` with a literal argument.
 
@@ -67,7 +71,14 @@ The load rejects, naming the file, the line and the fix:
 - a comparison with a value of the wrong type, and a pattern that does not compile;
 - a rule without an example that reaches `then`, or with `else` but no example that reaches it.
 
-So a misspelled or misplaced name never leaves a rule silently unable to fire.
+So a misspelled or misplaced name never leaves a rule silently unable to fire. A retired name
+fails with what replaces it, as a condition the rule's subject loads, or else with a command it
+loads on.
+
+The load checks that `flag()` and `value()` name something spelled like an option, not an option
+the program has, so `flag("--sqaush")` loads on `gh pr merge` and is never given. The examples
+catch such a typo where one of them gives the option, as an example that fails or a branch no
+example reaches.
 
 ### Three outcomes
 
@@ -98,7 +109,8 @@ There is no compatibility layer. Examples, in rules and corpus files alike, take
 ## Consequences
 
 - A new need becomes data in the call model, a typed name or a predicate, never new policy syntax.
-  Every name lists the programs that provide it, and `hellnah reference` prints them (#123).
+  One list says which commands provide each name, and a load error names those the rule's
+  command provides.
 - Facts that repeat an option or hard-code one rule are retired (#131).
 - Every policy has to be rewritten once, including `policy/default.toml`, the corpus and the
   user's own; the load says what replaces each old field.

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use googletest::prelude::*;
 use indoc::indoc;
 
+use super::names::Instead;
 use super::{Condition, ConditionError, Subject, View};
 use crate::execution::{EffectKind, Execution, Run};
 use crate::fs::{Changes, Entry, Filesystem, FsView};
@@ -153,7 +154,9 @@ fn conditions_outside_the_subset_do_not_load() {
         (
             "git.forced",
             &push,
-            "does not provide `git.forced`; it provides git.config, git.env, git.checkout, git.rebasing, git.force,",
+            "does not provide `git.forced`; it provides dynamic_code, args, flags, read_only, \
+             git.config, git.env, git.checkout, git.rebasing, git.force, git.pushed, git.deleted, \
+             git.remote_default, git.pinned_lease, git.repo",
         ),
         (
             "git.force",
@@ -165,7 +168,11 @@ fn conditions_outside_the_subset_do_not_load() {
             &command("tailscale"),
             "`tailscale` has no model; use `command = \"*\"`",
         ),
-        ("gh.read_only", &command("gh api"), "write `read_only`"),
+        (
+            "git.read_only",
+            &push,
+            "does not provide `git.read_only`; it provides dynamic_code, args, flags, read_only,",
+        ),
         (
             "git.force",
             &Subject::Every,
@@ -215,7 +222,8 @@ fn conditions_outside_the_subset_do_not_load() {
         (
             "git.config == []",
             &command("gh pr merge"),
-            "`gh pr merge` does not provide `git.config`; it provides gh.repo",
+            "`gh pr merge` does not provide `git.config`; it provides dynamic_code, args, flags, \
+             read_only, gh.repo",
         ),
         (
             "inside(near)",
@@ -231,54 +239,160 @@ fn conditions_outside_the_subset_do_not_load() {
     }
 }
 
-/// A retired fact fails to load with what a rule writes instead.
+/// A retired name fails to load with what a rule on its subject writes instead: only the
+/// conditions the subject loads, or else each condition with a command it loads on.
 #[gtest]
-fn retired_facts_name_their_replacement() {
+fn retired_names_suggest_what_the_subject_loads() {
+    let access = Subject::Access(vec![EffectKind::Read]);
+    let unmodeled = Subject::Commands(vec![
+        Named {
+            program: "gh".to_owned(),
+            subcommand: vec!["api".to_owned()],
+        },
+        Named {
+            program: "tailscale".to_owned(),
+            subcommand: Vec::new(),
+        },
+    ]);
     for (source, subject, replacement) in [
+        // A subject that loads the replacement
         (
             "gh.delete_branch",
-            "gh pr merge",
-            "write `flag(\"--delete-branch\")`",
+            &command("gh pr merge"),
+            r#"write `flag("--delete-branch")`"#,
         ),
         (
             "gh.watch",
-            "gh pr checks",
-            "write `flag(\"--watch\")`, or `command = \"gh run watch\"`",
+            &command("gh pr checks"),
+            r#"write `flag("--watch")`, or `command = "gh run watch"`"#,
         ),
         (
             "git.interactive",
-            "git add",
-            "write `flag(\"--interactive\", \"--patch\")`",
+            &command("git add"),
+            r#"write `flag("--interactive", "--patch")`"#,
         ),
-        ("git.abort", "git rebase", "write `flag(\"--abort\")`"),
         (
-            "tmux.kills_default_server",
-            "tmux",
-            "write `command = \"tmux kill-server\"` with `value(\"-L\")` and `value(\"-S\")`",
+            "git.abort",
+            &command("git rebase"),
+            r#"write `flag("--abort")`"#,
         ),
         (
             "git.unpinned_lease",
-            "git push",
+            &command("git push"),
             "write `git.force && !git.pinned_lease`",
         ),
         (
             "git.sets_identity",
-            "git",
-            "write `\"user.name\" in git.config`",
+            &command("git commit"),
+            r#"write `"user.name" in git.config || git.env.exists(v, v.startsWith("GIT_AUTHOR_"))`, or `flag("--author")`"#,
         ),
-        ("repo.checkout", "git status", "write `git.checkout`"),
-        ("repo.rebasing", "git checkout", "write `git.rebasing`"),
+        ("gh.read_only", &command("gh api"), "write `read_only`"),
+        ("kubectl.read_only", &Subject::Every, "write `read_only`"),
+        (
+            "repo.checkout",
+            &command("git commit"),
+            "write `git.checkout`",
+        ),
+        (
+            "repo.rebasing",
+            &command("git checkout"),
+            "write `git.rebasing`",
+        ),
+        // Of two replacements, only the one the subject loads
+        ("repo.name", &command("git push"), "write `git.repo`"),
+        ("repo.name", &command("gh pr merge 7"), "write `gh.repo`"),
+        // A subject that loads no replacement, which a message points elsewhere
+        (
+            "git.unpinned_lease",
+            &command("git clean"),
+            r#"write `git.force && !git.pinned_lease`, which loads on `command = "git push"`"#,
+        ),
+        (
+            "gh.read_only",
+            &unmodeled,
+            r#"write `read_only`, which loads on `command = "*"`"#,
+        ),
+        (
+            "gh.read_only",
+            &access,
+            r#"write `read_only`, which loads on `command = "*"`"#,
+        ),
+        (
+            "repo.checkout",
+            &command("git clone"),
+            r#"write `git.checkout`, which loads on `command = "git status"`"#,
+        ),
         (
             "repo.name",
-            "git push",
-            "write `git.repo` for `git push`, or `gh.repo` for `gh pr merge`",
+            &command("git"),
+            r#"write `git.repo`, which loads on `command = "git push"`, or `gh.repo`, which loads on `command = "gh pr merge"`"#,
+        ),
+        (
+            "gh.watch",
+            &access,
+            r#"write `flag("--watch")`, which loads on `command = "gh pr checks"`, or `command = "gh run watch"`"#,
+        ),
+        // A replacement that is a rule of its own, whatever the subject
+        (
+            "tmux.kills_default_server",
+            &command("tmux"),
+            r#"write `command = "tmux kill-server"` with `when = 'value("-L") in ["", "default"] && value("-S") == ""'`"#,
         ),
     ] {
-        let message = refused(source, &command(subject)).message;
         expect_that!(
-            message,
-            contains_substring(format!("`{source}` is retired; {replacement}")),
-            "{source}"
+            refused(source, subject).message,
+            eq(&format!("`{source}` is retired; {replacement}")),
+            "{source} on {subject:?}"
+        );
+    }
+}
+
+/// Each replacement a retired name suggests loads on the command its message names, so the
+/// message never points at a rule that fails to load.
+#[gtest]
+fn retired_replacements_load_where_they_say() {
+    for retired in super::names::RETIRED {
+        for instead in retired.instead {
+            let (source, words) = match *instead {
+                Instead::When {
+                    condition,
+                    loads_on,
+                } => (condition, loads_on),
+                Instead::Rule { command, condition } => (condition.unwrap_or("true"), command),
+            };
+            let subject = if words == "*" {
+                Subject::Every
+            } else {
+                command(words)
+            };
+            // Compared with itself, an expression of any type makes a condition.
+            let compared = format!("({source}) == ({source})");
+            expect_that!(
+                Condition::compile(&compared, &subject, &BTreeMap::new()).map(|_| ()),
+                ok(anything()),
+                "{} on {words}",
+                retired.name
+            );
+        }
+    }
+}
+
+/// The condition that replaces `tmux.kills_default_server` holds where a `kill-server` reaches
+/// the default server, by default or by name, and not for a server a label names.
+#[gtest]
+fn the_default_server_replacement_reads_the_socket_options() {
+    let none = BTreeMap::new();
+    let condition = r#"value("-L") in ["", "default"] && value("-S") == """#;
+    for (shell, expected) in [
+        ("tmux kill-server", Truth::Yes),
+        ("tmux -L default kill-server", Truth::Yes),
+        ("tmux -L agent-x kill-server", Truth::No),
+        ("tmux -S /tmp/s kill-server", Truth::No),
+    ] {
+        expect_that!(
+            truth(condition, "tmux kill-server", &none, shell),
+            ok(eq(&expected)),
+            "{shell}"
         );
     }
 }
@@ -338,14 +452,20 @@ fn names_load_only_where_they_are_provided() {
             "{name} on {other}"
         );
     }
-    // Every git call provides its lists, which are all a call without a repository provides.
+    // Every git call provides its lists, which are all a call without a repository adds to the
+    // names every call has.
     expect_that!(
         refused("git.checkout", &command("git clone")).message,
-        ends_with("it provides git.config, git.env")
+        ends_with("it provides dynamic_code, args, flags, read_only, git.config, git.env")
     );
     expect_that!(
         refused("gh.repo", &command("gh issue list")).message,
-        ends_with("it provides only the names every call has")
+        ends_with("it provides dynamic_code, args, flags, read_only")
+    );
+    // A program without a model provides no `read_only`.
+    expect_that!(
+        refused("git.force", &command("tailscale")).message,
+        ends_with("it provides dynamic_code, args, flags")
     );
 }
 

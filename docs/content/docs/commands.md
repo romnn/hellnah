@@ -48,7 +48,8 @@ These programs have their own:
 | `kubectl`                          | `kubectl.reads_secrets` |
 
 `git.clean_deletes` is `yes` with `-f`, `no` with `--dry-run`, and unknown otherwise, since
-`clean.requireForce` decides. A kubectl plugin reports no fact.
+`clean.requireForce` decides. A kubectl plugin, such as `kubectl view-secret`, provides no
+`kubectl.reads_secrets`, since its model cannot tell what the plugin prints.
 
 A fact is `no` only where the command itself settles it, whatever the program's configuration says.
 Where configuration can decide it, the fact is unknown.
