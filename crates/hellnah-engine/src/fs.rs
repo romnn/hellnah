@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::execution::Probe;
-use crate::path::AbsPath;
+use crate::path::{AbsPath, Place};
 use crate::pattern::{Glob, PathPattern};
 use crate::repo::{self, Lookups, PushState, Repo};
 use crate::truth::Truth;
@@ -213,15 +213,23 @@ const fn identity(_: &AbsPath) -> Option<Inode> {
     None
 }
 
+/// Reads only a regular file: opening a FIFO, a device or a socket may block or act on
+/// hardware, so the type is checked before the open, and the open file must be the one checked.
 #[cfg(unix)]
 fn head(path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
     use std::io::Read as _;
+    use std::os::unix::fs::MetadataExt as _;
 
     use rustix::fs::{Mode, OFlags, open};
-    // An open for reading waits for a writer at a FIFO, unless it is told not to.
+    let checked = std::fs::symlink_metadata(path.as_str()).ok()?;
+    if !checked.is_file() {
+        return None;
+    }
+    // Should the path change kind after the check, the open neither follows a link nor waits.
     let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let file = std::fs::File::from(open(path.as_str(), flags, Mode::empty()).ok()?);
-    if !file.metadata().ok()?.is_file() {
+    let opened = file.metadata().ok()?;
+    if !opened.is_file() || (opened.dev(), opened.ino()) != (checked.dev(), checked.ino()) {
         return None;
     }
     let mut head = Vec::new();
@@ -808,14 +816,14 @@ impl FsView<'_> {
         }
     }
 
-    /// Returns whether the program file at a resolved path runs as the filesystem shows it: no
-    /// change the command made reached it through any of its names, nor the interpreter its
-    /// `#!` line names.
+    /// Returns whether the program file at a resolved path runs as the filesystem shows it when
+    /// the kernel runs it: the file is unchanged, and so is the interpreter its `#!` line names,
+    /// or for `env` the program env finds through `PATH`, which `locate` finds as the walk does.
     ///
     /// A file whose start cannot be read is unknown, and so is an interpreter other than an
     /// absolute path to a file that is not a script itself, which the kernel would run through
-    /// yet another interpreter.
-    pub(crate) fn runs_as_shown(&self, path: &AbsPath) -> bool {
+    /// yet another interpreter, and an `env` given options or a program it may not find.
+    pub(crate) fn runs_as_shown(&self, path: &AbsPath, locate: &dyn Fn(&str) -> Place) -> bool {
         if !self.unchanged(path) {
             return false;
         }
@@ -825,20 +833,42 @@ impl FsView<'_> {
         let Some(line) = head.strip_prefix(b"#!") else {
             return true;
         };
-        let Some(interpreter) = interpreter(line).and_then(|text| self.resolve(text, true)) else {
+        let Some(shebang) = Shebang::parse(line) else {
             return false;
         };
-        matches!(self.entry_of(&interpreter), Some(Entry::File { .. }))
-            && self
-                .fs
-                .head(&interpreter, 2)
-                .is_some_and(|head| !head.starts_with(b"#!"))
-            && self.unchanged(&interpreter)
+        let Some(interpreter) = self.resolve(shebang.interpreter, true) else {
+            return false;
+        };
+        if !self.plain_program(&interpreter) {
+            return false;
+        }
+        // A multi-call program acts as its name as written, as the kernel passes it.
+        if shebang.interpreter.rsplit('/').next() != Some("env") {
+            return true;
+        }
+        let program = shebang
+            .argument
+            .filter(|word| !word.starts_with('-') && !word.contains([' ', '\t', '/', '=']));
+        match program.map(locate) {
+            Some(Place::Exact(program)) => self.plain_program(&program),
+            Some(Place::Below(_) | Place::Unknown) | None => false,
+        }
     }
 
-    /// Returns whether no change the command made may have rewritten the file at a resolved
-    /// path, through any of its names, and records the read.
-    fn unchanged(&self, path: &AbsPath) -> bool {
+    /// Returns whether a resolved path names an unchanged file the kernel runs itself, rather
+    /// than through an interpreter its `#!` line names.
+    fn plain_program(&self, path: &AbsPath) -> bool {
+        matches!(self.entry_of(path), Some(Entry::File { .. }))
+            && self
+                .fs
+                .head(path, 2)
+                .is_some_and(|head| !head.starts_with(b"#!"))
+            && self.unchanged(path)
+    }
+
+    /// Returns whether no change the command made may have rewritten the bytes or mode of the
+    /// file at a resolved path, through any of its names, and records the read.
+    pub(crate) fn unchanged(&self, path: &AbsPath) -> bool {
         let run = self.fs.identity(path);
         self.trace.touch(Touched::Runs(run));
         let changes = self.changes;
@@ -1130,20 +1160,32 @@ impl FsView<'_> {
     }
 }
 
-/// Returns the interpreter a `#!` line names, given what follows the `#!`: its first word, up
-/// to a blank, as the kernel reads it.
-///
-/// A line that does not end within what the kernel reads is unknown, and so is a relative
-/// interpreter, which the kernel looks up from the working directory.
-fn interpreter(line: &[u8]) -> Option<&str> {
-    let end = line.iter().position(|&byte| byte == b'\n')?;
-    let word = line
-        .get(..end)?
-        .split(|&byte| byte == b' ' || byte == b'\t')
-        .find(|word| !word.is_empty())?;
-    std::str::from_utf8(word)
-        .ok()
-        .filter(|text| text.starts_with('/'))
+/// A script's `#!` line, as the kernel reads it.
+struct Shebang<'a> {
+    /// The program that runs the script, the first word.
+    interpreter: &'a str,
+    /// The rest of the line without its surrounding blanks, which the kernel passes as one
+    /// argument.
+    argument: Option<&'a str>,
+}
+
+impl<'a> Shebang<'a> {
+    /// Reads what follows the `#!`.
+    ///
+    /// A line that does not end within what the kernel reads is unknown, and so is a relative
+    /// interpreter, which the kernel looks up from the working directory.
+    fn parse(line: &'a [u8]) -> Option<Self> {
+        let end = line.iter().position(|&byte| byte == b'\n')?;
+        let line = std::str::from_utf8(line.get(..end)?)
+            .ok()?
+            .trim_matches([' ', '\t']);
+        let (interpreter, argument) = line.split_once([' ', '\t']).unwrap_or((line, ""));
+        let argument = argument.trim_matches([' ', '\t']);
+        interpreter.starts_with('/').then_some(Self {
+            interpreter,
+            argument: (!argument.is_empty()).then_some(argument),
+        })
+    }
 }
 
 /// One `/`-separated component of a shell glob.
@@ -1352,7 +1394,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn hard_links_name_one_file() {
-        use super::{Filesystem, RealFilesystem, Rewritten};
+        use super::{Filesystem, Place, RealFilesystem, Rewritten};
 
         let directory = std::env::temp_dir().join(format!("hellnah-links-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -1375,9 +1417,10 @@ mod tests {
             work: &work,
             trace: &trace,
         };
+        let nowhere = |_: &str| Place::Unknown;
         let runs = (
-            view.runs_as_shown(&name("tool")),
-            view.runs_as_shown(&name("other")),
+            view.runs_as_shown(&name("tool"), &nowhere),
+            view.runs_as_shown(&name("other"), &nowhere),
         );
         std::fs::remove_dir_all(&directory).unwrap();
         assert!(tool.is_some());
@@ -1387,6 +1430,21 @@ mod tests {
         assert_eq!(head, Some(b"#!/b".to_vec()));
         assert_eq!(listing, None);
         assert_eq!(runs, (false, true));
+    }
+
+    /// The start of a FIFO is never read, since opening one waits for a writer.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn heads_skip_fifos() {
+        use rustix::fs::{CWD, FileType, Mode, mknodat};
+
+        use super::{Filesystem, RealFilesystem};
+
+        let fifo = std::env::temp_dir().join(format!("hellnah-fifo-{}", std::process::id()));
+        mknodat(CWD, &fifo, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+        let head = RealFilesystem.head(&path(fifo.to_str().unwrap()), 4);
+        std::fs::remove_file(&fifo).unwrap();
+        assert_eq!(head, None);
     }
 
     /// Globs skip hidden names unless the pattern starts with a dot.

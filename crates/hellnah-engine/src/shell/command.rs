@@ -920,7 +920,7 @@ impl Walker<'_, '_> {
                     == Some(Entry::File {
                         executable: Truth::Yes,
                     })
-                    && view.runs_as_shown(&physical) =>
+                    && view.runs_as_shown(&physical, &|name| self.search(state, name)) =>
             {
                 Place::Exact(physical)
             }
@@ -1081,9 +1081,23 @@ impl Walker<'_, '_> {
     /// file there that every user may execute, or unknown when the search depends on
     /// something the walk does not know, finds nothing, or finds a file that may not run as
     /// the filesystem shows it.
-    ///
-    /// The shell passes over a file nobody may execute, as it passes over a directory.
     fn locate(&self, state: &State, name: &str) -> Place {
+        let view = self.view(state);
+        match self.search(state, name) {
+            Place::Exact(path) if view.runs_as_shown(&path, &|name| self.search(state, name)) => {
+                Place::Exact(path)
+            }
+            Place::Exact(_) | Place::Below(_) | Place::Unknown => Place::Unknown,
+        }
+    }
+
+    /// Returns the object of the first file in `PATH` named `name` that every user may execute,
+    /// or unknown when the search depends on something the walk does not know or finds
+    /// nothing.
+    ///
+    /// The shell passes over a file nobody may execute, as it passes over a directory, unless a
+    /// step may have changed its mode through another name.
+    fn search(&self, state: &State, name: &str) -> Place {
         if self.path_unknown {
             return Place::Unknown;
         }
@@ -1101,7 +1115,10 @@ impl Walker<'_, '_> {
             match view.entry_of(&physical) {
                 Some(Entry::File {
                     executable: Truth::Yes,
-                }) if view.runs_as_shown(&physical) => return Place::Exact(physical),
+                }) => return Place::Exact(physical),
+                Some(Entry::File {
+                    executable: Truth::No,
+                }) if !view.unchanged(&physical) => return Place::Unknown,
                 Some(
                     Entry::Missing
                     | Entry::Directory
@@ -1113,7 +1130,7 @@ impl Walker<'_, '_> {
                     Entry::Device
                     | Entry::Symlink(_)
                     | Entry::File {
-                        executable: Truth::Yes | Truth::Unknown,
+                        executable: Truth::Unknown,
                     },
                 )
                 | None => return Place::Unknown,

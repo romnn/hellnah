@@ -1894,21 +1894,27 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
 #[gtest]
 fn a_write_reaches_every_name_of_its_file() -> Result<()> {
     // `tool-copy` and `alias`, a symlink to it, name the trusted `tool`, and `py` names the
-    // interpreter of the trusted `script`, while `git` and `one` have one name each.
+    // interpreter of the trusted `script` and the program env finds for `envy`, while `git`
+    // and `one` have one name each.
     let runs = indoc! {r##"
         [settings]
-        programs = ["/usr/bin/*", "/w/bin/tool", "/w/bin/script", "/w/bin/one"]
+        programs = ["/usr/bin/*", "/w/bin/*"]
 
         [fixture]
         executables = [
-          "/usr/bin/bash", "/usr/bin/cp", "/usr/bin/git", "/usr/bin/helper", "/usr/bin/ln",
-          "/usr/bin/mkdir",
-          "/usr/bin/python3", "/usr/bin/rm", "/usr/bin/tee", "/w/bin/tool", "/w/bin/one",
+          "/usr/bin/bash", "/usr/bin/cp", "/usr/bin/env", "/usr/bin/git", "/usr/bin/helper",
+          "/usr/bin/ln", "/usr/bin/mkdir", "/usr/bin/python3", "/usr/bin/rm", "/usr/bin/tee",
+          "/w/bin/tool", "/w/bin/one",
         ]
-        scripts = { "/w/bin/script" = "#!/usr/bin/python3 -u" }
         paths = ["/w/replacement", "/w/notes.txt", "/w/d/", "/w/x"]
         links = { "/w/alias" = "bin/tool-copy" }
         hardlinks = [["/w/bin/tool", "/w/bin/tool-copy"], ["/usr/bin/python3", "/w/py"]]
+
+        [fixture.scripts]
+        "/w/bin/script" = "#!/usr/bin/python3 -u"
+        "/w/bin/envy" = "#!/usr/bin/env python3"
+        "/w/bin/envs" = "#!/usr/bin/env -S python3 -u"
+        "/w/bin/nowhere" = "#!/usr/bin/env missing"
 
         [[rule]]
         command = "*"
@@ -1933,6 +1939,15 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
         (&runs, "printf 'echo x\\n' > ./notes.txt; ./bin/tool", Allow),
         (&runs, "./bin/tool | tee notes.txt", Allow),
         (&runs, "printf x > ./notes.txt; ./bin/script", Allow),
+        (&runs, "./bin/envy", Allow),
+        // env with options, or with a program it may not find, runs something unknown.
+        (&runs, "./bin/envs", Defer),
+        (&runs, "./bin/nowhere", Defer),
+        // A write to the program env finds, before or beside the run.
+        (&runs, "printf x > ./py; ./bin/envy", Defer),
+        (&runs, "./bin/envy | printf x > ./py", Unknown),
+        // An interpreter given a script reads it past its `#!` line.
+        (&scripts, "printf x > ./py; bash ./bin/script", Allow),
         // A write through another name of the file that runs.
         (
             &runs,
@@ -1995,6 +2010,40 @@ fn a_write_reaches_every_name_of_its_file() -> Result<()> {
             "git add ./d | ln ./bin/one ./d/one | ./bin/one",
             Unknown,
         ),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A `PATH` search passes over a file nobody may execute, which a step may make executable
+/// through another name of it, so the search then depends on that file too.
+#[gtest]
+fn a_path_search_reads_the_files_it_passes_over() -> Result<()> {
+    // `/usr/bin/mode`, first on `PATH`, may not be executed, so `mode` runs the trusted
+    // `/bin/mode`, while `mode-copy` is another name of the untrusted `/usr/bin/mode`.
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/bin/*"]
+
+        [fixture]
+        executables = ["/bin/chmod", "/bin/mode"]
+        paths = ["/usr/bin/mode", "/w/notes.txt"]
+        hardlinks = [["/usr/bin/mode", "/w/mode-copy"]]
+
+        [[rule]]
+        command = "*"
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("mode", Allow),
+        ("chmod u+x ./notes.txt; mode", Allow),
+        ("chmod u+x ./mode-copy; mode", Defer),
+        ("chmod u+x ./mode-copy | mode", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
