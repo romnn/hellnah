@@ -3487,6 +3487,31 @@ fn assert_launched(cases: &[(&str, Expect)]) -> Result<()> {
     assert_under(&format!("{LAUNCHERS}{outside}"), cases)
 }
 
+/// A screen command whose second word may vanish is unknown, since screen then takes the first
+/// as a session's name and starts a shell.
+#[gtest]
+fn screen_commands_keep_two_words() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/screen", "/usr/bin/true"]
+
+        [[rule]]
+        command = "true"
+        then = "allow"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("screen -dm true x", Allow),
+            ("screen -dm true \"$extra\"", Allow),
+            ("screen -dm true $extra", Unknown),
+        ],
+    )
+}
+
 /// Asserts what each command gets under a policy.
 fn assert_under(policy: &str, cases: &[(&str, Expect)]) -> Result<()> {
     let policy = Policy::parse(policy)?;
@@ -3641,6 +3666,7 @@ fn unread_launches_are_unknown() -> Result<()> {
         ("screen -dDm git clean -fd", Unknown),
         // An expansion may give none or several words, which moves the command.
         ("screen -dmS $name cat a", Unknown),
+        ("screen -dmS \"$name\" cat a", Allow),
         ("screen -dmSS x git clean -fd", Unknown),
         ("screen -S build", Unknown),
         ("screen -dm build", Unknown),
