@@ -185,6 +185,7 @@ impl<'policy> Evaluator<'policy> {
                             let view = View::Run {
                                 run,
                                 named: Some(named),
+                                surely: words == Truth::Yes,
                                 policy,
                                 fs: view,
                             };
@@ -197,6 +198,7 @@ impl<'policy> Evaluator<'policy> {
                     let view = View::Run {
                         run,
                         named: None,
+                        surely: true,
                         policy,
                         fs: view,
                     };

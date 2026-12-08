@@ -87,6 +87,8 @@ pub(crate) enum View<'a> {
     Run {
         run: &'a Run,
         named: Option<&'a Named>,
+        /// Whether the run surely is the command `named`, rather than only perhaps.
+        surely: bool,
         policy: &'a Policy,
         /// The filesystem as the run sees it, which holds its repository.
         fs: &'a FsView<'a>,
@@ -386,7 +388,14 @@ fn answered(node: &mut IdedExpr, calls: &[Call]) {
 
 /// Returns a name's value for the view, or `None` when hellnah cannot work it out.
 fn value(name: Name, view: &View<'_>) -> Option<Value> {
-    let View::Run { run, named, fs, .. } = view else {
+    let View::Run {
+        run,
+        named,
+        surely,
+        fs,
+        ..
+    } = view
+    else {
         return None;
     };
     match name {
@@ -435,7 +444,7 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
                 .map(Arg::literal)
                 .collect::<Option<_>>()?;
             let skip = named.map_or(&[][..], |named| named.subcommand.as_slice());
-            let at = named_at(&texts, skip, program.leading.words)?;
+            let at = named_at(&texts, skip, program.leading.words, *surely)?;
             let words: Vec<String> = texts
                 .iter()
                 .enumerate()
@@ -623,9 +632,9 @@ fn answer(
 /// is unclear.
 ///
 /// They end where the program's own options before its subcommand do, when its model places
-/// them; otherwise they lead the call, or each is the only word of its text, since the match
-/// already found it is the subcommand.
-fn named_at(texts: &[&str], skip: &[String], leading: usize) -> Option<Vec<usize>> {
+/// them; otherwise they lead the call, or, when the run `surely` is the command, each is the
+/// only word of its text.
+fn named_at(texts: &[&str], skip: &[String], leading: usize, surely: bool) -> Option<Vec<usize>> {
     let fits = |at: &[usize]| {
         at.iter()
             .zip(skip)
@@ -638,6 +647,9 @@ fn named_at(texts: &[&str], skip: &[String], leading: usize) -> Option<Vec<usize
     let prefix: Vec<usize> = (0..skip.len()).collect();
     if fits(&prefix) {
         return Some(prefix);
+    }
+    if !surely {
+        return None;
     }
     let mut at = Vec::new();
     for word in skip {
