@@ -8,8 +8,7 @@
 //! for the `git config` forms whose only effect is on the file `--file` names, and `git add` and
 //! `git stash`, which act on the pathspecs their options leave.
 //! For the subcommands the model reads options of, rules read them as git does.
-//! A rule that names a subcommand reads only the subcommand's own options, so git's before it,
-//! such as `-C`, are not among them, while a rule on `git` itself reads both.
+//! A rule reads every option of the call, git's before the subcommand, such as `-C`, too.
 
 use super::options::{
     Item, Leading, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short,

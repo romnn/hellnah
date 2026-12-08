@@ -100,22 +100,33 @@ impl Arities {
             return None;
         }
         let reading = self.read(program, args);
-        let met = reading.given.iter().any(|&(name, word, _)| {
-            spellings
-                .iter()
-                .any(|spelling| [name, word].contains(&spelling.as_ref()))
-        });
+        // A spelling `--name=value` gives the option with that value, however it was written.
+        let met = Truth::any(reading.given.iter().flat_map(|(name, word, given)| {
+            spellings.iter().map(move |spelling| {
+                let spelling = spelling.as_ref();
+                if [*name, *word].contains(&spelling) {
+                    return Truth::Yes;
+                }
+                match (spelling.split_once('='), given) {
+                    (Some((option, wanted)), Given::Text(value))
+                        if option.starts_with("--") && option == *name =>
+                    {
+                        Truth::from_bool(value == wanted)
+                    }
+                    (Some((option, _)), Given::Unknown)
+                        if option.starts_with("--") && option == *name =>
+                    {
+                        Truth::Unknown
+                    }
+                    _ => Truth::No,
+                }
+            })
+        }));
         let unread = reading.rest.iter().any(|arg| {
             arg.literal() == Some("--")
                 || options::given(std::slice::from_ref(arg), spellings) != Truth::No
         });
-        Some(if met {
-            Truth::Yes
-        } else if unread {
-            Truth::Unknown
-        } else {
-            Truth::No
-        })
+        Some(if unread { met.or(Truth::Unknown) } else { met })
     }
 
     /// Returns the listed options `args` of `program` give, as `value()` and `flags` read them,

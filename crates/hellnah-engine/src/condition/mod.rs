@@ -87,6 +87,8 @@ pub(crate) enum View<'a> {
     Run {
         run: &'a Run,
         named: Option<&'a Named>,
+        /// Whether the run surely is the command `named`, rather than only perhaps.
+        surely: bool,
         policy: &'a Policy,
         /// The filesystem as the run sees it, which holds its repository.
         fs: &'a FsView<'a>,
@@ -386,7 +388,14 @@ fn answered(node: &mut IdedExpr, calls: &[Call]) {
 
 /// Returns a name's value for the view, or `None` when hellnah cannot work it out.
 fn value(name: Name, view: &View<'_>) -> Option<Value> {
-    let View::Run { run, named, fs, .. } = view else {
+    let View::Run {
+        run,
+        named,
+        surely,
+        fs,
+        ..
+    } = view
+    else {
         return None;
     };
     match name {
@@ -429,17 +438,20 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
             .map(strings),
         Name::Args => {
             let program = run.program.as_ref()?;
+            let texts: Vec<&str> = program
+                .args
+                .iter()
+                .map(Arg::literal)
+                .collect::<Option<_>>()?;
             let skip = named.map_or(&[][..], |named| named.subcommand.as_slice());
-            let mut words = Vec::new();
-            for (index, arg) in program.args.iter().enumerate() {
-                let text = arg.literal()?;
-                match skip.get(index) {
-                    Some(expected) if expected == text => {}
-                    Some(_) => return None,
-                    None => words.push(text.to_owned()),
-                }
-            }
-            (words.len() + skip.len() == program.args.len()).then(|| strings(&words))
+            let at = named_at(&texts, skip, program.leading.words, *surely)?;
+            let words: Vec<String> = texts
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !at.contains(index))
+                .map(|(_, text)| (*text).to_owned())
+                .collect();
+            Some(strings(&words))
         }
         // Every option of the call, git's globals included, since an allow that lists the
         // options a call may give must see them all.
@@ -524,15 +536,8 @@ fn answer(
     view: &View<'_>,
 ) -> Option<Value> {
     match (call.predicate, view) {
-        (
-            Predicate::Flag,
-            View::Run {
-                run, named, policy, ..
-            },
-        ) => {
-            let whole_program = named.is_none_or(|named| named.subcommand.is_empty());
-            known(placed(policy, run, whole_program, spelled))
-        }
+        // Like `flags` and `value()`, every option of the call, those before its command too.
+        (Predicate::Flag, View::Run { run, policy, .. }) => known(placed(policy, run, spelled)),
         // Like `flags`, every option of the call, as tmux's `-L` comes before its command.
         (Predicate::Value, View::Run { run, policy, .. }) => {
             let spelling = spelled.first()?;
@@ -621,6 +626,44 @@ fn answer(
         (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
         | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => None,
     }
+}
+
+/// Returns where the words a rule's command names sit among a call's words, or `None` when that
+/// is unclear.
+///
+/// They end where the program's own options before its subcommand do, when its model places
+/// them; otherwise they lead the call, or, when the run `surely` is the command, each is the
+/// only word of its text.
+fn named_at(texts: &[&str], skip: &[String], leading: usize, surely: bool) -> Option<Vec<usize>> {
+    let fits = |at: &[usize]| {
+        at.iter()
+            .zip(skip)
+            .all(|(&index, word)| texts.get(index) == Some(&word.as_str()))
+    };
+    if leading > 0 {
+        let at: Vec<usize> = (leading.checked_sub(skip.len())?..leading).collect();
+        return fits(&at).then_some(at);
+    }
+    let prefix: Vec<usize> = (0..skip.len()).collect();
+    if fits(&prefix) {
+        return Some(prefix);
+    }
+    if !surely {
+        return None;
+    }
+    let mut at = Vec::new();
+    for word in skip {
+        let mut found = texts
+            .iter()
+            .enumerate()
+            .filter(|(_, text)| **text == word.as_str());
+        let (index, _) = found.next()?;
+        if found.next().is_some() || at.last().is_some_and(|&last| last >= index) {
+            return None;
+        }
+        at.push(index);
+    }
+    Some(at)
 }
 
 /// Returns the options the run gives, those before its command and its own, once for each
@@ -793,16 +836,12 @@ fn agreed<Item, T: PartialEq>(
 /// Returns whether the run gives one of the options, as its program's parse places them: a
 /// model's reading, or the policy's option table. A word a raw scan finds may be another
 /// option's value, so it leaves the answer unknown.
-fn placed(policy: &Policy, run: &Run, whole_program: bool, spellings: &[String]) -> Truth {
+fn placed(policy: &Policy, run: &Run, spellings: &[String]) -> Truth {
     let Some(program) = &run.program else {
         return Truth::No;
     };
-    let leading = if whole_program {
-        let options = &program.leading.options;
-        Truth::any(spellings.iter().map(|spelling| options.gives(spelling)))
-    } else {
-        Truth::No
-    };
+    let options = &program.leading.options;
+    let leading = Truth::any(spellings.iter().map(|spelling| options.gives(spelling)));
     let own = match &program.options {
         // Readings that disagree leave the answer unknown.
         Reading::Known(readings) => {

@@ -127,6 +127,7 @@ fn truth(
     condition.evaluate(&View::Run {
         run: &run,
         named,
+        surely: true,
         policy: &policy,
         fs: &fs,
     })
@@ -344,6 +345,60 @@ fn git_clean_deletes_with_force() {
             "{shell}"
         );
     }
+}
+
+/// `flag()`, `value()`, `flags` and `args` read every option of a call, those before its
+/// subcommand too.
+#[gtest]
+fn options_read_one_scope() {
+    let none = BTreeMap::new();
+    let shell = "git -C . reset --soft";
+    for (source, expected) in [
+        ("flag(\"-C\")", Truth::Yes),
+        ("value(\"-C\") == \".\"", Truth::Yes),
+        ("\"-C\" in flags", Truth::Yes),
+        ("args == [\"-C\", \".\", \"--soft\"]", Truth::Yes),
+        ("args == [\"--soft\"]", Truth::No),
+    ] {
+        expect_that!(
+            truth(source, "git reset", &none, shell),
+            ok(eq(&expected)),
+            "{source}"
+        );
+    }
+    // The verb an option comes before is the only word of its text, so `args` keeps the rest.
+    expect_that!(
+        truth(
+            "args == [\"-n\", \"default\", \"pods\"]",
+            "kubectl get",
+            &none,
+            "kubectl -n default get pods"
+        ),
+        ok(eq(&Truth::Yes))
+    );
+    // A word of the same text elsewhere leaves unclear which one is the verb.
+    expect_that!(
+        truth(
+            "args == [\"-n\", \"get\", \"pods\"]",
+            "kubectl get",
+            &none,
+            "kubectl -n get --context x get pods"
+        ),
+        ok(eq(&Truth::Unknown))
+    );
+}
+
+/// A word of the rule's command found only by its text is placed only when the run surely is
+/// that command, since otherwise the word may be an operand.
+#[gtest]
+fn command_words_found_by_text_need_a_sure_match() {
+    let words = ["-n", "default", "get", "pods"];
+    let skip = ["get".to_owned()];
+    expect_that!(super::named_at(&words, &skip, 0, true), some(eq(&vec![2])));
+    expect_that!(super::named_at(&words, &skip, 0, false), none());
+    // A literal prefix and the model's own position need no sure match.
+    let skip = ["-n".to_owned()];
+    expect_that!(super::named_at(&words, &skip, 0, false), some(eq(&vec![0])));
 }
 
 /// `dynamic_code` is unknown for a program without a model, or one that runs something its
