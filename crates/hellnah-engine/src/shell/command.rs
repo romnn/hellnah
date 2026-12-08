@@ -661,13 +661,9 @@ impl Walker<'_, '_> {
         }
         if lookup.finds_builtins() && self.is_builtin(&name) {
             // Assignments before a builtin last while it runs, or after it before a special
-            // builtin in POSIX `sh`, which the walk does not follow, unless they are plain and
-            // the builtin reads no variable and is no special builtin, so nothing sees them.
-            let unread = matches!(
-                name.as_str(),
-                "echo" | "printf" | "test" | "[" | "true" | "false"
-            );
-            if !assignments.is_empty() && (!unread || !self.unplain(assignments).is_empty()) {
+            // builtin in POSIX `sh`, which the walk does not follow, even of a plain variable,
+            // which a builtin may read, as `printf -v 'a[i=VAR]'` does.
+            if !assignments.is_empty() {
                 return self.stop(state, "assignments before a builtin");
             }
             if let Some(ran) = self.builtin(state.clone(), &name, args, stdin) {
