@@ -193,6 +193,9 @@ impl State {
         if !before.exported.contains(name) {
             self.exported.remove(name);
         }
+        if before.unexported.contains(name) {
+            self.unexported.insert(name.to_owned());
+        }
     }
 
     /// Returns whether programs this shell starts may get an environment other than the one

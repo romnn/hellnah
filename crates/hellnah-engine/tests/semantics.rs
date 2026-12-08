@@ -367,7 +367,7 @@ fn a_child_shell_starts_where_pwd_says() -> Result<()> {
         [fixture]
         executables = ["/usr/bin/sh", "/usr/bin/zsh", "/usr/bin/rm", "/usr/bin/timeout"]
         paths = ["/run/", "/var/"]
-        links = { "/var/run" = "/run", "/h" = "/run" }
+        links = { "/var/run" = "/run" }
 
         [[rule]]
         access = "delete"
@@ -428,8 +428,13 @@ fn a_child_shell_starts_where_pwd_says() -> Result<()> {
             "cd /run && export PWD=\"$p\" && sh -c 'cd .. && rm -rf x'",
             Unknown,
         ),
-        // zsh first takes `HOME`, here `/h`, where it names the directory.
-        ("cd /var/run && zsh -c 'cd .. && rm -rf x'", Defer),
+        // A temporary assignment for a function call leaves `PWD` as `unset` left it after it.
+        (
+            "f() { :; }; cd /run && unset PWD && PWD=/var/run && PWD=/run f && sh -c 'cd .. && rm -rf x'",
+            Unknown,
+        ),
+        // zsh first tries the account's home, which the hook does not know.
+        ("cd /var/run && zsh -c 'cd .. && rm -rf x'", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

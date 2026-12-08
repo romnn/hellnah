@@ -1180,32 +1180,29 @@ impl Walker<'_, '_> {
     /// Returns the name a shell starting in `physical` gives it: the `PWD` it receives when
     /// that names the directory, written plainly, and the physical path otherwise.
     ///
-    /// zsh first takes `HOME` where that names the directory. A name written otherwise, such
-    /// as with `.` or a trailing `/`, which shells take differently, is unknown.
+    /// A name written otherwise, such as with `.` or a trailing `/`, which shells take
+    /// differently, is unknown, and so is zsh's, which first tries the account's home.
     fn shell_start(&self, state: &State, physical: &Place, dialect: &Dialect) -> Place {
-        let names = |value: Value| match value {
+        if matches!(dialect, Dialect::Zsh) {
+            return Place::Unknown;
+        }
+        match self.exported_pwd(state) {
             Value::Literal(text) => match AbsPath::parse(&text) {
                 Some(path) if path.as_str() == text => {
                     let resolved = physical_place(&self.view(state), &state.cwd, &text, true);
                     match (&resolved, physical) {
                         (Place::Exact(_), Place::Exact(_)) if &resolved == physical => {
-                            Some(Place::Exact(path))
+                            Place::Exact(path)
                         }
-                        (Place::Exact(_), Place::Exact(_)) => None,
-                        _ => Some(Place::Unknown),
+                        (Place::Exact(_), Place::Exact(_)) => physical.clone(),
+                        _ => Place::Unknown,
                     }
                 }
-                Some(_) | None => Some(Place::Unknown),
+                Some(_) | None => Place::Unknown,
             },
-            Value::Unset => None,
-            Value::Unknown | Value::Integer => Some(Place::Unknown),
-        };
-        let home = match dialect {
-            Dialect::Zsh => names(self.var(state, "HOME")),
-            Dialect::Bash | Dialect::Sh | Dialect::Unmodeled(_) => None,
-        };
-        home.or_else(|| names(self.exported_pwd(state)))
-            .unwrap_or_else(|| physical.clone())
+            Value::Unset => physical.clone(),
+            Value::Unknown | Value::Integer => Place::Unknown,
+        }
     }
 
     /// Emits a builtin as an execution of its own name.
