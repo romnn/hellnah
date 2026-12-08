@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::execution::Probe;
-use crate::fs::Filesystem;
+use crate::fs::{FileId, Filesystem};
 use crate::path::AbsPath;
 
 /// A repository, with where git keeps the state of the worktree a directory is in.
@@ -101,9 +101,31 @@ pub(crate) struct Lookups {
     bytes_spent: Cell<usize>,
     /// When the lookups give up, set by the first.
     deadline: Cell<Option<Instant>>,
+    /// The path each file was first read under, and whether it is a directory.
+    names: RefCell<BTreeMap<FileId, (AbsPath, bool)>>,
 }
 
 impl Lookups {
+    /// Records that the decision read `file` under `path`, and returns whether that is the
+    /// only name it read the entry under.
+    ///
+    /// A file that is not a directory may have names in other directories, its hard links,
+    /// which a change reaches by the file. Any other second name is one the filesystem gives
+    /// the same entry, as one that folds case or mounts a directory twice does, under which
+    /// what the walk records by name does not hold.
+    pub(crate) fn one_name(&self, file: FileId, path: &AbsPath, directory: bool) -> bool {
+        let mut names = self.names.borrow_mut();
+        match names.get(&file) {
+            None => {
+                names.insert(file, (path.clone(), directory));
+                true
+            }
+            Some((first, first_directory)) => {
+                first == path || !directory && !*first_directory && first.parent() != path.parent()
+            }
+        }
+    }
+
     /// Returns which repository a git run acts on, asking `fs` the first time.
     pub(crate) fn repository(&self, fs: &dyn Filesystem, probe: &Probe) -> Option<Arc<Repo>> {
         if let Some(answer) = self.answers.borrow().get(probe) {

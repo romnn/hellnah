@@ -62,10 +62,9 @@ pub trait Filesystem {
     fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>>;
 
     /// Returns which file `path` names, without following its final component, with its link
-    /// count: unknown unless the filesystem can tell.
-    fn identity(&self, _path: &AbsPath) -> Option<Inode> {
-        None
-    }
+    /// count, or `None` when the filesystem cannot tell, which leaves every existing entry
+    /// unknown, since what the walk records by name then cannot hold.
+    fn identity(&self, path: &AbsPath) -> Option<Inode>;
 
     /// Returns the first bytes of the regular file at `path`, at most `limit` of them: unknown
     /// unless the filesystem can tell.
@@ -258,6 +257,8 @@ pub(crate) struct Fixture {
     fifos: BTreeSet<AbsPath>,
     /// The repositories it declares; a directory in none is in no repository.
     repositories: Vec<(Arc<Repo>, Arc<PushState>)>,
+    /// Whether a name finds the entry whose name differs from it in ASCII case alone.
+    fold_case: bool,
 }
 
 impl Fixture {
@@ -273,6 +274,39 @@ impl Fixture {
             .iter()
             .filter(|(repository, _)| probe.dir.is_at_or_below(&repository.worktree))
             .max_by_key(|(repository, _)| repository.worktree.as_str().len())
+    }
+
+    /// Makes a name find the entry whose name differs from it in ASCII case alone, as APFS
+    /// does by default.
+    pub(crate) const fn fold_case(&mut self) {
+        self.fold_case = true;
+    }
+
+    /// Returns the path a directory's entry `name` has as the fixture stores it: the name of a
+    /// declared entry, or of a directory one implies, that differs in ASCII case alone where
+    /// the fixture folds case, and `name` otherwise.
+    fn stored(&self, directory: &AbsPath, name: &str) -> AbsPath {
+        let written = directory.child(name);
+        if !self.fold_case {
+            return written;
+        }
+        let depth = directory.components().count();
+        self.entries
+            .keys()
+            .filter(|key| key.is_at_or_below(directory))
+            .filter_map(|key| key.components().nth(depth))
+            .find(|stored| stored.eq_ignore_ascii_case(name))
+            .map_or(written, |stored| directory.child(stored))
+    }
+
+    /// Returns the path a path's entry has as the fixture stores it, following the symlinks
+    /// above it but not one at its end.
+    fn lookup(&self, path: &AbsPath) -> Option<AbsPath> {
+        let parent = self.follow(&path.parent())?;
+        Some(match path.file_name() {
+            Some(name) => self.stored(&parent, name),
+            None => AbsPath::root(),
+        })
     }
 
     /// Adds a file the shell may not execute, or a directory when the text ends with `/`.
@@ -378,7 +412,7 @@ impl Fixture {
                 }
                 _ => {}
             }
-            let next = current.child(&component);
+            let next = self.stored(&current, &component);
             match self.entries.get(&next) {
                 Some(Entry::Symlink(target)) => {
                     hops += 1;
@@ -400,28 +434,36 @@ impl Fixture {
 }
 
 impl Filesystem for Fixture {
-    /// A declared path, numbered among them, on device 0, with as many links as its hard link
-    /// group has names.
+    /// A declared path, numbered among them, on device 0, or a directory a declared path
+    /// implies, numbered by its name on device 1, with as many links as its hard link group has
+    /// names.
     fn identity(&self, path: &AbsPath) -> Option<Inode> {
-        let file = self.file(path);
-        let inode = self.entries.keys().position(|key| key == file)?;
+        let path = self.lookup(path)?;
+        let file = self.file(&path);
+        let (device, inode) = match self.entries.keys().position(|key| key == file) {
+            Some(index) => (0, u64::try_from(index).ok()?),
+            None if self.entry(&path)? == Entry::Directory => {
+                let mut hasher = std::hash::DefaultHasher::new();
+                std::hash::Hash::hash(&path, &mut hasher);
+                (1, std::hash::Hasher::finish(&hasher))
+            }
+            None => return None,
+        };
         let links = 1 + self
             .hardlinks
             .values()
             .filter(|linked| *linked == file)
             .count();
         Some(Inode {
-            file: FileId {
-                device: 0,
-                inode: u64::try_from(inode).ok()?,
-            },
+            file: FileId { device, inode },
             links: u64::try_from(links).ok()?,
         })
     }
 
     /// A declared file's content, empty unless the fixture gives it.
     fn head(&self, path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
-        let file = self.file(path);
+        let path = self.lookup(path)?;
+        let file = self.file(&path);
         let Some(Entry::File { .. }) = self.entries.get(file) else {
             return None;
         };
@@ -449,11 +491,7 @@ impl Filesystem for Fixture {
     }
 
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
-        let parent = self.follow(&path.parent())?;
-        let path = match path.file_name() {
-            Some(name) => parent.child(name),
-            None => return Some(Entry::Directory),
-        };
+        let path = self.lookup(path)?;
         if let Some(entry) = self.entries.get(&path) {
             return Some(entry.clone());
         }
@@ -624,7 +662,7 @@ impl Recorded {
     pub(crate) fn record(&mut self, path: &AbsPath) {
         if !self.everything {
             self.paths.insert(path.clone());
-            self.links.retain(|link, _| !link.is_at_or_below(path));
+            self.links.retain(|link, _| !link.may_be_at_or_below(path));
         }
     }
 
@@ -705,6 +743,20 @@ impl Recorded {
                 .paths
                 .iter()
                 .any(|changed| path.is_at_or_below(changed))
+    }
+
+    /// Returns whether a change may have made the missing `path`, or a directory above it,
+    /// under another name the filesystem may take for the same one. A change under the same
+    /// name is what the rest of the record answers.
+    fn may_have_made(&self, path: &AbsPath) -> bool {
+        self.paths
+            .iter()
+            .chain(&self.written)
+            .chain(self.links.keys())
+            .any(|made| {
+                path.may_be_at_or_below(made) && !path.is_at_or_below(made)
+                    || made.may_be_at_or_below(path) && !made.is_at_or_below(path)
+            })
     }
 
     /// Returns whether a directory may list names other than the filesystem shows: names a
@@ -810,6 +862,9 @@ pub(crate) struct FsView<'a> {
 
 impl FsView<'_> {
     /// Reads an entry, or returns `None` once the decision's budget is spent.
+    ///
+    /// What the walk records holds by name, so an entry the filesystem shows under two names is
+    /// unknown, and so is a missing name a change may have made under another.
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
         self.spend(1)?;
         let entry = self.fs.entry(path);
@@ -818,7 +873,20 @@ impl FsView<'_> {
         } else {
             Touched::Entry(path.clone())
         });
-        entry
+        match entry? {
+            Entry::Missing => (!self.changes.may_have_made(path)).then_some(Entry::Missing),
+            entry => self.one_name(path, &entry).then_some(entry),
+        }
+    }
+
+    /// Returns whether the decision read the existing entry at `path` under that name alone,
+    /// which only an entry whose identity the filesystem tells can show.
+    fn one_name(&self, path: &AbsPath, entry: &Entry) -> bool {
+        self.fs.identity(path).is_some_and(|inode| {
+            self.trace
+                .lookups
+                .one_name(inode.file, path, *entry == Entry::Directory)
+        })
     }
 
     /// Lists a directory within what is left of the decision's budget, charged before the
@@ -1061,6 +1129,15 @@ impl FsView<'_> {
                 return None;
             }
             if pending.is_empty() && !follow_final {
+                // The final name is left as written, but must be the one name of its entry, so
+                // that a change recorded at it holds there alone.
+                if link.is_none()
+                    && let Some(entry) = self.fs.entry(&next)
+                    && entry != Entry::Missing
+                    && !self.one_name(&next, &entry)
+                {
+                    return None;
+                }
                 current = next;
                 continue;
             }
@@ -1413,6 +1490,26 @@ mod tests {
         assert_eq!(view.entry_of(&path("/w/new")), None);
         assert_eq!(view.resolve("/w/new", true), Some(path("/w/new")));
         assert!(view.changes.listing_changed(&path("/w")));
+    }
+
+    /// A change under another name a filesystem may take for a link the command made drops
+    /// the link, which may no longer be there.
+    #[test]
+    fn a_change_under_another_name_drops_a_made_link() {
+        let fixture = fixture();
+        let mut changes = Changes::default();
+        changes.record(&path("/w/new"));
+        changes.link(path("/w/new"), "/etc".to_owned());
+        changes.record(&path("/w/NEW"));
+        let work = Cell::new(0);
+        let trace = Trace::default();
+        let view = FsView {
+            fs: &fixture,
+            changes: &changes,
+            work: &work,
+            trace: &trace,
+        };
+        assert_eq!(view.resolve("/w/new/hosts", false), None);
     }
 
     /// A device stays known after everything changed and a search spent the budget, while a

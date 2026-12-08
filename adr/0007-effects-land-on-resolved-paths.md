@@ -26,8 +26,19 @@ such as `curl --netrc` reading `~/.netrc`, are outside what a hook can see.
 - An unmodeled program that changes a path it does not name is out of reach, and belongs to the
   sandbox (#109).
 - Retargeting a path between the decision and the run is out of scope, as with every hook.
+- What the walk records about a path holds by name, so a filesystem that gives one entry two
+  names breaks it: one that folds case or normalizes Unicode, or a directory mounted twice
+  (#187). An existing entry a decision reads under a second name is therefore unknown, other
+  than a hard link in another directory, which the file's identity reaches. So is a name read
+  as missing that a step may have made under another name. Two names count as different only
+  when both are printable ASCII without `~`, without a trailing dot or space, and differ
+  ignoring case. Keying every record by file identity was rejected: it cannot key a name that
+  does not exist yet, and it would rebuild the core of the walk for a construct agents do not
+  write. Out of reach are a recursive change above a directory mounted a second time, read
+  through the other mount, which needs the mount table, and a filesystem that reports two
+  identities for one file.
 
 ## References
 
 - [docs/plan.md](../docs/plan.md), "Paths" and "Non-goals"
-- #109, #135, #136
+- #109, #135, #136, #187
