@@ -353,6 +353,98 @@ fn unread_programs_may_run_made_code() -> Result<()> {
     Ok(())
 }
 
+/// A shell starts under the name the `PWD` it receives gives its directory, and a plain
+/// program only in the directory, handing `PWD` on to the shells it starts.
+#[gtest]
+fn a_child_shell_starts_where_pwd_says() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        under_var = ["/var/**"]
+
+        [fixture]
+        executables = ["/usr/bin/sh", "/usr/bin/zsh", "/usr/bin/rm", "/usr/bin/timeout"]
+        paths = ["/run/", "/var/"]
+        links = { "/var/run" = "/run" }
+
+        [[rule]]
+        access = "delete"
+        when = "inside(under_var)"
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        // Shells export `PWD` from their start, so `cd` hands the name it took to the child.
+        ("cd /var/run && sh -c 'cd .. && rm -rf x'", Deny),
+        // Without `PWD` the child has only the physical directory, `/run`.
+        (
+            "cd /var/run && unset PWD && sh -c 'cd .. && rm -rf x'",
+            Defer,
+        ),
+        // After `unset`, bash keeps the `PWD` that `cd` sets to itself and dash exports it.
+        (
+            "cd /var/run && unset PWD && cd . && sh -c 'cd .. && rm -rf x'",
+            Unknown,
+        ),
+        (
+            "cd /run && unset PWD && export PWD=/var/run && sh -c 'cd .. && rm -rf x'",
+            Deny,
+        ),
+        // A `PWD` naming the same directory by another path is the child's name.
+        (
+            "cd /run && export PWD=/var/run && sh -c 'cd .. && rm -rf x'",
+            Deny,
+        ),
+        // A program hands it on to the shells it starts, through any depth.
+        (
+            "cd /run && export PWD=/var/run && timeout 1 sh -c 'cd .. && rm -rf x'",
+            Deny,
+        ),
+        (
+            "cd /run && export PWD=/var/run && sh -c \"sh -c 'cd .. && rm -rf x'\"",
+            Deny,
+        ),
+        // A program itself resolves `..` from the directory, whatever `PWD` says.
+        (
+            "cd /run && export PWD=/var/run && timeout 1 rm -rf ../x",
+            Defer,
+        ),
+        // One naming another directory is not taken.
+        (
+            "cd /run && export PWD=/var && sh -c 'cd .. && rm -rf x'",
+            Defer,
+        ),
+        // Shells take a name written otherwise differently.
+        (
+            "cd /run && export PWD=/var/./run && sh -c 'cd .. && rm -rf x'",
+            Unknown,
+        ),
+        (
+            "cd /run && export PWD=/var/run/ && sh -c 'cd .. && rm -rf x'",
+            Unknown,
+        ),
+        (
+            "cd /run && export PWD=\"$p\" && sh -c 'cd .. && rm -rf x'",
+            Unknown,
+        ),
+        // A temporary assignment for a function call leaves `PWD` as `unset` left it after it.
+        (
+            "f() { :; }; cd /run && unset PWD && PWD=/var/run && PWD=/run f && sh -c 'cd .. && rm -rf x'",
+            Unknown,
+        ),
+        // zsh first tries the account's home, which the hook does not know.
+        ("cd /var/run && zsh -c 'cd .. && rm -rf x'", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Environment changes reach the programs a command runs, which no model covers, and a
 /// trap runs later in a state the walk cannot see.
 #[gtest]
