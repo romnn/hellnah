@@ -24,12 +24,101 @@ use crate::execution::{Arg, EffectKind, GhEnvironment, Recursion, Subcommand};
 use crate::repo::PushState;
 use crate::truth::Truth;
 
-/// gh's own commands, which no alias can hide; any other name may be an alias or an
-/// extension, which can run anything.
-const COMMANDS: &str = "\
-    alias api attestation auth browse cache codespace completion config extension gist \
-    gpg-key help issue label org pr project release repo ruleset run search secret ssh-key \
-    status variable version workflow";
+/// Why a call that may run an alias or an extension is opaque.
+const DISPATCH: &str = "a gh alias or extension";
+
+/// gh's own commands that take no subcommand, which no alias or extension can hide.
+const LEAVES: &[&str] = &["api", "browse", "completion", "status", "version"];
+
+/// gh's own commands with subcommands, and those subcommands, which no alias or extension can
+/// hide either. Any other word may name an alias or an extension, which can run anything, and
+/// so may `help`, which an extension of that name replaces. A group may hold another, named by
+/// its path. `extension`'s `browse`, `create`, `exec`, `install` and `upgrade` are left out:
+/// they run or fetch code no model reads.
+const GROUPS: &[(&str, &str)] = &[
+    ("alias", "delete import list set"),
+    ("attestation", "download trusted-root verify"),
+    ("auth", "login logout refresh setup-git status switch token"),
+    ("cache", "delete list"),
+    (
+        "codespace",
+        "code cp create delete edit jupyter list logs ports rebuild select ssh stop view",
+    ),
+    ("config", "clear-cache get list set"),
+    ("extension", "list remove search"),
+    ("gist", "clone create delete edit list rename view"),
+    ("gpg-key", "add delete list"),
+    (
+        "issue",
+        "close comment create delete develop edit list lock pin reopen status transfer unlock \
+         unpin view",
+    ),
+    ("label", "clone create delete edit list"),
+    ("org", "list"),
+    (
+        "pr",
+        "checkout checks close comment create diff edit list lock merge ready reopen revert \
+         review status unlock update-branch view",
+    ),
+    (
+        "project",
+        "close copy create delete edit field-create field-delete field-list item-add \
+         item-archive item-create item-delete item-edit item-list link list mark-template \
+         unlink view",
+    ),
+    (
+        "release",
+        "create delete delete-asset download edit list upload verify verify-asset view",
+    ),
+    (
+        "repo",
+        "archive autolink clone create delete deploy-key edit fork gitignore license list \
+         rename set-default sync unarchive view",
+    ),
+    ("repo autolink", "create delete list view"),
+    ("repo gitignore", "list view"),
+    ("repo license", "list view"),
+    ("repo deploy-key", "add delete list"),
+    ("codespace ports", "forward visibility"),
+    ("ruleset", "check list view"),
+    ("run", "cancel delete download list rerun view watch"),
+    ("search", "code commits issues prs repos"),
+    ("secret", "delete list set"),
+    ("ssh-key", "add delete list"),
+    ("variable", "delete get list set"),
+    ("workflow", "disable enable list run view"),
+];
+
+/// Returns whether a call may run an alias or an extension rather than one of gh's own
+/// commands: unless its words name a command of gh's and, through each group, one of its
+/// subcommands, or end at a group or with a request for its help.
+fn dispatches(args: &[Arg], words: &[&str], partial: bool) -> bool {
+    let Some(command) = words.first() else {
+        return true;
+    };
+    if LEAVES.contains(command) {
+        return false;
+    }
+    let mut path = (*command).to_owned();
+    let mut depth = 1;
+    while let Some((_, subcommands)) = GROUPS.iter().find(|(group, _)| *group == path) {
+        match words.get(depth) {
+            Some(word) if subcommands.split_whitespace().any(|known| known == *word) => {
+                path = format!("{path} {word}");
+                depth += 1;
+            }
+            Some(_) => return true,
+            None => {
+                return partial
+                    && !matches!(
+                        args.get(depth..),
+                        Some([Arg::Literal(flag)]) if matches!(flag.as_str(), "--help" | "-h")
+                    );
+            }
+        }
+    }
+    depth == 1
+}
 
 /// Returns what a gh call does, which runs the git its `PATH` finds to learn its repository,
 /// and at its start to tell which of its installed extensions are official.
@@ -45,8 +134,14 @@ fn command(args: &[Arg]) -> Behavior {
     let Some((first, rest)) = args.split_first() else {
         return Behavior::nothing();
     };
+    // A command gh may not read as its own may be an alias or an extension.
+    let unread = || {
+        let mut behavior = Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
+        behavior.children.push(Child::Opaque(DISPATCH));
+        behavior
+    };
     let Some(command) = first.literal() else {
-        return Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
+        return unread();
     };
     // gh reads no options before its command but help and the version.
     if command.starts_with('-') {
@@ -54,7 +149,7 @@ fn command(args: &[Arg]) -> Behavior {
             [Arg::Literal(flag)] if matches!(flag.as_str(), "--help" | "-h" | "--version") => {
                 Behavior::nothing()
             }
-            _ => Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args),
+            _ => unread(),
         };
     }
     let subcommand = leading_words(args);
@@ -94,11 +189,11 @@ fn command(args: &[Arg]) -> Behavior {
     if changes_github(&words) {
         behavior.other_changes = Truth::Yes;
     }
+    let partial = matches!(subcommand, Subcommand::Partial(_));
+    let dispatches = dispatches(args, &words, partial);
     behavior.subcommand = subcommand;
-    if !COMMANDS.split_whitespace().any(|known| known == command) {
-        behavior
-            .children
-            .push(Child::Opaque("a gh alias or extension"));
+    if dispatches {
+        behavior.children.push(Child::Opaque(DISPATCH));
     }
     behavior
 }

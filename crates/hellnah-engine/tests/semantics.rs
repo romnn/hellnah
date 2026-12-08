@@ -353,6 +353,62 @@ fn unread_programs_may_run_made_code() -> Result<()> {
     Ok(())
 }
 
+/// An allow of gh covers only gh's own commands: any other words may name an alias or an
+/// extension, which can run anything.
+#[gtest]
+fn gh_extensions_are_opaque() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/gh", "/usr/bin/git"]
+
+        [[rule]]
+        command = "gh"
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("gh pr view 1", Allow),
+        ("gh pr", Allow),
+        ("gh pr --help", Allow),
+        ("gh extension list", Allow),
+        ("gh extension --help", Allow),
+        ("gh status", Allow),
+        ("gh my-extension", Unknown),
+        // An alias may sit under one of gh's commands.
+        ("gh pr mine", Unknown),
+        ("gh extension exec my-extension", Unknown),
+        ("gh extension '' exec my-extension", Unknown),
+        ("gh extension --help exec my-extension", Unknown),
+        ("gh extension \"$verb\" my-extension", Unknown),
+        // `create`, `install` and `upgrade` run or fetch code no model reads.
+        ("gh extension create --precompiled=go my-extension", Unknown),
+        ("gh extension install owner/gh-x", Unknown),
+        // An extension named `help` replaces gh's.
+        ("gh help pr", Unknown),
+        // Groups nest, and an alias may sit under the inner one too.
+        ("gh repo autolink list", Allow),
+        ("gh repo autolink mine", Unknown),
+        ("gh repo license view mit", Allow),
+        ("gh repo license mine", Unknown),
+        ("gh repo deploy-key", Allow),
+        // A command gh may not read as its own.
+        ("gh \"$verb\"", Unknown),
+        ("gh --help my-extension", Unknown),
+        ("gh --version", Allow),
+        // Browsing extensions can install one.
+        ("gh extension browse", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// gh runs the git its `PATH` finds, so an allow of a gh command holds only where the policy
 /// trusts that git too.
 #[gtest]
