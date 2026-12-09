@@ -218,7 +218,8 @@ read-only proof, `find`'s action list or `sed`'s script, is plain Rust next to i
 model cannot read gets the fallback's effects, which reach the tree below each path where the
 program can walk one, as `grep` and `rg` can.
 
-A program without a model has no facts, and each of its operands is a possible path, resolved like
+A program without a model has no facts of its own, and `read_only` is unknown for it
+([ADR 19](../adr/0019-read-only-comes-from-a-complete-account.md)). Each of its operands is a possible path, resolved like
 any other, with an **unknown effect** on that path, not on the tree below it: only a model knows
 that a program walks a tree. An unknown effect matches every path rule whose location it falls
 in, as `unknown`, which decides nothing. A path rule that names the effect `unknown` matches it
@@ -333,7 +334,8 @@ Each entry was probed live
 
 ### Failure behavior
 
-Every failure hellnah can reach is a deny ([ADR 14](../adr/0014-every-failure-is-a-deny.md)). A
+Every failure hellnah can reach is a deny, apart from the exceptions
+[ADR 14](../adr/0014-every-failure-is-a-deny.md) lists for log-only mode and the log. A
 binary that cannot run, or a hook timeout, is the harness's to handle: Claude Code blocks the call
 when the hook is registered with `onFailure: "block"`, and Codex lets it run.
 

@@ -75,7 +75,7 @@ harnesses:
       - you have not trusted the hook, or it changed since you did
       - the agent types into a running program with `write_stdin`
 
-      So Codex's execpolicy and sandbox stay the layer that enforces.
+      So Codex's sandbox and its approval prompt or reviewer stay the layer that enforces.
   - id: opencode
     name: OpenCode
     hook: hellnah hook opencode
