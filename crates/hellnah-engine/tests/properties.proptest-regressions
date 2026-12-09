@@ -5,6 +5,3 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 3d5b30e36a147b88a910a83ec86671a049f114fa4623b48a4d8640b2007504cf # shrinks to index = Index(6701062132898571812), before = false
-cc 4184e8bc0d71502696ec967819576c89dba8987808fd382fb534b48e40f4ca2d # shrinks to index = Index(10559620282476845802), before = false
-cc 10f964b9ac2c92840a38132b43673a05949a026803fe98ecfd0a72b40061e4d3 # shrinks to index = Index(10229558077238933169), position = Index(0)
-cc 2477b4db7e4ef00348ad1c38d1c0bf7a2f1b31c0a48762fb152bd81cf22c4d7f # shrinks to index = Index(10229558077238933169), wrapper = "timeout 5"

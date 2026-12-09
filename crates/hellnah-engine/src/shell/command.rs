@@ -840,9 +840,12 @@ impl Walker<'_, '_> {
         // A variable set for the program alone may change what it does.
         let unset = Truth::from_bool(unplain.is_empty()).or(Truth::Unknown);
         // A call that only reads, as `git status` does, leaves every repository as it was.
-        facts.push((models::READ_ONLY, behavior.read_only().and(unset)));
+        let read_only = behavior.read_only().and(unset);
+        facts.push((models::READ_ONLY, read_only));
+        // Only the git or gh a model describes, called as it reads, is known to leave a
+        // repository as it was when it only reads.
         let changes_repositories =
-            behavior.changes_repositories && behavior.read_only() != Truth::Yes;
+            behavior.changes_repositories && !(vouched && read_only == Truth::Yes);
         let effects = self.resolve_all(&state, &specs);
         let program = Program {
             name: name.to_owned(),
@@ -855,10 +858,7 @@ impl Walker<'_, '_> {
         // Only the program a model describes looks its repository up as the model says.
         let repository = behavior.repository.as_ref().filter(|_| vouched);
         // gh looks its repository up with the git its `PATH` finds, and git with itself.
-        let path_git = behavior
-            .from_path
-            .contains(&"git")
-            .then(|| self.path_program(&state, "git"));
+        let path_git = behavior.path_git.then(|| self.path_program(&state, "git"));
         let lookup = path_git.as_ref().unwrap_or(&program.identity);
         let published = self.place_published(&state, &behavior.published, unplain.is_empty());
         let run = Run {

@@ -82,9 +82,9 @@ pub(crate) struct Behavior {
     /// the call does, apart from bookkeeping such as a cache the program rebuilds by itself.
     /// An empty list of effects alone proves nothing, so the default is `Unknown`.
     pub(crate) other_changes: Truth,
-    /// The programs the call runs by name from its `PATH` to look up its repository, such as the
-    /// git gh asks, which the lookup runs only when the policy trusts it.
-    pub(crate) from_path: &'static [&'static str],
+    /// Whether the call looks its repository up with the git its `PATH` finds, as gh does,
+    /// which the lookup runs only when the policy trusts it.
+    pub(crate) path_git: bool,
     /// The fields the call publishes, such as a commit message.
     pub(crate) published: published::Fields<Arg>,
     /// Whether the model does not read what the call runs, so that it may run as code the text
@@ -128,7 +128,7 @@ impl Behavior {
             repository: None,
             changes_repositories: false,
             other_changes: Truth::Unknown,
-            from_path: &[],
+            path_git: false,
             published: Vec::new(),
             unread: false,
         }

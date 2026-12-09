@@ -974,6 +974,36 @@ fn steps_are_read_in_written_order() -> Result<()> {
     Ok(())
 }
 
+/// A git call that only reads leaves the repository as it was only when nothing set for it may
+/// change what it does, so a deny on a later git call's repository still holds.
+#[gtest]
+fn a_variable_set_for_a_reading_git_call_reaches_the_repository() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        repositories = [{ worktree = "/w" }]
+
+        [[rule]]
+        command = "git push"
+        when = 'git.checkout == "/w"'
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        ("git status && git push", Deny),
+        ("GIT_PAGER='' git log -1 && git push", Ask),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A git call the policy trusts knows the repository it acts on, a linked worktree's main
 /// checkout and whether a rebase is in progress, unless a step before it may have changed what
 /// git would report.

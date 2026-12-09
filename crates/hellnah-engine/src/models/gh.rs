@@ -125,7 +125,7 @@ fn dispatches(args: &[Arg], words: &[&str], partial: bool) -> bool {
 /// and at its start to tell which of its installed extensions are official.
 pub(super) fn behavior(args: &[Arg], stdin: &Stream) -> Behavior {
     Behavior {
-        from_path: &["git"],
+        path_git: true,
         changes_repositories: true,
         ..command(args, stdin)
     }
