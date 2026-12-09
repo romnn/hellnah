@@ -1,6 +1,6 @@
 ---
 title: Decisions
-description: The four decisions hellnah gives, the order it checks them in, and what each one does in Claude Code, Codex, OpenCode, agy and pi.
+description: The four decisions hellnah gives, how they combine, and what each one does in Claude Code, Codex, OpenCode, agy and pi.
 weight: 2
 ---
 
@@ -13,16 +13,15 @@ weight: 2
 - `allow`: it runs without asking.
 - `let_harness_decide`: `hellnah` says nothing, and the harness decides as if `hellnah` were not there.
 
-## The order
+## How they combine
 
-`hellnah` checks the rules that match a call in a fixed order, and the first "yes" decides. A deny
-always wins over an ask, and an ask over an allow:
+Rules have no order: the strongest answer wins, a deny over an ask and an ask over an allow:
 
 {{< decision-tree "claude-code" >}}
 
-An allow needs more than one matching rule: an allow rule must cover every program the call runs,
-each of them a shell builtin or a file in the `programs` location, and no rule may match as
-unknown. [Writing a policy]({{< ref "/docs/policy.md#decisions" >}}) says how rules match.
+An allow must cover every program the call runs, each of them a shell builtin or a file in the
+`programs` location, and no restriction may be left unsettled.
+[Writing a policy]({{< ref "/docs/policy.md#answers" >}}) says how rules match.
 
 ## In each harness
 

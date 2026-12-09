@@ -7,8 +7,10 @@ weight: 6
 # Log-only mode
 
 In log-only mode `hellnah` answers nothing, so every call goes on as if the hook were not there, and
-appends what it would have answered to a file. Use it to try a new policy, or a change to one,
-against your real sessions before it decides anything.
+appends what it would have answered to a file. Use it to try a new policy against your real
+sessions before it decides anything. Once your harness keeps no rules of its own, do not go back to
+log-only to try a change, since every call would then run without `hellnah`'s rules:
+[check the change with `hellnah replay`](#check-a-policy-change) instead.
 
 ## Turn it on
 

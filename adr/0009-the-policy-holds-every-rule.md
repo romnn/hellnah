@@ -22,8 +22,9 @@ several files of its own format (#96, not planned).
 
 - The user's native rules move into the policy, as far as each harness lets hellnah answer for
   them.
-- hellnah can only deny in Codex, so Codex's own rules still answer the calls hellnah cannot
-  answer there. #95 adds only an allow for escalations Codex would prompt for.
+- hellnah can only deny in Codex, so there Codex's sandbox and its approval prompt or reviewer
+  judge the calls hellnah does not deny, with no rules of Codex's own. #95 adds only an allow for
+  escalations Codex would prompt for.
 - A native deny left behind, and in Claude Code and agy a native ask, still wins over a hellnah
   allow, so it only makes the result stricter.
 
