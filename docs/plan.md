@@ -1,7 +1,8 @@
 # Plan: the hellnah engine
 
-Status: draft, revised after the first adversarial review. Research behind it is in
-[../research/](../research/README.md).
+Status: the design as built. The decisions it rests on are recorded in
+[../adr/](../adr/README.md), and this plan points to each rather than restating it. The research
+behind it is in [../research/](../research/README.md).
 
 ## Problem
 
@@ -56,7 +57,8 @@ binary answers one of four decisions:
 | `let_harness_decide` | No opinion. The harness's own rules, classifier and sandbox decide. |
 
 `let_harness_decide` is the default, so Claude Code's and Codex's classifiers keep judging the grey
-zone.
+zone ([ADR 3](../adr/0003-three-answers-and-no-rule-leaves-the-harness.md)), and `ask_user` means
+a person ([ADR 5](../adr/0005-ask-means-a-person.md)).
 
 `ask_user` holds only as far as the harness lets it ([research/harness-contracts.md](../research/harness-contracts.md)).
 A human can still opt out with agy's `--dangerously-skip-permissions` or `opencode run --auto`,
@@ -67,18 +69,17 @@ moving `permissions/` into the policy.
 
 ## Non-goals
 
-- **A sandbox or a provenance tracker.** A hook cannot stop a delegated build script from opening a
-  secret, and cannot see that a file run now was downloaded two tool calls ago. Those guarantees
-  belong to the harness sandbox and the OS. So do a program's implicit reads of its own
-  credentials, such as `curl --netrc` reading `~/.netrc` or ssh reading its keys: effects come only
-  from paths the command line names. So does code an agent plants in configuration that a trusted
-  program loads later, such as a git hook or a shell startup file.
+- **Containing what runs.** hellnah decides a command as written, from its text, what the harness
+  reports and the filesystem when the call is decided. What a program does beyond its words, two
+  names for one file other than a symlink, races, privileged helpers and what an earlier call left
+  behind belong to the harness sandbox and the OS
+  ([ADR 20](../adr/0020-hellnah-decides-the-command-as-written.md) sets the boundary and the bar
+  for a defect).
 - **Protecting hellnah's own files against a determined agent.** A policy can deny writes to the
   policy and hook registrations as defense in depth; real protection is file permissions or the
   sandbox.
-- **Project-level policy files.** A repository is writable by the agent, so a policy found there
-  could loosen the user's.
-- **A daemon.** One process per call.
+- **Project-level policy files** ([ADR 11](../adr/0011-no-project-policy-files.md)).
+- **A daemon** ([ADR 8](../adr/0008-one-binary-a-fresh-run-per-call.md)).
 
 ## Design
 
@@ -103,9 +104,9 @@ A condition that is definitely `yes` is `yes`, whatever else is unknown:
 
 ### Decisions
 
-Models are knowledge and decisions are policy: the engine knows what programs do, and every
-decision comes from the rules in the user's policy file. Nothing is preconfigured, so under a
-policy without rules every call is left to the harness.
+Models are knowledge and decisions are policy
+([ADR 6](../adr/0006-the-engine-holds-knowledge-the-policy-holds-decisions.md)), and answers combine
+by strength, never by order ([ADR 4](../adr/0004-decisions-combine-by-strength.md)).
 
 Only a definite match decides. Each execution on each path of the walk is matched against every
 rule, so `if p; then t=build; else t=.git; fi; rm -rf "$t"` is denied on the path where `t` is
@@ -115,21 +116,12 @@ establish is the harness's to judge. A policy that wants an ask where hellnah kn
 with a rule that matches definitely, such as one for an effect of unknown kind or for dynamic
 code.
 
-The call then gets:
-
-- `always_deny` if a deny rule matches some execution `yes`, even when other parts are opaque;
-- else `ask_user` if an ask rule does;
-- else `let_harness_decide` if a rule matched as `unknown` or anything is opaque;
-- else `allow` if there is at least one execution and an allow rule matches every execution on
-  every path `yes`;
-- else `let_harness_decide`.
-
 A transparent wrapper such as `timeout 5` or `nice` is not an execution of its own for this purpose.
 It contributes only its own effects, so an allow for `git branch --show-current` also covers
 `timeout 5 git branch --show-current`.
 
-Rules have no order and no priority. An exception is written as one rule's `else`, as in
-`command = "gh api"` with `when = "read_only"`, `then = "allow"` and `else = "ask"`.
+An exception is written as one rule's `else`, as in `command = "gh api"` with `when = "read_only"`,
+`then = "allow"` and `else = "ask"`.
 
 ### The walk
 
@@ -156,14 +148,15 @@ time, and one walk over the trees produces the executions, carrying state the wa
   from the environment the harness reports. Everything else is unknown. The harness also reports
   the names of the variables the shell starts with, all of which it exports. Assigning one of
   them, exporting any variable, or assigning a name the shell may read for itself changes what a
-  later program runs with, which makes that program's run opaque. Any name with an upper-case
+  later program runs with, which makes that program's run opaque, unless the policy lists the
+  variable in `plain_variables`. Any name with an upper-case
   letter may be one the shell reads, as are zsh's `path`, `functions` and their kin; the walk
   follows `PATH`, `HOME`, `CDPATH` and `IFS` itself. Any other assignment stays in the shell, so
   `x=build; rm -rf "$x"` is `rm -rf build`.
 - **Variables for one program:** `VAR=x prog …` sets `VAR` for `prog` alone, so its run stays
   visible: a fact its argv proves still holds, every other fact of its model is unknown, each
   value gets the unknown effect a program without a model has on its operands, and no allow holds,
-  since the variable may change which code runs. `CARGO_TARGET_DIR=/x git push -f` is still a
+  since the variable may change which code runs, unless the policy lists it in `plain_variables`. `CARGO_TARGET_DIR=/x git push -f` is still a
   force push. A name the shell reads to find the program, such as `PATH`, makes the run opaque,
   and so does any assignment for a program that starts others, such as `timeout` or `bash -c`.
 - **Parse errors:** bash runs complete commands before it reaches a syntax error on a later line.
@@ -198,8 +191,8 @@ POSIX mode on macOS. `sh` reuses the bash parser, but values whose meaning diffe
 shells, such as `echo` output containing backslashes, are unknown under every candidate where they
 differ.
 
-- deny and ask take the union of the readings;
-- allow requires every reading to allow.
+Deny and ask take any reading, and allow needs every reading
+([ADR 10](../adr/0010-shell-readings-combine-for-safety.md)).
 
 The zsh reading differs where zsh expands differently on text bash also parses: `=cmd` at command
 position, `~name` named directories, no word splitting of unquoted `$VAR`, and `noglob`. Any of these
@@ -264,7 +257,8 @@ grep, rg, sed, diff, jq, the shells and interpreters, env, sudo, timeout, nice, 
 
 ### Paths
 
-A path is resolved the way the operation will resolve it:
+A path is resolved the way the operation will resolve it
+([ADR 7](../adr/0007-effects-land-on-resolved-paths.md)):
 
 - relative paths against each possible working directory;
 - `~` and `$HOME` from the reported environment;
@@ -307,8 +301,6 @@ The harnesses report different roots: agy its `workspacePaths`, Codex and pi the
 Claude Code its `CLAUDE_PROJECT_DIR` but not `--add-dir` directories, which therefore
 count as outside the workspace there.
 
-Concurrent retargeting between the decision and the run is out of scope, as with every hook.
-
 ### File tools
 
 A file-tool call becomes an execution with path effects and goes through the same path rules: `Read`
@@ -340,9 +332,12 @@ Each entry was probed live
 | OpenCode | `permission.evaluate` deny, or throw | `effect = "ask"`; rejected by `opencode run` | `effect = "allow"`; loses only to a configured deny | a throw blocks; a plugin that fails to load is skipped |
 | pi | `{ block: true }` | `ctx.ui.confirm` with a timeout; `false` without a UI | return nothing | a throw blocks; a failed load stops pi |
 
+- **A harness keeps no command rules of its own,** allows included: the policy holds every rule
+  ([ADR 9](../adr/0009-the-policy-holds-every-rule.md), #93), and the harness contributes its
+  judge, its sandbox and the hook registration.
 - **Codex cannot enforce the policy.** Only deny holds, every hook failure lets the call run, and
-  `write_stdin` bypasses hooks. execpolicy and the sandbox stay the enforcing layer there, and
-  hellnah adds denies and reasons.
+  `write_stdin` bypasses hooks. Codex's sandbox and review model are its judge, and hellnah adds
+  denies and reasons.
 - **OpenCode needs two hooks.** `permission.evaluate`, the only hook that can allow or ask, sees the
   scanner's resources but not the command, cwd or shell. The plugin decides in
   `tool.execute.before`, which sees them, and answers in `permission.evaluate`, matched by call id.
@@ -352,6 +347,8 @@ Each entry was probed live
   client, and an unanswered dialog never resolves.
 
 ### Failure behavior
+
+Every failure hellnah can reach is a deny ([ADR 14](../adr/0014-every-failure-is-a-deny.md)):
 
 - A policy that fails to load or check, and a panic, are answered as `always_deny` with the error
   and how to repair it. Neither can tell a hard deny from anything else, and an ask would put a
@@ -518,7 +515,8 @@ A `corpus/` directory without a `*.toml` file fails the check, so a corpus that 
 not pass unnoticed. `policy/corpus/` is the example policy's corpus.
 
 `hellnah test` runs the examples and the corpus, and names each failure's file, and line for an
-example; chezmoi and CI run it before deploying.
+example; chezmoi and CI run it before deploying
+([ADR 13](../adr/0013-hellnah-test-validates-a-policy.md)).
 
 ## Testing
 
@@ -565,17 +563,15 @@ example; chezmoi and CI run it before deploying.
    attribution, identity, rebase takes) moves into the policy with tests ported from the current
    hook or comments, runs in log-only mode beside the existing controls, and only then replaces
    them. Non-shell permissions in the OpenCode translation stay where they are.
-5. **Other harnesses,** in the order they can enforce decisions: pi, agy, OpenCode, then Codex
-   with denies only.
+5. **Other harnesses.** Done: Codex, agy, OpenCode and pi answer with the same policy (#71).
 6. **Later, each designed when it is needed:** a risk scorer or local classifier for pi and
-   OpenCode.
+   OpenCode (#98).
 
 ## Open questions
 
-- How large is the prompt cost of unknown effects on unmodeled programs, and of making every
-  program run after an exported or upper-case assignment opaque (`RUST_LOG=debug cargo test`,
-  `X=1; cargo test`), in a real session?
-  Phase 4's log-only runs measure it.
+- How large is the prompt cost of unknown effects on unmodeled programs in a real session?
+  Phase 4's log-only runs measure it. An assignment such as `RUST_LOG=debug cargo test` no longer
+  costs an answer when the policy lists the variable in `plain_variables` (#91).
 - Claude Code sources a snapshot of the user's interactive shell before each command, with its
   aliases, functions, options and `PATH`, and the hook payload does not say which one.
   The Claude adapter reads every snapshot and makes the names they define as functions or aliases

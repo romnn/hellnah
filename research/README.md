@@ -37,47 +37,16 @@ Eleven tools were tested hands-on with their default configurations.
 Eight failure classes recur across the tools, listed in [eval/README.md](eval/README.md). They set
 the bar for hellnah.
 
-## Requirements agreed so far
+## What came of it
 
-- **Language:** Rust, shipped as one static binary through Homebrew.
-- **Decisions:** `always_deny`, `ask_user`, `allow` and `let_harness_decide`.
-  - `let_harness_decide` is the default, so Claude Code's and Codex's frontier classifiers keep
-    deciding the grey zone.
-  - Across one command line, any `always_deny` part denies the whole line.
-  - Otherwise, any `ask_user` part asks the user.
-  - The line is allowed only if every part is allowed and nothing was unresolvable.
-  - In every other case the harness decides.
-  - `ask_user` fails closed when nothing can prompt.
-- **Pipeline:**
-  1. Rules in our own simple grammar.
-  2. A risk scorer for unclear commands, in the spirit of sh-guard. It may only escalate.
-  3. An optional classifier for harnesses without a safety model: a built-in tiny CPU model, or any
-     external endpoint kept warm.
-  4. Otherwise the harness decides.
-- **Parsing:**
-  - a real shell parser, with recursive unwrapping driven by data tables;
-  - parse errors and unresolvable parts never allow;
-  - zsh support for macOS.
-- **Matching:**
-  - semantic: subcommands, and flags in any position with aliases and bundled short flags;
-  - environment variables and redirect targets.
-- **Paths:**
-  - arguments resolve to paths with an effect: read, write or delete;
-  - paths resolve against the effective working directory, including an earlier `cd`, with `~`,
-    `..` and symlinks resolved;
-  - rules match named locations such as the workspace, `tmp`, home and the writable roots;
-  - for example, a delete inside the workspace goes to the harness, one outside it asks;
-  - the same model covers file tools, which protects nested `.git` directories.
-- **Tests:**
-  - every rule carries positive and negative examples, checked against the whole policy when it
-    loads, and an example may expect "can't tell";
-  - a broken example fails the policy load;
-  - a shared adversarial corpus;
-  - property tests, for example that adding a wrapper never turns a deny into an allow.
-- **Fuzzing:** differential fuzzing against the real shells.
-  - Our parser must accept and reject exactly what `bash -n` and `zsh -n` do.
-  - A traced, sandboxed run must start exactly the commands we extracted.
-- **Export:** settings that are not decisions per call are exported into each harness's native
-  config. That covers writable roots, sandbox directories and coarse fallback rules.
-- **Performance:** a few milliseconds per decision at p99, not counting the classifier, with no
-  daemon.
+The requirements first gathered here became the decisions in [../adr/](../adr/README.md), and
+[../docs/plan.md](../docs/plan.md) shows how they fit together. Some changed on the way:
+
+- **Nothing is exported** into a harness's own config, rules and writable roots included
+  ([ADR 9](../adr/0009-the-policy-holds-every-rule.md)).
+- **No risk scorer stands in the pipeline.** A risk scorer or local classifier for the harnesses
+  without a safety model of their own is designed when it is needed (#98).
+- **Rules are a checked subset of CEL**, not a grammar of our own
+  ([ADR 2](../adr/0002-rule-conditions-are-one-checked-cel-expression.md)).
+- **hellnah decides the command as written** and leaves containing what runs to the sandbox
+  ([ADR 20](../adr/0020-hellnah-decides-the-command-as-written.md)).
