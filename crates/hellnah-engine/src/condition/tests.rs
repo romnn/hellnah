@@ -134,12 +134,12 @@ fn truth_in(
     };
     let changes = crate::fs::Changes::default();
     let work = std::cell::Cell::new(0);
-    let trace = crate::fs::Trace::default();
+    let lookups = crate::repo::Lookups::default();
     let fs = crate::fs::FsView {
         fs: &crate::fs::Fixture::default(),
         changes: &changes,
         work: &work,
-        trace: &trace,
+        lookups: &lookups,
     };
     condition.evaluate(&View::Run {
         run: &run,
@@ -1538,12 +1538,11 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
     .or_fail()?;
     let changes = Changes::default();
     let work = Cell::new(0);
-    let trace = crate::fs::Trace::default();
     let fs = FsView {
         fs: &world.filesystem,
         changes: &changes,
         work: &work,
-        trace: &trace,
+        lookups: &crate::repo::Lookups::default(),
     };
     let both = Condition::compile(
         "inside(secrets) && inside(workspace)",
@@ -1622,12 +1621,11 @@ fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
         };
         let changes = Changes::default();
         let work = Cell::new(0);
-        let trace = crate::fs::Trace::default();
         let fs = FsView {
             fs: &counting,
             changes: &changes,
             work: &work,
-            trace: &trace,
+            lookups: &crate::repo::Lookups::default(),
         };
         let condition =
             Condition::compile(source, &Subject::Access(vec![EffectKind::Read]), &lists)

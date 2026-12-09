@@ -1,6 +1,7 @@
 //! Deciding one request: every reading of a shell command, or one file operation.
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use crate::decision::Verdict;
 use crate::execution::{Arg, EffectKind, Execution, Operation, Recursion, Run};
@@ -38,13 +39,12 @@ pub(crate) fn decide_outcome(
     let cwd = AbsPath::parse(&request.context.cwd).map_or(Place::Unknown, Place::Exact);
     let changes = Changes::default();
     let work = Cell::new(0);
-    let trace = crate::fs::Trace::default();
-    let lookups = &trace.lookups;
+    let lookups = &Rc::<crate::repo::Lookups>::default();
     let view = FsView {
         fs,
         changes: &changes,
         work: &work,
-        trace: &trace,
+        lookups,
     };
     match &request.action {
         Action::Shell { command, shells } => {

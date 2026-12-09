@@ -296,14 +296,6 @@ impl Child {
             spawn: Spawn::INHERIT,
         }
     }
-
-    /// Returns whether the child may still run once the call returns.
-    pub(crate) const fn detached(&self) -> bool {
-        match self {
-            Self::Command { spawn, .. } | Self::Code { spawn, .. } => spawn.detached,
-            Self::Opaque(_) => false,
-        }
-    }
 }
 
 /// Where and how a program starts a child.
@@ -313,9 +305,6 @@ pub(crate) struct Spawn {
     /// Whether the child looks programs up in a `PATH` the walk does not know, such as one of
     /// the program's own or a server's.
     pub(crate) own_path: bool,
-    /// Whether the child may still run once the call returns, beside whatever the command runs
-    /// next, as a job started with `&` does.
-    pub(crate) detached: bool,
     /// Whether the child gets an environment the walk does not know, such as a server's, in
     /// which every variable may hold anything.
     pub(crate) environment_unknown: bool,
@@ -326,7 +315,6 @@ impl Spawn {
     pub(crate) const INHERIT: Self = Self {
         cwd: ChildCwd::Inherit,
         own_path: false,
-        detached: false,
         environment_unknown: false,
     };
 }

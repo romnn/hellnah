@@ -4,8 +4,6 @@
 //! wrapped command alone decides.
 //! A wrapper that changes the command's environment or user, or starts further programs the
 //! model cannot see, adds an opaque child, while its command still gets its own rules.
-//! A launcher that leaves the command running once it returns, such as `setsid` or `screen`,
-//! runs it beside whatever the command line runs next.
 
 use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, ChildCwd, Invocation, Shell, Spawn, code, literal};
@@ -82,23 +80,10 @@ fn command(parsed: &Parsed) -> Vec<Arg> {
 
 /// Runs the command, or does nothing when there is none.
 fn run(command: Vec<Arg>, stdin: &Stream) -> Behavior {
-    start(command, stdin, false)
-}
-
-/// Runs the command, which may still run once the call returns when it is `detached`, or does
-/// nothing when there is none.
-fn start(command: Vec<Arg>, stdin: &Stream, detached: bool) -> Behavior {
     if command.is_empty() {
         return Behavior::nothing();
     }
-    Behavior::wrapper(vec![Child::Command {
-        argv: command,
-        stdin: stdin.clone(),
-        spawn: Spawn {
-            detached,
-            ..Spawn::INHERIT
-        },
-    }])
+    Behavior::wrapper(vec![Child::command(command, stdin)])
 }
 
 /// `uv run COMMAND`, which runs the command in the project's environment once it is in sync:
@@ -534,7 +519,7 @@ fn setsid(args: &[Arg], stdin: &Stream) -> Behavior {
     if informational(&parsed) {
         return Behavior::nothing();
     }
-    start(command(&parsed), stdin, !parsed.has("wait"))
+    run(command(&parsed), stdin)
 }
 
 /// `flock FILE COMMAND` and `flock FILE -c CODE`, which open the lock file, creating it when it
@@ -655,7 +640,7 @@ fn screen(args: &[Arg]) -> Behavior {
     match words {
         [Arg::Literal(first), second, ..] if !first.starts_with('-') && second.is_one_word() => {
             // The command's input is the session's terminal, and it runs detached.
-            start(words.to_vec(), &Stream::Unknown, true)
+            run(words.to_vec(), &Stream::Unknown)
         }
         _ => opaque("screen runs a command the model cannot place"),
     }

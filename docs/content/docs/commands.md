@@ -200,7 +200,7 @@ A rule can read the text a call publishes, each field as one string that `matche
 A field is known only in full. Its text comes from the command, as an option's value, a heredoc or
 a `$(cat <<'EOF' … EOF)` substitution, or from a file an option names: `-F`, `--body-file` or
 `--notes-file`. `hellnah` reads such a file only when it is a regular file of at most 64 KiB of
-UTF-8 that no earlier step of the command, nor one beside it, may have written, and no earlier
+UTF-8 that no earlier step of the command may have written, and no earlier
 step may have changed a repository's state: a git call that does more than read, or a program
 without a model, may rewrite any file in a worktree, as `git switch` does, so
 `git add -A && git commit -F msg.txt` leaves the message unknown while
@@ -281,10 +281,8 @@ run:
   `default-shell`, and `sh` may be bash: a rule that holds in any of them applies. It does so
   when `$SHELL` is bash, zsh, `sh` or `dash`, and leaves the code opaque for any other shell or
   an unknown `$SHELL`. It reads the code of `run-shell`, `if-shell` and `pipe-pane` as `sh`. A
-  command that a launcher leaves running, as `setsid` without `-w`, `screen`, `systemd-run`, a
-  tmux pane, `run-shell -b`,
-  `if-shell -b`, `pipe-pane` and `display-popup` without `-E` do, runs beside whatever the command
-  runs next. A tmux pane named with `-c`, or respawned, starts in a directory `hellnah` does not
+  command that a launcher leaves running is read where the launcher is written, as a background
+  job is. A tmux pane named with `-c`, or respawned, starts in a directory `hellnah` does not
   know, and so do a pipe and a popup, and a `systemd-run` command without `--same-dir`. A launch
   whose command, options or mode `hellnah` cannot read, such as `script` without `-c`,
   `respawn-pane` without a command, a `run-shell` or `if-shell` command with `#` in it, a
@@ -344,11 +342,7 @@ goes to the harness, while a definite deny or ask elsewhere in the command still
 - an interpreter's own code, as in `python3 -c '...'`, and a script the walk does not read, such as
   `. ./env.sh`;
 - a login or interactive shell, such as `bash -lc ls`, whose startup files run first;
-- a git alias or an external git command, a `gh` extension or a kubectl plugin;
-- steps that run at once where one may change what another reads, such as
-  `cat p/x | ln -sfn ~/.ssh p`: the stages of a pipeline, and a background job, coprocess or
-  process substitution with everything after it. A write that keeps what its path names, as in
-  `cmd | tee log`, leaves the pipeline readable.
+- a git alias or an external git command, a `gh` extension or a kubectl plugin.
 
 `hellnah` never allows what it cannot read. The worst a gap in its models causes is a call left to
 the harness.

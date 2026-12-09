@@ -112,7 +112,6 @@ const COMMANDS: &[Command] = &[
         Some("popup"),
         Launch {
             caller_directory: false,
-            waits: Waits::With("E"),
             ..pane(POPUP)
         },
     ),
@@ -164,7 +163,6 @@ const COMMANDS: &[Command] = &[
             unread: &["I"],
             expands: &['#', '%'],
             caller_directory: false,
-            waits: Waits::Never,
             ..job(PIPE_PANE)
         },
     ),
@@ -241,17 +239,6 @@ struct Launch {
     caller_directory: bool,
     /// Whether it runs the pane's previous command when given none.
     reruns: bool,
-    waits: Waits,
-}
-
-/// Whether a call waits for the command it starts.
-#[derive(Clone, Copy)]
-enum Waits {
-    Never,
-    /// Unless this option is given.
-    Unless(&'static str),
-    /// Only with this option.
-    With(&'static str),
 }
 
 /// A command that starts a pane, which runs one operand with `default-shell` and several as a
@@ -267,7 +254,6 @@ const fn pane(options: &'static [Opt]) -> Launch {
         expands: &[],
         caller_directory: true,
         reruns: false,
-        waits: Waits::Never,
     }
 }
 
@@ -293,7 +279,6 @@ const fn job(options: &'static [Opt]) -> Launch {
         expands: &['#'],
         caller_directory: true,
         reruns: false,
-        waits: Waits::Unless("b"),
     }
 }
 
@@ -708,17 +693,11 @@ fn launched(launch: &Launch, args: &[Arg]) -> Option<Vec<Child>> {
     } else {
         ChildCwd::Dir(Arg::unknown())
     };
-    let detached = match launch.waits {
-        Waits::Never => true,
-        Waits::Unless(name) => parsed.has(name),
-        Waits::With(name) => !parsed.has(name),
-    };
     // A pane or a job gets the server's environment, so the walk knows none of its variables,
     // `PATH` among them.
     let spawn = Spawn {
         cwd,
         own_path: true,
-        detached,
         environment_unknown: true,
     };
     // tmux's `default-shell` is `$SHELL` unless its configuration says otherwise.

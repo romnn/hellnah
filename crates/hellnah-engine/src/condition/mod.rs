@@ -627,7 +627,7 @@ fn located(
         fs: fs.fs,
         changes: fs.changes,
         work: &work,
-        trace: fs.trace,
+        lookups: fs.lookups,
     };
     let answer = |names: &[String]| {
         let location = locations.of(names, patterns);

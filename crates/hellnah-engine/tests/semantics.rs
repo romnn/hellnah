@@ -938,101 +938,37 @@ fn failed_redirections_fail_the_command() -> Result<()> {
     Ok(())
 }
 
-/// Steps that run at once are opaque where one may change what another reads, while a write
-/// that keeps what its path names leaves the pipelines agents write decided.
+/// Steps that run at once are read in the order they are written (ADR 20, X3), while zsh, which
+/// puts only the last pipeline of an AND/OR list in the background, is left to the harness there.
 #[gtest]
-fn steps_that_run_at_once() -> Result<()> {
+fn steps_are_read_in_written_order() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
 
         [fixture]
-        paths = [
-          "/w/a/x", "/w/b/x", "/w/pending/x", "/w/demo/", "/w/input.txt", "/w/a.txt",
-          "/w/build.log",
-        ]
-        links = { "/w/p" = "/w/a" }
+        paths = ["/w/demo/", "/w/input.txt", "/w/a.txt"]
         executables = [
-          "/usr/bin/cat", "/usr/bin/ln", "/usr/bin/tee", "/usr/bin/head", "/usr/bin/mkdir",
-          "/usr/bin/grep", "/usr/bin/sort", "/usr/bin/uniq",
+          "/usr/bin/cat", "/usr/bin/tee", "/usr/bin/head", "/usr/bin/grep", "/usr/bin/sort",
+          "/usr/bin/uniq",
         ]
 
         [[rule]]
         command = "*"
         then = "allow"
     "#})?;
-    let harness = [
-        // The issue's cases.
-        "cat p/x | ln -sfn /h/.ssh p",
-        "cd ./pending && echo ready & ln -s ./demo pending",
-        "cat <(cd ./pending && cat x) <(ln -s ./demo pending)",
-        "cat ./p/x | ln -sfn ./b ./p",
-        // A background job and a process substitution run beside what comes after them.
-        ": <(cat ./p/x); ln -sfn ./b ./p",
-        "{ cat ./p/x & }; ln -sfn ./b ./p",
-        // A part keeps running beside its siblings wherever it nests.
-        "cat ./p/x | head & ln -sfn ./b ./p",
-        "cat ./p/x | { : <(ln -sfn ./b ./p); }",
-        "coproc cat ./p/x; ln -sfn ./b ./p",
-        // A change counts though a later one in its stage undoes it, and a link the command
-        // made is read like any other.
-        "cat ./p/x | { ln -sfn ./b ./p && ln -sfn ./a ./p; }",
-        "ln -sfn ./a ./p && { cat ./p/x | ln -sfn ./b ./p; }",
-        // `mkdir -p` may make the missing directory a step beside it looks for.
-        "{ cd ./fresh && cat x; } | mkdir -p ./fresh/child",
-        "{ cd ./fresh && cat x; } | mkdir -p ./fresh/../out",
-        "{ cd ./fresh && cat x; } | mkdir -p -Z ./fresh/../out",
-        // A write may make a name that a glob beside it lists.
-        "cat ./*.txt | tee new.txt",
-        // zsh puts only `:` in the background, so `cd` moves this shell.
-        "cd ./demo && : & cat ./a.txt",
-    ];
-    let allowed = [
-        "cat input.txt | tee log",
-        "cat ./*.txt | tee build.log",
-        "cat input.txt | head -n 3",
-        "grep x input.txt | sort | uniq -c",
-        "cat input.txt > copy.txt & cat a.txt",
-        "cat ./p/x | head; ln -sfn ./b ./p",
-        "mkdir -p ../out/x",
-    ];
-    let cases = harness
-        .map(|command| (command, Decision::LetHarnessDecide))
-        .into_iter()
-        .chain(allowed.map(|command| (command, Decision::Allow)));
-    for (command, decision) in cases {
+    for (command, decision) in [
+        ("cat input.txt | tee log", Decision::Allow),
+        ("grep x input.txt | sort | uniq -c", Decision::Allow),
+        ("cat input.txt > copy.txt & cat a.txt", Decision::Allow),
+        ("cd ./demo && : & cat ./a.txt", Decision::LetHarnessDecide),
+    ] {
         expect_that!(
             policy.decide_example(command).decision,
             eq(decision),
             "{command}"
         );
     }
-    Ok(())
-}
-
-/// Recording whether a write makes a file spends none of the walk's budget for reading, which
-/// this many files nearly fill.
-#[gtest]
-fn recording_writes_spends_no_budget() -> Result<()> {
-    let paths: Vec<String> = (0..360).map(|n| format!("\"/w/t/f{n}.tmp\"")).collect();
-    let policy = Policy::parse(&formatdoc! {r#"
-        [settings]
-        programs = ["/usr/bin/*"]
-
-        [fixture]
-        paths = ["/w/input.txt", {paths}]
-        executables = ["/usr/bin/cat", "/usr/bin/touch"]
-
-        [[rule]]
-        command = "*"
-        then = "allow"
-    "#, paths = paths.join(", ")})?;
-    expect_that!(
-        policy
-            .decide_example("touch ./t/*.tmp; cat input.txt")
-            .decision,
-        eq(Decision::Allow)
-    );
     Ok(())
 }
 
@@ -1098,7 +1034,8 @@ fn git_calls_know_their_repository() -> Result<()> {
         ("git checkout main && git push", Decision::LetHarnessDecide),
         ("cargo build && git push", Decision::LetHarnessDecide),
         ("echo x > notes.txt; git push", Decision::LetHarnessDecide),
-        ("git push | cat > notes.txt", Decision::LetHarnessDecide),
+        // Steps that run at once are read in the order they are written (ADR 20, X3).
+        ("git push | cat > notes.txt", Decision::Allow),
         // Something that points git elsewhere leaves the repository unknown.
         ("git --git-dir=/r/.git push", Decision::LetHarnessDecide),
         ("GIT_DIR=/r/.git git push", Decision::LetHarnessDecide),
@@ -3767,64 +3704,6 @@ fn user_shell_code_reads_as_every_shell() -> Result<()> {
     Ok(())
 }
 
-/// A launcher that returns while its command runs leaves that command beside whatever runs
-/// next, as a background job does, and one that waits for it does not.
-#[gtest]
-fn detached_launches_run_beside_what_follows() -> Result<()> {
-    assert_launched(&[
-        ("{ cat ./p/x & }; ln -sfn ./b ./p", Unknown),
-        ("setsid cat ./p/x; ln -sfn ./b ./p", Unknown),
-        ("setsid -f cat ./p/x; ln -sfn ./b ./p", Unknown),
-        ("setsid -w cat ./p/x; ln -sfn ./b ./p", Allow),
-        ("screen -dm cat ./p/x; ln -sfn ./b ./p", Unknown),
-        ("flock /tmp/l cat ./p/x; ln -sfn ./b ./p", Allow),
-        ("screen cat ./p/x; ln -sfn ./b ./p", Unknown),
-    ])?;
-    // A tmux pane, and a job in the background, run beside the commands after them, while one
-    // that tmux waits for ends before them; the unknown environment leaves each unknown.
-    let policy = Policy::parse(LAUNCHERS)?;
-    let beside = |command: &str| {
-        policy
-            .decide_example(command)
-            .reasons
-            .iter()
-            .any(|reason| reason.text.contains("steps that run at once"))
-    };
-    for (command, expected) in [
-        (
-            "tmux -L agent-x new-session -d 'cat ./p/x'; ln -sfn ./b ./p",
-            true,
-        ),
-        (
-            "tmux -L agent-x run-shell -b 'cat ./p/x'; ln -sfn ./b ./p",
-            true,
-        ),
-        (
-            "tmux -L agent-x run-shell 'cat ./p/x'; ln -sfn ./b ./p",
-            false,
-        ),
-        (
-            "tmux -L agent-x display-popup cat /w/p/x; ln -sfn ./b ./p",
-            true,
-        ),
-        (
-            "tmux -L agent-x display-popup -E cat /w/p/x; ln -sfn ./b ./p",
-            false,
-        ),
-    ] {
-        expect_that!(beside(command), eq(expected), "{command}");
-    }
-    expect_that!(
-        beside(r"tmux -L agent-x run-shell -b 'cat ./p/x' \; run-shell 'ln -sfn ./b ./p'"),
-        eq(true)
-    );
-    expect_that!(
-        beside(r"tmux -L agent-x run-shell 'cat ./p/x' \; run-shell -b 'ln -sfn ./b ./p'"),
-        eq(false)
-    );
-    Ok(())
-}
-
 /// With the options a program takes listed, a rule matches its words past options before them,
 /// and a value an option takes is neither a command word nor an option.
 #[gtest]
@@ -4878,20 +4757,19 @@ fn git_message_is_the_whole_message() -> Result<()> {
             ("git switch preview; git commit -F plain", Ask),
             ("cargo fmt && git commit -F plain", Ask),
             ("git switch preview; git commit -m 'fix: y'", Defer),
-            // A git call that only reads changes no repository's state, and a write beside the
-            // read reaches no file it reads.
+            // A git call that only reads changes no repository's state.
             ("git status --short && git commit -F plain", Defer),
             // Git updates files in its own directory even on a call that only reads.
             ("git commit -F .git/plain", Ask),
             ("git commit -F plain | tee commit.log", Defer),
             ("git switch preview & git commit -F plain", Ask),
-            ("git commit -F plain & git switch preview", Unknown),
-            // A file the same command writes, or one a step beside it may.
+            ("git commit -F plain & git switch preview", Defer),
+            // A file the same command writes first.
             ("printf 'fix: y\\n' > plain; git commit -F plain", Ask),
             ("echo x >> plain && git commit -F plain", Ask),
             ("mv credited plain && git commit -F plain", Ask),
             ("printf x > plain | git commit -F plain", Ask),
-            ("git commit -F plain & printf x > plain", Unknown),
+            ("git commit -F plain & printf x > plain", Defer),
             // Sources hellnah does not read: an editor, an earlier commit, a template,
             // trailers and other cleanups.
             ("git commit", Ask),

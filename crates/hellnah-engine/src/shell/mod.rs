@@ -84,7 +84,7 @@ pub(crate) fn analyze(
             fs,
             changes: &changes,
             work: &walker.work,
-            trace: &walker.trace,
+            lookups,
         },
     );
     let mut state = State::process(cwd, changes);
@@ -120,7 +120,6 @@ pub(crate) fn analyze(
     if let Some(state) = exit {
         walker.stop(state, "a function the shell runs as it exits");
     }
-    walker.settle();
 }
 
 /// Resolves the effect of a file tool on its path, from the working directory.
