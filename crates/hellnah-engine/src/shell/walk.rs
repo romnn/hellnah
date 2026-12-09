@@ -14,7 +14,7 @@ use std::rc::Rc;
 use brush_parser::ast;
 
 use super::parse;
-use super::state::{Function, Outcomes, State, Value, dedup};
+use super::state::{Function, Outcomes, State, Value, dedup, merge_changes};
 use super::words::Mode;
 use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
 use crate::fs::{Filesystem, FsView};
@@ -248,10 +248,15 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     /// Merges equal states and bounds how many a point may hold, adding the paths it stops to
     /// `stopped`.
     ///
-    /// Beyond the bound the budget is spent: the paths stop there, and every command after
-    /// them is opaque too.
+    /// Past the bound, states that differ only in the files they changed merge into one, which
+    /// keeps what every one of them may have changed and only the links they share. Beyond the
+    /// bound still, the budget is spent: the paths stop there, and every command after them is
+    /// opaque too.
     pub(super) fn limit(&mut self, mut states: Vec<State>, stopped: &mut Outcomes) -> Vec<State> {
         dedup(&mut states);
+        if states.len() > MAX_STATES {
+            states = merge_changes(states);
+        }
         if states.len() <= MAX_STATES {
             return states;
         }

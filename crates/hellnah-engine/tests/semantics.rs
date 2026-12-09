@@ -817,17 +817,23 @@ fn a_subshell_keeps_the_links_it_made() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [let]
-        kept = ["/w/docs/content/notes.md", "/w/draft/notes.md", "/w/published/notes.md"]
+        kept = [
+          "/w/docs/content/notes.md", "/w/draft/notes.md", "/w/published/notes.md",
+          "/w/internal/notes.md",
+        ]
 
         [fixture]
         paths = [
           "/w/docs/content/notes.md", "/w/x", "/w/draft/notes.md", "/w/published/notes.md",
-          "/w/preview/",
+          "/w/links/", "/w/internal/notes.md", "/w/api/content/", "/w/cli/content/",
+          "/w/config/content/", "/w/install/content/", "/w/usage/content/",
+          "/w/examples/content/",
         ]
-        executables = ["/usr/bin/ln", "/usr/bin/head", "/usr/bin/ls"]
+        links = { "/w/current" = "./published" }
+        executables = ["/usr/bin/ln", "/usr/bin/head", "/usr/bin/ls", "/usr/bin/true"]
 
         [[rule]]
-        command = ["ln", "head", "ls"]
+        command = ["ln", "head", "ls", "true"]
         then = "allow"
 
         [[rule]]
@@ -851,13 +857,22 @@ fn a_subshell_keeps_the_links_it_made() -> Result<()> {
         ),
         // A subshell returns one state per status, however many ways it took.
         (
-            "(cd ./preview && { ln -s ../a a; ln -s ../b b; ln -s ../c c; ln -s ../d d; ln -s ../e e; ln -s ../f f; }); ls ./preview; head ./docs/content/notes.md",
+            "(cd ./links && { ln -s ../a a; ln -s ../b b; ln -s ../c c; ln -s ../d d; ln -s ../e e; ln -s ../f f; }); ls ./links; head ./docs/content/notes.md",
             Deny,
         ),
-        // Ways of succeeding that link one name to different targets leave it unknown.
+        // Each way the subshell succeeds keeps its own link.
         (
             "(if test -f use-draft; then ln -s ./draft ./preview; else ln -s ./published ./preview; fi) && head ./preview/notes.md",
-            Unknown,
+            Deny,
+        ),
+        (
+            "(ln -sfn ./draft ./current || true) && head ./current/notes.md",
+            Deny,
+        ),
+        // Separate subshells add up no further than the walk can follow.
+        (
+            "(cd ./api && ln -s ./content ./preview); (cd ./cli && ln -s ./content ./preview); (cd ./config && ln -s ./content ./preview); (cd ./install && ln -s ./content ./preview); (cd ./usage && ln -s ./content ./preview); (cd ./examples && ln -s ./content ./preview); ls .; head ./internal/notes.md",
+            Deny,
         ),
     ] {
         expect_that!(

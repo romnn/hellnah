@@ -451,27 +451,27 @@ impl Outcomes {
         returning.chain(self.ended.iter())
     }
 
-    /// Returns how a child process that started from `parent` ends in the parent shell, by the
-    /// status it finished with: every file it changed on the ways it ended that way, which
-    /// already hold what the parent changed before it, merged into one state.
+    /// Returns how a child process that started from `parent` ends in the parent shell: each
+    /// way it returned or ended, with the status it finished with and every file it changed,
+    /// which already holds what the parent changed before it.
     pub(crate) fn in_parent(&self, parent: &State) -> Self {
         let returns = |states: &[State], ended: &Option<Changes>| {
-            let mut changes = states.iter().map(|state| &state.changes).chain(ended);
-            let mut merged = changes.next()?.clone();
-            for other in changes {
-                merged.merge(other);
-            }
-            Some(State {
-                changes: merged,
-                ..parent.clone()
-            })
+            let mut after: Vec<State> = states
+                .iter()
+                .map(|state| &state.changes)
+                .chain(ended)
+                .map(|changes| State {
+                    changes: changes.clone(),
+                    ..parent.clone()
+                })
+                .collect();
+            dedup(&mut after);
+            after
         };
         Self {
-            ok: returns(&self.ok, &self.ended.ok).into_iter().collect(),
-            fail: returns(&self.fail, &self.ended.fail).into_iter().collect(),
-            unknown: returns(&self.unknown, &self.ended.unknown)
-                .into_iter()
-                .collect(),
+            ok: returns(&self.ok, &self.ended.ok),
+            fail: returns(&self.fail, &self.ended.fail),
+            unknown: returns(&self.unknown, &self.ended.unknown),
             ended: Ended::default(),
         }
     }
@@ -488,6 +488,27 @@ impl Outcomes {
 }
 
 /// Sorts and deduplicates states, which merges paths that reached the same state.
+/// Returns `states` with those that differ only in the files they changed merged into one.
+pub(crate) fn merge_changes(states: Vec<State>) -> Vec<State> {
+    let apart_from_changes = |state: &State| State {
+        changes: Changes::default(),
+        ..state.clone()
+    };
+    let mut merged: Vec<State> = Vec::new();
+    for state in states {
+        let key = apart_from_changes(&state);
+        match merged
+            .iter_mut()
+            .find(|other| apart_from_changes(other) == key)
+        {
+            Some(other) => other.changes.merge(&state.changes),
+            None => merged.push(state),
+        }
+    }
+    dedup(&mut merged);
+    merged
+}
+
 pub(crate) fn dedup(states: &mut Vec<State>) {
     states.sort();
     states.dedup();
