@@ -176,10 +176,6 @@ struct FixtureFile {
     /// Hard links, each a file declared above followed by its other names.
     #[serde(default)]
     hardlinks: Vec<Vec<String>>,
-    /// Whether a name finds the entry whose name differs from it in ASCII case alone, as on
-    /// APFS by default.
-    #[serde(default)]
-    case_insensitive: bool,
     /// The git repositories in it, as git reports them; a directory in none is in no
     /// repository.
     #[serde(default)]
@@ -604,9 +600,6 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
         fixture
             .add_fifo(fifo)
             .ok_or_else(|| absolute("fifo", fifo))?;
-    }
-    if file.case_insensitive {
-        fixture.fold_case();
     }
     for group in &file.hardlinks {
         let Some((target, links)) = group.split_first() else {

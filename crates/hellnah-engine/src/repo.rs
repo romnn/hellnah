@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::execution::Probe;
-use crate::fs::{FileId, Filesystem};
+use crate::fs::Filesystem;
 use crate::path::AbsPath;
 
 /// A repository, with where git keeps the state of the worktree a directory is in.
@@ -88,9 +88,8 @@ const BUDGET: Duration = Duration::from_secs(1);
 /// A push lookup: where git starts, and the names the push's sources give.
 type PushQuery = (Probe, Vec<String>);
 
-/// What a decision has looked up, across every shell reading of its command: the repositories
-/// and files, so that each is asked once and all of them within one budget, and the name each
-/// entry was first read under.
+/// The repositories and files a decision has looked up, across every shell reading of its
+/// command, so that each is asked once and all of them within one budget.
 #[derive(Default)]
 pub(crate) struct Lookups {
     answers: RefCell<BTreeMap<Probe, Option<Arc<Repo>>>>,
@@ -102,33 +101,9 @@ pub(crate) struct Lookups {
     bytes_spent: Cell<usize>,
     /// When the lookups give up, set by the first.
     deadline: Cell<Option<Instant>>,
-    /// The path each file was first read under, and whether it is a directory.
-    names: RefCell<BTreeMap<FileId, (AbsPath, bool)>>,
 }
 
 impl Lookups {
-    /// Records that the decision read `file` under `path`, and returns whether that is the
-    /// only name it read the entry under.
-    ///
-    /// A file that is not a directory may have other names, its hard links, which a change
-    /// reaches by the file, so only a name that may spell its first one another way is a second
-    /// name of one entry, as a filesystem that folds case gives. A directory has no hard links,
-    /// so any second name of it is one, as a directory mounted twice has. What the walk records
-    /// by name does not hold under such a name.
-    pub(crate) fn one_name(&self, file: FileId, path: &AbsPath, directory: bool) -> bool {
-        let mut names = self.names.borrow_mut();
-        match names.get(&file) {
-            None => {
-                names.insert(file, (path.clone(), directory));
-                true
-            }
-            Some((first, first_directory)) => {
-                let respelled = first.may_be_at_or_below(path) && path.may_be_at_or_below(first);
-                first == path || !directory && !*first_directory && !respelled
-            }
-        }
-    }
-
     /// Returns which repository a git run acts on, asking `fs` the first time.
     pub(crate) fn repository(&self, fs: &dyn Filesystem, probe: &Probe) -> Option<Arc<Repo>> {
         if let Some(answer) = self.answers.borrow().get(probe) {
