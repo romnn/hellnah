@@ -4600,6 +4600,10 @@ fn settings_are_checked_as_the_policy_loads() -> Result<()> {
             "needs a `log` file",
         ),
         (
+            &[("a", "[settings.claude]\napprove_escalations = true\n")][..],
+            "is for Codex",
+        ),
+        (
             &[("a", "[locations]\nprograms = [\"/usr/bin/*\"]\n")][..],
             "move it to `programs` under [settings]",
         ),
@@ -4617,9 +4621,12 @@ fn settings_are_checked_as_the_policy_loads() -> Result<()> {
             log = "~/.local/state/hellnah/decisions.jsonl"
             [settings.codex]
             mode = "log_only"
+            approve_escalations = true
         "#},
     )])?;
     expect_that!(files.settings().codex.mode, eq(Mode::LogOnly));
+    expect_that!(files.settings().codex.approve_escalations, eq(true));
+    expect_that!(files.settings().claude.approve_escalations, eq(false));
     expect_that!(files.settings().claude.mode, eq(Mode::Answer));
     Ok(())
 }

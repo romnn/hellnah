@@ -73,7 +73,9 @@ mode = "log_only"
   dynamic loader or a program reads to choose what runs, such as `PATH`, `BASH_ENV`, `LD_PRELOAD`
   or `EDITOR`. For any other, the list is your word that it changes nothing.
 - `[settings.<harness>]`, for `claude`, `codex`, `agy`, `opencode` and `pi`: `mode` is `"answer"`,
-  the default, or `"log_only"`, which needs `log`.
+  the default, or `"log_only"`, which needs `log`. For Codex alone, `approve_escalations = true`
+  approves a call that leaves the sandbox when the policy allows it, as
+  [Codex]({{< ref "decisions/codex.md#approving-escalations" >}}) describes.
 
 The hook's command stays `hellnah hook <harness>` in either mode, so turning log-only mode off is
 an edit to the policy, with nothing to change or trust again in the harness.

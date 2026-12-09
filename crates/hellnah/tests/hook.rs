@@ -1192,3 +1192,51 @@ fn a_policy_directory_file_is_never_the_log() -> Result<()> {
     expect_that!(std::fs::read_to_string(&rules)?, eq(&text));
     Ok(())
 }
+
+/// With `approve_escalations`, `hellnah hook codex` approves an escalation the policy allows;
+/// without it, and for `PreToolUse`, an allow prints nothing.
+#[gtest]
+fn approves_codex_escalations_when_asked() -> Result<()> {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policies");
+    std::fs::create_dir_all(&directory)?;
+    let policy = |name: &str, approve: bool| -> Result<PathBuf> {
+        let path = directory.join(format!("{name}.toml"));
+        std::fs::write(
+            &path,
+            format!(
+                "[settings]\nprograms = [\"/usr/bin/*\"]\n[settings.codex]\napprove_escalations = \
+                 {approve}\n\n[[rule]]\ncommand = \"true\"\nthen = \"allow\"\nexamples = \
+                 [{{ command = \"true\", expect = \"allow\" }}]\n"
+            ),
+        )?;
+        Ok(path)
+    };
+    let payload = |event: &str| {
+        serde_json::json!({
+            "hook_event_name": event,
+            "tool_name": "Bash",
+            "tool_input": {"command": "true"},
+            "cwd": "/w",
+        })
+        .to_string()
+    };
+    let approving = policy("approve-escalations", true)?;
+    let output = run(
+        &["hook", "codex"],
+        &approving,
+        &payload("PermissionRequest"),
+    )?;
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    expect_that!(
+        answer
+            .pointer("/hookSpecificOutput/decision/behavior")
+            .and_then(serde_json::Value::as_str),
+        some(eq("allow"))
+    );
+    let output = run(&["hook", "codex"], &approving, &payload("PreToolUse"))?;
+    expect_that!(output.stdout, is_empty());
+    let silent = policy("no-escalations", false)?;
+    let output = run(&["hook", "codex"], &silent, &payload("PermissionRequest"))?;
+    expect_that!(output.stdout, is_empty());
+    Ok(())
+}

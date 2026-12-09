@@ -60,9 +60,10 @@ harnesses:
 
         The call is denied, with a reason saying that a human must run it.
       allow: |
-        `hellnah` says nothing, since Codex's hook cannot allow a call.
+        `PreToolUse` cannot allow a call, so `hellnah` says nothing there.
 
-        Codex decides as if `hellnah` were not there.
+        A call that leaves the sandbox is approved without Codex's reviewer or prompt only with
+        `approve_escalations`; otherwise Codex decides as if `hellnah` were not there.
       let_harness_decide: |
         Codex decides, by:
 

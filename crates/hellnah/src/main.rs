@@ -775,6 +775,16 @@ fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) 
             return ExitCode::from(BLOCKED);
         }
     };
+    let verdict = match harness {
+        Harness::Codex => codex::for_event(
+            verdict,
+            &decided.input,
+            settings
+                .as_ref()
+                .is_some_and(|settings| settings.codex.approve_escalations),
+        ),
+        _ => verdict,
+    };
     let told = Told::of(&verdict).cut();
     let told = json!({
         "decision": told.decision.name(),

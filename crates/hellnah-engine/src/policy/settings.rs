@@ -23,6 +23,10 @@ pub struct HarnessSettings {
     /// Whether the hook answers this harness.
     #[serde(default)]
     pub mode: Mode,
+    /// Codex only: whether the hook approves an escalation the policy allows, so Codex's
+    /// reviewer or the user is not asked about it.
+    #[serde(default)]
+    pub approve_escalations: bool,
 }
 
 /// The policy's settings, each with its default where the policy gives none.
@@ -82,6 +86,14 @@ impl Settings {
             ("opencode", self.opencode),
             ("pi", self.pi),
         ];
+        if let Some((name, _)) = harnesses
+            .iter()
+            .find(|(name, settings)| *name != "codex" && settings.approve_escalations)
+        {
+            return Err(format!(
+                "{name}.approve_escalations is for Codex, whose hook cannot allow a call otherwise"
+            ));
+        }
         if self.log.is_none()
             && let Some((name, _)) = harnesses
                 .iter()
