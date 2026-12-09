@@ -537,10 +537,10 @@ fn gh_extensions_are_opaque() -> Result<()> {
     Ok(())
 }
 
-/// gh runs the git its `PATH` finds, so an allow of a gh command holds only where the policy
-/// trusts that git too.
+/// The git gh runs from its `PATH` is gh's own affair, so an allow of gh holds whether or not
+/// the policy trusts that git (ADR 20, X1).
 #[gtest]
-fn gh_runs_a_trusted_git() -> Result<()> {
+fn gh_allows_without_trusting_its_git() -> Result<()> {
     let policy = |programs: &str| {
         Policy::parse(&formatdoc! {r#"
             [settings]
@@ -557,12 +557,14 @@ fn gh_runs_a_trusted_git() -> Result<()> {
     let both = policy(r#"["/usr/bin/gh", "/usr/bin/git"]"#)?;
     let gh_alone = policy(r#"["/usr/bin/gh"]"#)?;
     expect_that!(outcome(&both.decide_example("gh pr view 1")), eq(Allow));
-    expect_that!(outcome(&gh_alone.decide_example("gh pr view 1")), eq(Defer));
-    // gh may run git at its start, whatever the command.
-    for command in ["gh api user", "gh api repos/{owner}/{repo}/pulls"] {
+    for command in [
+        "gh pr view 1",
+        "gh api user",
+        "gh api repos/{owner}/{repo}/pulls",
+    ] {
         expect_that!(
             outcome(&gh_alone.decide_example(command)),
-            eq(Defer),
+            eq(Allow),
             "for {command:?}"
         );
     }
@@ -1007,7 +1009,10 @@ fn git_calls_know_their_repository() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        command = ["git status", "git checkout", "cat", "cargo", "echo"]
+        command = [
+          "git status", "git checkout", "git switch", "git commit", "git stash", "cat", "cargo",
+          "echo",
+        ]
         then = "allow"
     "#})?;
     for (command, decision) in [
@@ -1022,16 +1027,25 @@ fn git_calls_know_their_repository() -> Result<()> {
         ("git -C /d checkout x", Decision::AskUser),
         // A git the policy does not trust is never run to ask.
         ("./tools/git push", Decision::LetHarnessDecide),
-        // A program known to change nothing keeps the answer, and so does a git call that only
-        // reads.
+        // A program changes only what its words name (ADR 20, X1), and a git call that only
+        // reads changes nothing.
         ("cat src/main.rs && git push", Decision::Allow),
         ("git status && git push", Decision::Allow),
-        // Any change, any other git call, or a program that may do anything, does not.
+        ("cargo && git push", Decision::Allow),
+        // A git call that may do more than read, or a path a step's words change, which may be
+        // a config file or lead to one, does not.
         (
             "git status --porcelain=$v && git push",
             Decision::LetHarnessDecide,
         ),
         ("git checkout main && git push", Decision::LetHarnessDecide),
+        ("git switch main && git push", Decision::LetHarnessDecide),
+        ("git commit -m x && git push", Decision::LetHarnessDecide),
+        ("git stash && git push", Decision::LetHarnessDecide),
+        (
+            "git commit --amend --no-edit && git push",
+            Decision::LetHarnessDecide,
+        ),
         ("cargo build && git push", Decision::LetHarnessDecide),
         ("echo x > notes.txt; git push", Decision::LetHarnessDecide),
         // Steps that run at once are read in the order they are written (ADR 20, X3).
@@ -1653,8 +1667,8 @@ fn identity_is_the_file_that_runs() -> Result<()> {
 }
 
 /// `programs` trusts a script an interpreter runs by the file its path resolves to, as it
-/// trusts a program, so a skill reached through a link into it runs from there. A script may
-/// change any file, so after one the walk no longer knows where a path leads.
+/// trusts a program, so a skill reached through a link into it runs from there. A script, like
+/// any program, changes only what its words name (ADR 20, X1).
 #[gtest]
 fn a_script_runs_from_where_its_path_leads() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -1707,21 +1721,12 @@ fn a_script_runs_from_where_its_path_leads() -> Result<()> {
             "ln -sfn ~/Downloads ~/.agents/skills; python3 ~/.agents/skills/run.sh",
             Ask,
         ),
-        // A script may change any file, such as where a link leads, before the next step, so
-        // the link's name decides again.
         ("python3 a.py", Allow),
         (
             "python3 a.py; python3 ~/.agents/skills/wait-ci/scripts/wait_ci.py",
-            Ask,
+            Allow,
         ),
-        ("cat k", Allow),
-        ("python3 a.py; cat k", Unknown),
-        ("bash ./a.py && cat k", Unknown),
-        // So may a script in `programs`, which the policy trusts to run but nobody read.
-        (
-            "python3 ~/skills/wait-ci/scripts/wait_ci.py; python3 ~/.agents/skills/wait-ci/scripts/wait_ci.py",
-            Ask,
-        ),
+        ("python3 a.py; cat k", Allow),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
@@ -2214,11 +2219,10 @@ impl Filesystem for Searchable {
     }
 }
 
-/// `cd` surely works into a directory the user may search, by a plain name, before any program
-/// ran. Otherwise it may do either: into a directory the filesystem cannot tell about or calls
-/// unsearchable, which a shell may still enter another way, through `..`, `-P` or a link, which
-/// the shells look up their own ways, after a program that may have changed the filesystem, or
-/// where a redirection or a restricted shell can fail it.
+/// `cd` surely works into a directory the user may search, by a plain name. Otherwise it may do
+/// either: into a directory the filesystem cannot tell about or calls unsearchable, which a
+/// shell may still enter another way, through `..`, `-P` or a link, which the shells look up
+/// their own ways, or where a redirection or a restricted shell can fail it.
 #[gtest]
 fn cd_works_into_a_searchable_directory() -> Result<()> {
     // The context leaves `CDPATH` unknown, which may lead a relative name anywhere.
@@ -2230,7 +2234,7 @@ fn cd_works_into_a_searchable_directory() -> Result<()> {
         ("cd /w/open/../open || rm -rf /", Deny),
         ("cd /w/link || rm -rf /", Deny),
         ("cd -P /w/open || rm -rf /", Deny),
-        ("ls; cd /w/open || rm -rf /", Deny),
+        ("ls; cd /w/open || rm -rf /", Defer),
         ("cd /w/open < /nowhere || rm -rf /", Deny),
         ("{ cd /w/open; } < /nowhere || rm -rf /", Deny),
         // From /w, `../x` is outside the workspace.
@@ -4751,17 +4755,13 @@ fn git_message_is_the_whole_message() -> Result<()> {
                 "git commit --pathspec-from-file=list -F - <<'EOF'\nfix: y\nEOF",
                 Defer,
             ),
-            // A step that changes a repository's state may rewrite any file in its worktree,
-            // while text in the command stays as it is.
-            ("git switch preview; git commit -F plain", Ask),
-            ("cargo fmt && git commit -F plain", Ask),
-            ("git switch preview; git commit -m 'fix: y'", Defer),
-            // A git call that only reads changes no repository's state.
+            // A program changes only the files its words name (ADR 20, X1).
+            ("git switch preview; git commit -F plain", Defer),
+            ("cargo fmt && git commit -F plain", Defer),
+            ("git add -A && git commit -F plain", Defer),
             ("git status --short && git commit -F plain", Defer),
-            // Git updates files in its own directory even on a call that only reads.
-            ("git commit -F .git/plain", Ask),
+            ("git commit -F .git/plain", Defer),
             ("git commit -F plain | tee commit.log", Defer),
-            ("git switch preview & git commit -F plain", Ask),
             ("git commit -F plain & git switch preview", Defer),
             // A file the same command writes first.
             ("printf 'fix: y\\n' > plain; git commit -F plain", Ask),

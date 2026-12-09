@@ -200,11 +200,8 @@ A rule can read the text a call publishes, each field as one string that `matche
 A field is known only in full. Its text comes from the command, as an option's value, a heredoc or
 a `$(cat <<'EOF' … EOF)` substitution, or from a file an option names: `-F`, `--body-file` or
 `--notes-file`. `hellnah` reads such a file only when it is a regular file of at most 64 KiB of
-UTF-8 that no earlier step of the command may have written, and no earlier
-step may have changed a repository's state: a git call that does more than read, or a program
-without a model, may rewrite any file in a worktree, as `git switch` does, so
-`git add -A && git commit -F msg.txt` leaves the message unknown while
-`git status && git commit -F msg.txt` keeps it. `-` reads stdin, which is known only when it is a
+UTF-8 that no earlier step of the command names, so `printf x > msg.txt; git commit -F msg.txt`
+leaves the message unknown while `git add -A && git commit -F msg.txt` keeps it. `-` reads stdin, which is known only when it is a
 heredoc or other text the command holds.
 
 git joins repeated `-m`s into paragraphs with an empty line between them and cleans the message up
@@ -347,9 +344,21 @@ goes to the harness, while a definite deny or ask elsewhere in the command still
 `hellnah` never allows what it cannot read. The worst a gap in its models causes is a call left to
 the harness.
 
-Later steps are decided on the files as the earlier ones leave them. A change `hellnah` cannot
-place is unknown to the steps after it, such as whatever a script may change and a link a failed
-`ln` was to make. Two limits remain. A program without a model is taken to change only the paths
-it names, so after `helper; cat link/x` the read follows `link` as it was before `helper`. And the
-stages of a pipeline, a background job and a process substitution run at the same time as other
-steps, which may see their changes in either order (#137).
+Later steps are decided on the files as the earlier ones leave them: a path a step's words change
+is unknown to the steps after it, and so is a link a failed `ln` was to make.
+
+## What hellnah leaves to the sandbox
+
+`hellnah` decides a command as it is written, from its text, what the harness reports and the
+files as they are when the call is decided. It does not contain what runs, and an allow says
+nothing about what a program does beyond its words. That belongs to your trust in the program and
+to the harness's sandbox ([ADR 20](https://github.com/romnn/hellnah/blob/main/adr/0020-hellnah-decides-the-command-as-written.md)):
+
+- what a program does that its words do not name: after `cargo test`, `tar xf a.tar` or
+  `python3 tool.py`, later steps see the files as they were, apart from the paths the words name;
+- two names for one file other than a symlink, such as a hard link, a case-folding volume or a
+  directory mounted twice;
+- the order in which steps that run at once see each other's changes, which `hellnah` reads in
+  the order they are written, and anything that changes between the decision and the run;
+- privileged helpers, and what an earlier call left behind;
+- your own policy, `programs` and configuration, which it takes as given.

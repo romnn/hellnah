@@ -432,7 +432,6 @@ impl Walker<'_, '_> {
             transparent: true,
             repository: None,
             gh: None,
-            from_path: Vec::new(),
             published: Vec::new(),
         };
         self.emit(&state, &Execution::Run(Box::new(run.clone())));
@@ -841,12 +840,10 @@ impl Walker<'_, '_> {
         // A variable set for the program alone may change what it does.
         let unset = Truth::from_bool(unplain.is_empty()).or(Truth::Unknown);
         // A call that only reads, as `git status` does, leaves every repository as it was.
-        let keeps_repositories = behavior.keeps_repositories || behavior.read_only() == Truth::Yes;
         facts.push((models::READ_ONLY, behavior.read_only().and(unset)));
+        let changes_repositories =
+            behavior.changes_repositories && behavior.read_only() != Truth::Yes;
         let effects = self.resolve_all(&state, &specs);
-        if !builtin {
-            state.changes.ran_program();
-        }
         let program = Program {
             name: name.to_owned(),
             subcommand: behavior.subcommand.clone(),
@@ -857,21 +854,16 @@ impl Walker<'_, '_> {
         };
         // Only the program a model describes looks its repository up as the model says.
         let repository = behavior.repository.as_ref().filter(|_| vouched);
-        let from_path: Vec<(&'static str, Identity)> = behavior
-            .from_path
-            .iter()
-            .map(|name| (*name, self.path_program(&state, name)))
-            .collect();
         // gh looks its repository up with the git its `PATH` finds, and git with itself.
-        let lookup = from_path
-            .iter()
-            .find(|(name, _)| *name == "git")
-            .map_or(&program.identity, |(_, git)| git);
+        let path_git = behavior
+            .from_path
+            .contains(&"git")
+            .then(|| self.path_program(&state, "git"));
+        let lookup = path_git.as_ref().unwrap_or(&program.identity);
         let published = self.place_published(&state, &behavior.published, unplain.is_empty());
         let run = Run {
             repository: self.repository_lookup(&state, repository, lookup),
             gh: self.gh_environment(&state, name, &unplain),
-            from_path,
             program: Some(program),
             facts,
             lists: behavior.lists,
@@ -886,8 +878,11 @@ impl Walker<'_, '_> {
             .filter_map(|link| self.new_link(&state, link))
             .collect();
         record_changes(&mut state, &effects, vouched);
-        note_repositories(&mut state, builtin || vouched && keeps_repositories);
-        note_scripts(&mut state, &behavior.effects);
+        // A git or gh call that may do more than read may change a repository's state beyond
+        // the paths it names, as `git checkout` rewrites the worktree.
+        if changes_repositories {
+            state.changes.change_repositories();
+        }
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
             state.changes.link(path, target);
@@ -1357,7 +1352,6 @@ impl Walker<'_, '_> {
             transparent: false,
             repository: None,
             gh: None,
-            from_path: Vec::new(),
             published: Vec::new(),
         };
         self.emit(state, &Execution::Run(Box::new(run)));
@@ -1514,22 +1508,6 @@ impl ProgramRun {
             ..Outcomes::default()
         };
         (outcomes, self.stdout)
-    }
-}
-
-/// Records that a script a model says its program runs may have changed any file: it is
-/// code the walk does not read, wherever the script is.
-fn note_scripts(state: &mut State, specs: &[EffectSpec]) {
-    if specs.iter().any(|spec| spec.kind == EffectKind::Execute) {
-        state.changes.record_everything();
-    }
-}
-
-/// Records that a program ran that may have changed a git repository's state, unless it
-/// `keeps` it.
-fn note_repositories(state: &mut State, keeps: bool) {
-    if !keeps {
-        state.changes.change_repositories();
     }
 }
 

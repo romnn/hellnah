@@ -72,10 +72,9 @@ pub(crate) struct Behavior {
     /// The directory, relative to the working directory, whose repository a git call acts on,
     /// or `None` when the call names its repository otherwise or is no git call.
     pub(crate) repository: Option<Arg>,
-    /// Whether the program changes the state of a git repository only through the effects it
-    /// reports, as the file and text models do, and no git call does, since one may run helpers
-    /// from its config.
-    pub(crate) keeps_repositories: bool,
+    /// Whether the call is a git or gh call, which may change a repository's state beyond the
+    /// paths it names unless it only reads.
+    pub(crate) changes_repositories: bool,
     /// Whether the call changes state that neither its effects nor its children show, such as a
     /// commit or a merged pull request.
     ///
@@ -83,8 +82,8 @@ pub(crate) struct Behavior {
     /// the call does, apart from bookkeeping such as a cache the program rebuilds by itself.
     /// An empty list of effects alone proves nothing, so the default is `Unknown`.
     pub(crate) other_changes: Truth,
-    /// The programs the call runs by name from its `PATH` beside its children, such as the git
-    /// gh asks for its repository, which must be ones the policy trusts.
+    /// The programs the call runs by name from its `PATH` to look up its repository, such as the
+    /// git gh asks, which the lookup runs only when the policy trusts it.
     pub(crate) from_path: &'static [&'static str],
     /// The fields the call publishes, such as a commit message.
     pub(crate) published: published::Fields<Arg>,
@@ -127,7 +126,7 @@ impl Behavior {
                 words: 0,
             },
             repository: None,
-            keeps_repositories: false,
+            changes_repositories: false,
             other_changes: Truth::Unknown,
             from_path: &[],
             published: Vec::new(),
@@ -395,24 +394,19 @@ pub(crate) fn has_model(program: &str) -> bool {
 /// Returns what a program's model says an invocation does, or `None` without a model.
 fn modeled(invocation: &Invocation<'_>) -> Option<Behavior> {
     let args = invocation.args;
-    reporting(invocation)
-        .map(|behavior| Behavior {
-            keeps_repositories: true,
-            ..behavior
-        })
-        .or_else(|| match invocation.name {
-            "git" => Some(git::behavior(
-                args,
-                invocation.stdin,
-                invocation.assigned,
-                invocation.exported,
-            )),
-            "gh" => Some(gh::behavior(args, invocation.stdin)),
-            "kubectl" => Some(kubectl::behavior(args, invocation.assigned)),
-            "tmux" => Some(tmux::behavior(args)),
-            "uv" => Some(wrappers::uv(args, invocation.stdin)),
-            _ => None,
-        })
+    reporting(invocation).or_else(|| match invocation.name {
+        "git" => Some(git::behavior(
+            args,
+            invocation.stdin,
+            invocation.assigned,
+            invocation.exported,
+        )),
+        "gh" => Some(gh::behavior(args, invocation.stdin)),
+        "kubectl" => Some(kubectl::behavior(args, invocation.assigned)),
+        "tmux" => Some(tmux::behavior(args)),
+        "uv" => Some(wrappers::uv(args, invocation.stdin)),
+        _ => None,
+    })
 }
 
 /// Returns what a file or text program's model says an invocation does: models that report

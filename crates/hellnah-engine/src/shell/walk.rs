@@ -218,7 +218,6 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             transparent: true,
             repository: None,
             gh: None,
-            from_path: Vec::new(),
             published: Vec::new(),
         };
         self.emit(state, &Execution::Run(Box::new(run)));

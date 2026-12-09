@@ -102,8 +102,6 @@ pub(crate) struct Run {
     /// What a gh run reads from the environment to choose its repository, or `None` when that
     /// is unknown or the run is no gh call.
     pub(crate) gh: Option<GhEnvironment>,
-    /// The programs the run starts by name from its `PATH`, with the file each one is.
-    pub(crate) from_path: Vec<(&'static str, Identity)>,
     /// The fields the run publishes, such as a commit message, with their files resolved.
     pub(crate) published: Fields<AbsPath>,
 }

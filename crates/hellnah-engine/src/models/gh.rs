@@ -126,6 +126,7 @@ fn dispatches(args: &[Arg], words: &[&str], partial: bool) -> bool {
 pub(super) fn behavior(args: &[Arg], stdin: &Stream) -> Behavior {
     Behavior {
         from_path: &["git"],
+        changes_repositories: true,
         ..command(args, stdin)
     }
 }

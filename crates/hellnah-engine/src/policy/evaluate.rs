@@ -263,15 +263,6 @@ impl<'policy> Evaluator<'policy> {
                 format!("`{}` may run a file outside `programs`", program.name),
             );
         }
-        for (name, identity) in &run.from_path {
-            if !self.trusted(identity) {
-                self.all_allowed = false;
-                add(
-                    &mut self.undecided,
-                    format!("the `{name}` its `PATH` finds may be a file outside `programs`"),
-                );
-            }
-        }
     }
 
     /// Returns the variables the policy calls plain, which change what no command does.

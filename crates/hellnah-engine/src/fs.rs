@@ -409,33 +409,20 @@ pub(crate) struct Changes {
     /// Symlinks the command made, by path, with their targets as written, which is all that
     /// is known at those changed paths.
     links: BTreeMap<AbsPath, String>,
-    /// Whether a program ran, which may have changed paths beyond those recorded.
-    programs: bool,
-    /// Whether a program ran that may have changed a git repository's state beyond the paths
-    /// recorded, as an unmodeled program or a `git checkout` may.
+    /// Whether a git or gh call ran that may have changed a repository's state beyond the paths
+    /// recorded, as a `git checkout` may.
     repositories: bool,
 }
 
 impl Changes {
-    /// Records that a program ran.
-    pub(crate) fn ran_program(&mut self) {
-        self.programs = true;
-    }
-
-    /// Records that a program may have changed a git repository's state.
+    /// Records that a git or gh call may have changed a repository's state.
     pub(crate) fn change_repositories(&mut self) {
         self.repositories = true;
     }
 
-    /// Returns whether a step may have changed a repository's state, and so any file in its
-    /// worktree.
-    fn changed_repositories(&self) -> bool {
-        self.everything || self.repositories
-    }
-
     /// Returns whether the command may have changed what git reports of any repository: it
-    /// changed a path, which may be a config file or a symlink to one, or ran a program not
-    /// known to leave repository state alone.
+    /// changed a path, which may be a config file or a symlink to one, or ran a git or gh call
+    /// not shown to only read.
     fn reach_repositories(&self) -> bool {
         self.everything
             || self.repositories
@@ -482,7 +469,6 @@ impl Changes {
             .filter(|&(path, target)| other.links.get(path) == Some(target))
             .map(|(path, target)| (path.clone(), target.clone()))
             .collect();
-        self.programs |= other.programs;
         self.repositories |= other.repositories;
         if other.everything {
             self.record_everything();
@@ -606,13 +592,9 @@ impl FsView<'_> {
     }
 
     /// Returns the text of the regular file at a resolved path, as [`Lookups::text`] reads it,
-    /// when no change the command made may have reached the file and no earlier step may have
-    /// changed a repository's state, as a `git switch` rewrites files outside the paths it names.
+    /// when no earlier step named the path.
     pub(crate) fn text(&self, path: &AbsPath) -> Option<Rc<str>> {
-        // Git updates files under its own directory as bookkeeping, even on a call that only
-        // reads, as its textconv cache does.
-        let in_git = path.components().any(|component| component == ".git");
-        if in_git || self.changes.changed_repositories() || !self.unchanged(path) {
+        if !self.unchanged(path) {
             return None;
         }
         self.lookups.text(self.fs, path)
@@ -710,14 +692,10 @@ impl FsView<'_> {
         }
     }
 
-    /// Returns whether `cd` into `path` surely works: no program ran before, which may have
-    /// changed what the filesystem shows; every component is a directory, none of them a link
-    /// or changed by the command, so that the kernel follows the path as written; and the user
-    /// may search it. Any other answer is unknown, since a shell may still enter it another way.
+    /// Returns whether `cd` into `path` surely works: every component is a directory, none of
+    /// them a link or changed by the command, so that the kernel follows the path as written;
+    /// and the user may search it. Any other answer is unknown, since a shell may still enter it another way.
     pub(crate) fn enters(&self, path: &AbsPath) -> bool {
-        if self.changes.programs {
-            return false;
-        }
         let mut prefix = AbsPath::root();
         for component in std::iter::once(None).chain(path.components().map(Some)) {
             if let Some(name) = component {
