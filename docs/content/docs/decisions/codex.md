@@ -11,7 +11,8 @@ weight: 2
 register it.
 
 Codex's hook can deny a call, but can neither ask nor allow. So in Codex, `hellnah` adds denies and
-their reasons, and Codex's own execpolicy rules and sandbox stay the layer that enforces.
+their reasons, and Codex's sandbox and its approval prompt or reviewer judge the rest, with no
+execpolicy rules of your own: the policy holds every rule.
 
 ## What each decision does
 

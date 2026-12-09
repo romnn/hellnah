@@ -309,7 +309,8 @@ with `access = ["unknown"]` covers.
 - the command that `timeout`, `nice`, `stdbuf`, `watch`, `xargs`, `nohup`, `env` that leaves the
   environment alone, `time`, `strace`, `setsid`, `screen -dm`, `flock` and `script -c` run. A
   wrapper that runs a command is `no` itself, but needs no allow of its own, so `timeout 5 ls` is
-  allowed wherever `ls` is, while the access rules judge its own output and lock files;
+  allowed wherever `ls` is and `programs` holds `timeout`, while the access rules judge its own
+  output and lock files;
 - git: `log`, `show`, `diff`, `status`, `rev-parse` and `ls-files` with the options that shape
   what they print, `branch` when it lists, `remote` alone or with `-v`, and the `config` reads.
   `--output`, `--ext-diff`, `--textconv`, `--show-signature`, a format other than a built-in one

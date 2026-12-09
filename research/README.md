@@ -16,10 +16,9 @@ Findings from 2026-11-26 that shape hellnah, the shared exec permission engine f
 
 ## Bottom line
 
-No existing tool combines a real parser, recursive unwrapping, flag matching that understands
-aliases and bundled flags, path awareness, inline examples per rule, and identical behavior across
-harnesses. [eval/README.md](eval/README.md) has the results for each of the eleven tools and the
-eight failure classes that recur, which set the bar for hellnah.
+None of the eleven tools tested meets the bar hellnah set itself.
+[eval/README.md](eval/README.md) has the results for each, and the eight failure classes that
+recur.
 
 ## What came of it
 

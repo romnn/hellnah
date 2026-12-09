@@ -50,16 +50,13 @@ One policy file, one Rust binary, every harness. Each shell command or file-tool
 four answers: deny, ask, allow, or none, which leaves it to the harness's own rules, classifier and
 sandbox ([ADR 3](../adr/0003-three-answers-and-no-rule-leaves-the-harness.md)). An ask means a
 person ([ADR 5](../adr/0005-ask-means-a-person.md)), and every call is a fresh run of the binary
-([ADR 8](../adr/0008-one-binary-a-fresh-run-per-call.md)).
+([ADR 8](../adr/0008-one-binary-a-fresh-run-per-call.md)), under the MIT license with no GPL code
+([ADR 12](../adr/0012-mit-with-no-gpl-code.md)).
 
 ## Non-goals
 
-- **Containing what runs.** hellnah decides a command as written, from its text, what the harness
-  reports and the filesystem when the call is decided. What a program does beyond its words, two
-  names for one file other than a symlink, races, privileged helpers and what an earlier call left
-  behind belong to the harness sandbox and the OS
-  ([ADR 20](../adr/0020-hellnah-decides-the-command-as-written.md) sets the boundary and the bar
-  for a defect).
+- **Containing what runs,** which belongs to the harness sandbox and the OS
+  ([ADR 20](../adr/0020-hellnah-decides-the-command-as-written.md)).
 - **Protecting hellnah's own files against a determined agent.** A policy can deny writes to the
   policy and hook registrations as defense in depth; real protection is file permissions or the
   sandbox.
@@ -94,13 +91,6 @@ How a rule's condition decides, an unknown value included, is
 rules combine is [ADR 4](../adr/0004-decisions-combine-by-strength.md); and that models hold
 knowledge while the policy holds every decision is
 [ADR 6](../adr/0006-the-engine-holds-knowledge-the-policy-holds-decisions.md).
-
-Each execution on each path of the walk is matched against every rule, so
-`if p; then t=build; else t=.git; fi; rm -rf "$t"` is denied on the path where `t` is `.git`.
-
-A transparent wrapper such as `timeout 5` or `nice` is not an execution of its own for an allow.
-It contributes only its own effects, so an allow for `git branch --show-current` also covers
-`timeout 5 git branch --show-current`.
 
 An exception is written as one rule's `else`, as in `command = "gh api"` with `when = "read_only"`,
 `then = "allow"` and `else = "ask"`.
@@ -184,6 +174,12 @@ parser rejects is opaque.
 ### Command models
 
 A command model says what one program does with its argv, and is the only place spelling lives.
+What git reports of a repository, the refs a push requests, the repository a call names and
+whether a call only reads follow ADRs
+[16](../adr/0016-repository-state-from-read-only-git.md),
+[17](../adr/0017-a-push-is-the-refs-it-requests.md),
+[18](../adr/0018-a-repository-is-the-github-name-a-call-requests.md) and
+[19](../adr/0019-read-only-comes-from-a-complete-account.md).
 Models are compiled into the binary, not configured. Each model turns an argv and its context into:
 
 - **facts:** named, typed meanings in the program's namespace, such as `git.force` for `git push`
@@ -293,15 +289,17 @@ a move included.
 
 ### Running scripts
 
-Executing a file is an *execute* effect on its path. The example policy asks before running a
-file from outside the places the agent may write, the workspace, the temporary directories, the
-writable roots and `programs`, since one it wrote there is no riskier than a script in the
-workspace. A download piped into a shell is `dynamic_code`, and a script downloaded in one call and
-run in a later one is the sandbox's ([ADR 20](../adr/0020-hellnah-decides-the-command-as-written.md)).
+Executing a file is an *execute* effect on its path, which the `execute` rules judge. The example
+policy asks before running a file from anywhere but the workspace, the temporary directories and
+the writable roots, where the agent may write anyway, and `programs`, which the user trusts. A
+download piped into a shell is `dynamic_code`. Where a file came from, such as a download in an
+earlier call, hellnah does not track ([ADR 20](../adr/0020-hellnah-decides-the-command-as-written.md)).
 
 ## Harness adapters
 
-One binary, one subcommand per harness: `hellnah hook claude`, `codex`, `agy`, `opencode`, `pi`.
+One binary, one subcommand per harness: `hellnah hook claude`, `codex`, `agy`, `opencode`, `pi`,
+each registered with a command that never changes
+([ADR 15](../adr/0015-the-hook-command-never-changes.md)).
 Each reads its payload into a `Request` (shell command or file operation, dialect if known, working
 directory, workspace roots, environment) and writes back the native answer.
 
@@ -314,14 +312,14 @@ Each entry was probed live
 | Claude Code | PreToolUse `deny` | PreToolUse `ask`; a deny headless | PreToolUse `allow`; loses to native ask and deny rules and protected paths | `onFailure: "block"` blocks, except on exit 0 with unparseable output |
 | Codex | PreToolUse `deny`, for the first command text only | deny with "a human must run this" | none headless; PermissionRequest `allow` only approves a prompt already raised | fails open |
 | agy | `deny` | `force_ask`; auto-denied headless | `auto_approve`; loses to explicit native rules | fails closed |
-| OpenCode | `permission.evaluate` deny, or throw | `effect = "ask"`; rejected by `opencode run` | `effect = "allow"`; loses only to a configured deny | a throw blocks; a plugin that fails to load is skipped |
+| OpenCode | `permission.evaluate` deny, or throw | `effect = "ask"`, for file tools only; rejected by `opencode run` | `effect = "allow"`; loses only to a configured deny | a throw blocks; a plugin that fails to load is skipped |
 | pi | `{ block: true }` | `ctx.ui.confirm` with a timeout; `false` without a UI | return nothing | a throw blocks; a failed load stops pi |
 
 - **A harness keeps no command rules of its own,** allows included: the policy holds every rule
   ([ADR 9](../adr/0009-the-policy-holds-every-rule.md), #93), and the harness contributes its
   judge, its sandbox and the hook registration.
-- **Codex cannot enforce the policy.** Only deny holds, every hook failure lets the call run, and
-  `write_stdin` bypasses hooks. Codex's sandbox and review model are its judge, and hellnah adds
+- **Codex cannot enforce the policy.** Only deny holds, a hook that cannot run or times out lets the
+  call run, and `write_stdin` bypasses hooks. Codex's sandbox and review model are its judge, and hellnah adds
   denies and reasons.
 - **OpenCode needs two hooks.** `permission.evaluate`, the only hook that can allow or ask, sees the
   scanner's resources but not the command, cwd or shell. The plugin decides in
@@ -345,7 +343,7 @@ when the hook is registered with `onFailure: "block"`, and Codex lets it run.
 [Testing a policy](content/docs/testing.md) its examples and corpus. The policy holds every rule
 ([ADR 9](../adr/0009-the-policy-holds-every-rule.md)), rule conditions are checked CEL
 ([ADR 2](../adr/0002-rule-conditions-are-one-checked-cel-expression.md)), no policy comes from a
-project ([ADR 11](../adr/0011-no-project-policy-files.md)), and `hellnah test` runs the same
+project for the user's hook ([ADR 11](../adr/0011-no-project-policy-files.md)), and `hellnah test` runs the same
 checks as every load ([ADR 13](../adr/0013-hellnah-test-validates-a-policy.md)).
 
 ## Testing

@@ -186,8 +186,8 @@ log = "~/.local/state/hellnah/decisions.jsonl"
 mode = "answer"
 ```
 
-Once you have also removed the harness's own permission rules, never put it back in log-only mode:
-the harness would then have no rules at all.
+Then remove the harness's own command rules, allows included, since the policy holds every rule.
+Once you have, never put it back in log-only mode: the harness would then have no rules at all.
 
 A call the policy denies now stops with the rule's `reason`, which the agent reads. What an ask
 or an allow does depends on the harness; [Decisions]({{< ref "decisions" >}}) shows it for each.
