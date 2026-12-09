@@ -1803,10 +1803,12 @@ fn the_reference_lists_every_name_with_its_providers() {
         .expect("a String takes every write");
     }
     let page = include_str!("../../../../docs/content/docs/reference.md");
+    let generated = page.split_once("-->\n").map(|(_, generated)| generated);
     expect_that!(
-        page.contains(&format!(
-            "| Name | Type | Provided by |\n| --- | --- | --- |\n{table}"
-        )),
+        generated
+            == Some(&format!(
+                "| Name | Type | Provided by |\n| --- | --- | --- |\n{table}"
+            )),
         eq(true),
         "docs/content/docs/reference.md differs from `hellnah reference`; its table is:\n{table}"
     );

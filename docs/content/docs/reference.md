@@ -12,7 +12,7 @@ such as `git.force`, loads only in a rule whose every command provides it.
 [Commands]({{< ref "commands.md#facts" >}}) say what sets each one. `hellnah reference` prints
 the same list, and `hellnah reference git` only the names every call has and git's.
 
-<!-- Generated from `hellnah reference`; a test fails when it differs. -->
+<!-- Generated from `hellnah reference` to the end of the page; a test fails when it differs. -->
 | Name | Type | Provided by |
 | --- | --- | --- |
 | `dynamic_code` | a boolean | every call |
