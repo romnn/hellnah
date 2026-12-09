@@ -311,7 +311,7 @@ pub(crate) struct Spawn {
 }
 
 impl Spawn {
-    /// A child in the parent's directory and environment, which the call waits for.
+    /// A child in the parent's directory and environment.
     pub(crate) const INHERIT: Self = Self {
         cwd: ChildCwd::Inherit,
         own_path: false,

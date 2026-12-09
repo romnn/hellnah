@@ -607,7 +607,6 @@ fn systemd_run(args: &[Arg]) -> Behavior {
     } else {
         ChildCwd::Dir(Arg::unknown())
     };
-    // The opaque child also covers the command's running beside what follows.
     Behavior::wrapper(vec![
         Child::Opaque("systemd-run runs the command with the service manager's environment"),
         Child::Command {

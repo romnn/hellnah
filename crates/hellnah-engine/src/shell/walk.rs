@@ -83,7 +83,7 @@ pub(crate) struct Walker<'run, 'policy> {
     /// it was parsed from.
     pub(super) functions: Vec<(Rc<ast::FunctionDefinition>, Rc<str>)>,
     /// The decision's repository and file lookups, which every shell reading shares.
-    lookups: Rc<Lookups>,
+    lookups: &'run Lookups,
 }
 
 impl<'run, 'policy> Walker<'run, 'policy> {
@@ -92,7 +92,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         context: &'run Context,
         evaluator: &'run mut Evaluator<'policy>,
         dialect: Dialect,
-        lookups: Rc<Lookups>,
+        lookups: &'run Lookups,
     ) -> Self {
         Self {
             fs,
@@ -116,7 +116,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             fs: self.fs,
             changes: &state.changes,
             work: &self.work,
-            lookups: &self.lookups,
+            lookups: self.lookups,
         }
     }
 
@@ -157,7 +157,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             fs: self.fs,
             changes: &state.changes,
             work: &self.work,
-            lookups: &self.lookups,
+            lookups: self.lookups,
         };
         self.evaluator.observe(execution, view);
     }

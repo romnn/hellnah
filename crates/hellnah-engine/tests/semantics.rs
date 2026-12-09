@@ -3326,11 +3326,10 @@ const LAUNCHERS: &str = r#"
     notes = ["/h/note.txt"]
 
     [fixture]
-    paths = ["/w/a/x", "/w/b/x", "/w/kept/x", "/h/note.txt"]
-    links = { "/w/p" = "/w/a" }
+    paths = ["/w/kept/x", "/h/note.txt"]
     executables = [
       "/usr/bin/git", "/usr/bin/sudo", "/usr/bin/cargo", "/usr/bin/rm", "/usr/bin/ls",
-      "/usr/bin/cat", "/usr/bin/ln", "/usr/bin/bash", "/usr/bin/nohup", "/usr/bin/timeout",
+      "/usr/bin/cat", "/usr/bin/bash", "/usr/bin/nohup", "/usr/bin/timeout",
       "/usr/bin/setsid", "/usr/bin/flock", "/usr/bin/systemd-run", "/usr/bin/screen",
       "/usr/bin/script", "/usr/bin/micromux", "/usr/bin/tmux",
     ]
