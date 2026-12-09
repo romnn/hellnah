@@ -1758,3 +1758,46 @@ fn arg_reads_placed_arguments() {
         );
     }
 }
+
+/// `hellnah reference` lists each name with the calls that provide it, worked out from the
+/// list the load checks a condition against, and the docs describe every name it lists.
+#[gtest]
+fn the_reference_lists_every_name_with_its_providers() {
+    let lines = super::reference(None);
+    let providers = |name: &str| {
+        lines
+            .iter()
+            .find(|line| line.name == name)
+            .map(|line| line.providers.as_str())
+    };
+    expect_that!(providers("git.force"), some(eq("git push")));
+    expect_that!(providers("git.config"), some(eq("every git call")));
+    expect_that!(
+        providers("git.checkout"),
+        some(eq("every git command but clone, help, init, version"))
+    );
+    expect_that!(providers("gh.repo"), some(eq("gh pr merge")));
+    expect_that!(
+        providers("kubectl.reads_secrets"),
+        some(eq("every kubectl command"))
+    );
+    expect_that!(providers("read_only"), some(contains_substring("model")));
+    let gh = super::reference(Some("gh"));
+    expect_that!(
+        gh.iter().any(|line| line.name.starts_with("git.")),
+        eq(false)
+    );
+    let docs = [
+        include_str!("../../../../docs/content/docs/policy.md"),
+        include_str!("../../../../docs/content/docs/commands.md"),
+    ]
+    .concat();
+    for line in lines.iter().filter(|line| line.name.contains('.')) {
+        expect_that!(
+            docs.contains(&format!("`{}`", line.name)),
+            eq(true),
+            "{} is not in the docs",
+            line.name
+        );
+    }
+}

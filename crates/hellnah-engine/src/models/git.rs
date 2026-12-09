@@ -335,6 +335,11 @@ fn keys_set(
     (!includes).then_some(keys)
 }
 
+/// Returns git's own commands.
+pub(crate) fn subcommands() -> impl Iterator<Item = &'static str> {
+    COMMANDS.split_whitespace()
+}
+
 /// Returns whether a subcommand acts on the repository git finds from its working directory:
 /// every one of git's own but `init` and `clone`, which act on the one their operand names, and
 /// `version` and `help`, which need none. An alias may run anything.

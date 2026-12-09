@@ -415,6 +415,11 @@ impl Field {
     }
 }
 
+/// Returns the command paths of the gh commands that publish text, such as `pr create`.
+pub(crate) fn publishing_commands() -> impl Iterator<Item = &'static [&'static str]> {
+    PUBLISHING.iter().map(|command| &command.words[..])
+}
+
 /// Returns the gh command that publishes text a command path starts with, if any.
 pub(crate) fn publishing(words: &[&str]) -> Option<&'static Publishing> {
     PUBLISHING
