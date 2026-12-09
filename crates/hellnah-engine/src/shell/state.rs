@@ -451,35 +451,20 @@ impl Outcomes {
         returning.chain(self.ended.iter())
     }
 
-    /// Returns how a child process that started from each of `parent` ends in the parent
-    /// shell, with every file the child changed on the way: each path, returned or ended,
-    /// with the status the child finished it with.
-    pub(crate) fn in_parent(&self, parent: &[State]) -> Self {
+    /// Returns how a child process that started from `parent` ends in the parent shell: each
+    /// way it returned or ended, with the status it finished with and every file it changed,
+    /// which already holds what the parent changed before it.
+    pub(crate) fn in_parent(&self, parent: &State) -> Self {
         let returns = |states: &[State], ended: &Option<Changes>| {
-            if states.is_empty() && ended.is_none() {
-                return Vec::new();
-            }
-            let mut after = parent.to_vec();
-            for state in &mut after {
-                // Each way the child may have ended follows what the parent did before it, and
-                // the parent goes on after any one of them.
-                let mut ends =
-                    states
-                        .iter()
-                        .map(|state| &state.changes)
-                        .chain(ended)
-                        .map(|changes| {
-                            let mut then = state.changes.clone();
-                            then.follow(changes);
-                            then
-                        });
-                if let Some(mut first) = ends.next() {
-                    for other in ends {
-                        first.merge(&other);
-                    }
-                    state.changes = first;
-                }
-            }
+            let mut after: Vec<State> = states
+                .iter()
+                .map(|state| &state.changes)
+                .chain(ended)
+                .map(|changes| State {
+                    changes: changes.clone(),
+                    ..parent.clone()
+                })
+                .collect();
             dedup(&mut after);
             after
         };

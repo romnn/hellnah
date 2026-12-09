@@ -817,10 +817,12 @@ fn a_subshell_keeps_the_links_it_made() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [let]
-        kept = ["/w/docs/content/notes.md"]
+        kept = ["/w/docs/content/notes.md", "/w/draft/notes.md", "/w/published/notes.md"]
 
         [fixture]
-        paths = ["/w/docs/content/notes.md", "/w/x"]
+        paths = [
+          "/w/docs/content/notes.md", "/w/x", "/w/draft/notes.md", "/w/published/notes.md",
+        ]
         executables = ["/usr/bin/ln", "/usr/bin/head"]
 
         [[rule]]
@@ -845,6 +847,11 @@ fn a_subshell_keeps_the_links_it_made() -> Result<()> {
         (
             "(cd ./docs && ln -s ./content ./preview); head ./docs/preview/x",
             Unknown,
+        ),
+        // Each way the subshell succeeds keeps its own link.
+        (
+            "(if test -f use-draft; then ln -s ./draft ./preview; else ln -s ./published ./preview; fi) && head ./preview/notes.md",
+            Deny,
         ),
     ] {
         expect_that!(

@@ -483,25 +483,6 @@ impl Changes {
         }
     }
 
-    /// Records what `later`, a process that started from these changes, changed after them,
-    /// the links it made among them.
-    pub(crate) fn follow(&mut self, later: &Self) {
-        if later.everything {
-            self.record_everything();
-            return;
-        }
-        self.repositories |= later.repositories;
-        for path in &later.paths {
-            self.record(path);
-        }
-        for path in &later.written {
-            self.write(path);
-        }
-        for (path, target) in &later.links {
-            self.link(path.clone(), target.clone());
-        }
-    }
-
     /// Returns whether `path` itself may have changed.
     fn path_changed(&self, path: &AbsPath) -> bool {
         self.everything
