@@ -112,7 +112,7 @@ priority.
 `let_harness_decide` as a rule answer. Each fails the load with a message naming its replacement.
 There is no compatibility layer. Examples, in rules and corpus files alike, take one shape:
 `{ command | tool + (access + path)? | access + path, expect, cwd? }`, where `access` is what a
-file tool does: `read`, `write`, `search`, `list` or `delete`. An example with an `access` and no
+file tool does: `read`, `write`, `search`, `list` or `delete`, or for a `tool`, a list of them. An example with an `access` and no
 `tool` names the file tool that does it.
 
 ## Consequences

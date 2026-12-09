@@ -297,10 +297,19 @@ impl ContextToml {
 struct ExampleToml {
     command: Option<String>,
     tool: Option<String>,
-    access: Option<String>,
+    access: Option<Accesses>,
     path: Option<String>,
     expect: String,
     cwd: Option<String>,
+}
+
+/// What an example's file tool does with its path: one access, or several, as an edit reads
+/// and writes its file.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Accesses {
+    One(String),
+    Many(Vec<String>),
 }
 
 /// Reads what a file tool does with its path, as an example writes it.
@@ -331,19 +340,34 @@ pub(super) fn example(table: toml::Table) -> Result<(Action, Decision, Option<St
     }
     let written = ExampleToml::deserialize(toml::Value::Table(table))
         .map_err(|error| error.message().to_owned())?;
-    let access = written.access.as_deref().map(file_access).transpose()?;
-    let action = match (written.command, written.tool, access, written.path) {
-        (Some(command), None, None, None) => shell(&command),
-        (None, Some(tool), access, path) => {
-            let files = match (access, path) {
-                (Some(access), Some(path)) => vec![FileUse { access, path }],
-                (None, None) => Vec::new(),
-                _ => return Err("a `tool`'s `path` and `access` go together".to_owned()),
-            };
-            Action::Tool { tool, files }
-        }
+    let accesses = match written.access {
+        Some(Accesses::One(access)) => vec![file_access(&access)?],
+        Some(Accesses::Many(accesses)) => accesses
+            .iter()
+            .map(|access| file_access(access))
+            .collect::<Result<_, _>>()?,
+        None => Vec::new(),
+    };
+    let action = match (written.command, written.tool, &accesses[..], written.path) {
+        (Some(command), None, [], None) => shell(&command),
+        // A tool does each access to its file, as an edit reads and writes it.
+        (None, Some(tool), [_, ..], Some(path)) => Action::Tool {
+            tool,
+            files: accesses
+                .iter()
+                .map(|&access| FileUse {
+                    access,
+                    path: path.clone(),
+                })
+                .collect(),
+        },
+        (None, Some(tool), [], None) => Action::Tool {
+            tool,
+            files: Vec::new(),
+        },
+        (None, Some(_), ..) => return Err("a `tool`'s `path` and `access` go together".to_owned()),
         // A file tool's call, named by what it does.
-        (None, None, Some(access), Some(path)) => {
+        (None, None, &[access], Some(path)) => {
             let tool = match access {
                 FileAccess::Read => "read",
                 FileAccess::Write => "write",

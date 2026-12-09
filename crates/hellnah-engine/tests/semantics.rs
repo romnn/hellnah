@@ -5104,3 +5104,26 @@ fn tool_rules_decide_tools_by_name() -> Result<()> {
     expect_that!(decide(file("search", FileAccess::Search, "/w")), eq(Defer));
     Ok(())
 }
+
+/// An example names every access a tool makes to its file, so an edit's example reads and
+/// writes as the edit itself does.
+#[gtest]
+fn tool_examples_name_each_access() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [[rule]]
+        access = "read"
+        when = "inside(home)"
+        then = "ask"
+        examples = [
+          { tool = "edit", access = ["read", "write"], path = "/h/.netrc", expect = "ask" },
+          { tool = "edit", access = "write", path = "/h/.netrc", expect = "harness" },
+        ]
+    "#})?;
+    let failures: Vec<String> = policy
+        .check_examples()
+        .into_iter()
+        .map(|failure| failure.command)
+        .collect();
+    expect_that!(failures, is_empty());
+    Ok(())
+}

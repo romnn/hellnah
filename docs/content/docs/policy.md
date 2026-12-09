@@ -379,8 +379,8 @@ it.
 ## Examples
 
 `examples` hold calls as an agent would write them, each with the answer the rule alone gives it,
-or `harness` for none: a `command`, or a `tool`, with the `access` and `path` of the file a file
-tool names. A rule needs an
+or `harness` for none: a `command`, or a `tool`, with the `path` of the file a file tool names and
+its `access`, or a list of them, as an edit's `["read", "write"]`. A rule needs an
 example that surely reaches `then`, and one that reaches `else` if it has one. They run when you
 run `hellnah test`, in a fixed context: working directory and workspace `/w`, home `/h`, `PATH`
 set to `/usr/bin:/bin`, `SHELL` to `/bin/bash`, and an empty filesystem unless the policy declares
