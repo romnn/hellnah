@@ -431,31 +431,55 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             current = with_changes(current, &ran.outcomes);
             input = ran.stdout.produced();
         }
-        let ran = self.command(last, current.clone(), &input);
-        let mut outcomes = match self.dialect {
-            Dialect::Zsh => ran.outcomes,
+        let ran = match self.dialect {
+            Dialect::Zsh => self.command(last, current, &input),
             // `sh` may be bash, which `BASHOPTS` can put in POSIX mode with `lastpipe`.
             Dialect::Bash | Dialect::Sh | Dialect::Unmodeled(_) => {
-                let placement_matters = ran.outcomes.ended.any()
-                    || ran
-                        .outcomes
-                        .returning()
-                        .any(|after| !current.iter().any(|before| before.same_shell(after)));
-                let mut outcomes = ran.outcomes.in_parent(&current);
+                let mut placement_matters = false;
+                let mut ran = self.in_child(current, |walker, states| {
+                    let ran = walker.command(last, states.clone(), &input);
+                    placement_matters |= ran.outcomes.ended.any()
+                        || ran
+                            .outcomes
+                            .returning()
+                            .any(|after| !states.iter().any(|before| before.same_shell(after)));
+                    ran
+                });
                 if placement_matters {
-                    let returning = outcomes.take_returning();
+                    let returning = ran.outcomes.take_returning();
                     let reason = "a pipeline's last stage, which the shell may run in itself";
-                    outcomes.add(self.stop_all(returning, reason));
+                    ran.outcomes.add(self.stop_all(returning, reason));
                 }
-                outcomes
+                ran
             }
         };
+        let mut outcomes = ran.outcomes;
         let mut decided = std::mem::take(&mut outcomes.ok);
         decided.append(&mut outcomes.fail);
         outcomes.add(Outcomes::both(decided));
         Ran {
             outcomes: self.limit_outcomes(outcomes),
             stdout: ran.stdout,
+        }
+    }
+
+    /// Walks code that runs in a child process once from each of `states`, and returns how each
+    /// run ends in the shell it started from.
+    fn in_child(
+        &mut self,
+        states: Vec<State>,
+        mut walk: impl FnMut(&mut Self, Vec<State>) -> Ran,
+    ) -> Ran {
+        let mut outcomes = Outcomes::default();
+        let mut streams = Vec::new();
+        for state in states {
+            let ran = walk(self, vec![state.clone()]);
+            outcomes.add(ran.outcomes.in_parent(&state));
+            streams.push(ran.stdout);
+        }
+        Ran {
+            outcomes,
+            stdout: merge_streams(streams),
         }
     }
 
@@ -555,10 +579,12 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             ast::CompoundCommand::BraceGroup(group) => {
                 self.list(&group.list, states, stdin).outcomes
             }
-            ast::CompoundCommand::Subshell(subshell) => self
-                .list(&subshell.list, states.clone(), stdin)
+            ast::CompoundCommand::Subshell(subshell) => {
+                self.in_child(states, |walker, states| {
+                    walker.list(&subshell.list, states, stdin)
+                })
                 .outcomes
-                .in_parent(&states),
+            }
             ast::CompoundCommand::Coprocess(coprocess) => {
                 let inner = self
                     .command(&coprocess.body, states.clone(), stdin)

@@ -451,28 +451,27 @@ impl Outcomes {
         returning.chain(self.ended.iter())
     }
 
-    /// Returns how a child process that started from each of `parent` ends in the parent
-    /// shell, with every file the child changed on the way: each path, returned or ended,
-    /// with the status the child finished it with.
-    pub(crate) fn in_parent(&self, parent: &[State]) -> Self {
+    /// Returns how a child process that started from `parent` ends in the parent shell, by the
+    /// status it finished with: every file it changed on the ways it ended that way, which
+    /// already hold what the parent changed before it, merged into one state.
+    pub(crate) fn in_parent(&self, parent: &State) -> Self {
         let returns = |states: &[State], ended: &Option<Changes>| {
-            if states.is_empty() && ended.is_none() {
-                return Vec::new();
+            let mut changes = states.iter().map(|state| &state.changes).chain(ended);
+            let mut merged = changes.next()?.clone();
+            for other in changes {
+                merged.merge(other);
             }
-            let mut after = parent.to_vec();
-            for state in &mut after {
-                let changes = states.iter().map(|state| &state.changes).chain(ended);
-                for changes in changes {
-                    state.changes.merge(changes);
-                }
-            }
-            dedup(&mut after);
-            after
+            Some(State {
+                changes: merged,
+                ..parent.clone()
+            })
         };
         Self {
-            ok: returns(&self.ok, &self.ended.ok),
-            fail: returns(&self.fail, &self.ended.fail),
-            unknown: returns(&self.unknown, &self.ended.unknown),
+            ok: returns(&self.ok, &self.ended.ok).into_iter().collect(),
+            fail: returns(&self.fail, &self.ended.fail).into_iter().collect(),
+            unknown: returns(&self.unknown, &self.ended.unknown)
+                .into_iter()
+                .collect(),
             ended: Ended::default(),
         }
     }
