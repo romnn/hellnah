@@ -37,7 +37,8 @@ command = "hellnah hook codex"
 
 It is off by default, since an escalated call runs outside the sandbox: an allow vouches for the
 command as written, not for what the program then does, which inside the sandbox the sandbox would
-have bounded. Without the setting, `hellnah` answers `PermissionRequest` with nothing.
+have bounded. Without the setting, `hellnah` approves no escalation, and leaves each to the
+reviewer or you unless the policy denies or asks about it.
 
 ## What each decision does
 

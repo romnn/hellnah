@@ -1,10 +1,10 @@
-//! The Codex adapter: a `PreToolUse` payload in, the native answer out.
+//! The Codex adapter: a `PreToolUse` or `PermissionRequest` payload in, the native answer out.
 //!
 //! | Decision | Answer |
 //! | --- | --- |
-//! | `always_deny` | `permissionDecision: "deny"` with the reason |
-//! | `ask_user` | `permissionDecision: "deny"`, saying that a human must run it, since Codex cannot ask |
-//! | `allow` | no output, since a `PreToolUse` allow changes nothing in Codex |
+//! | `always_deny` | the reason on stderr, with status 2 |
+//! | `ask_user` | the same, saying that a human must run it, since Codex cannot ask |
+//! | `allow` | an escalation's approval with `approve_escalations`, and otherwise no output |
 //! | `let_harness_decide` | no output |
 //!
 //! Codex lets a call run when its hook times out or crashes, and `write_stdin` reaches no
@@ -114,9 +114,9 @@ pub(crate) fn patch(patch: &str) -> Result<Action, String> {
 
 /// Returns the verdict to answer for the hook event the payload names.
 ///
-/// `PreToolUse` cannot allow, so its allow says nothing. `PermissionRequest` fires when a call
-/// escalates, after `PreToolUse` let it through; it approves the call only when the policy
-/// allows it and `approve` says to, and otherwise leaves it to Codex's reviewer or the user.
+/// Neither event can allow a call but by approving an escalation: `PermissionRequest`, which
+/// fires when a call leaves the sandbox, approves it only when the policy allows it and
+/// `approve` says to. Any other allow says nothing, and a deny or an ask denies on either event.
 pub(crate) fn for_event(verdict: Verdict, payload: &str, approve: bool) -> Verdict {
     #[derive(Deserialize)]
     struct Event {
@@ -124,49 +124,49 @@ pub(crate) fn for_event(verdict: Verdict, payload: &str, approve: bool) -> Verdi
     }
     let escalation = serde_json::from_str::<Event>(payload)
         .is_ok_and(|event| event.hook_event_name.as_deref() == Some("PermissionRequest"));
-    let decision = match (escalation, verdict.decision) {
-        (true, Decision::Allow) if approve => Decision::Allow,
-        (true, _) | (false, Decision::Allow) => Decision::LetHarnessDecide,
-        (false, decision) => decision,
-    };
-    if decision == verdict.decision {
-        verdict
-    } else {
+    if verdict.decision == Decision::Allow && !(escalation && approve) {
         Verdict {
-            decision,
+            decision: Decision::LetHarnessDecide,
             reasons: Vec::new(),
         }
+    } else {
+        verdict
     }
 }
 
-/// Returns the answer to print for what a verdict tells, with its final newline, or `None` to
-/// stay silent.
-pub(crate) fn answer(mut told: crate::Told) -> Option<String> {
-    // What matched comes first, as for every harness, then why Codex denies an ask.
+/// Returns why a call is refused, for stderr with status 2, which both of Codex's hook events
+/// read as a deny, or `None` for a call that is not.
+pub(crate) fn refusal(told: &crate::Told) -> Option<String> {
     let preamble = match told.decision {
         Decision::AlwaysDeny => "",
         Decision::AskUser => "a human must run this, since Codex cannot ask for approval: ",
-        // Only an escalation the policy allows gets an allow, as `for_event` leaves it.
-        Decision::Allow => {
-            return Some(format!(
-                "{}\n",
-                serde_json::json!({
-                    "hookSpecificOutput": {
-                        "hookEventName": "PermissionRequest",
-                        "decision": { "behavior": "allow" },
-                    },
-                })
-            ));
-        }
-        Decision::LetHarnessDecide => return None,
+        Decision::Allow | Decision::LetHarnessDecide => return None,
     };
-    told.reason.insert_str(0, preamble);
-    Some(crate::claude::pre_tool_use("deny", told))
+    let mut text = told.text();
+    // What matched comes first, as for every harness, then why Codex denies an ask.
+    text.insert_str("hellnah: ".len(), preamble);
+    Some(text)
+}
+
+/// Returns the answer to print for an escalation the policy allows, with its final newline, or
+/// `None` for any other call.
+pub(crate) fn answer(told: &crate::Told) -> Option<String> {
+    (told.decision == Decision::Allow).then(|| {
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PermissionRequest",
+                    "decision": { "behavior": "allow" },
+                },
+            })
+        )
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Payload, answer, patch, requests};
+    use super::{Payload, answer, patch, refusal, requests};
     use hellnah_engine::{
         Action, Decision, Dialect, Environment, FileAccess, FileUse, Reason, Verdict,
     };
@@ -278,23 +278,20 @@ mod tests {
             reasons: vec![Reason::plain("Because.")],
         };
         // Only an escalation's allow reaches the answer, as a `PermissionRequest` approval.
-        let allow = answer(crate::Told::of(&verdict(Decision::Allow))).unwrap();
+        let allow = answer(&crate::Told::of(&verdict(Decision::Allow))).unwrap();
         let allow: serde_json::Value = serde_json::from_str(&allow).unwrap();
         assert_eq!(
             allow["hookSpecificOutput"]["decision"]["behavior"],
             serde_json::json!("allow")
         );
-        assert_eq!(
-            answer(crate::Told::of(&verdict(Decision::LetHarnessDecide))),
-            None
-        );
+        let silent = crate::Told::of(&verdict(Decision::LetHarnessDecide));
+        assert_eq!(answer(&silent), None);
+        assert_eq!(refusal(&silent), None);
         for decision in [Decision::AlwaysDeny, Decision::AskUser] {
-            let text = answer(crate::Told::of(&verdict(decision))).unwrap();
-            let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
-            assert_eq!(parsed["hookSpecificOutput"]["permissionDecision"], "deny");
-            let reason = parsed["hookSpecificOutput"]["permissionDecisionReason"]
-                .as_str()
-                .unwrap();
+            let told = crate::Told::of(&verdict(decision));
+            assert_eq!(answer(&told), None);
+            let reason = refusal(&told).unwrap();
+            assert!(reason.starts_with("hellnah: "));
             assert!(reason.ends_with("Because."));
             assert_eq!(
                 reason.contains("a human must run this"),
@@ -303,8 +300,8 @@ mod tests {
         }
     }
 
-    /// An escalation is approved only when the policy allows it and the setting says to, and
-    /// is otherwise left to Codex; `PreToolUse`, which cannot allow, keeps its deny and ask.
+    /// An escalation is approved only when the policy allows it and the setting says to, any
+    /// other allow says nothing, and a deny or an ask denies on either event.
     #[test]
     fn approves_only_allowed_escalations() {
         let verdict = |decision| Verdict {
@@ -324,15 +321,10 @@ mod tests {
             (
                 escalation,
                 Decision::AlwaysDeny,
-                true,
-                Decision::LetHarnessDecide,
+                false,
+                Decision::AlwaysDeny,
             ),
-            (
-                escalation,
-                Decision::AskUser,
-                true,
-                Decision::LetHarnessDecide,
-            ),
+            (escalation, Decision::AskUser, true, Decision::AskUser),
             (pre, Decision::Allow, true, Decision::LetHarnessDecide),
             (pre, Decision::AlwaysDeny, true, Decision::AlwaysDeny),
             (pre, Decision::AskUser, false, Decision::AskUser),

@@ -4600,8 +4600,8 @@ fn settings_are_checked_as_the_policy_loads() -> Result<()> {
             "needs a `log` file",
         ),
         (
-            &[("a", "[settings.claude]\napprove_escalations = true\n")][..],
-            "is for Codex",
+            &[("a", "[settings.claude]\napprove_escalations = false\n")][..],
+            "unknown field",
         ),
         (
             &[("a", "[locations]\nprograms = [\"/usr/bin/*\"]\n")][..],
@@ -4626,7 +4626,6 @@ fn settings_are_checked_as_the_policy_loads() -> Result<()> {
     )])?;
     expect_that!(files.settings().codex.mode, eq(Mode::LogOnly));
     expect_that!(files.settings().codex.approve_escalations, eq(true));
-    expect_that!(files.settings().claude.approve_escalations, eq(false));
     expect_that!(files.settings().claude.mode, eq(Mode::Answer));
     Ok(())
 }

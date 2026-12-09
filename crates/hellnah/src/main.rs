@@ -718,7 +718,7 @@ fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) 
     // Settings that do not load leave the hook answering.
     let mode = match settings
         .as_ref()
-        .map(|settings| harness_settings(settings, harness).mode)
+        .map(|settings| harness_mode(settings, harness))
     {
         Some(Mode::LogOnly) => "log_only",
         Some(Mode::Answer) | None => "answer",
@@ -798,17 +798,14 @@ fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) 
     }
 }
 
-/// Returns the settings for one harness.
-const fn harness_settings(
-    settings: &Settings,
-    harness: Harness,
-) -> hellnah_engine::HarnessSettings {
+/// Returns whether the hook answers one harness.
+const fn harness_mode(settings: &Settings, harness: Harness) -> Mode {
     match harness {
-        Harness::Claude => settings.claude,
-        Harness::Codex => settings.codex,
-        Harness::Agy => settings.agy,
-        Harness::Opencode => settings.opencode,
-        Harness::Pi => settings.pi,
+        Harness::Claude => settings.claude.mode,
+        Harness::Codex => settings.codex.mode,
+        Harness::Agy => settings.agy.mode,
+        Harness::Opencode => settings.opencode.mode,
+        Harness::Pi => settings.pi.mode,
     }
 }
 
@@ -853,7 +850,7 @@ fn written(verdict: &Verdict) -> Vec<String> {
 fn answer(harness: Harness, told: Told) -> Option<String> {
     match harness {
         Harness::Claude => claude::answer(told),
-        Harness::Codex => codex::answer(told),
+        Harness::Codex => codex::answer(&told),
         Harness::Agy => agy::answer(told),
         Harness::Opencode | Harness::Pi => Some(bridge::answer(told)),
     }
@@ -941,9 +938,7 @@ fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
         // A call in log-only mode goes on, as if the hook were not there.
         Some(0) if logging() => let_go(harness),
         Some(0) => match after_mode(&stdout).and_then(printed_told) {
-            Some(told) => {
-                answer(harness, told).map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
-            }
+            Some(told) => respond(harness, told),
             None => fail(harness, logging(), "gave a verdict the hook cannot read"),
         },
         Some(BLOCKED_CODE) => {
@@ -1079,17 +1074,26 @@ fn fail(harness: Harness, log_only: bool, reason: &str) -> ExitCode {
 
 /// Denies the call with a reason, in the harness's own terms.
 fn deny(harness: Harness, reason: &str) -> ExitCode {
-    let told = Told {
-        decision: Decision::AlwaysDeny,
-        triggers: Vec::new(),
-        reason: reason.to_owned(),
-    };
-    if let Some(answer) = answer(harness, told) {
-        write_answer(&answer)
-    } else {
-        report(&format!("hellnah: {reason}"));
-        ExitCode::from(BLOCKED)
+    respond(
+        harness,
+        Told {
+            decision: Decision::AlwaysDeny,
+            triggers: Vec::new(),
+            reason: reason.to_owned(),
+        },
+    )
+}
+
+/// Answers the harness: on stdout, with nothing, or for a call Codex is to refuse, with the
+/// reason on stderr and status 2, which each of its hook events reads as a deny.
+fn respond(harness: Harness, told: Told) -> ExitCode {
+    if harness == Harness::Codex
+        && let Some(reason) = codex::refusal(&told)
+    {
+        report(&reason);
+        return ExitCode::from(BLOCKED);
     }
+    answer(harness, told).map_or(ExitCode::SUCCESS, |answer| write_answer(&answer))
 }
 
 /// Writes a message to stderr, as far as stderr takes it.
@@ -1296,7 +1300,7 @@ impl Told {
     }
 
     /// Returns the text, such as `hellnah: [git push] - A push publishes commits.`
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let mut text = String::from("hellnah: ");
         for trigger in &self.triggers {
             text.push('[');

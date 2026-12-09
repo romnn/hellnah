@@ -34,7 +34,7 @@ pub use corpus::{Case, CorpusFile};
 pub(crate) use evaluate::{Evaluator, Outcome, Traced, combine};
 pub use examples::ExampleFailure;
 pub(crate) use locations::{Locations, PROGRAMS};
-pub use settings::{HarnessSettings, Mode, Settings};
+pub use settings::{CodexSettings, HarnessSettings, Mode, Settings};
 
 /// A loaded and validated policy.
 #[derive(Clone, Debug)]
