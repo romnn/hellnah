@@ -46,26 +46,11 @@ only affirmative evidence allow.
 
 ## Goal
 
-One policy file, one Rust binary, every harness. For every shell command or file-tool call, the
-binary answers one of four decisions:
-
-| Decision | Meaning |
-| --- | --- |
-| `always_deny` | Blocked. The reason goes back to the agent. |
-| `ask_user` | A human confirms. No safety model may approve instead. Where a harness cannot deliver that, it is a deny whose reason says a human must run or approve it. |
-| `allow` | Runs without asking anyone, the harness's safety model included. Requires positive evidence for the whole call. |
-| `let_harness_decide` | No opinion. The harness's own rules, classifier and sandbox decide. |
-
-`let_harness_decide` is the default, so Claude Code's and Codex's classifiers keep judging the grey
-zone ([ADR 3](../adr/0003-three-answers-and-no-rule-leaves-the-harness.md)), and `ask_user` means
-a person ([ADR 5](../adr/0005-ask-means-a-person.md)).
-
-`ask_user` holds only as far as the harness lets it ([research/harness-contracts.md](../research/harness-contracts.md)).
-A human can still opt out with agy's `--dangerously-skip-permissions` or `opencode run --auto`,
-which the hook cannot see; that is the human's choice, not a safety model's.
-In Claude Code, any PermissionRequest hook that returns allow approves a hook `ask` without a
-prompt, so hellnah must be the only approving PermissionRequest hook, which phase 4 achieves by
-moving `permissions/` into the policy.
+One policy file, one Rust binary, every harness. Each shell command or file-tool call gets one of
+four answers: deny, ask, allow, or none, which leaves it to the harness's own rules, classifier and
+sandbox ([ADR 3](../adr/0003-three-answers-and-no-rule-leaves-the-harness.md)). An ask means a
+person ([ADR 5](../adr/0005-ask-means-a-person.md)), and every call is a fresh run of the binary
+([ADR 8](../adr/0008-one-binary-a-fresh-run-per-call.md)).
 
 ## Non-goals
 
@@ -104,19 +89,16 @@ A condition that is definitely `yes` is `yes`, whatever else is unknown:
 
 ### Decisions
 
-Models are knowledge and decisions are policy
-([ADR 6](../adr/0006-the-engine-holds-knowledge-the-policy-holds-decisions.md)), and answers combine
-by strength, never by order ([ADR 4](../adr/0004-decisions-combine-by-strength.md)).
+How a rule's condition decides, an unknown value included, is
+[ADR 2](../adr/0002-rule-conditions-are-one-checked-cel-expression.md); how the answers of all
+rules combine is [ADR 4](../adr/0004-decisions-combine-by-strength.md); and that models hold
+knowledge while the policy holds every decision is
+[ADR 6](../adr/0006-the-engine-holds-knowledge-the-policy-holds-decisions.md).
 
-Only a definite match decides. Each execution on each path of the walk is matched against every
-rule, so `if p; then t=build; else t=.git; fi; rm -rf "$t"` is denied on the path where `t` is
-`.git`. A rule that matches `unknown` decides nothing, and an opaque execution matches every rule
-as `unknown`: asking is the exception, kept for what hellnah is sure of, and what it cannot
-establish is the harness's to judge. A policy that wants an ask where hellnah knows less says so
-with a rule that matches definitely, such as one for an effect of unknown kind or for dynamic
-code.
+Each execution on each path of the walk is matched against every rule, so
+`if p; then t=build; else t=.git; fi; rm -rf "$t"` is denied on the path where `t` is `.git`.
 
-A transparent wrapper such as `timeout 5` or `nice` is not an execution of its own for this purpose.
+A transparent wrapper such as `timeout 5` or `nice` is not an execution of its own for an allow.
 It contributes only its own effects, so an allow for `git branch --show-current` also covers
 `timeout 5 git branch --show-current`.
 
@@ -125,8 +107,8 @@ An exception is written as one rule's `else`, as in `command = "gh api"` with `w
 
 ### The walk
 
-The parser is brush-parser, the parser of the brush shell
-([research/parser.md](../research/parser.md) has the comparison). It parses one complete command at a
+The parser is brush-parser, checked against bash itself
+([ADR 1](../adr/0001-brush-parser-checked-against-bash.md)). It parses one complete command at a
 time, and one walk over the trees produces the executions, carrying state the way the shell does:
 
 - **Sequencing:** `a && b` runs `b` after `a` succeeded, `a || b` after it failed, and `a; b`
@@ -291,7 +273,9 @@ Built in are `workspace` (every root the harness reports, including worktrees an
 directories), `tmp`, `home` and `root`; the policy adds the rest, such as `secrets` and
 `writable_roots`.
 A location such as `writable_roots` repeats what a harness's sandbox grants, so keep one list
-and render both the policy and the harness settings from it, as a dotfiles template does.
+and render both the policy and the harness settings from it with your own tooling, as a dotfiles
+template does; hellnah itself exports nothing
+([ADR 9](../adr/0009-the-policy-holds-every-rule.md)).
 hellnah does not read the harness settings itself: each harness merges them from several files
 of its own format, such as Claude Code's managed, user, project and local settings, and a second
 reader of them would drift from the harness's own.
@@ -309,10 +293,11 @@ a move included.
 
 ### Running scripts
 
-Executing a file is an *execute* effect on its path. The example policy lets the harness decide
-for scripts inside the workspace and asks for any other location.
-That catches `curl -o /tmp/i.sh https://… && bash /tmp/i.sh` without tracking downloads. A script
-downloaded into the workspace and run in a later call is the harness's and the sandbox's problem.
+Executing a file is an *execute* effect on its path. The example policy asks before running a
+file from outside the places the agent may write, the workspace, the temporary directories, the
+writable roots and `programs`, since one it wrote there is no riskier than a script in the
+workspace. A download piped into a shell is `dynamic_code`, and a script downloaded in one call and
+run in a later one is the sandbox's ([ADR 20](../adr/0020-hellnah-decides-the-command-as-written.md)).
 
 ## Harness adapters
 
@@ -341,6 +326,8 @@ Each entry was probed live
 - **OpenCode needs two hooks.** `permission.evaluate`, the only hook that can allow or ask, sees the
   scanner's resources but not the command, cwd or shell. The plugin decides in
   `tool.execute.before`, which sees them, and answers in `permission.evaluate`, matched by call id.
+  It asks only for a direct call of a file tool, since a shell command may get no check
+  ([OpenCode](content/docs/decisions/opencode.md)).
 - **agy's hook is registered globally,** because agy skips workspace hooks before the workspace is
   trusted.
 - **pi's confirm always gets a timeout,** because in RPC mode `hasUI` is true with nobody behind the
@@ -348,175 +335,18 @@ Each entry was probed live
 
 ### Failure behavior
 
-Every failure hellnah can reach is a deny ([ADR 14](../adr/0014-every-failure-is-a-deny.md)):
-
-- A policy that fails to load or check, and a panic, are answered as `always_deny` with the error
-  and how to repair it. Neither can tell a hard deny from anything else, and an ask would put a
-  force push in front of the user looking like any other prompt. chezmoi runs `hellnah test`
-  before deploying a policy, so a broken policy is rare.
-- A hook that cannot start or times out is configured to block where the harness supports it
-  (Claude's `onFailure: "block"`). Where it does not, the native controls for that slice stay in
-  place until the harness can block.
-- Claude Code does not block on exit 0 with unparseable output, so the binary exits non-zero on
-  every internal error and writes its answer in a single write, never partial JSON.
+Every failure hellnah can reach is a deny ([ADR 14](../adr/0014-every-failure-is-a-deny.md)). A
+binary that cannot run, or a hook timeout, is the harness's to handle: Claude Code blocks the call
+when the hook is registered with `onFailure: "block"`, and Codex lets it run.
 
 ## Policy file
 
-TOML in `~/.config/hellnah/`, where every `*.toml` file directly in the directory is part of one
-policy, or in the one file `--policy` names. TOML costs no parser and gets editor support and error
-locations; the selectors inside it are the only grammar, and they name facts, not spellings.
-`policy/default.toml` is an example to copy and adapt.
-
-Each file may define locations, rules and fixture entries, and every rule sees the locations of
-all of them. A location defined in two files fails the load, naming both, and so does a directory
-without a `*.toml` file. Rules have no order, so neither do the files. There is no include syntax,
-and subdirectories are not read.
-
-```toml
-[settings]
-programs = ["/bin/*", "/usr/bin/*"]
-
-[let]
-secrets = ["~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "**/.env", "**/.env.*"]
-writable_roots = ["~/.cache/**", "/srv/cargo-targets/**"]
-
-[fixture]
-executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/timeout"]
-
-[[rule]]
-command = "git push"
-when = "git.force && !git.pinned_lease"
-then = "deny"
-reason = "Force pushes rewrite shared history."
-examples = [
-  { command = "git push -fu origin main", expect = "deny" },
-  { command = "git push -- origin +main", expect = "deny" },
-  { command = "timeout 5 git push --force", expect = "deny" },
-  { command = "git push --recurse-submodules=no origin main:main", expect = "harness" },
-]
-
-[[rule]]
-command = "gh api"
-when = "read_only"
-then = "allow"
-else = "ask"
-reason = "gh api can write through any endpoint."
-examples = [
-  { command = "gh api repos/o/r/pulls", expect = "allow" },
-  { command = "gh api -X POST repos/o/r/issues", expect = "ask" },
-  { command = "gh api repos/o/r --jq env", expect = "ask" },
-]
-
-[[rule]]
-access = ["write", "delete"]
-when = "outside(workspace, tmp, writable_roots)"
-then = "ask"
-reason = "This changes files outside the workspace."
-examples = [
-  { command = "rm -rf ../x", expect = "ask" },
-  { command = "echo hi > ~/notes.txt", expect = "ask" },
-  { command = "env -C .. rm -rf x", expect = "ask" },
-  { command = "rm -rf build", expect = "harness" },
-  { command = "find . -name '*.o' -delete", expect = "harness" },
-]
-
-[[rule]]
-access = ["read", "unknown"]
-when = "inside(secrets)"
-then = "ask"
-reason = "This reads secrets."
-examples = [
-  { command = "cat $HOME/.ssh/id_ed25519", expect = "ask" },
-  { command = "scp ~/.ssh/id_ed25519 host:", expect = "ask" },
-  { command = "bash -c 'head .env'", expect = "ask" },
-  { command = "ls ~/.ssh", expect = "harness" },
-  { command = "cat README.md", expect = "harness" },
-]
-```
-
-- **`command`** names a program and subcommand, or a list of them; the model skips global options
-  before the subcommand. For a program whose model reads no subcommands, the words after the name
-  are read front to back, past the options the `[options]` table lists, so
-  `command = "docker volume rm"` works without a docker model. An option the table does not list,
-  `-`, `--` or an unreadable word stops the reading; the match is then `unknown` while the missing
-  words still occur in order after it, and `no` when they cannot, so `codex --version` is no
-  `codex exec`. `"*"` names every execution.
-- **`access`** names effect kinds: `read`, `write`, `delete`, `execute`, `list`, and `unknown`,
-  the effect of a program without a model.
-- **`when`** is one expression in a checked subset of CEL over the call, as ADR 2 decides: names
-  such as `git.force` and `read_only`, and the predicates `flag()`, `value()`, `arg()`, `inside()`
-  and `outside()`. A name the rule's subject does not provide fails the load.
-- **`then`** and **`else`** are `deny`, `ask` or `allow`, where `when` holds and where it does
-  not.
-- **`[options]`** is optional and only makes matches more precise. Each entry names a command
-  prefix and maps option spellings at that prefix to the words they take, `0` for a switch and
-  `1` for an option with a value, which may also start with a dash; a long option of arity `1`
-  may carry its value as `--file=x.yaml`. Only the exact spellings listed count, at exactly that
-  prefix. A listing also says the option does not change which command runs, so only a program
-  without a model can be listed; a model, such as git's or python's, reads its own options:
-
-  ```toml
-  [options]
-  "docker compose" = { "-f" = 1, "--file" = 1 }
-  codex = { "-m" = 1, "--model" = 1 }
-  agentmux = { "--json" = 0 }
-  ```
-- **`reason`** goes back to the agent, which is how the standing rules keep teaching it.
-- **`examples`** each run against their rule alone in a fixed context: working directory and
-  workspace `/w`, home `/h`, `PATH` set to `/usr/bin:/bin`, `CDPATH` unset, and an empty
-  filesystem unless the policy declares a fixture. Each must get the answer it expects, `deny`,
-  `ask`, `allow` or `harness` for none, and a rule needs an example that surely reaches `then`,
-  and one that reaches `else` if it has one.
-
-### Corpus
-
-The examples prove one rule; the corpus proves the whole policy. It is every `*.toml` file
-directly in `corpus/` beside the policy, which users commit and grow with it, usually by having
-their agent collect examples from their session transcripts. Each example is one hook call and
-the answer the policy must give it, matched exactly, whichever rule supplies it:
-
-```toml
-[[scenario]]
-cwd = "/home/me/dev/app"
-workspace = "/home/me/dev/app"
-home = "/home/me"
-path = "/usr/bin:/bin"
-tmpdir = "/scratch/agent"
-fixture.paths = ["/home/me/dev/app/.env"]
-examples = [
-  { command = "cat .env", expect = "ask" },
-  { command = "rm -rf ../etc", expect = "harness", cwd = "/home/me/dev/app/src" },
-  { access = "write", path = "/scratch/agent/out.txt", expect = "harness" },
-]
-```
-
-- **A scenario is what the hook is told, and nothing else.** A file holds one or more
-  `[[scenario]]` tables, each with its fields and its `examples`. The fields are the hook's inputs:
-  `cwd`, the call's working directory; `workspace`, the directory the session started in;
-  `home`, `path`, `cdpath` and `tmpdir`, the values of `HOME`, `PATH`, `CDPATH` and `TMPDIR`;
-  `environment`, the values of the variables the hook reports, such as `GH_REPO`; `exported`, the names of the other variables in the environment, whose values the hook never
-  sees; and `fixture`, of the policy fixture's shape, the filesystem. They become a request
-  through `Context::reported`, the same function the Claude Code adapter uses, so an example knows
-  no more than the hook does. It gets the hook's decision when its fixture also holds the files
-  that decision depends on, such as a symlink a path goes through.
-- **There is no default.** A field left out is one the harness did not report: `HOME` and
-  `PATH` are then unknown, `CDPATH` is unset, the workspace has no root, and `/tmp` is the only
-  temporary directory. Without a fixture the filesystem holds only the working directory, the
-  workspace, the temporary directories and home, as empty directories, so a scenario declares
-  every file its examples name. `cwd` is required, from the scenario or the example.
-- **Each file reads on its own.** A scenario's fields sit right above its examples, and no file
-  refers to another.
-- **An example** is one line: a `command`, run as the Claude Code `Bash` tool runs it, or a
-  file-tool call, an `access` of `read`, `write`, `search`, `list` or `delete` with its `path`; an
-  `expect` of `deny`, `ask`, `allow` or `harness`; and its own `cwd`, which replaces the
-  scenario's, as an example taken from a session gives once the agent changed directory.
-
-A `corpus/` directory without a `*.toml` file fails the check, so a corpus that went missing does
-not pass unnoticed. `policy/corpus/` is the example policy's corpus.
-
-`hellnah test` runs the examples and the corpus, and names each failure's file, and line for an
-example; chezmoi and CI run it before deploying
-([ADR 13](../adr/0013-hellnah-test-validates-a-policy.md)).
+[Writing a policy](content/docs/policy.md) describes the policy file, and
+[Testing a policy](content/docs/testing.md) its examples and corpus. The policy holds every rule
+([ADR 9](../adr/0009-the-policy-holds-every-rule.md)), rule conditions are checked CEL
+([ADR 2](../adr/0002-rule-conditions-are-one-checked-cel-expression.md)), no policy comes from a
+project ([ADR 11](../adr/0011-no-project-policy-files.md)), and `hellnah test` runs the same
+checks as every load ([ADR 13](../adr/0013-hellnah-test-validates-a-policy.md)).
 
 ## Testing
 
@@ -528,22 +358,16 @@ example; chezmoi and CI run it before deploying
 3. **Property tests** with explicit preconditions: wrapping a command in a model whose child
    execution is the unchanged command (`timeout 5`, `nice`, `env A=1`) never weakens the decision;
    the same for `a && b`, `a; b` and `( a )`; quoting a literal word never changes it.
-4. **Parser fuzzing against the real shells.** bash, zsh and dash are the reference parsers.
-   A fuzzer generates and mutates inputs from the corpus and a shell grammar, and each input goes
-   through our parser and through each shell's own parser in an ephemeral container:
-   - acceptance must agree with `bash -n`, `zsh -n` and `dash -n`;
-   - structure must agree with bash-oracle, a bash 5.3 fork that prints its parse tree instead of
-     running the input, through a printer from brush's tree to bash-oracle's format.
-   A disagreement that changes which commands or words the walk sees is a bug; one the walk turns
-   into unknown is reviewed. The fuzzer runs in CI and continuously during development.
+4. **Parser fuzzing against the real shells,** as
+   [ADR 1](../adr/0001-brush-parser-checked-against-bash.md) decides.
 5. **Execution coverage:** each corpus line runs under real bash and zsh in an ephemeral container
    with real wrappers and shells, a fake home and workspace on disposable fixture files,
    and no network. Nothing from the corpus or the fuzzer is ever evaluated on the host.
    Real programs act on the fixtures wherever the effect is what the case checks, such as `rm`
    through a symlink. Network programs are fixture producers: `curl` prints an inert
    script or writes the expected file. Programs that would reach outside the sandbox, such as
-   `git push`, are recorders of their argv. Every recorded execution and every observed filesystem
-   change must be covered by what the engine predicted. Precision is checked separately, on the
+   `git push`, are recorders of their argv. Every recorded execution, and every change to a path the
+   command names, must be covered by what the engine predicted. Precision is checked separately, on the
    harmless cases.
 6. **Latency:** cold process start with the deployed policy, including the expensive cases such as
    the rebase check, p99 under 5 ms.
@@ -576,7 +400,7 @@ example; chezmoi and CI run it before deploying
   aliases, functions, options and `PATH`, and the hook payload does not say which one.
   The Claude adapter reads every snapshot and makes the names they define as functions or aliases
   opaque, reading Claude Code's own `find`, `grep`, `rg` and `pkill` wrappers as their programs
-  (README, "Claude Code's shell snapshot").
+  ([Claude Code](content/docs/decisions/claude-code.md), "Claude Code's shell snapshot").
   It misses a function no snapshot holds yet, zsh aliases that stay global, the snapshot's own
   `PATH` and its shell options, and the names it exports that the hook's environment lacks,
   which the walk then takes for plain shell variables; a payload field naming the snapshot

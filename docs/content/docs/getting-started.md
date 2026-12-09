@@ -53,7 +53,7 @@ ones whose outcome I care about, such as deleting, pushing, rewriting history,
 reading secrets or writing outside the project, and a few harmless
 look-alikes. Write them as `hellnah` corpus files in
 `~/.config/hellnah/corpus/`, one file per project or theme, with what I want
-for each: `always_deny`, `ask_user`, `allow` or `let_harness_decide`. Then
+for each: `deny`, `ask`, `allow` or `harness`. Then
 write the rules in `~/.config/hellnah/` that give those decisions, using
 https://github.com/romnn/hellnah/tree/main/policy as a reference, and run
 `hellnah test` until every case holds. Replace tokens, passwords and other
