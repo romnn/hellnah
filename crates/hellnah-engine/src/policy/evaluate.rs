@@ -195,6 +195,8 @@ impl<'policy> Evaluator<'policy> {
                         }
                     }
                 }
+                // `"*"` covers every program a shell command runs, and the shell's own steps.
+                Subject::Every if run.tool.is_some() => {}
                 Subject::Every => {
                     let view = View::Run {
                         run,
@@ -204,6 +206,23 @@ impl<'policy> Evaluator<'policy> {
                         fs: view,
                     };
                     reached = reached.max(self.apply(rule, Truth::Yes, false, &view, &mut allowed));
+                }
+                Subject::Tools(globs) => {
+                    let named = run
+                        .tool
+                        .as_deref()
+                        .is_some_and(|tool| globs.iter().any(|glob| glob.matches(tool, false)));
+                    if named {
+                        let view = View::Run {
+                            run,
+                            named: None,
+                            surely: true,
+                            policy,
+                            fs: view,
+                        };
+                        reached =
+                            reached.max(self.apply(rule, Truth::Yes, true, &view, &mut allowed));
+                    }
                 }
                 Subject::Access(kinds) => {
                     for effect in &run.effects {
@@ -243,18 +262,7 @@ impl<'policy> Evaluator<'policy> {
             .as_ref()
             .is_none_or(|program| self.trusted(&program.identity));
         if !run.transparent {
-            self.runs += 1;
-            self.all_allowed &= allowed && run.program.is_some();
-            let reason = match &run.program {
-                Some(program) if !allowed => {
-                    Some(format!("no rule allows `{}`", program.command_line()))
-                }
-                Some(_) => None,
-                None => Some("an allow covers commands, never a file tool".to_owned()),
-            };
-            if let Some(reason) = reason {
-                add(&mut self.undecided, reason);
-            }
+            self.count(run, allowed);
         }
         if let Some(program) = run.program.as_ref().filter(|_| !trusted) {
             self.all_allowed = false;
@@ -262,6 +270,23 @@ impl<'policy> Evaluator<'policy> {
                 &mut self.undecided,
                 format!("`{}` may run a file outside `programs`", program.name),
             );
+        }
+    }
+
+    /// Counts a run that needs an allow of its own, noting why it is not allowed unless an
+    /// allow applies to it.
+    fn count(&mut self, run: &Run, allowed: bool) {
+        self.runs += 1;
+        // The shell's own redirection is no command or tool that an allow could name.
+        let reason = match (&run.program, &run.tool) {
+            (Some(program), _) => format!("no rule allows `{}`", program.command_line()),
+            (None, Some(tool)) => format!("no rule allows the `{tool}` tool"),
+            (None, None) => "an allow covers commands and tools".to_owned(),
+        };
+        let named = run.program.is_some() || run.tool.is_some();
+        self.all_allowed &= allowed && named;
+        if !(allowed && named) {
+            add(&mut self.undecided, reason);
         }
     }
 
@@ -401,11 +426,11 @@ fn trigger(view: &View<'_>) -> String {
             .join(" "),
         View::Run {
             run, named: None, ..
-        } => match &run.program {
-            Some(program) => program.name.clone(),
-            // A run without a program in a shell is the shell's own redirection.
-            None if run.transparent => "a redirection".to_owned(),
-            None => "a file tool".to_owned(),
+        } => match (&run.program, &run.tool) {
+            (Some(program), _) => program.name.clone(),
+            (None, Some(tool)) => format!("the {tool} tool"),
+            // A run without a program or a tool is the shell's own redirection.
+            (None, None) => "a redirection".to_owned(),
         },
         View::Access { effect, .. } => {
             let (name, object) = (&effect.target.name, &effect.target.object);

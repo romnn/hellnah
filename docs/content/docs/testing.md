@@ -57,8 +57,9 @@ examples = [
 - **Nothing is assumed.** A field left out is one the harness did not report: `HOME` and `PATH` are
   unknown, the workspace has no root, and the filesystem holds only the working directory, the
   workspace, `/tmp` and home. Nothing runs, so the paths need not exist on your machine.
-- **An example** is a `command`, run as Claude Code's `Bash` tool runs it, or a file-tool call: an
-  `access` of `read`, `write`, `delete`, `search` or `list` with its `path`. Its `expect` is
+- **An example** is a `command`, run as Claude Code's `Bash` tool runs it, or a tool call: a
+  `tool`, with the `path` a file tool names. An `access` of `read`, `write`, `delete`, `search`
+  or `list` with its `path` is a call of the file tool that does it. Its `expect` is
   `deny`, `ask`, `allow` or `harness`, matched exactly, whichever rule gives it. An example may give
   its own `cwd`, as above; the rest of the context belongs to its scenario.
 

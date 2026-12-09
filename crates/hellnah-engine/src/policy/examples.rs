@@ -9,7 +9,7 @@ use super::corpus::{World, shell};
 use super::evaluate::Outcome;
 use super::{Example, Policy, PolicyError, Rule};
 use crate::decision::Verdict;
-use crate::request::{Action, FileAccess};
+use crate::request::Action;
 use crate::truth::Truth;
 
 /// An example whose decision did not come out as its rule says.
@@ -148,15 +148,9 @@ fn uncovered(rule: &Rule, then: bool, otherwise: bool) -> impl Iterator<Item = &
 fn describe(example: &Example) -> String {
     match &example.action {
         Action::Shell { command, .. } => command.clone(),
-        Action::File { access, path } => {
-            let access = match access {
-                FileAccess::Read => "read",
-                FileAccess::Write => "write",
-                FileAccess::Search => "search",
-                FileAccess::List => "list",
-                FileAccess::Delete => "delete",
-            };
-            format!("{access} {path}")
-        }
+        Action::Tool { tool, files } => std::iter::once(format!("the {tool} tool"))
+            .chain(files.iter().map(|file| file.path.clone()))
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }

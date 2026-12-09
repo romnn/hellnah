@@ -8,9 +8,9 @@
 # the network.
 # Everything else is left to the harness, whose own rules, classifier and sandbox judge it.
 #
-# Each rule names its subject, a `command` or an `access` to a path, and answers `then` where its
-# `when` holds and `else`, if it has one, where it does not. The strongest answer wins: deny over
-# ask over allow. A call no rule answers is left to the harness.
+# Each rule names its subject, a `command`, an `access` to a path or a harness's `tool`, and
+# answers `then` where its `when` holds and `else`, if it has one, where it does not. The
+# strongest answer wins: deny over ask over allow. A call no rule answers is left to the harness.
 # Each example runs against its rule alone, in a fixed context with workspace `/w`, home `/h`,
 # `PATH` set to `/usr/bin:/bin` and the fixture below, and `expect`s that rule's answer, or
 # `harness` for none.

@@ -457,7 +457,7 @@ fn logs_instead_of_answering() -> Result<()> {
         call("Write", serde_json::json!({"content": "secret"})),
         "not json".to_owned(),
         // A tool the engine has no opinion on gets no line.
-        call("WebFetch", serde_json::json!({})),
+        call("Task", serde_json::json!({})),
     ] {
         let output = run(&hook, &policy, &input)?;
         expect_that!(output.status.code(), some(eq(0)));
@@ -478,7 +478,11 @@ fn logs_instead_of_answering() -> Result<()> {
         some(eq("git push --force"))
     );
     expect_that!(push["decision"].as_str(), some(eq("always_deny")));
-    expect_that!(write["actions"][0]["path"].as_str(), some(eq("/w/a")));
+    expect_that!(write["actions"][0]["tool"].as_str(), some(eq("write")));
+    expect_that!(
+        write["actions"][0]["files"][0]["path"].as_str(),
+        some(eq("/w/a"))
+    );
     expect_that!(missing["tool_use_id"].as_str(), some(eq("t")));
     expect_that!(
         missing["error"].as_str(),
@@ -648,7 +652,9 @@ fn tests_the_corpus() -> Result<()> {
     let report = String::from_utf8_lossy(&output.stdout).into_owned();
     expect_that!(
         report,
-        contains_substring("reads.toml:6: read \"/w/README.md\": expected ask, got harness")
+        contains_substring(
+            "reads.toml:6: the read tool \"/w/README.md\": expected ask, got harness"
+        )
     );
     expect_that!(report, not(contains_substring("Config")));
 

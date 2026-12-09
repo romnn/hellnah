@@ -22,12 +22,13 @@ Issues: #106 (the rule language), #89 (what an undecided rule does), #79, #111, 
 
 A policy is a set of `[[rule]]` tables. Each rule has exactly one subject:
 
-- `command`: program and subcommand words, a list of them, or `"*"`;
+- `command`: program and subcommand words, a list of them, or `"*"`, which covers every program a
+  shell command runs;
 - `access`: `read`, `write`, `delete`, `execute`, `list` or `unknown` access to a path, by any
-  command or file tool.
-
-A `tool` subject, for an MCP, web or file tool, is proposed in #94, and the load refuses it until
-then.
+  command or tool;
+- `tool`: a harness's tool by its name, the same in every harness, such as `edit` or
+  `mcp:github/search` (#94). A tool rule takes no `when` or `else` until hellnah reads a tool's
+  input.
 
 Then `when`, a condition that is absent for "always"; `then`; an optional `else`; `reason`; and
 `examples`. The answers are `deny`, `ask` and `allow`, and an `access` rule answers only `deny`
@@ -110,8 +111,9 @@ priority.
 `outside` fields, `[[path]]`, `match`, `not_match`, `[locations]`, `[repositories]`, and
 `let_harness_decide` as a rule answer. Each fails the load with a message naming its replacement.
 There is no compatibility layer. Examples, in rules and corpus files alike, take one shape:
-`{ command | access + path, expect, cwd? }`, where `access` is what a file tool does: `read`,
-`write`, `search`, `list` or `delete`.
+`{ command | tool + path? | access + path, expect, cwd? }`, where `access` is what a file tool
+does: `read`, `write`, `search`, `list` or `delete`. An example with an `access` and no `tool`
+names the file tool that does it.
 
 ## Consequences
 

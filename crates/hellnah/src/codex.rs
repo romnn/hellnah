@@ -10,7 +10,7 @@
 //! Codex lets a call run when its hook times out or crashes, and `write_stdin` reaches no
 //! hook, so here hellnah adds denies to Codex's own rules and sandbox and replaces neither.
 
-use hellnah_engine::{Action, Context, Decision, Dialect, Environment, FileAccess};
+use hellnah_engine::{Action, Context, Decision, Dialect, Environment, FileAccess, FileUse};
 use serde::Deserialize;
 
 use crate::{Asked, Call, Read};
@@ -57,15 +57,15 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked
             command: command?.to_owned(),
             shells: vec![Dialect::Bash, Dialect::Zsh],
         }],
-        "apply_patch" => patch_actions(command?)?,
+        "apply_patch" => vec![patch(command?)?],
         _ => return Ok(None),
     };
     let context = Context::reported(payload.cwd.clone(), environment);
     Ok(Asked::new(context, actions))
 }
 
-/// Returns the file actions of a patch in the format of Codex's `apply_patch`, which OpenCode's
-/// `patch` tool shares, or why it has none.
+/// Returns the `edit` tool's call for a patch in the format of Codex's `apply_patch`, which
+/// OpenCode's `patch` tool shares, or why it names no file.
 ///
 /// A file the patch adds or updates is written, a deleted one is deleted, and a moved one is
 /// written at its new path and deleted at its old one.
@@ -74,8 +74,8 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked
 /// reads it, before it sends the patch.
 /// A marker counts however its line is indented; a hunk's line that reads as one only adds a
 /// request, which never loosens the verdict.
-pub(crate) fn patch_actions(patch: &str) -> Result<Vec<Action>, String> {
-    let file = |access, path: &str| Action::File {
+pub(crate) fn patch(patch: &str) -> Result<Action, String> {
+    let file = |access, path: &str| FileUse {
         access,
         path: path.to_owned(),
     };
@@ -102,7 +102,10 @@ pub(crate) fn patch_actions(patch: &str) -> Result<Vec<Action>, String> {
     if actions.is_empty() {
         return Err("hellnah: the patch names no file to add, update or delete".to_owned());
     }
-    Ok(actions)
+    Ok(Action::Tool {
+        tool: "edit".to_owned(),
+        files: actions,
+    })
 }
 
 /// Returns the answer to print for what a verdict tells, with its final newline, or `None` to
@@ -120,8 +123,10 @@ pub(crate) fn answer(mut told: crate::Told) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Payload, answer, patch_actions, requests};
-    use hellnah_engine::{Action, Decision, Dialect, Environment, FileAccess, Reason, Verdict};
+    use super::{Payload, answer, patch, requests};
+    use hellnah_engine::{
+        Action, Decision, Dialect, Environment, FileAccess, FileUse, Reason, Verdict,
+    };
     use indoc::indoc;
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {
@@ -132,8 +137,8 @@ mod tests {
         }
     }
 
-    fn file(access: FileAccess, path: &str) -> Action {
-        Action::File {
+    fn file(access: FileAccess, path: &str) -> FileUse {
+        FileUse {
             access,
             path: path.to_owned(),
         }
@@ -173,7 +178,7 @@ mod tests {
     /// working directory.
     #[test]
     fn reads_patches() {
-        let patch = indoc! {"
+        let text = indoc! {"
             *** Begin Patch
             *** Add File: /w/new.rs
             +fn main() {}
@@ -188,29 +193,35 @@ mod tests {
              context
             *** End Patch
         "};
-        let input = serde_json::json!({ "command": patch });
+        let input = serde_json::json!({ "command": text });
         let asked = requests(&payload("apply_patch", input), &Environment::default())
             .unwrap()
             .unwrap();
         assert_eq!(
             asked.actions,
-            vec![
-                file(FileAccess::Write, "/w/new.rs"),
-                file(FileAccess::Write, "src/old.rs"),
-                file(FileAccess::Write, "src/moved.rs"),
-                file(FileAccess::Delete, "src/old.rs"),
-                file(FileAccess::Delete, "/w/gone.rs"),
-                file(FileAccess::Write, "kept.rs"),
-            ]
+            vec![Action::Tool {
+                tool: "edit".to_owned(),
+                files: vec![
+                    file(FileAccess::Write, "/w/new.rs"),
+                    file(FileAccess::Write, "src/old.rs"),
+                    file(FileAccess::Write, "src/moved.rs"),
+                    file(FileAccess::Delete, "src/old.rs"),
+                    file(FileAccess::Delete, "/w/gone.rs"),
+                    file(FileAccess::Write, "kept.rs"),
+                ],
+            }]
         );
         assert_eq!(asked.context.cwd, "/w/sub");
         // The path keeps the spaces after the marker's own one, as Codex reads it.
         assert_eq!(
-            patch_actions("*** Add File:  spaced.rs  ").unwrap(),
-            vec![file(FileAccess::Write, " spaced.rs")]
+            patch("*** Add File:  spaced.rs  ").unwrap(),
+            Action::Tool {
+                tool: "edit".to_owned(),
+                files: vec![file(FileAccess::Write, " spaced.rs")],
+            }
         );
         // A patch that names no file is malformed.
-        assert!(patch_actions("*** Begin Patch\n*** End Patch\n").is_err());
+        assert!(patch("*** Begin Patch\n*** End Patch\n").is_err());
     }
 
     /// A deny and an ask both deny, the ask saying that a human must run it, while an allow

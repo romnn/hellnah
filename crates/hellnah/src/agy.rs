@@ -73,10 +73,7 @@ fn request(payload: &Payload, environment: &Environment) -> Result<Option<Asked>
             optional("Cwd").unwrap_or_else(|| payload.cwd.clone()),
         ),
         "write_file" => (
-            Action::File {
-                access: FileAccess::Write,
-                path: required("Path")?,
-            },
+            Action::file("write", FileAccess::Write, required("Path")?),
             payload.cwd.clone(),
         ),
         _ => return Ok(None),
@@ -150,10 +147,7 @@ mod tests {
         }));
         assert_eq!(
             request(&write, &environment).unwrap().unwrap().actions,
-            [Action::File {
-                access: FileAccess::Write,
-                path: "/w/a".to_owned()
-            }]
+            [Action::file("write", FileAccess::Write, "/w/a".to_owned())]
         );
 
         let other = payload(&serde_json::json!({

@@ -72,30 +72,35 @@ pub(crate) fn decide_outcome(
             }
             combine(outcomes)
         }
-        Action::File { access, path } => {
+        Action::Tool { tool, files } => {
             // A content search or listing walks the tree without following symlinks inside it,
             // and a delete removes a final symlink itself, as `rm` does.
-            let (kind, recursion, follow) = match access {
-                FileAccess::Read => (EffectKind::Read, Recursion::No, true),
-                FileAccess::Write => (EffectKind::Write, Recursion::No, true),
-                FileAccess::Delete => (EffectKind::Delete, Recursion::No, false),
-                FileAccess::Search => (EffectKind::Read, Recursion::Physical, true),
-                FileAccess::List => (EffectKind::List, Recursion::Physical, true),
-            };
-            let spec = EffectSpec {
-                kind,
-                path: Arg::Literal(path.clone()),
-                recursion,
-                follow,
-                operation: Operation::Any,
-            };
+            let effects = files
+                .iter()
+                .filter_map(|file| {
+                    let (kind, recursion, follow) = match file.access {
+                        FileAccess::Read => (EffectKind::Read, Recursion::No, true),
+                        FileAccess::Write => (EffectKind::Write, Recursion::No, true),
+                        FileAccess::Delete => (EffectKind::Delete, Recursion::No, false),
+                        FileAccess::Search => (EffectKind::Read, Recursion::Physical, true),
+                        FileAccess::List => (EffectKind::List, Recursion::Physical, true),
+                    };
+                    let spec = EffectSpec {
+                        kind,
+                        path: Arg::Literal(file.path.clone()),
+                        recursion,
+                        follow,
+                        operation: Operation::Any,
+                    };
+                    shell::resolve_file_effect(&spec, &cwd, &view)
+                })
+                .collect();
             let run = Run {
                 program: None,
+                tool: Some(tool.clone()),
                 facts: Vec::new(),
                 lists: Vec::new(),
-                effects: shell::resolve_file_effect(&spec, &cwd, &view)
-                    .into_iter()
-                    .collect(),
+                effects,
                 transparent: false,
                 repository: None,
                 gh: None,

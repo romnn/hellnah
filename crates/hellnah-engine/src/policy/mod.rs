@@ -480,8 +480,10 @@ impl PolicyFiles {
                 rules.push(rule);
             }
         }
+        // A tool runs no file, so only an allow of a command needs to know which files may run.
         if let Some(rule) = rules
             .iter()
+            .filter(|rule| !matches!(rule.subject, Subject::Tools(_)))
             .find(|rule| rule.then == Decision::Allow || rule.otherwise == Some(Decision::Allow))
             && !locations.contains_key(locations::PROGRAMS)
         {
@@ -683,8 +685,12 @@ fn rule(
             let label = format!("{at} ({} access)", kinds.join("/"));
             (access_subject(&label, &kinds)?, label)
         }
-        (None, None, Some(_)) => {
-            return Err(invalid(at, "`tool` rules are not built yet (#94)"));
+        (None, None, Some(tools)) => {
+            let tools = OneOrMany::deserialize(tools)
+                .map_err(|error| invalid(at.clone(), error.message().to_owned()))?
+                .into_vec();
+            let label = format!("{at} ({} tool)", tools.join(", "));
+            (tool_subject(&label, &tools)?, label)
         }
         _ => {
             return Err(invalid(
@@ -706,6 +712,13 @@ fn rule(
         return Err(invalid(
             label,
             "an access rule answers deny or ask; an allow needs a `command` rule",
+        ));
+    }
+    // A tool is decided by its name until hellnah reads a tool's input (#94).
+    if matches!(subject, Subject::Tools(_)) && (written.when.is_some() || otherwise.is_some()) {
+        return Err(invalid(
+            label,
+            "a tool rule decides by the tool's name alone, so it takes no `when` or `else`",
         ));
     }
     let when = written
@@ -745,6 +758,20 @@ fn rule(
         label,
         file: file.to_owned(),
     })
+}
+
+/// Reads a rule's `tool`: names such as `edit` or `mcp:github/search`, each of which may hold
+/// `*`, `?` and `[…]`.
+fn tool_subject(label: &str, tools: &[String]) -> Result<Subject, Problem> {
+    tools
+        .iter()
+        .map(|tool| {
+            crate::pattern::Glob::parse(tool)
+                .filter(|_| !tool.trim().is_empty())
+                .ok_or_else(|| invalid(label.to_owned(), format!("{tool:?} is no tool name")))
+        })
+        .collect::<Result<_, _>>()
+        .map(Subject::Tools)
 }
 
 /// Reads a rule's `command`: `"*"` alone, or programs with their subcommand words.
@@ -907,7 +934,20 @@ mod tests {
                 rule("command = \"rm\"\naccess = \"delete\"\nthen = \"deny\""),
                 "exactly one of `command`, `access` and `tool`",
             ),
-            (rule("tool = \"WebFetch\"\nthen = \"ask\""), "#94"),
+            (rule("tool = \"web:fetch\"\nthen = \"allow\""), "loaded"),
+            (
+                rule("tool = [\"read\", \"mcp:github/*\"]\nthen = \"ask\""),
+                "loaded",
+            ),
+            (
+                rule("tool = \"edit\"\nwhen = \"read_only\"\nthen = \"ask\""),
+                "decides by the tool's name alone",
+            ),
+            (
+                rule("tool = \"edit\"\nthen = \"ask\"\nelse = \"allow\""),
+                "decides by the tool's name alone",
+            ),
+            (rule("tool = \"\"\nthen = \"ask\""), "is no tool name"),
             (
                 rule("command = [\"*\", \"git\"]\nthen = \"ask\""),
                 "stands alone",

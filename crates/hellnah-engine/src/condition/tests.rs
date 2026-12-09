@@ -131,7 +131,7 @@ fn truth_in(
     .ok_or_else(|| format!("no run of {program} in {shell:?}"))?;
     let named = match &subject {
         Subject::Commands(commands) => commands.first(),
-        Subject::Every | Subject::Access(_) => None,
+        Subject::Every | Subject::Access(_) | Subject::Tools(_) => None,
     };
     let changes = crate::fs::Changes::default();
     let work = std::cell::Cell::new(0);

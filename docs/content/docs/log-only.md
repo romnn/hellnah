@@ -47,7 +47,7 @@ One JSON object per call of a tool `hellnah` reads:
   kept the call from being allowed, such as
   `` no rule allows `tail -3` ``, `could not rule out: …` or `part of the command cannot be analyzed: …`.
 - `actions`: what the call does, each a shell `command` with the `shells` that may run it, or a
-  file-tool call's `access` and `path`. A patch has one for each file it changes.
+  `tool` with the `files` it names, each an `access` and a `path`.
 - `context`: where the call runs, as the decision read it: the working directory, the workspace
   and temporary directories, the values of `HOME`, `PATH`, `CDPATH`, `GH_REPO`, `GH_HOST`,
   `GH_PROMPT_DISABLED`, `SHELL` and `XDG_CONFIG_HOME`, and the names of the exported variables

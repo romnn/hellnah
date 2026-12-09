@@ -46,6 +46,6 @@ pub use policy::{
     Case, CorpusFile, ExampleFailure, HarnessSettings, Mode, Policy, PolicyError, PolicyFiles,
     Settings,
 };
-pub use request::{Action, Context, Dialect, Environment, FileAccess, REPORTED, Request};
+pub use request::{Action, Context, Dialect, Environment, FileAccess, FileUse, REPORTED, Request};
 pub use shell::misread::misread;
 pub use truth::Truth;

@@ -12,9 +12,9 @@ pub struct Request {
 }
 
 /// The operation of a tool call, written in a log line as `{"command", "shells"}` or
-/// `{"access", "path"}`.
+/// `{"tool", "files"}`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(untagged, deny_unknown_fields, from = "Written")]
 pub enum Action {
     /// A shell command line.
     Shell {
@@ -25,13 +25,64 @@ pub enum Action {
         /// Each modeled candidate is analyzed, and an unmodeled one makes the call opaque.
         shells: Vec<Dialect>,
     },
-    /// A file tool acting on one path.
+    /// Any other tool: a file tool, an MCP tool or a web tool.
+    Tool {
+        /// Its name, the same in every harness: `read`, `write`, `edit`, `search` or `list` for
+        /// a file tool, `mcp:<server>/<tool>` for an MCP tool, `web:fetch` or `web:search`.
+        tool: String,
+        /// The files it names, and what it does with each.
+        files: Vec<FileUse>,
+    },
+}
+
+/// One file a tool names, and what it does with it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileUse {
+    /// What the tool does with the file.
+    pub access: FileAccess,
+    /// The path, absolute or relative to the working directory.
+    pub path: String,
+}
+
+impl Action {
+    /// Returns a file tool's call on one file.
+    #[must_use]
+    pub fn file(tool: &str, access: FileAccess, path: String) -> Self {
+        Self::Tool {
+            tool: tool.to_owned(),
+            files: vec![FileUse { access, path }],
+        }
+    }
+}
+
+/// An action as a log line holds it, a file tool's from before tools had names included.
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Written {
+    Shell {
+        command: String,
+        shells: Vec<Dialect>,
+    },
+    Tool {
+        tool: String,
+        files: Vec<FileUse>,
+    },
+    /// A file tool's call before tools had names, named by what it does with its file.
     File {
-        /// What the tool does with the path.
         access: FileAccess,
-        /// The path, absolute or relative to the working directory.
         path: String,
     },
+}
+
+impl From<Written> for Action {
+    fn from(written: Written) -> Self {
+        match written {
+            Written::Shell { command, shells } => Self::Shell { command, shells },
+            Written::Tool { tool, files } => Self::Tool { tool, files },
+            Written::File { access, path } => Self::file(access.tool(), access, path),
+        }
+    }
 }
 
 /// What a file tool does with its path.
@@ -48,6 +99,21 @@ pub enum FileAccess {
     Search,
     /// Lists the names below a directory.
     List,
+}
+
+impl FileAccess {
+    /// Returns the name of the file tool that does this, for a call that names no tool: a
+    /// delete is part of an edit.
+    #[must_use]
+    pub const fn tool(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Delete => "edit",
+            Self::Search => "search",
+            Self::List => "list",
+        }
+    }
 }
 
 /// A shell the harness may run a command with.

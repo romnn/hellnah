@@ -87,8 +87,10 @@ pub(crate) enum Execution {
 #[derive(Clone, Debug)]
 pub(crate) struct Run {
     /// The program, or `None` for effects of the shell itself, such as a redirection, and for
-    /// file tools.
+    /// tools.
     pub(crate) program: Option<Program>,
+    /// The tool, such as `edit` or `mcp:github/search`, for a call that is no shell command.
+    pub(crate) tool: Option<String>,
     /// The facts the program's model established, by name.
     pub(crate) facts: Vec<(&'static str, Truth)>,
     /// The lists of strings the program's model reports, by name, each `None` where it cannot

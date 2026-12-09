@@ -635,9 +635,10 @@ fn replay(path: Result<&Path, &str>, log: &Path) -> ExitCode {
 fn describe(action: &Action) -> String {
     match action {
         Action::Shell { command, .. } => format!("{command:?}"),
-        Action::File { access, path } => {
-            format!("{} {path:?}", format!("{access:?}").to_lowercase())
-        }
+        Action::Tool { tool, files } => std::iter::once(format!("the {tool} tool"))
+            .chain(files.iter().map(|file| format!("{:?}", file.path)))
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }
 
@@ -1685,5 +1686,30 @@ mod tests {
         let answer = bounded(told, |reason| serde_json::json!({ "reason": reason }));
         let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
         assert!(answer["reason"].as_str().unwrap().starts_with("hellnah:"));
+    }
+
+    /// A log line from before tools had names still reads, as a call of the file tool that does
+    /// what it says.
+    #[test]
+    fn reads_file_tool_records_from_older_logs() {
+        let old: hellnah_engine::Action =
+            serde_json::from_str(r#"{"access": "delete", "path": "/w/a"}"#).unwrap();
+        assert_eq!(
+            old,
+            hellnah_engine::Action::file(
+                "edit",
+                hellnah_engine::FileAccess::Delete,
+                "/w/a".to_owned()
+            )
+        );
+        let new = serde_json::to_string(&old).unwrap();
+        assert_eq!(
+            new,
+            r#"{"tool":"edit","files":[{"access":"delete","path":"/w/a"}]}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<hellnah_engine::Action>(&new).unwrap(),
+            old
+        );
     }
 }

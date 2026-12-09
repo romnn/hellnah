@@ -46,8 +46,10 @@ pub(crate) enum Subject {
     Commands(Vec<Named>),
     /// Every execution: `command = "*"`.
     Every,
-    /// One path an execution or a file tool acts on, in one of these ways.
+    /// One path an execution or a tool acts on, in one of these ways.
     Access(Vec<EffectKind>),
+    /// A call of a tool whose name matches one of these globs, such as `mcp:github/*`.
+    Tools(Vec<crate::pattern::Glob>),
 }
 
 /// A predicate call, whose arguments are fixed when the policy loads.
