@@ -77,7 +77,7 @@ fn runs_in(policy: &Policy, command: &str) -> Vec<Run> {
         &world.context,
         &world.filesystem,
         &mut evaluator,
-        &std::rc::Rc::default(),
+        &crate::repo::Lookups::default(),
     );
     evaluator
         .trace

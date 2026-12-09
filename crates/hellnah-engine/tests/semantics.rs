@@ -3344,7 +3344,7 @@ const LAUNCHERS: &str = r#"
     then = "ask"
 
     [[rule]]
-    command = ["cargo build", "tmux", "cat", "ln"]
+    command = ["cargo build", "tmux", "cat"]
     then = "allow"
 
     [[rule]]
