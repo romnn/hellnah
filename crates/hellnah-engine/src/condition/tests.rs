@@ -1802,7 +1802,8 @@ fn the_reference_lists_every_name_with_its_providers() {
         )
         .expect("a String takes every write");
     }
-    let page = include_str!("../../../../docs/content/docs/reference.md");
+    // A Windows checkout may end the page's lines with CRLF.
+    let page = include_str!("../../../../docs/content/docs/reference.md").replace("\r\n", "\n");
     let generated = page.split_once("-->\n").map(|(_, generated)| generated);
     expect_that!(
         generated
