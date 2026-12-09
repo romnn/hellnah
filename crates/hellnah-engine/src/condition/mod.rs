@@ -600,40 +600,75 @@ fn answer(
                     Argument::Text(_) => {}
                 }
             }
-            // A query reads the walk's view of the filesystem with a budget of its own, so it
-            // cannot spend the walk's, nor another query's.
-            let work = std::cell::Cell::new(0);
-            let own = FsView {
-                fs: fs.fs,
-                changes: fs.changes,
-                work: &work,
-                trace: fs.trace,
-            };
-            let location = locations.of(&names, &patterns);
-            if predicate == Predicate::Inside {
-                return known(location.inside(effect, &own));
-            }
-            // `programs` trusts a file a script's path leads to, as it trusts a program reached
-            // through a link, whatever the path is named. A directory is not trusted, since the
-            // file in it that runs may lead anywhere.
-            let trusted_script = names.iter().any(|name| name == crate::policy::PROGRAMS)
-                && effect.kind == EffectKind::Execute
-                && locations.trusts_program(&effect.target.object)
-                && matches!(
-                    &effect.target.object,
-                    Place::Exact(path) if matches!(own.entry_of(path), Some(Entry::File { .. }))
-                );
-            if trusted_script {
-                known(Truth::No)
-            } else {
-                known(location.outside(effect, &own))
-            }
+            known(located(predicate, &names, &patterns, effect, locations, fs))
         }
         (Predicate::Arg, View::Run { run, named, .. }) => {
             arg(spelled, run, *named).map(Value::Bool)
         }
         (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
         | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => None,
+    }
+}
+
+/// Returns whether an effect acts inside, or outside, the union of the named locations and of
+/// the paths `patterns` hold.
+fn located(
+    predicate: Predicate,
+    names: &[String],
+    patterns: &[String],
+    effect: &Effect,
+    locations: &Locations,
+    fs: &FsView<'_>,
+) -> Truth {
+    // A query reads the walk's view of the filesystem with a budget of its own, so it
+    // cannot spend the walk's, nor another query's.
+    let work = std::cell::Cell::new(0);
+    let own = FsView {
+        fs: fs.fs,
+        changes: fs.changes,
+        work: &work,
+        trace: fs.trace,
+    };
+    let answer = |names: &[String]| {
+        let location = locations.of(names, patterns);
+        if predicate == Predicate::Inside {
+            location.inside(effect, &own)
+        } else {
+            location.outside(effect, &own)
+        }
+    };
+    let truth = answer(names);
+    let script = match &effect.target.object {
+        Place::Exact(path)
+            if names.iter().any(|name| name == crate::policy::PROGRAMS)
+                && effect.kind == EffectKind::Execute
+                && matches!(own.entry_of(path), Some(Entry::File { .. })) =>
+        {
+            path
+        }
+        Place::Exact(_) | Place::Below(_) | Place::Unknown => return truth,
+    };
+    if !own.unchanged(script) {
+        // `programs` holds a file only while no step named it, so an answer about one a
+        // step may have rewritten stands only where `programs` does not decide it.
+        let others: Vec<String> = names
+            .iter()
+            .filter(|name| *name != crate::policy::PROGRAMS)
+            .cloned()
+            .collect();
+        return if answer(others.as_slice()) == truth {
+            truth
+        } else {
+            Truth::Unknown
+        };
+    }
+    // `programs` trusts a file a script's path leads to, as it trusts a program reached
+    // through a link, whatever the path is named. A directory is not trusted, since the
+    // file in it that runs may lead anywhere.
+    if predicate == Predicate::Outside && locations.trusts_program(&effect.target.object) {
+        Truth::No
+    } else {
+        truth
     }
 }
 

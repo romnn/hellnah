@@ -2084,18 +2084,25 @@ fn a_named_write_untrusts_a_program() -> Result<()> {
         programs = ["/usr/bin/*", "/w/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/cp", "/w/bin/tool"]
+        executables = ["/usr/bin/bash", "/usr/bin/cp", "/w/bin/tool"]
         paths = ["/w/x", "/w/notes.txt"]
 
         [[rule]]
         command = "*"
         then = "allow"
+
+        [[rule]]
+        access = "execute"
+        when = "outside(programs)"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("./bin/tool", Allow),
+        ("bash ./bin/tool", Allow),
+        ("printf x > ./bin/tool && bash ./bin/tool", Unknown),
         ("printf x > ./notes.txt; ./bin/tool", Allow),
-        ("cp ./x ./bin/tool && ./bin/tool", Defer),
-        ("printf x > ./bin/tool; ./bin/tool", Defer),
+        ("cp ./x ./bin/tool && ./bin/tool", Unknown),
+        ("printf x > ./bin/tool; ./bin/tool", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
