@@ -451,27 +451,27 @@ impl Outcomes {
         returning.chain(self.ended.iter())
     }
 
-    /// Returns how a child process that started from `parent` ends in the parent shell: each
-    /// way it returned or ended, with the status it finished with and every file it changed,
-    /// which already holds what the parent changed before it.
+    /// Returns how a child process that started from `parent` ends in the parent shell, by the
+    /// status it finished with: every file it changed on the ways it ended that way, which
+    /// already hold what the parent changed before it, merged into one state.
     pub(crate) fn in_parent(&self, parent: &State) -> Self {
         let returns = |states: &[State], ended: &Option<Changes>| {
-            let mut after: Vec<State> = states
-                .iter()
-                .map(|state| &state.changes)
-                .chain(ended)
-                .map(|changes| State {
-                    changes: changes.clone(),
-                    ..parent.clone()
-                })
-                .collect();
-            dedup(&mut after);
-            after
+            let mut changes = states.iter().map(|state| &state.changes).chain(ended);
+            let mut merged = changes.next()?.clone();
+            for other in changes {
+                merged.merge(other);
+            }
+            Some(State {
+                changes: merged,
+                ..parent.clone()
+            })
         };
         Self {
-            ok: returns(&self.ok, &self.ended.ok),
-            fail: returns(&self.fail, &self.ended.fail),
-            unknown: returns(&self.unknown, &self.ended.unknown),
+            ok: returns(&self.ok, &self.ended.ok).into_iter().collect(),
+            fail: returns(&self.fail, &self.ended.fail).into_iter().collect(),
+            unknown: returns(&self.unknown, &self.ended.unknown)
+                .into_iter()
+                .collect(),
             ended: Ended::default(),
         }
     }

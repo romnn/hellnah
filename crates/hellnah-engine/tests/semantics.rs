@@ -822,11 +822,12 @@ fn a_subshell_keeps_the_links_it_made() -> Result<()> {
         [fixture]
         paths = [
           "/w/docs/content/notes.md", "/w/x", "/w/draft/notes.md", "/w/published/notes.md",
+          "/w/preview/",
         ]
-        executables = ["/usr/bin/ln", "/usr/bin/head"]
+        executables = ["/usr/bin/ln", "/usr/bin/head", "/usr/bin/ls"]
 
         [[rule]]
-        command = ["ln", "head"]
+        command = ["ln", "head", "ls"]
         then = "allow"
 
         [[rule]]
@@ -848,10 +849,15 @@ fn a_subshell_keeps_the_links_it_made() -> Result<()> {
             "(cd ./docs && ln -s ./content ./preview); head ./docs/preview/x",
             Unknown,
         ),
-        // Each way the subshell succeeds keeps its own link.
+        // A subshell returns one state per status, however many ways it took.
+        (
+            "(cd ./preview && { ln -s ../a a; ln -s ../b b; ln -s ../c c; ln -s ../d d; ln -s ../e e; ln -s ../f f; }); ls ./preview; head ./docs/content/notes.md",
+            Deny,
+        ),
+        // Ways of succeeding that link one name to different targets leave it unknown.
         (
             "(if test -f use-draft; then ln -s ./draft ./preview; else ln -s ./published ./preview; fi) && head ./preview/notes.md",
-            Deny,
+            Unknown,
         ),
     ] {
         expect_that!(
