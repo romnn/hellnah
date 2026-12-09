@@ -1688,28 +1688,17 @@ mod tests {
         assert!(answer["reason"].as_str().unwrap().starts_with("hellnah:"));
     }
 
-    /// A log line from before tools had names still reads, as a call of the file tool that does
-    /// what it says.
+    /// A tool call's log line reads back as the call, and one from before tools had names is
+    /// not replayable, since it does not say which tool it was.
     #[test]
-    fn reads_file_tool_records_from_older_logs() {
-        let old: hellnah_engine::Action =
-            serde_json::from_str(r#"{"access": "delete", "path": "/w/a"}"#).unwrap();
+    fn reads_tool_records() {
+        let edit = hellnah_engine::Action::edit("/w/a".to_owned());
+        let line = serde_json::to_string(&edit).unwrap();
         assert_eq!(
-            old,
-            hellnah_engine::Action::file(
-                "edit",
-                hellnah_engine::FileAccess::Delete,
-                "/w/a".to_owned()
-            )
+            serde_json::from_str::<hellnah_engine::Action>(&line).unwrap(),
+            edit
         );
-        let new = serde_json::to_string(&old).unwrap();
-        assert_eq!(
-            new,
-            r#"{"tool":"edit","files":[{"access":"delete","path":"/w/a"}]}"#
-        );
-        assert_eq!(
-            serde_json::from_str::<hellnah_engine::Action>(&new).unwrap(),
-            old
-        );
+        let old = r#"{"access": "write", "path": "/w/a"}"#;
+        assert!(serde_json::from_str::<hellnah_engine::Action>(old).is_err());
     }
 }

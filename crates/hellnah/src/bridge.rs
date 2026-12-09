@@ -106,7 +106,8 @@ fn requests(
             };
             file("read", access, path)
         }
-        (_, tool @ ("write" | "edit")) => file(tool, FileAccess::Write, required("path")?),
+        (_, "write") => file("write", FileAccess::Write, required("path")?),
+        (_, "edit") => vec![Action::edit(required("path")?)],
         (Harness::Opencode, "patch") => vec![crate::codex::patch(&required("patchText")?)?],
         (_, "grep") => file(
             "search",
@@ -213,16 +214,15 @@ mod tests {
             );
         }
         for harness in [Harness::Opencode, Harness::Pi] {
-            for tool in ["edit", "write"] {
-                assert_eq!(
-                    actions(
-                        harness,
-                        tool,
-                        serde_json::json!({"path": "/w/a", "content": "x"})
-                    ),
-                    file(tool, FileAccess::Write, "/w/a")
-                );
-            }
+            let input = serde_json::json!({"path": "/w/a", "content": "x"});
+            assert_eq!(
+                actions(harness, "write", input.clone()),
+                file("write", FileAccess::Write, "/w/a")
+            );
+            assert_eq!(
+                actions(harness, "edit", input),
+                vec![Action::edit("/w/a".to_owned())]
+            );
             assert_eq!(
                 actions(harness, "grep", serde_json::json!({"pattern": "x"})),
                 file("search", FileAccess::Search, "/w")

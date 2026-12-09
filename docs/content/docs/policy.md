@@ -208,7 +208,7 @@ A `[[rule]]` with `tool` covers calls of a harness's own tools, by name:
 tool = ["read", "search", "list", "mcp:github/*"]
 then = "allow"
 examples = [
-  { tool = "read", path = "/w/README.md", expect = "allow" },
+  { tool = "read", access = "read", path = "/w/README.md", expect = "allow" },
   { tool = "mcp:github/get_issue", expect = "allow" },
   { tool = "web:fetch", expect = "harness" },
 ]
@@ -218,7 +218,8 @@ examples = [
   are the same in every harness:
   - `read`, `write`, `edit`, `search` and `list` for the file tools: Claude Code's `Read`;
     `Write`; `Edit`, `MultiEdit`, `NotebookEdit`, and Codex's and OpenCode's patches; `Grep`; and
-    `Glob` and `LS`, with each harness's own tools of the same kind;
+    `Glob` and `LS`, with OpenCode's and pi's tools of the same kind and agy's `write_file`. An
+    edit reads the file it changes as well as writing it;
   - `mcp:<server>/<tool>` for an MCP tool, in Claude Code;
   - `web:fetch` and `web:search` for Claude Code's `WebFetch` and `WebSearch`.
 - A tool rule decides by the name alone, so it takes no `when` or `else`.
@@ -378,7 +379,8 @@ it.
 ## Examples
 
 `examples` hold calls as an agent would write them, each with the answer the rule alone gives it,
-or `harness` for none: a `command`, or a `tool` with the `path` a file tool names. A rule needs an
+or `harness` for none: a `command`, or a `tool`, with the `access` and `path` of the file a file
+tool names. A rule needs an
 example that surely reaches `then`, and one that reaches `else` if it has one. They run when you
 run `hellnah test`, in a fixed context: working directory and workspace `/w`, home `/h`, `PATH`
 set to `/usr/bin:/bin`, `SHELL` to `/bin/bash`, and an empty filesystem unless the policy declares

@@ -67,8 +67,9 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked
 /// Returns the `edit` tool's call for a patch in the format of Codex's `apply_patch`, which
 /// OpenCode's `patch` tool shares, or why it names no file.
 ///
-/// A file the patch adds or updates is written, a deleted one is deleted, and a moved one is
-/// written at its new path and deleted at its old one.
+/// A file the patch adds is written, one it updates is read for the lines it replaces and
+/// written, a deleted one is deleted, and a moved one is written at its new path and deleted at
+/// its old one.
 /// Each line is trimmed and its marker, with the one space after it, cut off, as Codex reads
 /// it, so a path keeps any further leading space; the OpenCode plugin trims a path, as OpenCode
 /// reads it, before it sends the patch.
@@ -87,6 +88,7 @@ pub(crate) fn patch(patch: &str) -> Result<Action, String> {
             actions.push(file(FileAccess::Write, path));
             updated = None;
         } else if let Some(path) = line.strip_prefix("*** Update File: ") {
+            actions.push(file(FileAccess::Read, path));
             actions.push(file(FileAccess::Write, path));
             updated = Some(path);
         } else if let Some(path) = line.strip_prefix("*** Delete File: ") {
@@ -203,10 +205,12 @@ mod tests {
                 tool: "edit".to_owned(),
                 files: vec![
                     file(FileAccess::Write, "/w/new.rs"),
+                    file(FileAccess::Read, "src/old.rs"),
                     file(FileAccess::Write, "src/old.rs"),
                     file(FileAccess::Write, "src/moved.rs"),
                     file(FileAccess::Delete, "src/old.rs"),
                     file(FileAccess::Delete, "/w/gone.rs"),
+                    file(FileAccess::Read, "kept.rs"),
                     file(FileAccess::Write, "kept.rs"),
                 ],
             }]

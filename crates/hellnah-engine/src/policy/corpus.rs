@@ -320,17 +320,6 @@ fn file_access(access: &str) -> Result<FileAccess, String> {
     })
 }
 
-/// Returns what a file tool does with the path it names, or `None` for a tool that is none.
-fn implied_access(tool: &str) -> Option<FileAccess> {
-    Some(match tool {
-        "read" => FileAccess::Read,
-        "write" | "edit" => FileAccess::Write,
-        "search" => FileAccess::Search,
-        "list" => FileAccess::List,
-        _ => return None,
-    })
-}
-
 /// Reads an example: its action, the answer it expects, and its own working directory.
 pub(super) fn example(table: toml::Table) -> Result<(Action, Decision, Option<String>), String> {
     for old in ["read", "write", "search", "list", "delete"] {
@@ -346,20 +335,24 @@ pub(super) fn example(table: toml::Table) -> Result<(Action, Decision, Option<St
     let action = match (written.command, written.tool, access, written.path) {
         (Some(command), None, None, None) => shell(&command),
         (None, Some(tool), access, path) => {
-            let access = access.or_else(|| path.as_ref().and_then(|_| implied_access(&tool)));
             let files = match (access, path) {
                 (Some(access), Some(path)) => vec![FileUse { access, path }],
                 (None, None) => Vec::new(),
-                (_, Some(_)) => {
-                    return Err(format!(
-                        "the {tool:?} tool is no file tool, so its `path` needs an `access`"
-                    ));
-                }
-                (Some(_), None) => return Err("an `access` needs a `path`".to_owned()),
+                _ => return Err("a `tool`'s `path` and `access` go together".to_owned()),
             };
             Action::Tool { tool, files }
         }
-        (None, None, Some(access), Some(path)) => Action::file(access.tool(), access, path),
+        // A file tool's call, named by what it does.
+        (None, None, Some(access), Some(path)) => {
+            let tool = match access {
+                FileAccess::Read => "read",
+                FileAccess::Write => "write",
+                FileAccess::Delete => "edit",
+                FileAccess::Search => "search",
+                FileAccess::List => "list",
+            };
+            Action::file(tool, access, path)
+        }
         _ => {
             return Err(
                 "needs a `command`, a `tool` with an optional `path`, or an `access` and a `path`"

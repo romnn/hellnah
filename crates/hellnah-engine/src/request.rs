@@ -14,7 +14,7 @@ pub struct Request {
 /// The operation of a tool call, written in a log line as `{"command", "shells"}` or
 /// `{"tool", "files"}`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(untagged, deny_unknown_fields, from = "Written")]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Action {
     /// A shell command line.
     Shell {
@@ -54,33 +54,23 @@ impl Action {
             files: vec![FileUse { access, path }],
         }
     }
-}
 
-/// An action as a log line holds it, a file tool's from before tools had names included.
-#[derive(serde::Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-enum Written {
-    Shell {
-        command: String,
-        shells: Vec<Dialect>,
-    },
-    Tool {
-        tool: String,
-        files: Vec<FileUse>,
-    },
-    /// A file tool's call before tools had names, named by what it does with its file.
-    File {
-        access: FileAccess,
-        path: String,
-    },
-}
-
-impl From<Written> for Action {
-    fn from(written: Written) -> Self {
-        match written {
-            Written::Shell { command, shells } => Self::Shell { command, shells },
-            Written::Tool { tool, files } => Self::Tool { tool, files },
-            Written::File { access, path } => Self::file(access.tool(), access, path),
+    /// Returns the `edit` tool's call on one file, which it reads to find what it replaces and
+    /// then writes.
+    #[must_use]
+    pub fn edit(path: String) -> Self {
+        Self::Tool {
+            tool: "edit".to_owned(),
+            files: vec![
+                FileUse {
+                    access: FileAccess::Read,
+                    path: path.clone(),
+                },
+                FileUse {
+                    access: FileAccess::Write,
+                    path,
+                },
+            ],
         }
     }
 }
@@ -99,21 +89,6 @@ pub enum FileAccess {
     Search,
     /// Lists the names below a directory.
     List,
-}
-
-impl FileAccess {
-    /// Returns the name of the file tool that does this, for a call that names no tool: a
-    /// delete is part of an edit.
-    #[must_use]
-    pub const fn tool(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Write => "write",
-            Self::Delete => "edit",
-            Self::Search => "search",
-            Self::List => "list",
-        }
-    }
 }
 
 /// A shell the harness may run a command with.

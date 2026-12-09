@@ -81,8 +81,8 @@ pub(crate) fn request(
         },
         "Read" => Action::file("read", FileAccess::Read, required("file_path")?),
         "Write" => Action::file("write", FileAccess::Write, required("file_path")?),
-        "Edit" | "MultiEdit" => Action::file("edit", FileAccess::Write, required("file_path")?),
-        "NotebookEdit" => Action::file("edit", FileAccess::Write, required("notebook_path")?),
+        "Edit" | "MultiEdit" => Action::edit(required("file_path")?),
+        "NotebookEdit" => Action::edit(required("notebook_path")?),
         "Grep" => Action::file(
             "search",
             FileAccess::Search,
@@ -123,15 +123,17 @@ fn tool(name: &str) -> Action {
 }
 
 /// Returns an MCP tool's name, `mcp:<server>/<tool>`, from Claude Code's `mcp__<server>__<tool>`,
-/// or `None` when it is no MCP tool or `__` splits it more than one way.
+/// or `None` when it is no MCP tool or its `__` could fall in more than one place, as in
+/// `docs___lookup`.
 fn mcp_tool(name: &str) -> Option<String> {
     let rest = name.strip_prefix("mcp__")?;
-    match rest.split("__").collect::<Vec<_>>()[..] {
-        [server, tool] if !server.is_empty() && !tool.is_empty() => {
-            Some(format!("mcp:{server}/{tool}"))
-        }
-        _ => None,
-    }
+    let (server, tool) = rest.split_once("__")?;
+    let one_way = !server.is_empty()
+        && !tool.is_empty()
+        && !server.ends_with('_')
+        && !tool.starts_with('_')
+        && !tool.contains("__");
+    one_way.then(|| format!("mcp:{server}/{tool}"))
 }
 
 /// Returns the answer to print for what a verdict tells, with its final newline, or `None` to
@@ -316,7 +318,7 @@ fn ends_quoted(line: &str, mut quoted: bool) -> bool {
 mod tests {
     use super::{Environment, Payload, answer, defined_names, request};
     use crate::MAX_ANSWER_BYTES;
-    use hellnah_engine::{Action, Decision, Dialect, FileAccess, Reason, Verdict};
+    use hellnah_engine::{Action, Decision, Dialect, Reason, Verdict};
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {
         Payload {
@@ -361,10 +363,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(
-            write.actions,
-            [Action::file("edit", FileAccess::Write, "/w/a".to_owned())]
-        );
+        assert_eq!(write.actions, [Action::edit("/w/a".to_owned())]);
 
         let powershell = request(
             &payload("PowerShell", serde_json::json!({"command": "ls"})),
@@ -399,6 +398,8 @@ mod tests {
             tool("mcp:plugin_x_docs/lookup"),
         );
         assert_eq!(named("mcp__a__b__c"), None);
+        // `docs___lookup` is server `docs` with tool `_lookup`, or `docs_` with `lookup`.
+        assert_eq!(named("mcp__docs___lookup"), None);
         assert_eq!(named("Task"), None);
     }
 

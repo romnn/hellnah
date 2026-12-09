@@ -2824,8 +2824,8 @@ fn unreported_state_is_unknown() -> Result<()> {
 /// File tools go through the same path rules.
 #[gtest]
 fn file_tools_use_path_rules() -> Result<()> {
-    let file =
-        |access: FileAccess, path: &str| Action::file(access.tool(), access, path.to_owned());
+    // The tool's name decides nothing here, since no rule names a tool.
+    let file = |access: FileAccess, path: &str| Action::file("t", access, path.to_owned());
     expect_that!(decide(file(FileAccess::Read, "/w/.env"))?, eq(Ask));
     expect_that!(decide(file(FileAccess::Read, "/w/README.md"))?, eq(Defer));
     expect_that!(decide(file(FileAccess::Write, "/etc/hosts"))?, eq(Ask));
@@ -5079,6 +5079,8 @@ fn tool_rules_decide_tools_by_name() -> Result<()> {
         eq(Allow)
     );
     expect_that!(decide(file("read", FileAccess::Read, "/h/.netrc")), eq(Ask));
+    // An edit reads the file it changes, so an allow of it meets the read rules.
+    expect_that!(decide(Action::edit("/h/.netrc".to_owned())), eq(Ask));
     // Two tools that both write a file are told apart by their names.
     expect_that!(decide(file("edit", FileAccess::Write, "/w/a")), eq(Allow));
     expect_that!(decide(file("write", FileAccess::Write, "/w/a")), eq(Ask));
