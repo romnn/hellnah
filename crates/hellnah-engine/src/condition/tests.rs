@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use googletest::prelude::*;
 use indoc::indoc;
@@ -1791,6 +1792,23 @@ fn the_reference_lists_every_name_with_its_providers() {
     expect_that!(
         gh.iter().any(|line| line.name.starts_with("git.")),
         eq(false)
+    );
+    let mut table = String::new();
+    for line in &lines {
+        writeln!(
+            table,
+            "| `{}` | {} | {} |",
+            line.name, line.kind, line.providers
+        )
+        .expect("a String takes every write");
+    }
+    let page = include_str!("../../../../docs/content/docs/reference.md");
+    expect_that!(
+        page.contains(&format!(
+            "| Name | Type | Provided by |\n| --- | --- | --- |\n{table}"
+        )),
+        eq(true),
+        "docs/content/docs/reference.md differs from `hellnah reference`; its table is:\n{table}"
     );
     let docs = [
         include_str!("../../../../docs/content/docs/policy.md"),
