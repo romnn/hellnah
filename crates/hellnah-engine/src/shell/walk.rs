@@ -17,8 +17,7 @@ use super::parse;
 use super::state::{Function, Outcomes, State, Value, dedup};
 use super::words::Mode;
 use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
-use crate::fs::{Changes, Filesystem, FsView, Touched, Trace};
-use crate::path::AbsPath;
+use crate::fs::{Filesystem, FsView};
 use crate::policy::Evaluator;
 use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
@@ -83,23 +82,8 @@ pub(crate) struct Walker<'run, 'policy> {
     /// Function definitions by id, one per time the walk met a definition, each with the text
     /// it was parsed from.
     pub(super) functions: Vec<(Rc<ast::FunctionDefinition>, Rc<str>)>,
-    /// What each part of the command read and changed.
-    pub(super) trace: Trace,
-    /// The parts of the command by number, each as the parts it is in, from the outermost to
-    /// itself, each with its number; the whole command is part 0, in none.
-    parts: Vec<Vec<(usize, Part)>>,
-    /// How many pipelines of more than one stage the walk met.
-    pipelines: usize,
-}
-
-/// A part of a command that runs beside others.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Part {
-    /// One stage of a pipeline, which runs beside the pipeline's other stages.
-    Stage { pipeline: usize },
-    /// A background job, coprocess or process substitution, which runs beside whatever the
-    /// command runs after it starts.
-    Started,
+    /// The decision's repository and file lookups, which every shell reading shares.
+    lookups: &'run Lookups,
 }
 
 impl<'run, 'policy> Walker<'run, 'policy> {
@@ -108,7 +92,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         context: &'run Context,
         evaluator: &'run mut Evaluator<'policy>,
         dialect: Dialect,
-        lookups: Rc<Lookups>,
+        lookups: &'run Lookups,
     ) -> Self {
         Self {
             fs,
@@ -122,93 +106,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             dialect,
             source: Rc::from(""),
             functions: Vec::new(),
-            trace: Trace {
-                lookups,
-                ..Trace::default()
-            },
-            parts: vec![Vec::new()],
-            pipelines: 0,
-        }
-    }
-
-    /// Walks one part of the command, which records what it reads and changes as its own.
-    pub(super) fn in_part<T>(&mut self, part: Part, walk: impl FnOnce(&mut Self) -> T) -> T {
-        let outer = self.trace.part.get();
-        let number = self.parts.len();
-        let mut ancestry = self.parts.get(outer).cloned().unwrap_or_default();
-        ancestry.push((number, part));
-        self.parts.push(ancestry);
-        self.trace.part.set(number);
-        let walked = walk(self);
-        self.trace.part.set(outer);
-        walked
-    }
-
-    /// Numbers a pipeline of more than one stage.
-    pub(super) fn new_pipeline(&mut self) -> usize {
-        self.pipelines += 1;
-        self.pipelines
-    }
-
-    /// Makes the command opaque when a part may have changed what another part, running beside
-    /// it, read: the walk read each part against the filesystem before the other ran.
-    pub(super) fn settle(&mut self) {
-        let touched = self.trace.touched.take();
-        // What the whole command did before any part started runs beside nothing.
-        let Some(first) = touched.iter().position(|&(part, _)| part != 0) else {
-            return;
-        };
-        let touched = touched.get(first..).unwrap_or_default();
-        // Whether a step in `first` may run beside a later one in `second`: in other stages of
-        // one pipeline, or with `second` outside a job `first` is in, which started before it.
-        let beside = |first: usize, second: usize| {
-            let (Some(first), Some(second)) = (self.parts.get(first), self.parts.get(second))
-            else {
-                return true;
-            };
-            first.iter().any(|&(number, part)| match part {
-                Part::Started => !second.iter().any(|&(other, _)| other == number),
-                Part::Stage { pipeline } => second
-                    .iter()
-                    .any(|&(other, part)| other != number && part == Part::Stage { pipeline }),
-            })
-        };
-        let changes = touched.iter().enumerate().filter(|(_, (_, touched))| {
-            matches!(
-                touched,
-                Touched::Content { .. }
-                    | Touched::Names(_)
-                    | Touched::Everything
-                    | Touched::Repositories
-            )
-        });
-        for (index, (part, change)) in changes {
-            let conflict = touched
-                .iter()
-                .enumerate()
-                .any(|(other, (other_part, seen))| {
-                    let runs_beside = match other.cmp(&index) {
-                        std::cmp::Ordering::Less => beside(*other_part, *part),
-                        std::cmp::Ordering::Greater => beside(*part, *other_part),
-                        std::cmp::Ordering::Equal => false,
-                    };
-                    runs_beside && affects(change, seen)
-                });
-            if conflict {
-                let changes = Changes::default();
-                let view = FsView {
-                    fs: self.fs,
-                    changes: &changes,
-                    work: &self.work,
-                    trace: &self.trace,
-                };
-                let reason = "steps that run at once, one of which may change what another reads";
-                let opaque = Execution::Opaque {
-                    reason: reason.to_owned(),
-                };
-                self.evaluator.observe(&opaque, view);
-                return;
-            }
+            lookups,
         }
     }
 
@@ -218,7 +116,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             fs: self.fs,
             changes: &state.changes,
             work: &self.work,
-            trace: &self.trace,
+            lookups: self.lookups,
         }
     }
 
@@ -259,7 +157,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             fs: self.fs,
             changes: &state.changes,
             work: &self.work,
-            trace: &self.trace,
+            lookups: self.lookups,
         };
         self.evaluator.observe(execution, view);
     }
@@ -454,9 +352,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 }
                 // A background job runs in a subshell and always succeeds.
                 ast::SeparatorOperator::Async => {
-                    let inner = self.in_part(Part::Started, |walker| {
-                        walker.and_or(and_or, entry.clone(), stdin)
-                    });
+                    let inner = self.and_or(and_or, entry.clone(), stdin);
                     let after = with_changes(entry, &inner.outcomes);
                     ran.outcomes.add(Outcomes::ok_only(after));
                     ran.stdout = Stream::Unknown;
@@ -529,21 +425,14 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 ran
             };
         }
-        let stage = Part::Stage {
-            pipeline: self.new_pipeline(),
-        };
         let mut current = states;
         let mut input = stdin.clone();
-        for command in earlier {
-            let ran = self.in_part(stage, |walker| {
-                walker.command(command, current.clone(), &input)
-            });
+        for stage in earlier {
+            let ran = self.command(stage, current.clone(), &input);
             current = with_changes(current, &ran.outcomes);
             input = ran.stdout.produced();
         }
-        let ran = self.in_part(stage, |walker| {
-            walker.command(last, current.clone(), &input)
-        });
+        let ran = self.command(last, current.clone(), &input);
         let mut outcomes = match self.dialect {
             Dialect::Zsh => ran.outcomes,
             // `sh` may be bash, which `BASHOPTS` can put in POSIX mode with `lastpipe`.
@@ -673,9 +562,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 .in_parent(&states),
             ast::CompoundCommand::Coprocess(coprocess) => {
                 let inner = self
-                    .in_part(Part::Started, |walker| {
-                        walker.command(&coprocess.body, states.clone(), stdin)
-                    })
+                    .command(&coprocess.body, states.clone(), stdin)
                     .outcomes;
                 Outcomes::ok_only(with_changes(states, &inner))
             }
@@ -856,52 +743,6 @@ pub(super) fn with_changes(states: Vec<State>, inner: &Outcomes) -> Vec<State> {
     }
     dedup(&mut states);
     states
-}
-
-/// Returns whether a change one part of a command made may change what another part read or
-/// changed: a change to what a path names reaches every path at or below it, every listing that
-/// holds them, and a missing path above it, which it may create; a write reaches only the file,
-/// and the listing of its directory when it may create the file; and two changes to what paths
-/// name may land in either order.
-fn affects(change: &Touched, other: &Touched) -> bool {
-    let overlap = |a: &AbsPath, b: &AbsPath| a.is_at_or_below(b) || b.is_at_or_below(a);
-    match (change, other) {
-        (Touched::Everything, _)
-        | (_, Touched::Everything)
-        | (
-            Touched::Repositories | Touched::Names(_) | Touched::Content { .. },
-            Touched::Repository,
-        )
-        | (Touched::Repositories, Touched::Worktree) => true,
-        (Touched::Names(changed), Touched::Entry(path) | Touched::Content { path, .. }) => {
-            path.is_at_or_below(changed)
-        }
-        (
-            Touched::Names(changed),
-            Touched::Missing(path) | Touched::Listing(path) | Touched::Names(path),
-        ) => overlap(changed, path),
-        (Touched::Content { path: written, .. }, Touched::Entry(path) | Touched::Missing(path)) => {
-            path == written
-        }
-        (Touched::Content { path, creates }, Touched::Listing(directory)) => {
-            *creates && path.parent() == *directory
-        }
-        (Touched::Content { path, .. }, Touched::Names(changed)) => path.is_at_or_below(changed),
-        (
-            Touched::Content { .. } | Touched::Names(_),
-            Touched::Repositories | Touched::Worktree,
-        )
-        | (Touched::Content { .. }, Touched::Content { .. })
-        | (
-            Touched::Repositories
-            | Touched::Entry(_)
-            | Touched::Missing(_)
-            | Touched::Listing(_)
-            | Touched::Repository
-            | Touched::Worktree,
-            _,
-        ) => false,
-    }
 }
 
 /// Returns whether the shell calls a function of this name by itself, at a hook such as a

@@ -3,7 +3,7 @@
 //! The engine reads the filesystem only through [`Filesystem`], so policy examples and tests run
 //! against a fixture while the hook reads the real disk.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -526,48 +526,6 @@ impl Changes {
     }
 }
 
-/// What one part of a command did with a path, as [`Trace`] records it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Touched {
-    /// Read what the path names, and found it.
-    Entry(AbsPath),
-    /// Read what the path names, and found nothing, which a change below it may create.
-    Missing(AbsPath),
-    /// Listed the directory.
-    Listing(AbsPath),
-    /// Wrote the file, which keeps what the path names, and made it where it `creates` it.
-    Content { path: AbsPath, creates: bool },
-    /// Changed what the path, or a path below it, names.
-    Names(AbsPath),
-    /// May have changed any path.
-    Everything,
-    /// Read which repository a git run acts on.
-    Repository,
-    /// Read a file in a worktree, which a change to a repository's state may rewrite.
-    Worktree,
-    /// May have changed a git repository's state beyond the paths it reports.
-    Repositories,
-}
-
-/// What each part of a command read of the filesystem and changed, in the order the walk met
-/// it, so that the walk can tell when a step that runs beside another depends on what that
-/// one changes.
-#[derive(Default)]
-pub(crate) struct Trace {
-    /// The part of the command the walk is in, which the walk numbers.
-    pub(crate) part: Cell<usize>,
-    pub(crate) touched: RefCell<Vec<(usize, Touched)>>,
-    /// The decision's repository lookups, which every shell reading shares.
-    pub(crate) lookups: Rc<Lookups>,
-}
-
-impl Trace {
-    /// Records what the current part did with a path.
-    pub(crate) fn touch(&self, touched: Touched) {
-        self.touched.borrow_mut().push((self.part.get(), touched));
-    }
-}
-
 /// The filesystem as one point of the walk sees it.
 #[derive(Clone, Copy)]
 pub(crate) struct FsView<'a> {
@@ -575,27 +533,20 @@ pub(crate) struct FsView<'a> {
     pub(crate) changes: &'a Changes,
     /// Directory entries read so far in this decision.
     pub(crate) work: &'a Cell<u32>,
-    /// Where each read is recorded.
-    pub(crate) trace: &'a Trace,
+    /// The decision's repository and file lookups, which every shell reading shares.
+    pub(crate) lookups: &'a Lookups,
 }
 
 impl FsView<'_> {
     /// Reads an entry, or returns `None` once the decision's budget is spent.
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
         self.spend(1)?;
-        let entry = self.fs.entry(path);
-        self.trace.touch(if entry == Some(Entry::Missing) {
-            Touched::Missing(path.clone())
-        } else {
-            Touched::Entry(path.clone())
-        });
-        entry
+        self.fs.entry(path)
     }
 
     /// Lists a directory within what is left of the decision's budget, charged before the
     /// listing is read.
     fn list(&self, path: &AbsPath) -> Option<Vec<String>> {
-        self.trace.touch(Touched::Listing(path.clone()));
         let left = MAX_ENTRIES_READ.saturating_sub(self.work.get());
         let names = self
             .fs
@@ -609,33 +560,16 @@ impl FsView<'_> {
     /// The lookup is outside the decision's budget, which a large search may have spent: the
     /// command text bounds how many devices it names.
     pub(crate) fn is_device(&self, path: &AbsPath) -> bool {
-        self.trace.touch(Touched::Entry(path.clone()));
         self.fs.entry(path) == Some(Entry::Device)
     }
 
-    /// Returns whether a write to a resolved path may create it: unless the filesystem shows a
-    /// file or device there that the command left alone.
-    ///
-    /// The lookup is outside the decision's budget, as [`Self::is_device`]'s is, so that how a
-    /// write is recorded never changes what the walk can still read.
-    pub(crate) fn may_create(&self, path: &AbsPath) -> bool {
-        self.changes.links.contains_key(path)
-            || self.changes.path_changed(path)
-            || !matches!(
-                self.fs.entry(path),
-                Some(Entry::File { .. } | Entry::Device)
-            )
-    }
-
     /// Returns which repository a git run acts on, or `None` when a step before it may have
-    /// changed what git would report, and records the read.
+    /// changed what git would report.
     pub(crate) fn repository(&self, probe: &Probe) -> Option<Arc<Repo>> {
         if self.changes.reach_repositories() {
             return None;
         }
-        let repository = self.trace.lookups.repository(self.fs, probe)?;
-        self.trace.touch(Touched::Repository);
-        Some(repository)
+        self.lookups.repository(self.fs, probe)
     }
 
     /// Returns what a push from a git run's directory reads, with the local refs its sources
@@ -644,9 +578,7 @@ impl FsView<'_> {
         if self.changes.reach_repositories() {
             return None;
         }
-        let push = self.trace.lookups.push(self.fs, probe, names)?;
-        self.trace.touch(Touched::Repository);
-        Some(push)
+        self.lookups.push(self.fs, probe, names)
     }
 
     /// Returns what a resolved path names, or `None` when that is unknown or changed.
@@ -655,7 +587,6 @@ impl FsView<'_> {
     /// a file may now hold anything, so whether it runs as a program is unknown.
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
         if let Some(target) = self.changes.links.get(path) {
-            self.trace.touch(Touched::Entry(path.clone()));
             return Some(Entry::Symlink(target.clone()));
         }
         if self.changes.path_changed(path) {
@@ -678,20 +609,18 @@ impl FsView<'_> {
     /// when no change the command made may have reached the file and no earlier step may have
     /// changed a repository's state, as a `git switch` rewrites files outside the paths it names.
     pub(crate) fn text(&self, path: &AbsPath) -> Option<Rc<str>> {
-        self.trace.touch(Touched::Worktree);
         // Git updates files under its own directory as bookkeeping, even on a call that only
         // reads, as its textconv cache does.
         let in_git = path.components().any(|component| component == ".git");
         if in_git || self.changes.changed_repositories() || !self.unchanged(path) {
             return None;
         }
-        self.trace.lookups.text(self.fs, path)
+        self.lookups.text(self.fs, path)
     }
 
     /// Returns whether no earlier step named the path, so that its file is as the filesystem
     /// shows it.
     pub(crate) fn unchanged(&self, path: &AbsPath) -> bool {
-        self.trace.touch(Touched::Entry(path.clone()));
         !self.changes.path_changed(path) && !self.changes.written(path)
     }
 
@@ -743,10 +672,7 @@ impl FsView<'_> {
                 continue;
             }
             let entry = match link {
-                Some(target) => {
-                    self.trace.touch(Touched::Entry(next.clone()));
-                    Entry::Symlink(target.clone())
-                }
+                Some(target) => Entry::Symlink(target.clone()),
                 None => self.entry(&next)?,
             };
             match entry {
@@ -996,9 +922,7 @@ pub(crate) enum GlobExpansion {
 mod tests {
     use std::cell::Cell;
 
-    use super::{
-        Changes, Entry, Fixture, FsView, GlobComponent, GlobExpansion, MAX_ENTRIES_READ, Trace,
-    };
+    use super::{Changes, Entry, Fixture, FsView, GlobComponent, GlobExpansion, MAX_ENTRIES_READ};
     use crate::path::AbsPath;
     use crate::pattern::{Glob, PathPattern};
     use crate::truth::Truth;
@@ -1023,12 +947,11 @@ mod tests {
         let fixture = fixture();
         let changes = Changes::default();
         let work = Cell::new(0);
-        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
-            trace: &trace,
+            lookups: &crate::repo::Lookups::default(),
         };
         assert_eq!(view.resolve("/w/link/x", false), Some(path("/etc/x")));
         assert_eq!(view.resolve("/w/link", false), Some(path("/w/link")));
@@ -1047,12 +970,11 @@ mod tests {
         changes.write(&path("/w/tool"));
         changes.write(&path("/w/new"));
         let work = Cell::new(0);
-        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
-            trace: &trace,
+            lookups: &crate::repo::Lookups::default(),
         };
         assert_eq!(
             view.entry_of(&path("/w/tool")),
@@ -1075,12 +997,11 @@ mod tests {
         changes.record(&path("/w/new"));
         changes.link(path("/w/new"), "/etc".to_owned());
         let work = Cell::new(MAX_ENTRIES_READ);
-        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
-            trace: &trace,
+            lookups: &crate::repo::Lookups::default(),
         };
         assert!(view.is_device(&path("/dev/null")));
         assert_eq!(view.resolve("/w/new/hosts", false), None);
@@ -1098,12 +1019,11 @@ mod tests {
         let mut changes = Changes::default();
         changes.record(&path("/w/link"));
         let work = Cell::new(0);
-        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
-            trace: &trace,
+            lookups: &crate::repo::Lookups::default(),
         };
         assert_eq!(view.resolve("/w/link/x", false), None);
         assert_eq!(
@@ -1118,12 +1038,11 @@ mod tests {
         let fixture = fixture();
         let changes = Changes::default();
         let work = Cell::new(0);
-        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
-            trace: &trace,
+            lookups: &crate::repo::Lookups::default(),
         };
         let git = PathPattern::parse("/**/.git").unwrap();
         assert_eq!(
@@ -1181,12 +1100,11 @@ mod tests {
         let fixture = fixture();
         let changes = Changes::default();
         let work = Cell::new(0);
-        let trace = Trace::default();
         let view = FsView {
             fs: &fixture,
             changes: &changes,
             work: &work,
-            trace: &trace,
+            lookups: &crate::repo::Lookups::default(),
         };
         let star = [GlobComponent::Pattern(Glob::parse("*").unwrap())];
         assert_eq!(

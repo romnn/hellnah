@@ -9,8 +9,6 @@ mod state;
 mod walk;
 mod words;
 
-use std::rc::Rc;
-
 use crate::execution::{Effect, Stream};
 use crate::fs::{Changes, Filesystem, FsView};
 use crate::models::EffectSpec;
@@ -74,9 +72,9 @@ pub(crate) fn analyze(
     context: &Context,
     fs: &dyn Filesystem,
     evaluator: &mut Evaluator<'_>,
-    lookups: &Rc<Lookups>,
+    lookups: &Lookups,
 ) {
-    let mut walker = Walker::new(fs, context, evaluator, dialect.clone(), Rc::clone(lookups));
+    let mut walker = Walker::new(fs, context, evaluator, dialect.clone(), lookups);
     let changes = Changes::default();
     let cwd = start_cwd(
         cwd,
@@ -84,7 +82,7 @@ pub(crate) fn analyze(
             fs,
             changes: &changes,
             work: &walker.work,
-            trace: &walker.trace,
+            lookups,
         },
     );
     let mut state = State::process(cwd, changes);
@@ -120,7 +118,6 @@ pub(crate) fn analyze(
     if let Some(state) = exit {
         walker.stop(state, "a function the shell runs as it exits");
     }
-    walker.settle();
 }
 
 /// Resolves the effect of a file tool on its path, from the working directory.

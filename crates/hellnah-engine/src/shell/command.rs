@@ -6,13 +6,13 @@ use brush_parser::word;
 use super::misread;
 use super::parse;
 use super::state::{Cwd, Function, Outcomes, State, Value, shell_reads};
-use super::walk::{MAX_DEPTH, Part, Ran, Walker, merge_streams};
+use super::walk::{MAX_DEPTH, Ran, Walker, merge_streams};
 use super::words::Mode;
 use crate::execution::{
     Arg, Effect, EffectKind, Execution, GhEnvironment, Identity, Operation, Probe, Program,
     Recursion, Run, Stream, Subcommand, Target,
 };
-use crate::fs::{Entry, FsView, Touched};
+use crate::fs::{Entry, FsView};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::models::{self, Child, ChildCwd, EffectSpec, Invocation, Link, Shell, Spawn, fallback};
@@ -250,9 +250,7 @@ impl Walker<'_, '_> {
         state: &mut State,
         subshell: &ast::SubshellCommand,
     ) -> Stream {
-        let ran = self.in_part(Part::Started, |walker| {
-            walker.list(&subshell.list, vec![state.clone()], &Stream::Unknown)
-        });
+        let ran = self.list(&subshell.list, vec![state.clone()], &Stream::Unknown);
         for changes in ran.outcomes.changes() {
             state.changes.merge(changes);
         }
@@ -438,7 +436,7 @@ impl Walker<'_, '_> {
             published: Vec::new(),
         };
         self.emit(&state, &Execution::Run(Box::new(run.clone())));
-        self.record_changes(&mut state, &run.effects, true);
+        record_changes(&mut state, &run.effects, true);
         state
     }
 
@@ -887,9 +885,9 @@ impl Walker<'_, '_> {
             .iter()
             .filter_map(|link| self.new_link(&state, link))
             .collect();
-        self.record_changes(&mut state, &effects, vouched);
-        self.note_repositories(&mut state, builtin || vouched && keeps_repositories);
-        self.note_scripts(&mut state, &behavior.effects);
+        record_changes(&mut state, &effects, vouched);
+        note_repositories(&mut state, builtin || vouched && keeps_repositories);
+        note_scripts(&mut state, &behavior.effects);
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
             state.changes.link(path, target);
@@ -969,24 +967,6 @@ impl Walker<'_, '_> {
                 Place::Exact(physical)
             }
             Place::Exact(_) | Place::Below(_) | Place::Unknown => Place::Unknown,
-        }
-    }
-
-    /// Records that a script a model says its program runs may have changed any file: it is
-    /// code the walk does not read, wherever the script is.
-    fn note_scripts(&self, state: &mut State, specs: &[EffectSpec]) {
-        if specs.iter().any(|spec| spec.kind == EffectKind::Execute) {
-            state.changes.record_everything();
-            self.trace.touch(Touched::Everything);
-        }
-    }
-
-    /// Records that a program ran that may have changed a git repository's state, unless it
-    /// `keeps` it.
-    fn note_repositories(&self, state: &mut State, keeps: bool) {
-        if !keeps {
-            state.changes.change_repositories();
-            self.trace.touch(Touched::Repositories);
         }
     }
 
@@ -1163,10 +1143,7 @@ impl Walker<'_, '_> {
         Place::Unknown
     }
 
-    /// Runs something a program starts, in a process of its own.
     /// Runs the programs a program starts, which get the variables set for it too.
-    ///
-    /// A detached child runs beside whatever the command runs next, as a background job does.
     fn run_children(
         &mut self,
         state: &mut State,
@@ -1177,11 +1154,7 @@ impl Walker<'_, '_> {
             .iter()
             .any(|(_, value)| matches!(value, Value::Unknown | Value::Integer));
         for child in children {
-            if child.detached() {
-                self.in_part(Part::Started, |walker| walker.run_child(state, child, made));
-            } else {
-                self.run_child(state, child, made);
-            }
+            self.run_child(state, child, made);
         }
     }
 
@@ -1544,39 +1517,41 @@ impl ProgramRun {
     }
 }
 
+/// Records that a script a model says its program runs may have changed any file: it is
+/// code the walk does not read, wherever the script is.
+fn note_scripts(state: &mut State, specs: &[EffectSpec]) {
+    if specs.iter().any(|spec| spec.kind == EffectKind::Execute) {
+        state.changes.record_everything();
+    }
+}
+
+/// Records that a program ran that may have changed a git repository's state, unless it
+/// `keeps` it.
+fn note_repositories(state: &mut State, keeps: bool) {
+    if !keeps {
+        state.changes.change_repositories();
+    }
+}
+
 /// Records the paths effects may have changed.
 ///
 /// An open or touch of one known path records that path as written, which leaves what it
 /// names, when `vouched`: the shell performs it itself, or the program is one the policy
 /// trusts to be the one its model describes. The name as written is not recorded, since
 /// either changes only what the name resolves to.
-impl Walker<'_, '_> {
-    /// Records the paths effects may have changed, here and in the trace.
-    fn record_changes(&self, state: &mut State, effects: &[Effect], vouched: bool) {
-        for effect in effects.iter().filter(|effect| effect.kind.changes()) {
-            if vouched
-                && effect.operation != Operation::Any
-                && let Place::Exact(path) = &effect.target.object
-            {
-                let creates = self.view(state).may_create(path);
-                state.changes.write(path);
-                self.trace.touch(Touched::Content {
-                    path: path.clone(),
-                    creates,
-                });
-                continue;
-            }
-            for place in [&effect.target.name, &effect.target.object] {
-                match place {
-                    Place::Exact(path) | Place::Below(path) => {
-                        state.changes.record(path);
-                        self.trace.touch(Touched::Names(path.clone()));
-                    }
-                    Place::Unknown => {
-                        state.changes.record_everything();
-                        self.trace.touch(Touched::Everything);
-                    }
-                }
+fn record_changes(state: &mut State, effects: &[Effect], vouched: bool) {
+    for effect in effects.iter().filter(|effect| effect.kind.changes()) {
+        if vouched
+            && effect.operation != Operation::Any
+            && let Place::Exact(path) = &effect.target.object
+        {
+            state.changes.write(path);
+            continue;
+        }
+        for place in [&effect.target.name, &effect.target.object] {
+            match place {
+                Place::Exact(path) | Place::Below(path) => state.changes.record(path),
+                Place::Unknown => state.changes.record_everything(),
             }
         }
     }
