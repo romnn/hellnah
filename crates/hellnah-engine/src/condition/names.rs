@@ -131,6 +131,9 @@ impl Predicate {
                 "`{}()` reads an access's path; use it in an `access` rule",
                 self.name()
             )),
+            (_, Subject::Tools(_)) => {
+                Some("a tool rule decides by the tool's name alone".to_owned())
+            }
         }
     }
 }
@@ -373,6 +376,7 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
         (Subject::Every | Subject::Access(_), None) => Err(format!(
             "`{spelling}` is known only for some commands; name them in the rule's `command`"
         )),
+        (Subject::Tools(_), _) => Err("a tool rule decides by the tool's name alone".to_owned()),
     }
 }
 

@@ -20,7 +20,9 @@ use crate::decision::{Decision, Verdict};
 use crate::engine;
 use crate::fs::Fixture;
 use crate::path::AbsPath;
-use crate::request::{Action, Context, Dialect, Environment, FileAccess, REPORTED, Request};
+use crate::request::{
+    Action, Context, Dialect, Environment, FileAccess, FileUse, REPORTED, Request,
+};
 
 /// One parsed corpus file: its cases, each with the world it runs in.
 #[derive(Clone, Debug)]
@@ -294,10 +296,37 @@ impl ContextToml {
 #[serde(deny_unknown_fields)]
 struct ExampleToml {
     command: Option<String>,
-    access: Option<String>,
+    tool: Option<String>,
+    access: Option<Accesses>,
     path: Option<String>,
     expect: String,
     cwd: Option<String>,
+}
+
+/// What an example's file tool does with its path: one access, or several, as an edit reads
+/// and writes its file.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Accesses {
+    One(String),
+    Many(Vec<String>),
+}
+
+/// Reads what a file tool does with its path, as an example writes it.
+fn file_access(access: &str) -> Result<FileAccess, String> {
+    Ok(match access {
+        "read" => FileAccess::Read,
+        "write" => FileAccess::Write,
+        "search" => FileAccess::Search,
+        "list" => FileAccess::List,
+        "delete" => FileAccess::Delete,
+        _ => {
+            return Err(format!(
+                "access {access:?} must be what a file tool does: read, write, search, list or \
+                 delete"
+            ));
+        }
+    })
 }
 
 /// Reads an example: its action, the answer it expects, and its own working directory.
@@ -311,25 +340,49 @@ pub(super) fn example(table: toml::Table) -> Result<(Action, Decision, Option<St
     }
     let written = ExampleToml::deserialize(toml::Value::Table(table))
         .map_err(|error| error.message().to_owned())?;
-    let action = match (written.command, written.access, written.path) {
-        (Some(command), None, None) => shell(&command),
-        (None, Some(access), Some(path)) => {
-            let access = match access.as_str() {
-                "read" => FileAccess::Read,
-                "write" => FileAccess::Write,
-                "search" => FileAccess::Search,
-                "list" => FileAccess::List,
-                "delete" => FileAccess::Delete,
-                _ => {
-                    return Err(format!(
-                        "access {access:?} must be what a file tool does: read, write, search, \
-                         list or delete"
-                    ));
-                }
+    let accesses = match written.access {
+        Some(Accesses::One(access)) => vec![file_access(&access)?],
+        Some(Accesses::Many(accesses)) => accesses
+            .iter()
+            .map(|access| file_access(access))
+            .collect::<Result<_, _>>()?,
+        None => Vec::new(),
+    };
+    let action = match (written.command, written.tool, &accesses[..], written.path) {
+        (Some(command), None, [], None) => shell(&command),
+        // A tool does each access to its file, as an edit reads and writes it.
+        (None, Some(tool), [_, ..], Some(path)) => Action::Tool {
+            tool,
+            files: accesses
+                .iter()
+                .map(|&access| FileUse {
+                    access,
+                    path: path.clone(),
+                })
+                .collect(),
+        },
+        (None, Some(tool), [], None) => Action::Tool {
+            tool,
+            files: Vec::new(),
+        },
+        (None, Some(_), ..) => return Err("a `tool`'s `path` and `access` go together".to_owned()),
+        // A file tool's call, named by what it does.
+        (None, None, &[access], Some(path)) => {
+            let tool = match access {
+                FileAccess::Read => "read",
+                FileAccess::Write => "write",
+                FileAccess::Delete => "edit",
+                FileAccess::Search => "search",
+                FileAccess::List => "list",
             };
-            Action::File { access, path }
+            Action::file(tool, access, path)
         }
-        _ => return Err("needs a `command`, or an `access` and a `path`".to_owned()),
+        _ => {
+            return Err(
+                "needs a `command`, a `tool` with an optional `path`, or an `access` and a `path`"
+                    .to_owned(),
+            );
+        }
     };
     let expect = Decision::from_policy_name(&written.expect).ok_or_else(|| {
         format!(

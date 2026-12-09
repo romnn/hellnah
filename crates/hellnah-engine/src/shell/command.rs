@@ -425,6 +425,7 @@ impl Walker<'_, '_> {
         }
         let effects = self.resolve_all(&state, &redirected.effects);
         let run = Run {
+            tool: None,
             program: None,
             facts: Vec::new(),
             lists: Vec::new(),
@@ -862,6 +863,7 @@ impl Walker<'_, '_> {
         let lookup = path_git.as_ref().unwrap_or(&program.identity);
         let published = self.place_published(&state, &behavior.published, unplain.is_empty());
         let run = Run {
+            tool: None,
             repository: self.repository_lookup(&state, repository, lookup),
             gh: self.gh_environment(&state, name, &unplain),
             program: Some(program),
@@ -1338,6 +1340,7 @@ impl Walker<'_, '_> {
     ) {
         let effects = self.resolve_all(state, specs);
         let run = Run {
+            tool: None,
             program: Some(Program {
                 name: name.to_owned(),
                 subcommand: models::leading_words(args),

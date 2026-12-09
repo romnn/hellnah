@@ -200,7 +200,9 @@ fn malformed_files_name_the_problem() {
         all!(
             contains_substring("test.toml"),
             contains_substring("line 5"),
-            contains_substring("needs a `command`, or an `access` and a `path`")
+            contains_substring(
+                "needs a `command`, a `tool` with an optional `path`, or an `access` and a `path`"
+            )
         )
     );
     expect_that!(

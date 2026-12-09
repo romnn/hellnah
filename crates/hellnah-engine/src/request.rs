@@ -12,7 +12,7 @@ pub struct Request {
 }
 
 /// The operation of a tool call, written in a log line as `{"command", "shells"}` or
-/// `{"access", "path"}`.
+/// `{"tool", "files"}`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Action {
@@ -25,13 +25,54 @@ pub enum Action {
         /// Each modeled candidate is analyzed, and an unmodeled one makes the call opaque.
         shells: Vec<Dialect>,
     },
-    /// A file tool acting on one path.
-    File {
-        /// What the tool does with the path.
-        access: FileAccess,
-        /// The path, absolute or relative to the working directory.
-        path: String,
+    /// Any other tool: a file tool, an MCP tool or a web tool.
+    Tool {
+        /// Its name, the same in every harness: `read`, `write`, `edit`, `search` or `list` for
+        /// a file tool, `mcp:<server>/<tool>` for an MCP tool, `web:fetch` or `web:search`.
+        tool: String,
+        /// The files it names, and what it does with each.
+        files: Vec<FileUse>,
     },
+}
+
+/// One file a tool names, and what it does with it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileUse {
+    /// What the tool does with the file.
+    pub access: FileAccess,
+    /// The path, absolute or relative to the working directory.
+    pub path: String,
+}
+
+impl Action {
+    /// Returns a file tool's call on one file.
+    #[must_use]
+    pub fn file(tool: &str, access: FileAccess, path: String) -> Self {
+        Self::Tool {
+            tool: tool.to_owned(),
+            files: vec![FileUse { access, path }],
+        }
+    }
+
+    /// Returns the `edit` tool's call on one file, which it reads to find what it replaces and
+    /// then writes.
+    #[must_use]
+    pub fn edit(path: String) -> Self {
+        Self::Tool {
+            tool: "edit".to_owned(),
+            files: vec![
+                FileUse {
+                    access: FileAccess::Read,
+                    path: path.clone(),
+                },
+                FileUse {
+                    access: FileAccess::Write,
+                    path,
+                },
+            ],
+        }
+    }
 }
 
 /// What a file tool does with its path.

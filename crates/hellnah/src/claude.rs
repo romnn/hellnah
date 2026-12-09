@@ -79,19 +79,30 @@ pub(crate) fn request(
             command: required("command")?,
             shells: vec![Dialect::Unmodeled("PowerShell".to_owned())],
         },
-        "Read" => file(FileAccess::Read, required("file_path")?),
-        "Write" | "Edit" | "MultiEdit" => file(FileAccess::Write, required("file_path")?),
-        "NotebookEdit" => file(FileAccess::Write, required("notebook_path")?),
-        "Grep" => file(
+        "Read" => Action::file("read", FileAccess::Read, required("file_path")?),
+        "Write" => Action::file("write", FileAccess::Write, required("file_path")?),
+        "Edit" | "MultiEdit" => Action::edit(required("file_path")?),
+        "NotebookEdit" => Action::edit(required("notebook_path")?),
+        "Grep" => Action::file(
+            "search",
             FileAccess::Search,
             optional("path").unwrap_or_else(|| payload.cwd.clone()),
         ),
-        "Glob" => file(
+        "Glob" => Action::file(
+            "list",
             FileAccess::List,
             optional("path").unwrap_or_else(|| payload.cwd.clone()),
         ),
-        "LS" => file(FileAccess::List, required("path")?),
-        _ => return Ok(None),
+        "LS" => Action::file("list", FileAccess::List, required("path")?),
+        "WebFetch" => tool("web:fetch"),
+        "WebSearch" => tool("web:search"),
+        name => match mcp_tool(name) {
+            Some(tool) => Action::Tool {
+                tool,
+                files: Vec::new(),
+            },
+            None => return Ok(None),
+        },
     };
     let mut context = Context::reported(payload.cwd.clone(), environment);
     if payload.tool_name == "Bash"
@@ -104,8 +115,25 @@ pub(crate) fn request(
     Ok(Asked::new(context, vec![action]))
 }
 
-const fn file(access: FileAccess, path: String) -> Action {
-    Action::File { access, path }
+fn tool(name: &str) -> Action {
+    Action::Tool {
+        tool: name.to_owned(),
+        files: Vec::new(),
+    }
+}
+
+/// Returns an MCP tool's name, `mcp:<server>/<tool>`, from Claude Code's `mcp__<server>__<tool>`,
+/// or `None` when it is no MCP tool or its `__` could fall in more than one place, as in
+/// `docs___lookup`.
+fn mcp_tool(name: &str) -> Option<String> {
+    let rest = name.strip_prefix("mcp__")?;
+    let (server, tool) = rest.split_once("__")?;
+    let one_way = !server.is_empty()
+        && !tool.is_empty()
+        && !server.ends_with('_')
+        && !tool.starts_with('_')
+        && !tool.contains("__");
+    one_way.then(|| format!("mcp:{server}/{tool}"))
 }
 
 /// Returns the answer to print for what a verdict tells, with its final newline, or `None` to
@@ -290,7 +318,7 @@ fn ends_quoted(line: &str, mut quoted: bool) -> bool {
 mod tests {
     use super::{Environment, Payload, answer, defined_names, request};
     use crate::MAX_ANSWER_BYTES;
-    use hellnah_engine::{Action, Decision, Dialect, FileAccess, Reason, Verdict};
+    use hellnah_engine::{Action, Decision, Dialect, Reason, Verdict};
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {
         Payload {
@@ -335,13 +363,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(
-            write.actions,
-            [Action::File {
-                access: FileAccess::Write,
-                path: "/w/a".to_owned()
-            }]
-        );
+        assert_eq!(write.actions, [Action::edit("/w/a".to_owned())]);
 
         let powershell = request(
             &payload("PowerShell", serde_json::json!({"command": "ls"})),
@@ -355,15 +377,30 @@ mod tests {
             [Action::Shell { shells, .. }] if matches!(shells.as_slice(), [Dialect::Unmodeled(_)])
         ));
 
-        assert!(
-            request(
-                &payload("WebFetch", serde_json::json!({})),
-                &environment,
-                None
-            )
-            .unwrap()
-            .is_none()
+        // Web and MCP tools are named alike in every harness; an MCP name `__` splits more
+        // than one way, and any other tool, gets no answer.
+        let named = |tool: &str| {
+            request(&payload(tool, serde_json::json!({})), &environment, None)
+                .unwrap()
+                .map(|asked| asked.actions)
+        };
+        let tool = |name: &str| {
+            Some(vec![Action::Tool {
+                tool: name.to_owned(),
+                files: Vec::new(),
+            }])
+        };
+        assert_eq!(named("WebFetch"), tool("web:fetch"));
+        assert_eq!(named("WebSearch"), tool("web:search"));
+        assert_eq!(named("mcp__agentmux__prune"), tool("mcp:agentmux/prune"));
+        assert_eq!(
+            named("mcp__plugin_x_docs__lookup"),
+            tool("mcp:plugin_x_docs/lookup"),
         );
+        assert_eq!(named("mcp__a__b__c"), None);
+        // `docs___lookup` is server `docs` with tool `_lookup`, or `docs_` with `lookup`.
+        assert_eq!(named("mcp__docs___lookup"), None);
+        assert_eq!(named("Task"), None);
     }
 
     /// A tool the adapter knows, without the field it needs, is a malformed payload.

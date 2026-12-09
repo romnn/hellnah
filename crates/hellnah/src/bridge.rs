@@ -77,7 +77,7 @@ fn requests(
             )
         })
     };
-    let file = |access, path| vec![Action::File { access, path }];
+    let file = |tool, access, path| vec![Action::file(tool, access, path)];
     let bash = |command| {
         vec![Action::Shell {
             command,
@@ -104,15 +104,18 @@ fn requests(
             } else {
                 FileAccess::Read
             };
-            file(access, path)
+            file("read", access, path)
         }
-        (_, "write" | "edit") => file(FileAccess::Write, required("path")?),
-        (Harness::Opencode, "patch") => crate::codex::patch_actions(&required("patchText")?)?,
+        (_, "write") => file("write", FileAccess::Write, required("path")?),
+        (_, "edit") => vec![Action::edit(required("path")?)],
+        (Harness::Opencode, "patch") => vec![crate::codex::patch(&required("patchText")?)?],
         (_, "grep") => file(
+            "search",
             FileAccess::Search,
             optional("path").unwrap_or_else(|| payload.cwd.clone()),
         ),
         (Harness::Opencode, "glob") | (Harness::Pi, "find" | "ls") => file(
+            "list",
             FileAccess::List,
             optional("path").unwrap_or_else(|| payload.cwd.clone()),
         ),
@@ -153,11 +156,8 @@ mod tests {
             .map_or_else(Vec::new, |asked| asked.actions)
     }
 
-    fn file(access: FileAccess, path: &str) -> Vec<Action> {
-        vec![Action::File {
-            access,
-            path: path.to_owned(),
-        }]
+    fn file(tool: &str, access: FileAccess, path: &str) -> Vec<Action> {
+        vec![Action::file(tool, access, path.to_owned())]
     }
 
     /// Each harness's shell runs in bash, OpenCode's in its `workdir`, and the workspace is
@@ -210,17 +210,22 @@ mod tests {
         ] {
             assert_eq!(
                 actions(harness, "read", serde_json::json!({ "path": target })),
-                file(access, target)
+                file("read", access, target)
             );
         }
         for harness in [Harness::Opencode, Harness::Pi] {
+            let input = serde_json::json!({"path": "/w/a", "content": "x"});
             assert_eq!(
-                actions(harness, "edit", path.clone()),
-                file(FileAccess::Write, "/w/a")
+                actions(harness, "write", input.clone()),
+                file("write", FileAccess::Write, "/w/a")
+            );
+            assert_eq!(
+                actions(harness, "edit", input),
+                vec![Action::edit("/w/a".to_owned())]
             );
             assert_eq!(
                 actions(harness, "grep", serde_json::json!({"pattern": "x"})),
-                file(FileAccess::Search, "/w")
+                file("search", FileAccess::Search, "/w")
             );
         }
         assert_eq!(
@@ -229,11 +234,11 @@ mod tests {
                 "glob",
                 serde_json::json!({"pattern": "*"})
             ),
-            file(FileAccess::List, "/w")
+            file("list", FileAccess::List, "/w")
         );
         assert_eq!(
             actions(Harness::Pi, "ls", path.clone()),
-            file(FileAccess::List, "/w/a")
+            file("list", FileAccess::List, "/w/a")
         );
         let deletion = "*** Begin Patch\n*** Delete File: /w/a\n*** End Patch\n";
         assert_eq!(
@@ -242,7 +247,7 @@ mod tests {
                 "patch",
                 serde_json::json!({"patchText": deletion})
             ),
-            file(FileAccess::Delete, "/w/a")
+            file("edit", FileAccess::Delete, "/w/a")
         );
         assert_eq!(actions(Harness::Pi, "webfetch", serde_json::json!({})), []);
         // A tool the adapter knows, without the field it needs, is a malformed payload.

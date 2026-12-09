@@ -635,9 +635,10 @@ fn replay(path: Result<&Path, &str>, log: &Path) -> ExitCode {
 fn describe(action: &Action) -> String {
     match action {
         Action::Shell { command, .. } => format!("{command:?}"),
-        Action::File { access, path } => {
-            format!("{} {path:?}", format!("{access:?}").to_lowercase())
-        }
+        Action::Tool { tool, files } => std::iter::once(format!("the {tool} tool"))
+            .chain(files.iter().map(|file| format!("{:?}", file.path)))
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }
 
@@ -1685,5 +1686,19 @@ mod tests {
         let answer = bounded(told, |reason| serde_json::json!({ "reason": reason }));
         let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
         assert!(answer["reason"].as_str().unwrap().starts_with("hellnah:"));
+    }
+
+    /// A tool call's log line reads back as the call, and one from before tools had names is
+    /// not replayable, since it does not say which tool it was.
+    #[test]
+    fn reads_tool_records() {
+        let edit = hellnah_engine::Action::edit("/w/a".to_owned());
+        let line = serde_json::to_string(&edit).unwrap();
+        assert_eq!(
+            serde_json::from_str::<hellnah_engine::Action>(&line).unwrap(),
+            edit
+        );
+        let old = r#"{"access": "write", "path": "/w/a"}"#;
+        assert!(serde_json::from_str::<hellnah_engine::Action>(old).is_err());
     }
 }

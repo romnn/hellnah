@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use googletest::prelude::*;
 use hellnah_engine::{
-    AbsPath, Action, Context, CorpusFile, Decision, Dialect, Entry, FileAccess, Filesystem, Mode,
-    Policy, PolicyFiles, Request, Truth,
+    AbsPath, Action, Context, CorpusFile, Decision, Dialect, Entry, FileAccess, FileUse,
+    Filesystem, Mode, Policy, PolicyFiles, Request, Truth,
 };
 use indoc::{formatdoc, indoc};
 
@@ -2824,10 +2824,8 @@ fn unreported_state_is_unknown() -> Result<()> {
 /// File tools go through the same path rules.
 #[gtest]
 fn file_tools_use_path_rules() -> Result<()> {
-    let file = |access, path: &str| Action::File {
-        access,
-        path: path.to_owned(),
-    };
+    // The tool's name decides nothing here, since no rule names a tool.
+    let file = |access: FileAccess, path: &str| Action::file("t", access, path.to_owned());
     expect_that!(decide(file(FileAccess::Read, "/w/.env"))?, eq(Ask));
     expect_that!(decide(file(FileAccess::Read, "/w/README.md"))?, eq(Defer));
     expect_that!(decide(file(FileAccess::Write, "/etc/hosts"))?, eq(Ask));
@@ -4403,17 +4401,14 @@ fn reasons_are_never_blank() -> Result<()> {
         elements_are![eq("[git push] rule at line 4 (git push) matched")]
     );
     let read = Request {
-        action: Action::File {
-            access: FileAccess::Read,
-            path: "/w/.env".to_owned(),
-        },
+        action: Action::file("read", FileAccess::Read, "/w/.env".to_owned()),
         context: context(),
     };
     let verdict = hellnah_engine::decide(&policy, &read, &OneFile);
     expect_that!(verdict.decision, eq(Decision::LetHarnessDecide));
     expect_that!(
         written(&verdict),
-        elements_are![eq("an allow covers commands, never a file tool")]
+        elements_are![eq("no rule allows the `read` tool")]
     );
     Ok(())
 }
@@ -5035,5 +5030,100 @@ fn gh_fields_are_whole() -> Result<()> {
             ("gh release create v1 -t v1 -n x --notes-from-tag", Ask),
         ],
     );
+    Ok(())
+}
+
+/// A tool rule decides a tool by its name, the access rules still judge the files it names, and
+/// `"*"` covers shell commands only.
+#[gtest]
+fn tool_rules_decide_tools_by_name() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [[rule]]
+        tool = ["read", "edit", "mcp:github/*"]
+        then = "allow"
+
+        [[rule]]
+        tool = "write"
+        then = "ask"
+
+        [[rule]]
+        access = "read"
+        when = "inside(home)"
+        then = "ask"
+
+        [[rule]]
+        access = "delete"
+        then = "deny"
+
+        [[rule]]
+        command = "*"
+        then = "deny"
+    "#})?;
+    let decide = |action: Action| {
+        outcome(&hellnah_engine::decide(
+            &policy,
+            &Request {
+                action,
+                context: context(),
+            },
+            &OneFile,
+        ))
+    };
+    let file = |tool: &str, access, path: &str| Action::file(tool, access, path.to_owned());
+    let tool = |name: &str| Action::Tool {
+        tool: name.to_owned(),
+        files: Vec::new(),
+    };
+    expect_that!(
+        decide(file("read", FileAccess::Read, "/w/README.md")),
+        eq(Allow)
+    );
+    expect_that!(decide(file("read", FileAccess::Read, "/h/.netrc")), eq(Ask));
+    // An edit reads the file it changes, so an allow of it meets the read rules.
+    expect_that!(decide(Action::edit("/h/.netrc".to_owned())), eq(Ask));
+    // Two tools that both write a file are told apart by their names.
+    expect_that!(decide(file("edit", FileAccess::Write, "/w/a")), eq(Allow));
+    expect_that!(decide(file("write", FileAccess::Write, "/w/a")), eq(Ask));
+    // An edit that deletes a file meets the delete rules.
+    let patch = Action::Tool {
+        tool: "edit".to_owned(),
+        files: vec![
+            FileUse {
+                access: FileAccess::Write,
+                path: "/w/a".to_owned(),
+            },
+            FileUse {
+                access: FileAccess::Delete,
+                path: "/w/b".to_owned(),
+            },
+        ],
+    };
+    expect_that!(decide(patch), eq(Deny));
+    expect_that!(decide(tool("mcp:github/search")), eq(Allow));
+    expect_that!(decide(tool("mcp:agentmux/prune")), eq(Defer));
+    expect_that!(decide(file("search", FileAccess::Search, "/w")), eq(Defer));
+    Ok(())
+}
+
+/// An example names every access a tool makes to its file, so an edit's example reads and
+/// writes as the edit itself does.
+#[gtest]
+fn tool_examples_name_each_access() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [[rule]]
+        access = "read"
+        when = "inside(home)"
+        then = "ask"
+        examples = [
+          { tool = "edit", access = ["read", "write"], path = "/h/.netrc", expect = "ask" },
+          { tool = "edit", access = "write", path = "/h/.netrc", expect = "harness" },
+        ]
+    "#})?;
+    let failures: Vec<String> = policy
+        .check_examples()
+        .into_iter()
+        .map(|failure| failure.command)
+        .collect();
+    expect_that!(failures, is_empty());
     Ok(())
 }

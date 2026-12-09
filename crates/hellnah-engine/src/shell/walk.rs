@@ -204,6 +204,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     /// treats that code as opaque.
     pub(super) fn emit_dynamic_code(&mut self, state: &State, name: &str, args: &[Arg]) {
         let run = Run {
+            tool: None,
             program: Some(Program {
                 name: name.to_owned(),
                 subcommand: crate::models::leading_words(args),

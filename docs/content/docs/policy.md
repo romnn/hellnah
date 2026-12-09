@@ -143,7 +143,8 @@ examples = [
   before the subcommand, so `git -C repo reset --hard` matches too. The subcommand is the one the
   program's model reads: `git stash push` is `git stash`, so a rule names `git stash`, and a git
   command with words after the subcommand, such as `git reset HEAD`, fails the load, since `arg()`
-  reads those. `"*"`, alone, names every program, and file-tool calls too.
+  reads those. `"*"`, alone, names every program a shell command runs; a tool call is a `tool`
+  rule's.
 - **`when`** is one expression over what the call does, such as `git.hard`, `flag("--patch")`,
   `args == ["--help"]` or `read_only`, joined with `&&`, `||` and `!`.
   [Commands `hellnah` reads]({{< ref "commands.md" >}}) lists what each program provides; a name
@@ -194,8 +195,37 @@ examples = [
   **`outside()`** when it is in none of them for certain.
 - An access rule answers `deny` or `ask`; an allow takes evidence about the whole command.
 
-Access rules cover file-tool calls too: Claude Code's `Read` reads its file, `Write`, `Edit`,
-`MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory.
+Access rules cover the files a tool names too: Claude Code's `Read` reads its file, `Write`, `Edit`,
+`MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory,
+and a patch writes or deletes each file it changes.
+
+## Rules on tools
+
+A `[[rule]]` with `tool` covers calls of a harness's own tools, by name:
+
+```toml
+[[rule]]
+tool = ["read", "search", "list", "mcp:github/*"]
+then = "allow"
+examples = [
+  { tool = "read", access = "read", path = "/w/README.md", expect = "allow" },
+  { tool = "mcp:github/get_issue", expect = "allow" },
+  { tool = "web:fetch", expect = "harness" },
+]
+```
+
+- **`tool`** is a name, or a list of them, each of which may hold `*`, `?` and `[…]`. The names
+  are the same in every harness:
+  - `read`, `write`, `edit`, `search` and `list` for the file tools: Claude Code's `Read`;
+    `Write`; `Edit`, `MultiEdit`, `NotebookEdit`, and Codex's and OpenCode's patches; `Grep`; and
+    `Glob` and `LS`, with OpenCode's and pi's tools of the same kind and agy's `write_file`. An
+    edit reads the file it changes as well as writing it;
+  - `mcp:<server>/<tool>` for an MCP tool, in Claude Code;
+  - `web:fetch` and `web:search` for Claude Code's `WebFetch` and `WebSearch`.
+- A tool rule decides by the name alone, so it takes no `when` or `else`.
+- An allow needs a tool rule that allows the tool, and no access rule that denies or asks about a
+  file it names. A tool no rule names is left to the harness.
+- An allow of a tool needs no `programs`, since a tool runs no file.
 
 ## Allowing what only reads
 
@@ -339,9 +369,6 @@ given. An example catches a misspelled option only when its expected answer depe
 alone: with `flag("--sqaush", "--delete-branch")`, an example that gives both options still
 reaches `then` through `--delete-branch`. Give each option its own example.
 
-On a file-tool call, a `"*"` rule's `flag()`, `arg()` and `dynamic_code` are false, `flags` is empty,
-`value()` is `""` and `args` is unknown.
-
 When `hellnah` cannot work out a value, such as whether `git push "$branch"` forces, the value is
 unknown, and so is the condition unless the rest settles it: `false && unknown` is false. A deny or
 ask then asks, when the call surely runs the command the rule names and only `when` is unknown,
@@ -352,7 +379,8 @@ it.
 ## Examples
 
 `examples` hold calls as an agent would write them, each with the answer the rule alone gives it,
-or `harness` for none: a `command`, or an `access` and a `path` for a file tool. A rule needs an
+or `harness` for none: a `command`, or a `tool`, with the `path` of the file a file tool names and
+its `access`, or a list of them, as an edit's `["read", "write"]`. A rule needs an
 example that surely reaches `then`, and one that reaches `else` if it has one. They run when you
 run `hellnah test`, in a fixed context: working directory and workspace `/w`, home `/h`, `PATH`
 set to `/usr/bin:/bin`, `SHELL` to `/bin/bash`, and an empty filesystem unless the policy declares
