@@ -2075,198 +2075,34 @@ fn a_script_runs_where_the_interpreter_finds_it() -> Result<()> {
     Ok(())
 }
 
-/// A write reaches a file through every name it has, so after one through a hard link, or to
-/// the interpreter a script names, the program is no longer known to be the one `programs`
-/// trusts, while a write to another file leaves it trusted.
-/// A write the walk cannot place reaches only files with another name, unless the command may
-/// have made that name first.
+/// A program a step's words rewrite is no longer the file `programs` trusts, while a write to
+/// another path leaves it trusted (ADR 20, G4).
 #[gtest]
-fn a_write_reaches_every_name_of_its_file() -> Result<()> {
-    // `tool-copy` and `alias`, a symlink to it, name the trusted `tool`, and `py` names the
-    // interpreter of the trusted `script` and the program env finds for `envy` and for `envl`,
-    // whose `env-local` is a hard link to env, `py2` names a second `python3` later on `PATH`,
-    // and `sh-copy` names `/bin/sh`, while `git` and `one` have one name each. `pipe` is a
-    // FIFO.
-    let runs = indoc! {r##"
+fn a_named_write_untrusts_a_program() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
         [settings]
         programs = ["/usr/bin/*", "/w/bin/*"]
 
         [fixture]
-        executables = [
-          "/usr/bin/bash", "/usr/bin/cp", "/usr/bin/env", "/usr/bin/git", "/usr/bin/helper",
-          "/usr/bin/ln", "/usr/bin/mkdir", "/usr/bin/python3", "/usr/bin/rm", "/usr/bin/tee",
-          "/bin/python3", "/bin/sh", "/w/bin/tool", "/w/bin/one",
-        ]
-        fifos = ["/w/bin/pipe"]
-        paths = ["/w/replacement", "/w/notes.txt", "/w/d/", "/w/x"]
-        links = { "/w/alias" = "bin/tool-copy" }
-        hardlinks = [
-          ["/w/bin/tool", "/w/bin/tool-copy"],
-          ["/usr/bin/python3", "/w/py"],
-          ["/usr/bin/env", "/usr/local/bin/env-local"],
-          ["/bin/python3", "/w/py2"],
-          ["/bin/sh", "/w/sh-copy"],
-        ]
-
-        [fixture.scripts]
-        "/w/bin/launch" = "#!/usr/bin/python3"
-        "/w/bin/unbuffered" = "#!/usr/bin/python3 -u"
-        "/w/bin/argv0" = "#!/usr/bin/env -a"
-        "/w/bin/envl" = "#!/usr/local/bin/env-local python3"
-        "/w/bin/envy" = "#!/usr/bin/env python3"
-        "/w/bin/envs" = "#!/usr/bin/env -S python3 -u"
-        "/w/bin/nowhere" = "#!/usr/bin/env missing"
-        "/w/bin/envm" = "#!/usr/bin/env my tool"
-        "/w/bin/envsplit" = "#!/usr/bin/env --split"
-        "/w/bin/envis" = "#!/usr/bin/env -iS"
-        "/w/bin/envpath" = "#!/usr/bin/env PATH=tools python3"
+        executables = ["/usr/bin/bash", "/usr/bin/cp", "/w/bin/tool"]
+        paths = ["/w/x", "/w/notes.txt"]
 
         [[rule]]
         command = "*"
         then = "allow"
-    "##};
-    // A script an interpreter runs is judged by where it is, which `programs` holds only while
-    // the file is the one it trusts.
-    let scripts = formatdoc! {r#"
-        {runs}
+
         [[rule]]
         access = "execute"
         when = "outside(programs)"
         then = "ask"
-    "#};
-    let runs = Policy::parse(runs)?;
-    let scripts = Policy::parse(&scripts)?;
-    for (policy, command, expected) in [
-        // Nothing reaches the trusted files.
-        (&runs, "./bin/tool", Allow),
-        (&runs, "./bin/launch", Allow),
-        (&scripts, "bash ./bin/tool", Allow),
-        (&runs, "printf 'echo x\\n' > ./notes.txt; ./bin/tool", Allow),
-        (&runs, "./bin/tool | tee notes.txt", Allow),
-        (&runs, "printf x > ./notes.txt; ./bin/launch", Allow),
-        (&runs, "./bin/envy", Allow),
-        (&runs, "./bin/envl", Allow),
-        // A program no directory on `PATH` holds runs nowhere, while any argument but one short
-        // option cluster or one plain program name may be read differently by kernels and env.
-        (&runs, "./bin/nowhere", Allow),
-        (&runs, "./bin/envs", Defer),
-        (&runs, "./bin/envm", Defer),
-        (&runs, "./bin/envsplit", Defer),
-        (&runs, "./bin/envis", Defer),
-        // An option may take the script's own path as its value, as env's `-a` does, and the
-        // walk models no interpreter's options.
-        (&runs, "./bin/unbuffered", Defer),
-        (&runs, "./bin/argv0 x", Defer),
-        (&runs, "./bin/envpath", Defer),
-        // A write to the program env finds, or to the `/bin/sh` it may run that through, before
-        // or beside the run.
-        (&runs, "printf x > ./py; ./bin/envy", Defer),
-        (&runs, "printf x > ./py; ./bin/envl", Defer),
-        // `execvp` may go on to a later `python3` on `PATH`.
-        (&runs, "printf x > ./py2; ./bin/envy", Defer),
-        (&runs, "printf x > ./sh-copy; ./bin/envy", Defer),
-        (&runs, "printf x > ./sh-copy; ./bin/launch", Allow),
-        (&runs, "./bin/envy | printf x > ./py", Unknown),
-        // An interpreter given a script reads it past its `#!` line.
-        (&scripts, "printf x > ./py; bash ./bin/launch", Allow),
-        // A FIFO a writer feeds is no script `programs` holds.
-        (&scripts, "bash ./bin/pipe", Unknown),
-        // A write through another name of the file that runs.
-        (
-            &runs,
-            "printf 'echo x\\n' > ./bin/tool-copy; ./bin/tool",
-            Defer,
-        ),
-        (&runs, "cp ./replacement ./bin/tool-copy; ./bin/tool", Defer),
-        (
-            &scripts,
-            "printf 'echo x\\n' > ./alias; bash ./bin/tool",
-            Unknown,
-        ),
-        // A name an earlier step made may be a new hard link to anything.
-        (
-            &runs,
-            "ln ./bin/tool ./bin/new && printf 'echo x\\n' > ./bin/new && ./bin/tool",
-            Defer,
-        ),
-        // A write to the interpreter of the script that runs.
-        (&runs, "printf x > ./py; ./bin/launch", Defer),
-        // The same writes beside the run.
-        (
-            &runs,
-            "./bin/tool | printf 'echo x\\n' > ./bin/tool-copy",
-            Unknown,
-        ),
-        (&runs, "./bin/launch | printf x > ./py", Unknown),
-        // `git add .` may change any file in the workspace, which reaches a program with one
-        // name only through its own path, and one with two through either.
-        (&runs, "git add . && git commit -m x", Allow),
-        (&runs, "git add ./d | ./bin/one", Allow),
-        (&runs, "git add . && ./bin/tool", Defer),
-        // Deleting, making a directory and writing a new file give no file another name.
-        (&runs, "rm x && git add -A && git commit -m y", Allow),
-        (&runs, "mkdir -p d && git add . && git commit -m y", Allow),
-        (
-            &runs,
-            "printf x > ./new && git add . && git commit -m y",
-            Allow,
-        ),
-        // A link made before or beside such a change may be a new name of the program.
-        (
-            &runs,
-            "ln /usr/bin/git ./g && printf x > ./g && git status",
-            Defer,
-        ),
-        (
-            &runs,
-            "ln /usr/bin/git ./d/g && git add ./d && git commit -m x",
-            Defer,
-        ),
-        (
-            &runs,
-            "cp -l /usr/bin/git ./d/g && git add ./d && git commit -m y",
-            Defer,
-        ),
-        (&runs, "helper && git add . && git commit -m y", Defer),
-        (
-            &runs,
-            "git add ./d | ln ./bin/one ./d/one | ./bin/one",
-            Unknown,
-        ),
-    ] {
-        expect_that!(
-            outcome(&policy.decide_example(command)),
-            eq(expected),
-            "for {command:?}"
-        );
-    }
-    Ok(())
-}
-
-/// A `PATH` search passes over a file nobody may execute, which a step may make executable
-/// through another name of it, so the search then depends on that file too.
-#[gtest]
-fn a_path_search_reads_the_files_it_passes_over() -> Result<()> {
-    // `/usr/bin/mode`, first on `PATH`, may not be executed, so `mode` runs the trusted
-    // `/bin/mode`, while `mode-copy` is another name of the untrusted `/usr/bin/mode`.
-    let policy = Policy::parse(indoc! {r#"
-        [settings]
-        programs = ["/bin/*"]
-
-        [fixture]
-        executables = ["/bin/chmod", "/bin/mode"]
-        paths = ["/usr/bin/mode", "/w/notes.txt"]
-        hardlinks = [["/usr/bin/mode", "/w/mode-copy"]]
-
-        [[rule]]
-        command = "*"
-        then = "allow"
     "#})?;
     for (command, expected) in [
-        ("mode", Allow),
-        ("chmod u+x ./notes.txt; mode", Allow),
-        ("chmod u+x ./mode-copy; mode", Defer),
-        ("chmod u+x ./mode-copy | mode", Unknown),
+        ("./bin/tool", Allow),
+        ("bash ./bin/tool", Allow),
+        ("printf x > ./bin/tool && bash ./bin/tool", Unknown),
+        ("printf x > ./notes.txt; ./bin/tool", Allow),
+        ("cp ./x ./bin/tool && ./bin/tool", Unknown),
+        ("printf x > ./bin/tool; ./bin/tool", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
@@ -2386,11 +2222,6 @@ impl Filesystem for OneFile {
         })
     }
 
-    /// Every file starts with no `#!` line.
-    fn head(&self, path: &AbsPath, _limit: usize) -> Option<Vec<u8>> {
-        matches!(self.entry(path), Some(Entry::File { .. })).then(Vec::new)
-    }
-
     fn list(&self, path: &AbsPath, _limit: usize) -> Option<Vec<String>> {
         Some(match path.as_str() {
             "/" => vec!["w".to_owned(), "usr".to_owned()],
@@ -2431,10 +2262,6 @@ impl Filesystem for Searchable {
             "/dev/null" => Some(Entry::Device),
             _ => OneFile.entry(path),
         }
-    }
-
-    fn head(&self, path: &AbsPath, limit: usize) -> Option<Vec<u8>> {
-        OneFile.head(path, limit)
     }
 
     fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>> {

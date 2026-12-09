@@ -610,6 +610,68 @@ fn answer(
     }
 }
 
+/// Returns whether an effect acts inside, or outside, the union of the named locations and of
+/// the paths `patterns` hold.
+fn located(
+    predicate: Predicate,
+    names: &[String],
+    patterns: &[String],
+    effect: &Effect,
+    locations: &Locations,
+    fs: &FsView<'_>,
+) -> Truth {
+    // A query reads the walk's view of the filesystem with a budget of its own, so it
+    // cannot spend the walk's, nor another query's.
+    let work = std::cell::Cell::new(0);
+    let own = FsView {
+        fs: fs.fs,
+        changes: fs.changes,
+        work: &work,
+        trace: fs.trace,
+    };
+    let answer = |names: &[String]| {
+        let location = locations.of(names, patterns);
+        if predicate == Predicate::Inside {
+            location.inside(effect, &own)
+        } else {
+            location.outside(effect, &own)
+        }
+    };
+    let truth = answer(names);
+    let script = match &effect.target.object {
+        Place::Exact(path)
+            if names.iter().any(|name| name == crate::policy::PROGRAMS)
+                && effect.kind == EffectKind::Execute
+                && matches!(own.entry_of(path), Some(Entry::File { .. })) =>
+        {
+            path
+        }
+        Place::Exact(_) | Place::Below(_) | Place::Unknown => return truth,
+    };
+    if !own.unchanged(script) {
+        // `programs` holds a file only while no step named it, so an answer about one a
+        // step may have rewritten stands only where `programs` does not decide it.
+        let others: Vec<String> = names
+            .iter()
+            .filter(|name| *name != crate::policy::PROGRAMS)
+            .cloned()
+            .collect();
+        return if answer(others.as_slice()) == truth {
+            truth
+        } else {
+            Truth::Unknown
+        };
+    }
+    // `programs` trusts a file a script's path leads to, as it trusts a program reached
+    // through a link, whatever the path is named. A directory is not trusted, since the
+    // file in it that runs may lead anywhere.
+    if predicate == Predicate::Outside && locations.trusts_program(&effect.target.object) {
+        Truth::No
+    } else {
+        truth
+    }
+}
+
 /// Returns where the words a rule's command names sit among a call's words, or `None` when that
 /// is unclear.
 ///
@@ -646,71 +708,6 @@ fn named_at(texts: &[&str], skip: &[String], leading: usize, surely: bool) -> Op
         at.push(index);
     }
     Some(at)
-}
-
-/// Returns whether an effect acts inside, or outside, the union of the named locations and of
-/// the paths `patterns` hold.
-fn located(
-    predicate: Predicate,
-    names: &[String],
-    patterns: &[String],
-    effect: &Effect,
-    locations: &Locations,
-    fs: &FsView<'_>,
-) -> Truth {
-    // A query reads the walk's view of the filesystem with a budget of its own, so it cannot
-    // spend the walk's, nor another query's.
-    let work = std::cell::Cell::new(0);
-    let own = FsView {
-        fs: fs.fs,
-        changes: fs.changes,
-        work: &work,
-        trace: fs.trace,
-    };
-    let answer = |names: &[String]| {
-        let location = locations.of(names, patterns);
-        if predicate == Predicate::Inside {
-            location.inside(effect, &own)
-        } else {
-            location.outside(effect, &own)
-        }
-    };
-    let truth = answer(names);
-    let runs = match &effect.target.object {
-        Place::Exact(path)
-            if names.iter().any(|name| name == crate::policy::PROGRAMS)
-                && effect.kind == EffectKind::Execute
-                && matches!(own.entry_of(path), Some(Entry::File { .. })) =>
-        {
-            path
-        }
-        Place::Exact(_) | Place::Below(_) | Place::Unknown => return truth,
-    };
-    if !own.reads_as_shown(runs) {
-        // `programs` holds a file only while it is the regular file the filesystem shows, so an
-        // answer about one a step may have changed, or a FIFO a writer feeds, stands only where
-        // `programs` does not decide it.
-        // An interpreter reads a script itself, past its `#!` line, and a file the kernel runs
-        // has its interpreter checked where the walk places the run.
-        let others: Vec<String> = names
-            .iter()
-            .filter(|name| *name != crate::policy::PROGRAMS)
-            .cloned()
-            .collect();
-        return if answer(&others) == truth {
-            truth
-        } else {
-            Truth::Unknown
-        };
-    }
-    // `programs` trusts a file a script's path leads to, as it trusts a program reached
-    // through a link, whatever the path is named. A directory is not trusted, since the
-    // file in it that runs may lead anywhere.
-    if predicate == Predicate::Outside && locations.trusts_program(&effect.target.object) {
-        Truth::No
-    } else {
-        truth
-    }
 }
 
 /// Returns the options the run gives, those before its command and its own, once for each
