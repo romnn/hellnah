@@ -415,9 +415,20 @@ impl Field {
     }
 }
 
-/// Returns the command paths of the gh commands that publish text, such as `pr create`.
-pub(crate) fn publishing_commands() -> impl Iterator<Item = &'static [&'static str]> {
-    PUBLISHING.iter().map(|command| &command.words[..])
+/// Returns the command path of each of gh's own commands, such as `pr create`, and of each
+/// group, such as `pr`.
+pub(crate) fn commands() -> Vec<Vec<&'static str>> {
+    let mut commands: Vec<Vec<&str>> = LEAVES.iter().map(|&leaf| vec![leaf]).collect();
+    for &(group, subcommands) in GROUPS {
+        let path: Vec<&str> = group.split(' ').collect();
+        commands.push(path.clone());
+        for subcommand in subcommands.split_whitespace() {
+            commands.push([path.as_slice(), &[subcommand]].concat());
+        }
+    }
+    commands.sort();
+    commands.dedup();
+    commands
 }
 
 /// Returns the gh command that publishes text a command path starts with, if any.

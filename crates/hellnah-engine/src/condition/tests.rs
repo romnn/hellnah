@@ -1774,14 +1774,19 @@ fn the_reference_lists_every_name_with_its_providers() {
     expect_that!(providers("git.config"), some(eq("every git call")));
     expect_that!(
         providers("git.checkout"),
-        some(eq("every git command but clone, help, init, version"))
+        some(eq(
+            "every git command hellnah knows but clone, help, init, version"
+        ))
     );
     expect_that!(providers("gh.repo"), some(eq("gh pr merge")));
     expect_that!(
         providers("kubectl.reads_secrets"),
-        some(eq("every kubectl command"))
+        some(eq(
+            "every kubectl command hellnah knows, and `kubectl` alone"
+        ))
     );
-    expect_that!(providers("read_only"), some(contains_substring("model")));
+    expect_that!(providers("read_only"), some(contains_substring("\"*\"")));
+    expect_that!(providers("workspace"), some(eq("inside() and outside()")));
     let gh = super::reference(Some("gh"));
     expect_that!(
         gh.iter().any(|line| line.name.starts_with("git.")),

@@ -461,11 +461,13 @@ pub struct Reference {
     pub providers: String,
 }
 
-/// Returns every name and predicate a condition may use, with its type and what provides it:
-/// only those every call has and `program`'s, when one is given.
+/// Returns every name, predicate and location a condition may use, with its type and what
+/// provides it: only those every call has and `program`'s, when one is given.
 ///
 /// The providers come from [`provided`], the list the load checks a condition against, run over
-/// every command a model knows, so the two cannot disagree.
+/// every command each model knows, the program alone, and a word that names none of its
+/// commands, as an alias or a plugin does, so the two cannot disagree.
+#[must_use]
 pub fn reference(program: Option<&str>) -> Vec<Reference> {
     let line = |name: &str, kind: &'static str, providers: &str| Reference {
         name: name.to_owned(),
@@ -476,7 +478,7 @@ pub fn reference(program: Option<&str>) -> Vec<Reference> {
         .iter()
         .map(|&(name, _, kind)| {
             let providers = if name == models::READ_ONLY {
-                "every call of a program hellnah has a model for"
+                "a \"*\" rule, and a rule on a program hellnah has a model for"
             } else {
                 "every call"
             };
@@ -498,76 +500,85 @@ pub fn reference(program: Option<&str>) -> Vec<Reference> {
             "an access rule",
         ),
     ]);
+    for &location in crate::policy::BUILT_IN_LOCATIONS
+        .iter()
+        .chain([&crate::policy::PROGRAMS])
+    {
+        lines.push(line(location, "a location", "inside() and outside()"));
+    }
     for &namespace in NAMESPACES
         .iter()
         .filter(|&&namespace| program.is_none_or(|program| program == namespace))
     {
-        // Every command the model knows, and whether that is all of the program's own.
-        let (commands, own): (Vec<Vec<&str>>, bool) = match namespace {
-            "git" => (
-                models::git::subcommands().map(|word| vec![word]).collect(),
-                true,
-            ),
-            "kubectl" => (
-                models::kubectl::verbs().map(|word| vec![word]).collect(),
-                true,
-            ),
-            _ => (
-                models::gh::publishing_commands()
-                    .map(<[&str]>::to_vec)
-                    .chain([vec!["pr", "merge"]])
-                    .collect(),
-                false,
-            ),
+        let commands: Vec<Vec<&str>> = match namespace {
+            "git" => models::git::subcommands().map(|word| vec![word]).collect(),
+            "kubectl" => models::kubectl::verbs().map(|word| vec![word]).collect(),
+            _ => models::gh::commands(),
         };
-        let rule_on = |words: &[&str]| Named {
-            program: namespace.to_owned(),
-            subcommand: words.iter().map(|&word| word.to_owned()).collect(),
+        let names_of = |words: &[&str]| -> Vec<(String, Type)> {
+            let named = Named {
+                program: namespace.to_owned(),
+                subcommand: words.iter().map(|&word| word.to_owned()).collect(),
+            };
+            let prefix = format!("{namespace}.");
+            provided(&named)
+                .into_iter()
+                .filter(|(name, ..)| name.starts_with(&prefix))
+                .map(|(name, _, kind)| (name, kind))
+                .collect()
         };
-        let prefix = format!("{namespace}.");
-        let mut names: BTreeMap<String, (Type, Vec<String>)> = BTreeMap::new();
+        let mut providers: BTreeMap<String, (Type, Vec<String>)> = BTreeMap::new();
         for words in &commands {
-            for (name, _, kind) in provided(&rule_on(words)) {
-                if name.starts_with(&prefix) {
-                    let entry = names.entry(name).or_insert((kind, Vec::new()));
-                    entry.1.push(words.join(" "));
-                }
+            for (name, kind) in names_of(words) {
+                providers
+                    .entry(name)
+                    .or_insert((kind, Vec::new()))
+                    .1
+                    .push(words.join(" "));
             }
         }
-        // A word that names none of the program's commands, as an alias or a plugin does.
-        let other: Vec<String> = provided(&rule_on(&["an-alias"]))
+        let alone: Vec<String> = names_of(&[]).into_iter().map(|(name, _)| name).collect();
+        let other: Vec<String> = names_of(&["an-alias"])
             .into_iter()
-            .map(|(name, ..)| name)
+            .map(|(name, _)| name)
             .collect();
-        for (name, (kind, providers)) in names {
-            let providers = if !own {
-                providers
-                    .iter()
-                    .map(|words| format!("{namespace} {words}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            } else if providers.len() == commands.len() && other.contains(&name) {
-                format!("every {namespace} call")
-            } else if providers.len() == commands.len() {
-                format!("every {namespace} command")
-            } else if 2 * providers.len() > commands.len() {
-                let missing: Vec<String> = commands
-                    .iter()
-                    .map(|words| words.join(" "))
-                    .filter(|words| !providers.contains(words))
-                    .collect();
-                format!("every {namespace} command but {}", missing.join(", "))
-            } else {
-                providers
-                    .iter()
-                    .map(|words| format!("{namespace} {words}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            lines.push(line(&name, kind.describe(), &providers));
+        for (name, (kind, given)) in providers {
+            let mut text = described(namespace, &commands, &given, other.contains(&name));
+            if alone.contains(&name) && !other.contains(&name) {
+                text.push_str(", and `");
+                text.push_str(namespace);
+                text.push_str("` alone");
+            }
+            lines.push(line(&name, kind.describe(), &text));
         }
     }
     lines
+}
+
+/// Describes the commands of `namespace` that provide a name: `given` of all its `commands`, and
+/// whether any other word does too, as an alias or a plugin does.
+fn described(namespace: &str, commands: &[Vec<&str>], given: &[String], other: bool) -> String {
+    let missing: Vec<String> = commands
+        .iter()
+        .map(|words| words.join(" "))
+        .filter(|words| !given.contains(words))
+        .collect();
+    if missing.is_empty() && other {
+        format!("every {namespace} call")
+    } else if missing.is_empty() {
+        format!("every {namespace} command hellnah knows")
+    } else if missing.len() < given.len() {
+        format!(
+            "every {namespace} command hellnah knows but {}",
+            missing.join(", ")
+        )
+    } else {
+        given
+            .iter()
+            .map(|words| format!("{namespace} {words}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 /// Returns a command as a rule names it.
