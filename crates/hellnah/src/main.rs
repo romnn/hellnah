@@ -84,6 +84,12 @@ enum Command {
         #[arg(long)]
         workspace: Option<PathBuf>,
     },
+    /// Lists every name and predicate a rule's `when` may use, with its type and the calls or
+    /// rules that provide it.
+    Reference {
+        /// Only the names every call has and this program's, such as `git`
+        program: Option<String>,
+    },
     /// Decides each call a log records again with the policy, and lists those whose decision
     /// changed. Exits with 1 when any did, and with 2 when it cannot compare: the policy does
     /// not load, the log cannot be read, or no call in it can be decided again.
@@ -133,6 +139,27 @@ impl Harness {
     }
 }
 
+/// Prints `hellnah reference`, one name a line, in columns.
+fn reference(program: Option<&str>) -> ExitCode {
+    let lines = hellnah_engine::reference(program);
+    let name = lines.iter().map(|line| line.name.chars().count()).max();
+    let kind = lines.iter().map(|line| line.kind.chars().count()).max();
+    let (name, kind) = (name.unwrap_or_default(), kind.unwrap_or_default());
+    let mut out = std::io::stdout().lock();
+    for line in &lines {
+        if writeln!(
+            out,
+            "{:name$}  {:kind$}  {}",
+            line.name, line.kind, line.providers
+        )
+        .is_err()
+        {
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 /// Every harness reads exit status 2 as a block: Claude Code, Codex and agy show stderr to the
 /// agent, and the OpenCode and pi shims block on any status but 0.
 const BLOCKED: u8 = 2;
@@ -158,6 +185,7 @@ fn main() -> ExitCode {
             home,
         ),
         Command::Replay { log } => replay(policy().as_deref().map_err(String::as_str), log),
+        Command::Reference { program } => reference(program.as_deref()),
         Command::Hook {
             harness,
             log_only,

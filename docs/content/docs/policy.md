@@ -254,7 +254,9 @@ Whether a harness gives a command a terminal:
 
 ## Conditions
 
-`when` is one expression in a small, checked part of [CEL](https://cel.dev). It holds:
+`when` is one expression in a small, checked part of [CEL](https://cel.dev). `hellnah reference`
+lists every name and predicate it may use, with its type and the calls that provide it, and
+`hellnah reference git` only those every call has and git's. It holds:
 
 - `&&`, `||`, `!` and parentheses;
 - a program's facts, such as `git.force`, and `read_only` and `dynamic_code`, which every call

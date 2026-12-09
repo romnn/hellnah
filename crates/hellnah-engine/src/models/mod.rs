@@ -12,7 +12,7 @@ mod files;
 mod find;
 pub(crate) mod gh;
 pub(crate) mod git;
-mod kubectl;
+pub(crate) mod kubectl;
 pub(crate) mod options;
 pub(crate) mod published;
 mod readers;

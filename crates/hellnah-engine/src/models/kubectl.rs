@@ -66,6 +66,11 @@ const COMMANDS: &str = "\
     events exec explain expose get help kuberc kustomize label logs options patch plugin \
     port-forward proxy replace rollout run scale set taint top uncordon version wait";
 
+/// Returns kubectl's own commands.
+pub(crate) fn verbs() -> impl Iterator<Item = &'static str> {
+    COMMANDS.split_whitespace()
+}
+
 /// The options of every command, from `kubectl options`.
 ///
 /// The selector and output options of most commands are here too: cobra reads any option

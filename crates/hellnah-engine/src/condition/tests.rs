@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use googletest::prelude::*;
 use indoc::indoc;
@@ -1755,6 +1756,74 @@ fn arg_reads_placed_arguments() {
             truth(source, subject, &lists, shell),
             ok(eq(&expected)),
             "{source} on {shell}"
+        );
+    }
+}
+
+/// `hellnah reference` lists each name with the calls that provide it, worked out from the
+/// list the load checks a condition against, and the docs describe every name it lists.
+#[gtest]
+fn the_reference_lists_every_name_with_its_providers() {
+    let lines = super::reference(None);
+    let providers = |name: &str| {
+        lines
+            .iter()
+            .find(|line| line.name == name)
+            .map(|line| line.providers.as_str())
+    };
+    expect_that!(providers("git.force"), some(eq("git push")));
+    expect_that!(providers("git.config"), some(eq("every git call")));
+    expect_that!(
+        providers("git.checkout"),
+        some(eq(
+            "every git command hellnah knows but clone, help, init, version"
+        ))
+    );
+    expect_that!(providers("gh.repo"), some(eq("gh pr merge")));
+    expect_that!(
+        providers("kubectl.reads_secrets"),
+        some(eq(
+            "every kubectl command hellnah knows, and `kubectl` alone"
+        ))
+    );
+    expect_that!(providers("read_only"), some(contains_substring("\"*\"")));
+    expect_that!(providers("workspace"), some(eq("inside() and outside()")));
+    let gh = super::reference(Some("gh"));
+    expect_that!(
+        gh.iter().any(|line| line.name.starts_with("git.")),
+        eq(false)
+    );
+    let mut table = String::new();
+    for line in &lines {
+        writeln!(
+            table,
+            "| `{}` | {} | {} |",
+            line.name, line.kind, line.providers
+        )
+        .expect("a String takes every write");
+    }
+    // A Windows checkout may end the page's lines with CRLF.
+    let page = include_str!("../../../../docs/content/docs/reference.md").replace("\r\n", "\n");
+    let generated = page.split_once("-->\n").map(|(_, generated)| generated);
+    expect_that!(
+        generated
+            == Some(&format!(
+                "| Name | Type | Provided by |\n| --- | --- | --- |\n{table}"
+            )),
+        eq(true),
+        "docs/content/docs/reference.md differs from `hellnah reference`; its table is:\n{table}"
+    );
+    let docs = [
+        include_str!("../../../../docs/content/docs/policy.md"),
+        include_str!("../../../../docs/content/docs/commands.md"),
+    ]
+    .concat();
+    for line in lines.iter().filter(|line| line.name.contains('.')) {
+        expect_that!(
+            docs.contains(&format!("`{}`", line.name)),
+            eq(true),
+            "{} is not in the docs",
+            line.name
         );
     }
 }

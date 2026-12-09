@@ -1,6 +1,8 @@
 //! The names and predicates a condition may use, each with its type and the subjects that
 //! provide it.
 
+use std::collections::BTreeMap;
+
 use crate::models::{self, published};
 use crate::policy::Named;
 
@@ -446,6 +448,137 @@ fn provided(named: &Named) -> Vec<(String, Name, Type)> {
         .map(|&(name, provided, ty)| (name.to_owned(), provided, ty))
         .chain(namespaced)
         .collect()
+}
+
+/// One line of `hellnah reference`: a name or predicate, its type, and what provides it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reference {
+    /// The name as a condition writes it, or the predicate with its arguments.
+    pub name: String,
+    /// The type of its value, as a load error describes it.
+    pub kind: &'static str,
+    /// The calls or rules that provide it.
+    pub providers: String,
+}
+
+/// Returns every name, predicate and location a condition may use, with its type and what
+/// provides it: only those every call has and `program`'s, when one is given.
+///
+/// The providers come from [`provided`], the list the load checks a condition against, run over
+/// every command each model knows, the program alone, and a word that names none of its
+/// commands, as an alias or a plugin does, so the two cannot disagree.
+#[must_use]
+pub fn reference(program: Option<&str>) -> Vec<Reference> {
+    let line = |name: &str, kind: &'static str, providers: &str| Reference {
+        name: name.to_owned(),
+        kind,
+        providers: providers.to_owned(),
+    };
+    let mut lines: Vec<Reference> = EVERY_CALL
+        .iter()
+        .map(|&(name, _, kind)| {
+            let providers = if name == models::READ_ONLY {
+                "a \"*\" rule, and a rule on a program hellnah has a model for"
+            } else {
+                "every call"
+            };
+            line(name, kind.describe(), providers)
+        })
+        .collect();
+    lines.extend([
+        line("flag(option, …)", Type::Bool.describe(), "a command rule"),
+        line("value(option)", Type::String.describe(), "a command rule"),
+        line("arg(glob, …)", Type::Bool.describe(), "a command rule"),
+        line(
+            "inside(location, …)",
+            Type::Bool.describe(),
+            "an access rule",
+        ),
+        line(
+            "outside(location, …)",
+            Type::Bool.describe(),
+            "an access rule",
+        ),
+    ]);
+    for &location in crate::policy::BUILT_IN_LOCATIONS
+        .iter()
+        .chain([&crate::policy::PROGRAMS])
+    {
+        lines.push(line(location, "a location", "inside() and outside()"));
+    }
+    for &namespace in NAMESPACES
+        .iter()
+        .filter(|&&namespace| program.is_none_or(|program| program == namespace))
+    {
+        let commands: Vec<Vec<&str>> = match namespace {
+            "git" => models::git::subcommands().map(|word| vec![word]).collect(),
+            "kubectl" => models::kubectl::verbs().map(|word| vec![word]).collect(),
+            _ => models::gh::commands(),
+        };
+        let names_of = |words: &[&str]| -> Vec<(String, Type)> {
+            let named = Named {
+                program: namespace.to_owned(),
+                subcommand: words.iter().map(|&word| word.to_owned()).collect(),
+            };
+            let prefix = format!("{namespace}.");
+            provided(&named)
+                .into_iter()
+                .filter(|(name, ..)| name.starts_with(&prefix))
+                .map(|(name, _, kind)| (name, kind))
+                .collect()
+        };
+        let mut providers: BTreeMap<String, (Type, Vec<String>)> = BTreeMap::new();
+        for words in &commands {
+            for (name, kind) in names_of(words) {
+                providers
+                    .entry(name)
+                    .or_insert((kind, Vec::new()))
+                    .1
+                    .push(words.join(" "));
+            }
+        }
+        let alone: Vec<String> = names_of(&[]).into_iter().map(|(name, _)| name).collect();
+        let other: Vec<String> = names_of(&["an-alias"])
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        for (name, (kind, given)) in providers {
+            let mut text = described(namespace, &commands, &given, other.contains(&name));
+            if alone.contains(&name) && !other.contains(&name) {
+                text.push_str(", and `");
+                text.push_str(namespace);
+                text.push_str("` alone");
+            }
+            lines.push(line(&name, kind.describe(), &text));
+        }
+    }
+    lines
+}
+
+/// Describes the commands of `namespace` that provide a name: `given` of all its `commands`, and
+/// whether any other word does too, as an alias or a plugin does.
+fn described(namespace: &str, commands: &[Vec<&str>], given: &[String], other: bool) -> String {
+    let missing: Vec<String> = commands
+        .iter()
+        .map(|words| words.join(" "))
+        .filter(|words| !given.contains(words))
+        .collect();
+    if missing.is_empty() && other {
+        format!("every {namespace} call")
+    } else if missing.is_empty() {
+        format!("every {namespace} command hellnah knows")
+    } else if missing.len() < given.len() {
+        format!(
+            "every {namespace} command hellnah knows but {}",
+            missing.join(", ")
+        )
+    } else {
+        given
+            .iter()
+            .map(|words| format!("{namespace} {words}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 /// Returns a command as a rule names it.

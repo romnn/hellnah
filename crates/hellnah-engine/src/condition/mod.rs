@@ -24,6 +24,7 @@ use cel::{Context, ExecutionError, IdedExpr, Program, Value};
 use check::{Argument, Walk};
 pub(crate) use names::is_built_in;
 use names::{Name, Predicate, PushName};
+pub use names::{Reference, reference};
 
 use crate::execution::{Arg, Effect, EffectKind, Run};
 use crate::fs::Entry;

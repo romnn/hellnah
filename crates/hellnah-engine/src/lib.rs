@@ -36,6 +36,7 @@ mod request;
 mod shell;
 mod truth;
 
+pub use condition::{Reference, reference};
 pub use decision::{Decision, Reason, Verdict};
 pub use engine::decide;
 pub use explain::explain;
