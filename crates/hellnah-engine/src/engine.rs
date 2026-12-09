@@ -99,7 +99,6 @@ pub(crate) fn decide_outcome(
                 transparent: false,
                 repository: None,
                 gh: None,
-                from_path: Vec::new(),
                 published: Vec::new(),
             };
             let mut evaluator = new_evaluator();

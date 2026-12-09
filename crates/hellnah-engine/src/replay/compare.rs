@@ -180,7 +180,6 @@ mod tests {
             transparent: false,
             repository: None,
             gh: None,
-            from_path: Vec::new(),
             published: Vec::new(),
         }))
     }

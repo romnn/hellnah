@@ -61,7 +61,8 @@ plain_variables = ["RUST_LOG", "NO_COLOR", "CI"]
 mode = "log_only"
 ```
 
-- `programs`: the files an allow may run. A policy with an allow rule needs it.
+- `programs`: the files an allow may run. A policy with an allow rule needs it. List only files
+  the agent cannot change without being asked, since an allow trusts whatever is there.
 - `log`: an absolute path, or one under `~/`. `hellnah` logs every call it decides while it is
   set, and [log-only mode]({{< ref "log-only.md" >}}) shows what each line holds.
 - `plain_variables`: variables whose assignment, before a program's name or in the shell, changes
@@ -88,8 +89,7 @@ A rule answers one of three ways:
 
 For each call, the strongest answer wins: a deny if any rule denies, else an ask if any rule asks.
 A call is allowed only when an allow covers every program it runs, every one of those programs is
-a shell builtin or a file in `programs`, and no restriction is left unsettled. gh counts the
-`git` its `PATH` finds among them, since it runs that git to find its repository. A call no rule
+a shell builtin or a file in `programs`, and no restriction is left unsettled. A call no rule
 answers is left to the harness, whose own rules decide.
 
 ## Lists
@@ -264,9 +264,9 @@ Whether a harness gives a command a terminal:
   included, and `git.rebasing`, whether a rebase is in progress in its worktree, for every git
   subcommand but `init`, `clone`, `version` and `help`, which act on no repository they find. git
   itself reports them, read-only, and only a git that `programs` covers is asked. They are unknown
-  after any change, git call that does more than read, or program without a model earlier in the
-  command, as in `cargo test && git push`, and when an option or a `GIT_*` variable points git
-  elsewhere;
+  after a change an earlier step's words name, or a git or gh call earlier in the command that
+  does more than read, as in `git checkout main && git push`, and when an option or a `GIT_*`
+  variable points git elsewhere;
 - `git.config`, the config keys a git call sets, and `git.env`, the variables the command line sets
   for it, both lists of strings, which [Commands]({{< ref "commands.md#facts" >}}) describes;
 - `gh.repo` for `gh pr merge` and `git.repo` for `git push`, the github.com repository the call

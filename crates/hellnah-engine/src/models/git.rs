@@ -260,6 +260,7 @@ pub(super) fn behavior(
     }
     let config = keys_set(&behavior, args, assigned, exported);
     behavior.lists = vec![(CONFIG, config), (ENV, Some(assigned.to_vec()))];
+    behavior.changes_repositories = true;
     behavior
 }
 
