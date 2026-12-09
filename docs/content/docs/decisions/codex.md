@@ -26,6 +26,8 @@ prompt are skipped. Any other escalation goes to them as before.
 approve_escalations = true
 ```
 
+Register the hook for that event too, beside its `PreToolUse` registration:
+
 ```toml {title="~/.codex/config.toml"}
 [[hooks.PermissionRequest]]
 matcher = "^(Bash|apply_patch)$"
@@ -37,8 +39,9 @@ command = "hellnah hook codex"
 
 It is off by default, since an escalated call runs outside the sandbox: an allow vouches for the
 command as written, not for what the program then does, which inside the sandbox the sandbox would
-have bounded. Without the setting, `hellnah` approves no escalation, and leaves each to the
-reviewer or you unless the policy denies or asks about it.
+have bounded. Without the setting, `hellnah` approves no escalation. Either way, a call the policy
+denies or asks about is denied on both events, as Codex cannot ask, and any other escalation goes
+to the reviewer or you.
 
 ## What each decision does
 
