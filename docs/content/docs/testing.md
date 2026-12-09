@@ -48,10 +48,8 @@ examples = [
   `GH_PROMPT_DISABLED`, `SHELL` and `XDG_CONFIG_HOME`, such as
   `environment = { GH_PROMPT_DISABLED = "1" }`;
   `exported`, the names of other environment variables; and `fixture`, the files that exist
-  (`paths`, `executables`, `links`, `devices`, `fifos`, `scripts`, executables with their first
-  line such as `{ "/w/run" = "#!/bin/sh" }`, `files`, files with what they hold such as
-  `{ "/w/msg" = "fix: typo\n" }`, and `hardlinks`, a declared file followed by its other names such
-  as `[["/w/bin/tool", "/w/bin/tool-copy"]]`) and the git `repositories`. Each
+  (`paths`, `executables`, `links`, `devices`, `fifos`, `files`, files with what they hold such as
+  `{ "/w/msg" = "fix: typo\n" }`) and the git `repositories`. Each
   repository is a `worktree` with its `git_dir` when it is not `<worktree>/.git`, its main
   `checkout` when it is not the worktree, and the `head`, `config` and `refs` git reports, such as
   `config = { "remote.origin.url" = "git@github.com:me/app.git" }`.

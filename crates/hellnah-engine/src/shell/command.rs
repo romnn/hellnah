@@ -12,7 +12,7 @@ use crate::execution::{
     Arg, Effect, EffectKind, Execution, GhEnvironment, Identity, Operation, Probe, Program,
     Recursion, Run, Stream, Subcommand, Target,
 };
-use crate::fs::{Entry, FsView, Rewritten, Touched};
+use crate::fs::{Entry, FsView, Touched};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::models::{self, Child, ChildCwd, EffectSpec, Invocation, Link, Shell, Spawn, fallback};
@@ -438,7 +438,7 @@ impl Walker<'_, '_> {
             published: Vec::new(),
         };
         self.emit(&state, &Execution::Run(Box::new(run.clone())));
-        self.record_changes(&mut state, &run.effects, true, false);
+        self.record_changes(&mut state, &run.effects, true);
         state
     }
 
@@ -887,7 +887,7 @@ impl Walker<'_, '_> {
             .iter()
             .filter_map(|link| self.new_link(&state, link))
             .collect();
-        self.record_changes(&mut state, &effects, vouched, behavior.hard_links);
+        self.record_changes(&mut state, &effects, vouched);
         self.note_repositories(&mut state, builtin || vouched && keeps_repositories);
         self.note_scripts(&mut state, &behavior.effects);
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
@@ -956,7 +956,7 @@ impl Walker<'_, '_> {
     }
 
     /// Returns the file a path-named command runs: the object the path resolves to, when it
-    /// is a file every user may execute that runs as the filesystem shows it.
+    /// is a file every user may execute.
     fn executable(&self, state: &State, word: &str) -> Place {
         let view = self.view(state);
         match physical_place(&view, &state.cwd, word, true) {
@@ -964,8 +964,7 @@ impl Walker<'_, '_> {
                 if view.entry_of(&physical)
                     == Some(Entry::File {
                         executable: Truth::Yes,
-                    })
-                    && view.runs_as_shown(&physical, &|name| self.path_files(state, name)) =>
+                    }) =>
             {
                 Place::Exact(physical)
             }
@@ -1122,33 +1121,21 @@ impl Walker<'_, '_> {
 
     /// Looks a command name up in `PATH` as the shell does, returning the object of the first
     /// file there that every user may execute, or unknown when the search depends on
-    /// something the walk does not know, finds nothing, or finds a file that may not run as
-    /// the filesystem shows it.
-    fn locate(&self, state: &State, name: &str) -> Place {
-        let view = self.view(state);
-        match self.search(state, name) {
-            Place::Exact(path)
-                if view.runs_as_shown(&path, &|name| self.path_files(state, name)) =>
-            {
-                Place::Exact(path)
-            }
-            Place::Exact(_) | Place::Below(_) | Place::Unknown => Place::Unknown,
-        }
-    }
-
-    /// Returns the object of the first file in `PATH` named `name` that every user may execute,
-    /// or unknown when the search depends on something the walk does not know or finds
-    /// nothing.
+    /// something the walk does not know or finds nothing.
     ///
-    /// The shell passes over a file nobody may execute, as it passes over a directory, unless a
-    /// step may have changed its mode through another name.
-    fn search(&self, state: &State, name: &str) -> Place {
-        let Some(directories) = self.path_directories(state) else {
+    /// The shell passes over a file nobody may execute, as it passes over a directory.
+    fn locate(&self, state: &State, name: &str) -> Place {
+        if self.path_unknown {
+            return Place::Unknown;
+        }
+        let Value::Literal(path) = self.var(state, "PATH") else {
             return Place::Unknown;
         };
         let view = self.view(state);
-        for directory in directories {
-            let candidate = format!("{directory}/{name}");
+        for directory in path.split(':') {
+            // An empty entry is the working directory.
+            let directory = if directory.is_empty() { "." } else { directory };
+            let candidate = format!("{}/{name}", directory.trim_end_matches('/'));
             let Place::Exact(physical) = physical_place(&view, &state.cwd, &candidate, true) else {
                 return Place::Unknown;
             };
@@ -1156,9 +1143,6 @@ impl Walker<'_, '_> {
                 Some(Entry::File {
                     executable: Truth::Yes,
                 }) => return Place::Exact(physical),
-                Some(Entry::File {
-                    executable: Truth::No,
-                }) if !view.unchanged(&physical) => return Place::Unknown,
                 Some(
                     Entry::Missing
                     | Entry::Directory
@@ -1177,42 +1161,6 @@ impl Walker<'_, '_> {
             }
         }
         Place::Unknown
-    }
-
-    /// Returns every file a directory on `PATH` holds under `name`, any of which `execvp` may
-    /// run, or `None` when that depends on something the walk does not know.
-    fn path_files(&self, state: &State, name: &str) -> Option<Vec<AbsPath>> {
-        let view = self.view(state);
-        let mut files = Vec::new();
-        for directory in self.path_directories(state)? {
-            let Place::Exact(physical) =
-                physical_place(&view, &state.cwd, &format!("{directory}/{name}"), true)
-            else {
-                return None;
-            };
-            match view.entry_of(&physical)? {
-                Entry::Missing | Entry::Directory => {}
-                Entry::File { .. } => files.push(physical),
-                Entry::Device | Entry::Symlink(_) => return None,
-            }
-        }
-        Some(files)
-    }
-
-    /// Returns the directories `PATH` holds, in order, with the working directory for an empty
-    /// entry, or `None` when `PATH` is unknown.
-    fn path_directories(&self, state: &State) -> Option<Vec<String>> {
-        if self.path_unknown {
-            return None;
-        }
-        let Value::Literal(path) = self.var(state, "PATH") else {
-            return None;
-        };
-        let directories = path.split(':').map(|directory| match directory {
-            "" => ".".to_owned(),
-            directory => directory.trim_end_matches('/').to_owned(),
-        });
-        Some(directories.collect())
     }
 
     /// Runs something a program starts, in a process of its own.
@@ -1603,28 +1551,9 @@ impl ProgramRun {
 /// trusts to be the one its model describes. The name as written is not recorded, since
 /// either changes only what the name resolves to.
 impl Walker<'_, '_> {
-    /// Records the paths effects may have changed, here and in the trace, and whether the step
-    /// may have given an existing file another name: where it `links` files, and where its
-    /// program is not one the policy trusts to be the one its model describes.
-    fn record_changes(&self, state: &mut State, effects: &[Effect], vouched: bool, links: bool) {
-        // A change the walk cannot place reaches a file with one link only through a name an
-        // earlier step may have given it, such as with `ln`.
-        let unplaced = if state.changes.added_names() {
-            Rewritten::Any
-        } else {
-            Rewritten::Shared
-        };
-        let changing = effects.iter().filter(|effect| effect.kind.changes());
-        // An effect a model does not describe may make a hard link, and so may one on a path the
-        // walk cannot place.
-        let names = links
-            || !vouched
-            || changing.clone().any(|effect| {
-                effect.kind == EffectKind::Unknown
-                    || !matches!(effect.target.object, Place::Exact(_))
-            });
-        for effect in changing {
-            self.record_rewrite(state, effect, unplaced);
+    /// Records the paths effects may have changed, here and in the trace.
+    fn record_changes(&self, state: &mut State, effects: &[Effect], vouched: bool) {
+        for effect in effects.iter().filter(|effect| effect.kind.changes()) {
             if vouched
                 && effect.operation != Operation::Any
                 && let Place::Exact(path) = &effect.target.object
@@ -1650,40 +1579,6 @@ impl Walker<'_, '_> {
                 }
             }
         }
-        if names {
-            state.changes.add_names();
-        }
-    }
-
-    /// Records, here and in the trace, the file whose bytes or mode an effect may change, which
-    /// every name of the file reads: the file its path leads to, or `unplaced` where the effect
-    /// may reach one the walk cannot name, such as below a directory.
-    ///
-    /// Removing a name leaves the file, and so does a write that makes a name or changes a
-    /// symlink or a directory itself: a model names the files that land inside a directory it
-    /// writes.
-    fn record_rewrite(&self, state: &mut State, effect: &Effect, unplaced: Rewritten) {
-        if effect.kind == EffectKind::Delete {
-            return;
-        }
-        let write = effect.kind == EffectKind::Write;
-        let file = match &effect.target.object {
-            Place::Exact(path) => match self.fs.entry(path) {
-                Some(Entry::Missing | Entry::Device) => return,
-                Some(Entry::Directory) if write && effect.recursion == Recursion::No => return,
-                // A walk through the symlinks in a tree reaches files anywhere.
-                Some(Entry::Directory) if effect.recursion.may_follow_links() => Rewritten::Any,
-                Some(Entry::Symlink(_)) if write => return,
-                Some(Entry::File { .. }) => self
-                    .fs
-                    .identity(path)
-                    .map_or(unplaced, |inode| Rewritten::File(inode.file)),
-                Some(Entry::Directory | Entry::Symlink(_)) | None => unplaced,
-            },
-            Place::Below(_) | Place::Unknown => unplaced,
-        };
-        state.changes.rewrite(file);
-        self.trace.touch(Touched::Rewrite(file));
     }
 }
 

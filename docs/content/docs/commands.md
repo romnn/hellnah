@@ -355,15 +355,7 @@ the harness.
 
 Later steps are decided on the files as the earlier ones leave them. A change `hellnah` cannot
 place is unknown to the steps after it, such as whatever a script may change and a link a failed
-`ln` was to make. A write reaches a file through every name it has, so a program is no longer the
-one `programs` trusts once a step before or beside it may have changed the file through another
-name, such as a hard link, or changed the interpreter its `#!` line names, any file on `PATH` of a
-program name the line passes, such as the `python3` of `#!/usr/bin/env python3`, or `/bin/sh`,
-which may run that program. A `#!` argument other than one program name, such as the `-u` of
-`#!/usr/bin/python3 -u`, is unknown, since an option may take the script's path as its value. A change that may reach a file `hellnah` cannot
-name, such as `git add .`, leaves a program after it unknown when the program's file has another
-name, or when an earlier step may have given it one, as `ln`, `cp -l` and a program without a
-model may. Two limits remain. A program without a model is taken to change only the paths it
-names, so after `helper; cat link/x` the read follows `link` as it was before `helper`. And the
+`ln` was to make. Two limits remain. A program without a model is taken to change only the paths
+it names, so after `helper; cat link/x` the read follows `link` as it was before `helper`. And the
 stages of a pipeline, a background job and a process substitution run at the same time as other
 steps, which may see their changes in either order (#137).

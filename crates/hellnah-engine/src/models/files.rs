@@ -243,12 +243,9 @@ fn cp(args: &[Arg]) -> Behavior {
         return Behavior::nothing();
     }
     let (sources, targets) = landings(&parsed);
-    Behavior {
-        hard_links: parsed.has("link"),
-        ..backups(&parsed)
-            .on_each(EffectKind::Read, &sources, Recursion::No)
-            .on_each(EffectKind::Write, &targets, Recursion::No)
-    }
+    backups(&parsed)
+        .on_each(EffectKind::Read, &sources, Recursion::No)
+        .on_each(EffectKind::Write, &targets, Recursion::No)
 }
 
 /// Returns what `cp`, `mv` or `ln` does before its landings: back up a file it replaces, unless
@@ -365,7 +362,6 @@ fn ln(args: &[Arg]) -> Behavior {
     };
     let mut behavior = backups(&parsed).on_each_link(EffectKind::Write, &targets, Recursion::No);
     if !parsed.has("symbolic") {
-        behavior.hard_links = true;
         return behavior;
     }
     // Several targets land inside the last operand, which comes first among the paths.

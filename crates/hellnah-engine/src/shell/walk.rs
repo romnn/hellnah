@@ -178,7 +178,6 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 touched,
                 Touched::Content { .. }
                     | Touched::Names(_)
-                    | Touched::Rewrite(_)
                     | Touched::Everything
                     | Touched::Repositories
             )
@@ -862,10 +861,8 @@ pub(super) fn with_changes(states: Vec<State>, inner: &Outcomes) -> Vec<State> {
 /// Returns whether a change one part of a command made may change what another part read or
 /// changed: a change to what a path names reaches every path at or below it, every listing that
 /// holds them, and a missing path above it, which it may create; a write reaches only the file,
-/// and the listing of its directory when it may create the file; a rewrite of a file reaches a
-/// run of it through whichever name, and one the walk cannot place a run of a file with another
-/// name, since a name made beside it lies where it changes what paths name; and two changes to
-/// what paths name may land in either order.
+/// and the listing of its directory when it may create the file; and two changes to what paths
+/// name may land in either order.
 fn affects(change: &Touched, other: &Touched) -> bool {
     let overlap = |a: &AbsPath, b: &AbsPath| a.is_at_or_below(b) || b.is_at_or_below(a);
     match (change, other) {
@@ -890,10 +887,9 @@ fn affects(change: &Touched, other: &Touched) -> bool {
             *creates && path.parent() == *directory
         }
         (Touched::Content { path, .. }, Touched::Names(changed)) => path.is_at_or_below(changed),
-        (Touched::Rewrite(changed), Touched::Runs(read)) => changed.reaches(*read),
         (
             Touched::Content { .. } | Touched::Names(_),
-            Touched::Repositories | Touched::Rewrite(_) | Touched::Runs(_) | Touched::Worktree,
+            Touched::Repositories | Touched::Worktree,
         )
         | (Touched::Content { .. }, Touched::Content { .. })
         | (
@@ -902,9 +898,7 @@ fn affects(change: &Touched, other: &Touched) -> bool {
             | Touched::Missing(_)
             | Touched::Listing(_)
             | Touched::Repository
-            | Touched::Worktree
-            | Touched::Rewrite(_)
-            | Touched::Runs(_),
+            | Touched::Worktree,
             _,
         ) => false,
     }
