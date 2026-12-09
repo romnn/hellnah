@@ -680,11 +680,23 @@ fn tests_the_corpus() -> Result<()> {
 fn answers_codex() -> Result<()> {
     let policy = default_policy();
     let hook = ["hook", "codex"];
+    // Codex reads status 2 as a deny, with the reason on stderr.
+    let refused = |output: &Output| {
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
     let deny = run(&hook, &policy, &bash_payload("timeout 5 git push --force"))?;
-    expect_that!(decision(&deny)?, eq("deny"));
+    expect_that!(
+        refused(&deny),
+        (some(eq(&2)), contains_substring("Force pushes"))
+    );
     let ask = run(&hook, &policy, &bash_payload("git reset --hard"))?;
-    expect_that!(decision(&ask)?, eq("deny"));
-    expect_that!(reason(&ask)?, contains_substring("a human must run this"));
+    expect_that!(
+        refused(&ask),
+        (some(eq(&2)), contains_substring("a human must run this"))
+    );
     let silent = run(&hook, &policy, &bash_payload("git status"))?;
     expect_that!(silent.stdout, is_empty());
     // A patch is decided by every file it touches, so one secret among them asks.
@@ -700,15 +712,14 @@ fn answers_codex() -> Result<()> {
         &policy,
         &payload("apply_patch", &serde_json::json!({"command": patch})),
     )?;
-    expect_that!(decision(&patched)?, eq("deny"));
+    expect_that!(refused(&patched).0, some(eq(2)));
     // A malformed payload is denied.
     let malformed = run(
         &hook,
         &policy,
         &payload("apply_patch", &serde_json::json!({})),
     )?;
-    expect_that!(malformed.status.code(), some(eq(0)));
-    expect_that!(decision(&malformed)?, eq("deny"));
+    expect_that!(refused(&malformed).0, some(eq(2)));
     Ok(())
 }
 
@@ -904,6 +915,10 @@ fn shell_call(harness: &str, command: &str) -> serde_json::Value {
 
 /// Returns the decision a hook answer gives in a harness's terms, or `None` for no answer.
 fn answered(harness: &str, output: &Output) -> Result<Option<String>> {
+    // Codex reads status 2 as a deny, with the reason on stderr.
+    if harness == "codex" && output.status.code() == Some(2) {
+        return Ok(Some("deny".to_owned()));
+    }
     if output.stdout.is_empty() {
         return Ok(None);
     }
@@ -968,8 +983,13 @@ fn every_payload_gets_an_answer_in_time() -> Result<()> {
             .ok();
         let output = finish(child, std::time::Duration::from_secs(15))?;
         let shown = format!("case {case} for {harness}: {payload:?}");
-        expect_that!(output.status.code(), some(eq(0)), "{shown}");
         let decision = answered(harness, &output)?;
+        let status = if harness == "codex" && decision.is_some() {
+            2
+        } else {
+            0
+        };
+        expect_that!(output.status.code(), some(eq(status)), "{shown}");
         let decisions: &[&str] = match harness {
             "claude" => &["deny", "ask", "allow"],
             "codex" => &["deny"],
@@ -1014,9 +1034,9 @@ fn the_decision_takes_the_hooks_arguments() -> Result<()> {
     let call = bash_payload("git push --force");
     child.stdin.take().or_fail()?.write_all(call.as_bytes())?;
     let output = finish(child, std::time::Duration::from_secs(15))?;
-    expect_that!(output.status.code(), some(eq(0)));
+    expect_that!(output.status.code(), some(eq(2)));
     expect_that!(
-        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
         contains_substring("Force pushes")
     );
     Ok(())
@@ -1078,12 +1098,11 @@ fn the_log_only_flag_says_what_replaces_it() -> Result<()> {
         &default_policy(),
         &bash_payload("git status"),
     )?;
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    expect_that!(output.status.code(), some(eq(2)));
     expect_that!(
-        stdout,
-        contains_substring("\"permissionDecision\":\"deny\"")
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        contains_substring("[settings.codex]")
     );
-    expect_that!(stdout, contains_substring("[settings.codex]"));
     Ok(())
 }
 
@@ -1190,5 +1209,59 @@ fn a_policy_directory_file_is_never_the_log() -> Result<()> {
         contains_substring("it is the policy")
     );
     expect_that!(std::fs::read_to_string(&rules)?, eq(&text));
+    Ok(())
+}
+
+/// With `approve_escalations`, `hellnah hook codex` approves an escalation the policy allows;
+/// without it, and for `PreToolUse`, an allow prints nothing.
+#[gtest]
+fn approves_codex_escalations_when_asked() -> Result<()> {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policies");
+    std::fs::create_dir_all(&directory)?;
+    let policy = |name: &str, approve: bool| -> Result<PathBuf> {
+        let path = directory.join(format!("{name}.toml"));
+        std::fs::write(
+            &path,
+            format!(
+                "[settings]\nprograms = [\"/usr/bin/*\"]\n[settings.codex]\napprove_escalations = \
+                 {approve}\n\n[[rule]]\ncommand = \"true\"\nthen = \"allow\"\nexamples = \
+                 [{{ command = \"true\", expect = \"allow\" }}]\n"
+            ),
+        )?;
+        Ok(path)
+    };
+    let payload = |event: &str| {
+        serde_json::json!({
+            "hook_event_name": event,
+            "tool_name": "Bash",
+            "tool_input": {"command": "true"},
+            "cwd": "/w",
+        })
+        .to_string()
+    };
+    let approving = policy("approve-escalations", true)?;
+    let output = run(
+        &["hook", "codex"],
+        &approving,
+        &payload("PermissionRequest"),
+    )?;
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    expect_that!(
+        answer
+            .pointer("/hookSpecificOutput/decision/behavior")
+            .and_then(serde_json::Value::as_str),
+        some(eq("allow"))
+    );
+    let output = run(&["hook", "codex"], &approving, &payload("PreToolUse"))?;
+    expect_that!(output.stdout, is_empty());
+    let silent = policy("no-escalations", false)?;
+    let output = run(&["hook", "codex"], &silent, &payload("PermissionRequest"))?;
+    expect_that!(output.stdout, is_empty());
+    // A policy that does not load denies an escalation as it denies any call.
+    let broken = directory.join("broken-escalations.toml");
+    std::fs::write(&broken, "[[rule]]\ncommand = \"true\"\n")?;
+    let output = run(&["hook", "codex"], &broken, &payload("PermissionRequest"))?;
+    expect_that!(output.status.code(), some(eq(2)));
+    expect_that!(output.stdout, is_empty());
     Ok(())
 }

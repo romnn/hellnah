@@ -25,6 +25,19 @@ pub struct HarnessSettings {
     pub mode: Mode,
 }
 
+/// Codex's settings.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodexSettings {
+    /// Whether the hook answers Codex.
+    #[serde(default)]
+    pub mode: Mode,
+    /// Whether the hook approves an escalation the policy allows, so Codex's reviewer or the
+    /// user is not asked about it.
+    #[serde(default)]
+    pub approve_escalations: bool,
+}
+
 /// The policy's settings, each with its default where the policy gives none.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,7 +55,7 @@ pub struct Settings {
     pub claude: HarnessSettings,
     /// Codex's settings.
     #[serde(default)]
-    pub codex: HarnessSettings,
+    pub codex: CodexSettings,
     /// agy's settings.
     #[serde(default)]
     pub agy: HarnessSettings,
@@ -76,16 +89,14 @@ impl Settings {
             ));
         }
         let harnesses = [
-            ("claude", self.claude),
-            ("codex", self.codex),
-            ("agy", self.agy),
-            ("opencode", self.opencode),
-            ("pi", self.pi),
+            ("claude", self.claude.mode),
+            ("codex", self.codex.mode),
+            ("agy", self.agy.mode),
+            ("opencode", self.opencode.mode),
+            ("pi", self.pi.mode),
         ];
         if self.log.is_none()
-            && let Some((name, _)) = harnesses
-                .iter()
-                .find(|(_, settings)| settings.mode == Mode::LogOnly)
+            && let Some((name, _)) = harnesses.iter().find(|(_, mode)| *mode == Mode::LogOnly)
         {
             return Err(format!(
                 "{name}.mode = \"log_only\" needs a `log` file to write to"

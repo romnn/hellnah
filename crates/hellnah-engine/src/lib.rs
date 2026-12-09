@@ -43,8 +43,8 @@ pub use explain::explain;
 pub use fs::{Entry, Filesystem, RealFilesystem};
 pub use path::AbsPath;
 pub use policy::{
-    Case, CorpusFile, ExampleFailure, HarnessSettings, Mode, Policy, PolicyError, PolicyFiles,
-    Settings,
+    Case, CodexSettings, CorpusFile, ExampleFailure, HarnessSettings, Mode, Policy, PolicyError,
+    PolicyFiles, Settings,
 };
 pub use request::{Action, Context, Dialect, Environment, FileAccess, FileUse, REPORTED, Request};
 pub use shell::misread::misread;

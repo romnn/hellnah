@@ -10,9 +10,38 @@ weight: 2
 [Getting started]({{< ref "/docs/getting-started.md#4-register-it-in-log-only-mode" >}}) shows how to
 register it.
 
-Codex's hook can deny a call, but can neither ask nor allow. So in Codex, `hellnah` adds denies and
-their reasons, and Codex's sandbox and its approval prompt or reviewer judge the rest, with no
-execpolicy rules of your own: the policy holds every rule.
+Codex's `PreToolUse` hook can deny a call, but can neither ask nor allow. So in Codex, `hellnah`
+adds denies and their reasons, and Codex's sandbox and its approval prompt or reviewer judge the
+rest, with no execpolicy rules of your own: the policy holds every rule.
+
+## Approving escalations
+
+A call that has to leave the sandbox, such as `git commit` writing `.git`, escalates: Codex asks its
+reviewer model or you. With `approve_escalations` on, `hellnah` answers Codex's `PermissionRequest`
+hook, which fires then, and approves the call when the policy allows it, so the reviewer and the
+prompt are skipped. Any other escalation goes to them as before.
+
+```toml {title="~/.config/hellnah/default.toml"}
+[settings.codex]
+approve_escalations = true
+```
+
+Register the hook for that event too, beside its `PreToolUse` registration:
+
+```toml {title="~/.codex/config.toml"}
+[[hooks.PermissionRequest]]
+matcher = "^(Bash|apply_patch)$"
+
+[[hooks.PermissionRequest.hooks]]
+type = "command"
+command = "hellnah hook codex"
+```
+
+It is off by default, since an escalated call runs outside the sandbox: an allow vouches for the
+command as written, not for what the program then does, which inside the sandbox the sandbox would
+have bounded. Without the setting, `hellnah` approves no escalation. Either way, a call the policy
+denies or asks about is denied on both events, as Codex cannot ask, and any other escalation goes
+to the reviewer or you.
 
 ## What each decision does
 
