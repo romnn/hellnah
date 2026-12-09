@@ -461,9 +461,23 @@ impl Outcomes {
             }
             let mut after = parent.to_vec();
             for state in &mut after {
-                let changes = states.iter().map(|state| &state.changes).chain(ended);
-                for changes in changes {
-                    state.changes.merge(changes);
+                // Each way the child may have ended follows what the parent did before it, and
+                // the parent goes on after any one of them.
+                let mut ends =
+                    states
+                        .iter()
+                        .map(|state| &state.changes)
+                        .chain(ended)
+                        .map(|changes| {
+                            let mut then = state.changes.clone();
+                            then.follow(changes);
+                            then
+                        });
+                if let Some(mut first) = ends.next() {
+                    for other in ends {
+                        first.merge(&other);
+                    }
+                    state.changes = first;
                 }
             }
             dedup(&mut after);

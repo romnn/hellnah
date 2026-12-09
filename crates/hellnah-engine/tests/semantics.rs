@@ -808,6 +808,54 @@ fn names_and_objects_both_match() -> Result<()> {
     Ok(())
 }
 
+/// A link a subshell makes is still there after it, for the steps that run once it succeeded
+/// (ADR 20, G4), while one made on only one branch stays unknown.
+#[gtest]
+fn a_subshell_keeps_the_links_it_made() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        kept = ["/w/docs/content/notes.md"]
+
+        [fixture]
+        paths = ["/w/docs/content/notes.md", "/w/x"]
+        executables = ["/usr/bin/ln", "/usr/bin/head"]
+
+        [[rule]]
+        command = ["ln", "head"]
+        then = "allow"
+
+        [[rule]]
+        access = "read"
+        when = "inside(kept)"
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        ("head ./docs/content/notes.md", Deny),
+        (
+            "(cd ./docs && ln -s ./content ./preview) && head ./docs/preview/notes.md",
+            Deny,
+        ),
+        (
+            "{ cd ./docs && ln -s ./content ./preview; } && head ./preview/notes.md",
+            Deny,
+        ),
+        (
+            "(cd ./docs && ln -s ./content ./preview); head ./docs/preview/x",
+            Unknown,
+        ),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A later path through something an earlier command changed in an unknown way is unknown.
 #[gtest]
 fn changes_invalidate_later_resolution() -> Result<()> {
