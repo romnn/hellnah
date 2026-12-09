@@ -144,6 +144,20 @@ workspace-write sandbox and the prompt rule. The app server reports the reviewer
   `hooks.state."<key>".trusted_hash`, as `/hooks` does, so the scratch `CODEX_HOME` holds a copy of
   [codex/config.toml](harness-contracts/codex/config.toml) rather than a link.
 
+### MCP and web tools
+
+Probed on Codex CLI 0.174.0 with the [MCP stub](harness-contracts/mcp_stub.py) registered in the
+scratch `CODEX_HOME` and the probe hook on `PreToolUse` with matcher `*`:
+
+- **An MCP call reaches no hook.** With the server's `default_tools_approval_mode = "approve"`, the
+  model called `probe/lookup` and it ran, and the hook logged nothing (probed T02). Without it,
+  `codex exec` cancelled the call for want of an approval, and the hook logged nothing either
+  (probed T01).
+- **Web search reaches no hook.** With `web_search = "live"`, the model searched and opened a page,
+  and the hook logged nothing (probed T03), as Codex's hook docs say of its hosted web search.
+
+So in Codex, hellnah can decide neither: MCP and web calls are Codex's own to approve.
+
 ### Failure behavior
 
 Codex fails open on every failure: exit 1, plain text, truncated JSON, an invalid decision value, a timeout and a
