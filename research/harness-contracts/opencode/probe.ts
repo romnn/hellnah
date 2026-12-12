@@ -20,8 +20,7 @@ export default {
   id: "hellnah-probe",
   async setup(ctx: any) {
     log("setup", { location: ctx.location?.directory })
-    if (mode() === "ctx-keys") {
-      log("ctx", Object.keys(ctx))
+    if (mode() === "mcp-list") {
       log("mcp.list", await ctx.mcp.list())
     }
     if (mode() === "setup-throw") throw new Error("probe plugin failed to load")

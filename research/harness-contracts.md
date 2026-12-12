@@ -161,9 +161,11 @@ The stub creates `ran/<id>` when its query is a probe id, so `run.sh` reports wh
   unapproved (probed T15, T17), and a `PermissionRequest` allow ran it (probed T19).
 - **Web search reaches `PreToolUse`** as the tool `webrun`, with `search_query` to search and
   `open` to open a page, by a search result's `ref_id` or a URL, and `response_length` beside
-  either (probed T18). A deny blocks it (probed T20). Codex's description of the tool also
-  documents `image_query`, `click`, `find` and `screenshot`, several of which one call may batch
-  ([web_run_description.md](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/ext/web-search/web_run_description.md)).
+  either (probed T18). A deny blocks it (probed T20). The tool's arguments, `SearchCommands` in
+  [search.rs](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/codex-api/src/search.rs),
+  also declare `literature_search_query`, `image_query`, `click`, `find`, `screenshot`, `finance`,
+  `weather`, `sports` and `time`, each an optional list that one call may batch with others, and
+  Codex ignores any other key.
   The hook docs place Codex's hosted web search outside hook coverage; with `web_search = "live"`
   the search came as `webrun` all the same.
 
@@ -262,7 +264,7 @@ crash all blocked the call (probed A11-*). The output is parsed strictly: an unk
 
 Probed on agy 1.5.30, headless, with agy's own global MCP servers:
 
-- **Every MCP call is `call_mcp_tool`** with `{ServerName, ToolName, Arguments}`, for playwright
+- **A lazy MCP call is `call_mcp_tool`** with `{ServerName, ToolName, Arguments}`, for playwright
   as for micromux (probed A20, A25). Before each call, agy reads the tool's schema with
   `read_file` from `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`, a call of its own
   (probed A20).
@@ -351,7 +353,7 @@ Probed on OpenCode 2.5.1 with the MCP stub in the scratch config:
   rejected by `opencode run` (probed O26).
 - **OpenCode's own tools have namespaces too,** such as `automation`, `opencode.session` and
   `browser`, so `namespace` alone does not mark an MCP tool. `ctx.mcp.list()` returns the MCP
-  servers by their configured name, `{data: [{name, status}]}` (probed with mode `ctx-keys`).
+  servers by their configured name, `{data: [{name, status}]}` (probed with mode `mcp-list`).
   OpenCode registers a server's tools in a namespace that writes every character of that name
   but letters, digits, `_` and `-` as `_` (the 2.5.1 bundle), so the plugin compares the
   namespace with each listed name written that way.

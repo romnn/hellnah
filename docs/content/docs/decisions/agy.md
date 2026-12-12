@@ -7,8 +7,8 @@ weight: 4
 # agy
 
 `hellnah hook agy` answers agy's `PreToolUse` hook for `run_command`, its file tools `read_file`,
-`write_file` and `edit_file`, `search_web`, and `call_mcp_tool`, through which agy calls every MCP
-tool.
+`write_file` and `edit_file`, `search_web`, and `call_mcp_tool`, through which agy calls an MCP
+tool that is not eager.
 [Getting started]({{< ref "/docs/getting-started.md#4-register-it-in-log-only-mode" >}}) shows how to
 register it.
 
@@ -28,7 +28,6 @@ Register it in agy's global hooks file, `~/.gemini/config/hooks.json`. agy skips
   cannot decide within 5 seconds itself.
 - **An MCP call starts with a read.** Before it calls an MCP tool, agy reads the tool's schema from
   `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json` with `read_file`, a call of its own. A rule
-  that denies or asks about reads outside the workspace refuses that read, and the agent may then
-  not make the MCP call.
+  that denies or asks about reads outside the workspace denies or asks about that read too.
 - **An eager MCP tool** is one agy's docs call by its own name, `mcp_<server>_<tool>`, which splits
   more than one way, so `hellnah` leaves it to agy.

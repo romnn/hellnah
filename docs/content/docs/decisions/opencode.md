@@ -27,7 +27,8 @@ OpenCode can only ask about a call it checks itself, and a shell command may get
 Every other call an ask rule matches is denied, with a reason saying that a human must run it. That
 includes every shell command, and a tool called from OpenCode's code mode, where OpenCode calls MCP
 tools unless the server's configuration sets `codemode` to `false`. An allow of a call from code
-mode is left to OpenCode's own rules, which see only the code-mode call around it.
+mode is left to OpenCode's own rules: its check names the tool, but under the id of the code-mode
+call around it, so the plugin cannot apply its answer there.
 
 The plugin names a tool `mcp:<server>/<tool>` only when its namespace is one of the MCP servers
 OpenCode lists, since OpenCode's own tools have namespaces too. A server named like one of those
