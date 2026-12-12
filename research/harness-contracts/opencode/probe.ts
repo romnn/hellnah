@@ -20,6 +20,9 @@ export default {
   id: "hellnah-probe",
   async setup(ctx: any) {
     log("setup", { location: ctx.location?.directory })
+    if (mode() === "mcp-list") {
+      log("mcp.list", await ctx.mcp.list())
+    }
     if (mode() === "setup-throw") throw new Error("probe plugin failed to load")
     await ctx.permission.hook("evaluate", (event: any) => {
       log("permission.evaluate", event)
@@ -42,7 +45,8 @@ export default {
     })
     await ctx.tool.hook("execute.before", (event: any) => {
       log("tool.execute.before", event)
-      if (mode() === "tool-throw") throw new Error("probe tool hook failed")
+      const m = mode()
+      if (m === "tool-throw" || m === `tool-throw:${event.tool}`) throw new Error("probe tool hook failed")
     })
   },
 }

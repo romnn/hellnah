@@ -689,6 +689,36 @@ impl Asked {
     }
 }
 
+/// Returns the call of a tool that names no file, such as `web:fetch`.
+pub(crate) fn tool(name: String) -> Action {
+    Action::Tool {
+        tool: name,
+        files: Vec::new(),
+    }
+}
+
+/// Returns an MCP tool's call from the name `mcp__<server>__<tool>` that Claude Code, Codex and
+/// pi give it.
+///
+/// It is `None` when the name is no MCP tool's, or when its `__` could fall in more than one
+/// place, as in `docs___lookup`.
+pub(crate) fn mcp_named(name: &str) -> Option<Action> {
+    let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
+    if server.ends_with('_') || tool.starts_with('_') || tool.contains("__") {
+        return None;
+    }
+    mcp_tool(server, tool)
+}
+
+/// Returns the call of `tool` on the MCP server `server`, as agy and OpenCode report the pair,
+/// named `mcp:<server>/<tool>`.
+///
+/// It is `None` when either is empty or the server holds a `/`, which would end its name early.
+pub(crate) fn mcp_tool(server: &str, tool: &str) -> Option<Action> {
+    let named = !server.is_empty() && !tool.is_empty() && !server.contains('/');
+    named.then(|| self::tool(format!("mcp:{server}/{tool}")))
+}
+
 /// A payload as a harness's module reads it.
 pub(crate) struct Read {
     /// Which call it is.

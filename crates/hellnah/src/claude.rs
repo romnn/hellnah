@@ -94,13 +94,10 @@ pub(crate) fn request(
             optional("path").unwrap_or_else(|| payload.cwd.clone()),
         ),
         "LS" => Action::file("list", FileAccess::List, required("path")?),
-        "WebFetch" => tool("web:fetch"),
-        "WebSearch" => tool("web:search"),
-        name => match mcp_tool(name) {
-            Some(tool) => Action::Tool {
-                tool,
-                files: Vec::new(),
-            },
+        "WebFetch" => crate::tool("web:fetch".to_owned()),
+        "WebSearch" => crate::tool("web:search".to_owned()),
+        name => match crate::mcp_named(name) {
+            Some(action) => action,
             None => return Ok(None),
         },
     };
@@ -113,27 +110,6 @@ pub(crate) fn request(
         context.aliases = startup.aliases;
     }
     Ok(Asked::new(context, vec![action]))
-}
-
-fn tool(name: &str) -> Action {
-    Action::Tool {
-        tool: name.to_owned(),
-        files: Vec::new(),
-    }
-}
-
-/// Returns an MCP tool's name, `mcp:<server>/<tool>`, from Claude Code's `mcp__<server>__<tool>`,
-/// or `None` when it is no MCP tool or its `__` could fall in more than one place, as in
-/// `docs___lookup`.
-fn mcp_tool(name: &str) -> Option<String> {
-    let rest = name.strip_prefix("mcp__")?;
-    let (server, tool) = rest.split_once("__")?;
-    let one_way = !server.is_empty()
-        && !tool.is_empty()
-        && !server.ends_with('_')
-        && !tool.starts_with('_')
-        && !tool.contains("__");
-    one_way.then(|| format!("mcp:{server}/{tool}"))
 }
 
 /// Returns the answer to print for what a verdict tells, with its final newline, or `None` to

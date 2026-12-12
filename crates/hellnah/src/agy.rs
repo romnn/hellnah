@@ -72,10 +72,23 @@ fn request(payload: &Payload, environment: &Environment) -> Result<Option<Asked>
             },
             optional("Cwd").unwrap_or_else(|| payload.cwd.clone()),
         ),
+        "read_file" => (
+            Action::file("read", FileAccess::Read, required("Path")?),
+            payload.cwd.clone(),
+        ),
         "write_file" => (
             Action::file("write", FileAccess::Write, required("Path")?),
             payload.cwd.clone(),
         ),
+        "edit_file" => (Action::edit(required("Path")?), payload.cwd.clone()),
+        "search_web" => (crate::tool("web:search".to_owned()), payload.cwd.clone()),
+        // agy calls every MCP tool through this one tool, by its server and its name.
+        "call_mcp_tool" => {
+            match crate::mcp_tool(&required("ServerName")?, &required("ToolName")?) {
+                Some(action) => (action, payload.cwd.clone()),
+                None => return Ok(None),
+            }
+        }
         _ => return Ok(None),
     };
     let mut context = Context::reported(cwd, environment);
@@ -157,6 +170,65 @@ mod tests {
         assert!(request(&other, &environment).unwrap().is_none());
         // A tool the adapter knows, without the field it needs, is a malformed payload.
         assert!(request(&command(serde_json::json!({})), &environment).is_err());
+    }
+
+    /// File, web and MCP tools are named as in every harness, from the arguments agy 1.5.30
+    /// sent.
+    #[test]
+    fn names_file_web_and_mcp_tools() {
+        let actions = |name: &str, args: serde_json::Value| {
+            let call = payload(&serde_json::json!({
+                "cwd": "/w",
+                "toolCall": {"name": name, "args": args},
+            }));
+            request(&call, &Environment::default())
+                .unwrap()
+                .map(|asked| asked.actions)
+        };
+        let tool = |name: &str| {
+            Some(vec![Action::Tool {
+                tool: name.to_owned(),
+                files: Vec::new(),
+            }])
+        };
+        assert_eq!(
+            actions(
+                "read_file",
+                serde_json::json!({"Path": "/w/a", "StartLine": 1})
+            ),
+            Some(vec![Action::file(
+                "read",
+                FileAccess::Read,
+                "/w/a".to_owned()
+            )]),
+        );
+        assert_eq!(
+            actions(
+                "edit_file",
+                serde_json::json!({"Path": "/w/a", "Target": "x", "Replacement": "y"}),
+            ),
+            Some(vec![Action::edit("/w/a".to_owned())]),
+        );
+        assert_eq!(
+            actions(
+                "search_web",
+                serde_json::json!({"query": "rust", "domain": "rust-lang.org"})
+            ),
+            tool("web:search"),
+        );
+        let mcp = serde_json::json!({
+            "ServerName": "micromux",
+            "ToolName": "list_sessions",
+            "Arguments": {},
+        });
+        assert_eq!(
+            actions("call_mcp_tool", mcp),
+            tool("mcp:micromux/list_sessions")
+        );
+
+        // A server name with a `/` would read as another server's tool.
+        let slashed = serde_json::json!({"ServerName": "a/b", "ToolName": "c"});
+        assert_eq!(actions("call_mcp_tool", slashed), None);
     }
 
     /// Each decision maps to agy's own, in an answer with exactly the two fields agy accepts.

@@ -60,10 +60,49 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked
             shells: vec![Dialect::Bash, Dialect::Zsh],
         }],
         "apply_patch" => vec![patch(command?)?],
-        _ => return Ok(None),
+        "webrun" => match web_run(&payload.tool_input) {
+            Some(actions) => actions,
+            None => return Ok(None),
+        },
+        name => match crate::mcp_named(name) {
+            Some(action) => vec![action],
+            None => return Ok(None),
+        },
     };
     let context = Context::reported(payload.cwd.clone(), environment);
     Ok(Asked::new(context, actions))
+}
+
+/// Returns the web tools a `webrun` call uses, one for each operation it batches: `web:search`
+/// for a query of Codex's web service, `search_query`, `literature_search_query`, `image_query`,
+/// `finance`, `weather`, `sports` and `time`, and `web:fetch` for `open`, `click`, `find` and
+/// `screenshot`, which each read a page.
+///
+/// An operation that is `null` or an empty list is absent, as Codex reads it.
+/// It is `None` for a field Codex 0.177 does not declare, or one that is no list.
+fn web_run(input: &serde_json::Value) -> Option<Vec<Action>> {
+    let mut actions = Vec::new();
+    for (field, value) in input.as_object()? {
+        let tool = match field.as_str() {
+            "search_query"
+            | "literature_search_query"
+            | "image_query"
+            | "finance"
+            | "weather"
+            | "sports"
+            | "time" => "web:search",
+            "open" | "click" | "find" | "screenshot" => "web:fetch",
+            "response_length" => continue,
+            _ => return None,
+        };
+        match value {
+            serde_json::Value::Null => {}
+            serde_json::Value::Array(operations) if operations.is_empty() => {}
+            serde_json::Value::Array(_) => actions.push(crate::tool(tool.to_owned())),
+            _ => return None,
+        }
+    }
+    Some(actions)
 }
 
 /// Returns the `edit` tool's call for a patch in the format of Codex's `apply_patch`, which
@@ -215,6 +254,70 @@ mod tests {
         assert_eq!(requests(&other, &environment).unwrap(), None);
         // A tool the adapter knows, without its command, is a malformed payload.
         assert!(requests(&payload("Bash", serde_json::json!({})), &environment).is_err());
+    }
+
+    /// MCP calls carry Claude Code's `mcp__<server>__<tool>` names, and `webrun` searches with
+    /// `search_query` and opens a page with `open`, as Codex 0.177 sent them.
+    #[test]
+    fn names_mcp_and_web_calls() {
+        let named = |tool: &str, input: serde_json::Value| {
+            requests(&payload(tool, input), &Environment::default())
+                .unwrap()
+                .map(|asked| asked.actions)
+        };
+        let tools = |names: &[&str]| {
+            Some(
+                names
+                    .iter()
+                    .map(|name| Action::Tool {
+                        tool: (*name).to_owned(),
+                        files: Vec::new(),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            named("mcp__probe__lookup", serde_json::json!({"query": "x"})),
+            tools(&["mcp:probe/lookup"]),
+        );
+        let search = serde_json::json!({
+            "search_query": [{"q": "rust stable version"}],
+            "response_length": "short",
+        });
+        assert_eq!(named("webrun", search), tools(&["web:search"]));
+        let open = serde_json::json!({"open": [{"ref_id": "turn0search5"}]});
+        assert_eq!(named("webrun", open), tools(&["web:fetch"]));
+
+        // A batch is each of its operations, as in Codex's own example.
+        let batch = serde_json::json!({
+            "search_query": [{"q": "Rust 2024 migration guide"}],
+            "find": [{"ref_id": "turn0search0", "pattern": "cargo fix"}],
+        });
+        assert_eq!(named("webrun", batch), tools(&["web:fetch", "web:search"]));
+
+        // Every operation Codex declares is named, by what it does.
+        for (field, tool) in [
+            ("literature_search_query", "web:search"),
+            ("image_query", "web:search"),
+            ("weather", "web:search"),
+            ("click", "web:fetch"),
+            ("screenshot", "web:fetch"),
+        ] {
+            let call = serde_json::json!({ field: [{}] });
+            assert_eq!(named("webrun", call), tools(&[tool]), "{field}");
+        }
+
+        // An operation that is `null` or empty is absent, so this call only searches.
+        let search = serde_json::json!({
+            "search_query": [{"q": "Rust release notes"}],
+            "find": null,
+            "open": [],
+        });
+        assert_eq!(named("webrun", search), tools(&["web:search"]));
+
+        // A field Codex does not declare leaves the whole call to Codex.
+        let unknown = serde_json::json!({"search_query": [{"q": "x"}], "maps": [{"q": "y"}]});
+        assert_eq!(named("webrun", unknown), None);
     }
 
     /// A patch asks about every file it adds, updates, moves or deletes, each in the call's

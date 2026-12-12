@@ -21,8 +21,8 @@ export default function (pi: ExtensionAPI) {
   if (mode() === "load-throw") throw new Error("probe extension failed to load")
   pi.on("tool_call", async (event, ctx) => {
     const m = mode()
-    log("tool_call", { mode: m, toolName: event.toolName, input: event.input, cwd: ctx.cwd, ctxMode: ctx.mode, hasUI: ctx.hasUI })
-    if (m === "block") return { block: true, reason: "probe block" }
+    log("tool_call", { mode: m, event, cwd: ctx.cwd, ctxMode: ctx.mode, hasUI: ctx.hasUI })
+    if (m === "block" || m === `block:${event.toolName}`) return { block: true, reason: "probe block" }
     if (m === "throw") throw new Error("probe extension failed")
     if (m === "confirm" || m === "confirm-timeout") {
       const options = m === "confirm-timeout" ? { timeout: 3000 } : undefined

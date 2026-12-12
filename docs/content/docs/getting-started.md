@@ -117,7 +117,7 @@ missing.
 {{< tab name="codex" label="Codex" >}}
 ```toml {title="~/.codex/config.toml"}
 [[hooks.PreToolUse]]
-matcher = "^(Bash|apply_patch)$"
+matcher = "^(Bash|apply_patch|webrun|mcp__.*)$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
@@ -143,7 +143,7 @@ curl -fsSL -o ~/.config/opencode/plugins/hellnah.ts \
   "hellnah": {
     "PreToolUse": [
       {
-        "matcher": "run_command|write_file",
+        "matcher": "run_command|read_file|write_file|edit_file|search_web|call_mcp_tool",
         "hooks": [
           {
             "type": "command",

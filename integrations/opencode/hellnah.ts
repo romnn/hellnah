@@ -20,11 +20,11 @@ const ARGS = ["hook", "opencode"]
 // How long hellnah may take before the call is blocked; OpenCode does not bound a hook itself.
 const TIMEOUT_MS = 10_000
 
-// The tools whose every call reaches `permission.evaluate` with the call's own id, so an ask
-// can be shown there.
+// The tools whose every direct call reaches `permission.evaluate` with the call's own id, so an
+// ask can be shown there, as an MCP server's tool can too.
 // A shell call may have no check at all, as `cd dir` has none, so asking about a shell call, or
 // any other, denies it instead.
-const ASKED_BY_ID = new Set(["read", "write", "edit", "patch", "glob", "grep"])
+const ASKED_BY_ID = new Set(["read", "write", "edit", "patch", "glob", "grep", "webfetch", "websearch"])
 
 type Decision = "always_deny" | "ask_user" | "allow" | "let_harness_decide" | "defer"
 
@@ -35,6 +35,8 @@ interface Answer {
 
 interface ToolEvent {
   tool: string
+  // The tool as OpenCode registers it: an MCP server's tool is `name` in the server's namespace.
+  info?: { name?: string; options?: { namespace?: string } }
   input: Record<string, unknown>
   sessionID: string
   messageID: string
@@ -56,6 +58,7 @@ interface PluginContext {
     hook(name: "execute.after", handler: (event: ToolEvent) => void): Promise<void>
   }
   permission: { hook(name: "evaluate", handler: (event: PermissionEvent) => void): Promise<void> }
+  mcp: { list(): Promise<{ data?: { name: string }[] }> }
 }
 
 const DECISIONS: readonly string[] = ["always_deny", "ask_user", "allow", "let_harness_decide", "defer"]
@@ -127,6 +130,24 @@ function resolveInput(input: Record<string, unknown>, directory: string): Record
   return resolved
 }
 
+// Returns the server and tool of an MCP server's tool, or undefined for any other tool.
+// OpenCode's own tools have namespaces too, such as `automation`, so only a namespace that is
+// a configured MCP server names one; OpenCode's name for it, `<server>_<tool>`, splits more
+// than one way.
+// OpenCode registers a server's tools in its name with every character but letters, digits,
+// `_` and `-` written as `_`, so two servers may share a namespace, which then names neither.
+async function mcpTool(ctx: PluginContext, event: ToolEvent): Promise<{ server: string; tool: string } | undefined> {
+  const namespace = event.info?.options?.namespace
+  const tool = event.info?.name
+  if (namespace === undefined || tool === undefined) {
+    return undefined
+  }
+  const servers = ((await ctx.mcp.list()).data ?? []).filter(
+    (server) => server.name.replace(/[^a-zA-Z0-9_-]/g, "_") === namespace,
+  )
+  return servers.length === 1 ? { server: servers[0].name, tool } : undefined
+}
+
 // Names one call exactly: tool-call ids alone may repeat across messages.
 function key(sessionID: string, messageID: string, id: string): string {
   return JSON.stringify([sessionID, messageID, id])
@@ -141,7 +162,9 @@ export default {
 
     await ctx.tool.hook("execute.before", async (event) => {
       let answer: Answer
+      let mcp: Awaited<ReturnType<typeof mcpTool>>
       try {
+        mcp = await mcpTool(ctx, event)
         answer = await ask({
           tool: event.tool,
           input: resolveInput(event.input, directory),
@@ -149,6 +172,7 @@ export default {
           workspace: directory ? [directory] : [],
           session: event.sessionID,
           id: event.id,
+          mcp,
         })
       } catch (error) {
         throw new Error(`hellnah blocked this call: ${(error as Error).message}`)
@@ -157,11 +181,12 @@ export default {
         throw new Error(answer.reason)
       }
       // Code mode runs calls under another call's id, so only a direct call's checks match.
-      const askable = event.codemode === false && ASKED_BY_ID.has(event.tool)
+      const direct = event.codemode === false
+      const askable = direct && (ASKED_BY_ID.has(event.tool) || mcp !== undefined)
       if (answer.decision === "ask_user" && !askable) {
         throw new Error(`${answer.reason} OpenCode cannot ask about this call, so a human must run it.`)
       }
-      if (answer.decision === "ask_user" || answer.decision === "allow") {
+      if (direct && (answer.decision === "ask_user" || answer.decision === "allow")) {
         verdicts.set(key(event.sessionID, event.messageID, event.id), answer)
       }
     })

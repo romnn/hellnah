@@ -74,7 +74,8 @@ mode = "log_only"
   or `EDITOR`. For any other, the list is your word that it changes nothing.
 - `[settings.<harness>]`, for `claude`, `codex`, `agy`, `opencode` and `pi`: `mode` is `"answer"`,
   the default, or `"log_only"`, which needs `log`. For Codex alone, `approve_escalations = true`
-  approves a call that leaves the sandbox when the policy allows it, as
+  approves a call that leaves the sandbox, or an MCP call Codex would ask about, when the policy
+  allows it, as
   [Codex]({{< ref "decisions/codex.md#approving-escalations" >}}) describes.
 
 The hook's command stays `hellnah hook <harness>` in either mode, so turning log-only mode off is
@@ -220,10 +221,14 @@ examples = [
   are the same in every harness:
   - `read`, `write`, `edit`, `search` and `list` for the file tools: Claude Code's `Read`;
     `Write`; `Edit`, `MultiEdit`, `NotebookEdit`, and Codex's and OpenCode's patches; `Grep`; and
-    `Glob` and `LS`, with OpenCode's and pi's tools of the same kind and agy's `write_file`. An
-    edit reads the file it changes as well as writing it;
-  - `mcp:<server>/<tool>` for an MCP tool, in Claude Code;
-  - `web:fetch` and `web:search` for Claude Code's `WebFetch` and `WebSearch`.
+    `Glob` and `LS`, with OpenCode's and pi's tools of the same kind and agy's `read_file`,
+    `write_file` and `edit_file`. An edit reads the file it changes as well as writing it;
+  - `mcp:<server>/<tool>` for an MCP tool, with the server and the tool as the harness spells
+    them, in every harness;
+  - `web:fetch` for Claude Code's `WebFetch`, OpenCode's `webfetch` and a page Codex's `webrun`
+    opens, clicks, finds text in or screenshots, and `web:search` for Claude Code's `WebSearch`,
+    OpenCode's `websearch`, agy's `search_web` and a search or a lookup, such as the weather,
+    through Codex's `webrun`.
 - A tool rule decides by the name alone, so it takes no `when` or `else`.
 - An allow needs a tool rule that allows the tool, and no access rule that denies or asks about a
   file it names. A tool no rule names is left to the harness.
