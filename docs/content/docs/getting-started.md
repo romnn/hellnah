@@ -10,8 +10,8 @@ This page takes you from installing `hellnah` to a hook that answers every call 
 agent. It takes about ten minutes, and nothing changes for your sessions until the last step.
 
 `hellnah` works with Claude Code, Codex, OpenCode, agy and pi. A call `hellnah` is not sure about
-goes on to the harness's own permission rules, so keep them in place. pi has none, so there such a
-call runs.
+goes on to the harness's own permission rules, so keep them in place until the last step says
+which ones the policy replaces. pi has none, so there such a call runs.
 
 ## 1. Install it
 
@@ -186,15 +186,22 @@ log = "~/.local/state/hellnah/decisions.jsonl"
 mode = "answer"
 ```
 
-Then remove the harness's own command and tool rules, allows included, since the policy holds every
-rule: the harness keeps only the hook registration, its sandbox and its own prompt or reviewer.
-In Codex an allow takes effect only through `approve_escalations`, and in OpenCode a tool called
-from code mode, as MCP tools are by default, keeps OpenCode's own rule;
-[Decisions]({{< ref "decisions" >}}) shows each.
-Once you have, never put it back in log-only mode: the harness would then have no rules at all.
+Then remove each of the harness's own command and tool rules that the policy now covers, allows
+included, so the harness keeps little more than the hook registration, its sandbox and its own
+prompt or reviewer.
+Keep a rule for a call the hook leaves to the harness, such as agy's eager MCP tools or a tool
+called from OpenCode's code mode, and one whose scope a tool rule cannot state, such as Claude
+Code's `WebFetch(domain:example.com)`.
+In Codex, an allow takes effect only with `approve_escalations` and its `PermissionRequest`
+registration, so keep Codex's own allows until both are in place.
+If you registered the hook from an older version of this page, update the registration first: an
+older matcher misses tools `hellnah` has learned since.
+Once you have removed rules, never put the harness back in log-only mode, since it would then lack
+them.
 
 A call the policy denies now stops with the rule's `reason`, which the agent reads. What an ask
-or an allow does depends on the harness; [Decisions]({{< ref "decisions" >}}) shows it for each.
+or an allow does, and which calls each harness leaves to itself, depends on the harness;
+[Decisions]({{< ref "decisions" >}}) shows it for each.
 
 ## Next
 
