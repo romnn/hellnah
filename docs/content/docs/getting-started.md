@@ -10,8 +10,8 @@ This page takes you from installing `hellnah` to a hook that answers every call 
 agent. It takes about ten minutes, and nothing changes for your sessions until the last step.
 
 `hellnah` works with Claude Code, Codex, OpenCode, agy and pi. A call `hellnah` is not sure about
-goes on to the harness's own permission rules, so keep them in place. pi has none, so there such a
-call runs.
+goes on to the harness's own permission rules, so keep them in place until the last step says
+which ones the policy replaces. pi has none, so there such a call runs.
 
 ## 1. Install it
 
@@ -88,7 +88,9 @@ Each harness has its own `[settings.<harness>]` table: `claude`, `codex`, `agy`,
 `pi`. A harness without one is answered. `hellnah` logs every call it decides while `log` is set,
 in log-only mode or not.
 
-Then register the hook:
+Then register the hook. If you registered it from an older version of this page, replace that
+registration with the one below, since an older matcher misses tools `hellnah` has learned since;
+Codex then asks you to trust the hook again.
 
 {{< tabs group="harness" >}}
 {{< tab name="claude" label="Claude Code" >}}
@@ -186,11 +188,21 @@ log = "~/.local/state/hellnah/decisions.jsonl"
 mode = "answer"
 ```
 
-Then remove the harness's own command rules, allows included, since the policy holds every rule.
-Once you have, never put it back in log-only mode: the harness would then have no rules at all.
+Then remove each of the harness's own command and tool rules that the policy now covers, allows
+included, so the harness keeps little more than the hook registration, its sandbox and its own
+prompt or reviewer.
+Keep a rule for a call the hook leaves to the harness, such as agy's eager MCP tools or a tool
+called from OpenCode's code mode, and one whose scope a tool rule cannot state, such as Claude
+Code's `WebFetch(domain:example.com)`.
+In Codex, an allow takes effect only through `approve_escalations`, its `PermissionRequest`
+registration, and a session that sends the call to that hook, which plain `codex exec` does not for
+a shell command, so keep Codex's own allows wherever those do not all hold.
+Once you have removed rules, never put the harness back in log-only mode, since it would then lack
+them.
 
 A call the policy denies now stops with the rule's `reason`, which the agent reads. What an ask
-or an allow does depends on the harness; [Decisions]({{< ref "decisions" >}}) shows it for each.
+or an allow does, and which calls each harness leaves to itself, depends on the harness;
+[Decisions]({{< ref "decisions" >}}) shows it for each.
 
 ## Next
 
