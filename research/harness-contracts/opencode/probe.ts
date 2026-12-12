@@ -20,6 +20,15 @@ export default {
   id: "hellnah-probe",
   async setup(ctx: any) {
     log("setup", { location: ctx.location?.directory })
+    if (mode() === "ctx-keys") {
+      const shape = (o: any) => (o && typeof o === "object" ? Object.keys(o) : typeof o)
+      log("ctx", Object.fromEntries(Object.keys(ctx).map((k) => [k, shape(ctx[k])])))
+      await ctx.tool.hook("execute.before", async () => {
+        const trim = (v: any) => JSON.stringify(v, (k, x) => (k === "description" || k === "input" || k === "output" ? undefined : x)).slice(0, 3000)
+        log("mcp.list", trim(await ctx.mcp.list()))
+        log("tool.list", trim(await ctx.tool.list()))
+      })
+    }
     if (mode() === "setup-throw") throw new Error("probe plugin failed to load")
     await ctx.permission.hook("evaluate", (event: any) => {
       log("permission.evaluate", event)
@@ -42,7 +51,8 @@ export default {
     })
     await ctx.tool.hook("execute.before", (event: any) => {
       log("tool.execute.before", event)
-      if (mode() === "tool-throw") throw new Error("probe tool hook failed")
+      const m = mode()
+      if (m === "tool-throw" || m === `tool-throw:${event.tool}`) throw new Error("probe tool hook failed")
     })
   },
 }

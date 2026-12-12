@@ -2,10 +2,13 @@
 """A stdio MCP server with one inert tool, `lookup`, for the tool-call probes.
 
 It answers `initialize`, `tools/list` and `tools/call` and nothing else. `lookup` echoes its
-query back and touches nothing, so a probe sees only how the harness names and gates the call.
+query back. A query that is a probe id also creates `$PROBE_DIR/ran/<id>`, so `run.sh` reports
+whether the call ran.
 """
 
 import json
+import os
+import re
 import sys
 
 TOOL = {
@@ -31,6 +34,9 @@ def answer(request):
         return {"tools": [TOOL]}
     if method == "tools/call":
         query = request.get("params", {}).get("arguments", {}).get("query", "")
+        if re.fullmatch(r"[A-Za-z0-9-]+", query):
+            probe_dir = os.environ.get("PROBE_DIR", "/mnt/ssd2/cargo-targets/harness-probes")
+            open(os.path.join(probe_dir, "ran", query), "w").close()
         return {"content": [{"type": "text", "text": f"probe lookup: {query}"}]}
     if method == "ping":
         return {}

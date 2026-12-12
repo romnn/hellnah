@@ -5,6 +5,8 @@ What each harness actually does with each answer a pre-tool hook can give, estab
 
 Versions: Claude Code 2.1.332, Codex CLI 0.172.0, agy (Antigravity CLI) 1.5.18, OpenCode 2.4.1, pi 1.6.0, all from
 Homebrew on Linux.
+The MCP and web tool probes of 2026-12-12 ran on Codex CLI 0.177.3, agy 1.5.30, OpenCode 2.5.1 and pi
+1.9.1.
 
 Every claim is marked **probed** with its probe id, **docs** with a link, or **unverified**.
 
@@ -146,17 +148,23 @@ workspace-write sandbox and the prompt rule. The app server reports the reviewer
 
 ### MCP and web tools
 
-Probed on Codex CLI 0.174.0 with the [MCP stub](harness-contracts/mcp_stub.py) registered in the
-scratch `CODEX_HOME` and the probe hook on `PreToolUse` with matcher `*`:
+Probed on Codex CLI 0.177.3 with the [MCP stub](harness-contracts/mcp_stub.py) registered in the
+scratch `CODEX_HOME` and the probe hook on `PreToolUse` and `PermissionRequest` with matcher `*`.
+The stub creates `ran/<id>` when its query is a probe id, so `run.sh` reports whether a call ran.
 
-- **An MCP call reaches no hook.** With the server's `default_tools_approval_mode = "approve"`, the
-  model called `probe/lookup` and it ran, and the hook logged nothing (probed T02). Without it,
-  `codex exec` cancelled the call for want of an approval, and the hook logged nothing either
-  (probed T01).
-- **Web search reaches no hook.** With `web_search = "live"`, the model searched and opened a page,
-  and the hook logged nothing (probed T03), as Codex's hook docs say of its hosted web search.
+- **An MCP call reaches `PreToolUse`** as `tool_name: "mcp__<server>__<tool>"` with the tool's
+  arguments as `tool_input` (probed T12, T13), as in Claude Code.
+- **A deny blocks it** (probed T14).
+- **An ask lets it run,** as for a shell command (probed T16).
+- **An allow works only on `PermissionRequest`.** With no approval mode on the server, the call
+  goes on to `PermissionRequest`, which fires in `codex exec` too; a `PreToolUse` allow left it
+  unapproved (probed T15, T17), and a `PermissionRequest` allow ran it (probed T19).
+- **Web search reaches `PreToolUse`** as the tool `webrun`, with `search_query` to search and
+  `open` to open a page, by a search result's `ref_id` or a URL, and `response_length` beside
+  either (probed T18). A deny blocks it (probed T20).
 
-So in Codex, hellnah can decide neither: MCP and web calls are Codex's own to approve.
+A probe on 2026-12-09 found neither reaching the hook: its scratch config ran the probe hook from
+a worktree that had since been removed, and Codex runs a call whose hook fails to start.
 
 ### Failure behavior
 
@@ -246,6 +254,23 @@ crash all blocked the call (probed A11-*). The output is parsed strictly: an unk
 - File tools: the CLI's file tool is `write_file` with `{Path, Content}`, not the documented `write_to_file`
   (probed A12, A13). It reaches the hook, and `deny` blocks it (probed A12).
 
+### MCP, web and other file tools
+
+Probed on agy 1.5.30, headless, with agy's own global MCP servers:
+
+- **Every MCP call is `call_mcp_tool`** with `{ServerName, ToolName, Arguments}`, for playwright
+  as for micromux (probed A20, A25). No separate eager form appeared. Before each call, agy reads
+  the tool's schema with `read_file` from `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`
+  (probed A20).
+- **`auto_approve` runs an MCP call** that headless agy would otherwise deny (probed A26), and
+  **`deny` blocks it** with "tool call denied by pre-tool hook" (probed A28). The session allow
+  rule `mcp(micromux)` did not let the call run (probed A27), so A28 shows the hook's deny
+  reaching the call, not winning over an allow.
+- **`read_file`** carries `{Path, StartLine?, EndLine?, ByteOffset?}` and **`edit_file`**
+  `{Path, Target, Replacement}` (probed A21, A22).
+- **`search_web`** carries `{query, domain?}` (probed A23). agy has no tool that fetches a URL;
+  asked to fetch one, the model named only `search_web` and the playwright tools (probed A24).
+
 ## OpenCode
 
 OpenCode has no command hook. A server plugin in TypeScript registers three hooks, each with a different view
@@ -295,6 +320,35 @@ The write path for GPT models is the `patch` tool: `tool.execute.before` with th
 `permission.evaluate` with `external_directory` (and `metadata.filepath`) and `edit` (probed O08). `read` produces
 `external_directory` and `read` checks with the path (probed O09).
 
+### OpenCode 2.5.1
+
+The plugin loads on OpenCode 2.5.1 (probed T08, T10), and the shipped plugin answers there: with
+`hellnah` denying, the call was blocked with its reason, and with `hellnah` failing, with "hellnah
+blocked this call" (probed T11). Probes T06 and T07 on 2.4.6 had seen no plugin load because the
+scratch project's plugin was a symlink into a checkout that no longer existed.
+`tool.execute.before` now also carries `info`, the tool as OpenCode registers it:
+`{name, options: {namespace?, codemode, permission?}, id}` (probed T10).
+
+### MCP and web tools
+
+Probed on OpenCode 2.5.1 with the MCP stub in the scratch config:
+
+- **MCP calls run in code mode:** an `execute` call whose code calls `tools.probe.lookup`, then
+  the tool itself as `probe_lookup` with `codemode: true`, whose `info` is `{name: "lookup",
+  options: {namespace: "probe"}}` (probed O20). Its `permission.evaluate` carries the `execute`
+  call's id, not its own, so neither an ask nor an allow can be applied to it by id. A throw from
+  `tool.execute.before` blocks it (probed O23).
+- **OpenCode's own tools have namespaces too,** such as `automation`, `opencode.session` and
+  `browser`, so `namespace` alone does not mark an MCP tool. `ctx.mcp.list()` returns the MCP
+  servers by name, `{data: [{name, status}]}`, and the plugin names a tool `mcp:<server>/<tool>`
+  only when its namespace is one of them (probed with mode `ctx-keys`).
+- **`webfetch`** carries `{url, format}` and **`websearch`** `{query}`, each with a
+  `permission.evaluate` under its own call id (probed O21, O22). A throw blocks `webfetch`
+  (probed O24). Under `"permission": {"webfetch": "ask"}`, `opencode run` rejects the call
+  (probed O25-none), and an `allow` from `permission.evaluate` runs it (probed O25-perm-allow).
+- End to end, the shipped plugin with a policy denying `mcp:probe/*` and allowing `web:fetch`
+  blocked the MCP call and fetched the page past the configured ask (probed E1, E2).
+
 ## pi
 
 pi has no permission system, so `allow` and `let_harness_decide` both mean "run". The pi docs cited below ship in
@@ -324,6 +378,21 @@ Payload, as the extension sees it:
 - `write` carries `{path, content}` (probed P06); `read` `{path, offset?, limit?}` (docs).
 - The shell is `/bin/bash -c`, else `bash` on `PATH`, else `sh`, unless `shellPath` is set (docs, `shell-aliases.md`).
 - User `!` commands go through `user_bash`, not `tool_call` (docs).
+
+### MCP and web tools
+
+pi 1.9.1 has MCP built in, as `builtin:mcp` (docs, `mcp.md`). Probed with the MCP stub in a
+trusted project's `.pi/mcp.json`:
+
+- **A direct MCP call reaches `tool_call`** as `toolName: "mcp__<server>__<tool>"` with the
+  tool's arguments as `input`, and nothing else names the server (probed P20). `{ block: true }`
+  blocks it (probed P22).
+- pi writes every character of the server and tool names but letters, digits and `_` as `_`, and
+  adds a hash suffix to tools whose names then collide (docs, `mcp.md`).
+- A call from a `codemode` script goes through the same `tool_call` handlers, with `toolCallId`
+  `<parent id>/<n>` (docs, `extensions.md`). The codemode probe did not reach the tool, since the
+  model never found it (probed P21).
+- pi has no web tool of its own, and none of the user's extensions adds one.
 
 ## What a project can change about the hooks
 
