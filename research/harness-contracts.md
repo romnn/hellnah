@@ -161,7 +161,11 @@ The stub creates `ran/<id>` when its query is a probe id, so `run.sh` reports wh
   unapproved (probed T15, T17), and a `PermissionRequest` allow ran it (probed T19).
 - **Web search reaches `PreToolUse`** as the tool `webrun`, with `search_query` to search and
   `open` to open a page, by a search result's `ref_id` or a URL, and `response_length` beside
-  either (probed T18). A deny blocks it (probed T20).
+  either (probed T18). A deny blocks it (probed T20). Codex's description of the tool also
+  documents `image_query`, `click`, `find` and `screenshot`, several of which one call may batch
+  ([web_run_description.md](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/ext/web-search/web_run_description.md)).
+  The hook docs place Codex's hosted web search outside hook coverage; with `web_search = "live"`
+  the search came as `webrun` all the same.
 
 A probe on 2026-12-09 found neither reaching the hook: its scratch config ran the probe hook from
 a worktree that had since been removed, and Codex runs a call whose hook fails to start.
@@ -259,13 +263,17 @@ crash all blocked the call (probed A11-*). The output is parsed strictly: an unk
 Probed on agy 1.5.30, headless, with agy's own global MCP servers:
 
 - **Every MCP call is `call_mcp_tool`** with `{ServerName, ToolName, Arguments}`, for playwright
-  as for micromux (probed A20, A25). No separate eager form appeared. Before each call, agy reads
-  the tool's schema with `read_file` from `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`
+  as for micromux (probed A20, A25). Before each call, agy reads the tool's schema with
+  `read_file` from `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`, a call of its own
   (probed A20).
+- **An eager tool,** which a server's configuration marks with `eager`, is called by the name
+  `mcp_<server>_<tool>` ([agy MCP docs](https://antigravity.google/docs/mcp/?tab=cli#eager-loading)),
+  which splits more than one way. It is **unverified**: probing it means editing the global MCP
+  configuration.
 - **`auto_approve` runs an MCP call** that headless agy would otherwise deny (probed A26), and
   **`deny` blocks it** with "tool call denied by pre-tool hook" (probed A28). The session allow
-  rule `mcp(micromux)` did not let the call run (probed A27), so A28 shows the hook's deny
-  reaching the call, not winning over an allow.
+  rule `mcp(micromux)` did not let the call run (probed A27); agy documents a server-wide grant as
+  `mcp(micromux/*)`, so A28 shows the hook's deny reaching the call, not winning over an allow.
 - **`read_file`** carries `{Path, StartLine?, EndLine?, ByteOffset?}` and **`edit_file`**
   `{Path, Target, Replacement}` (probed A21, A22).
 - **`search_web`** carries `{query, domain?}` (probed A23). agy has no tool that fetches a URL;
@@ -338,16 +346,23 @@ Probed on OpenCode 2.5.1 with the MCP stub in the scratch config:
   options: {namespace: "probe"}}` (probed O20). Its `permission.evaluate` carries the `execute`
   call's id, not its own, so neither an ask nor an allow can be applied to it by id. A throw from
   `tool.execute.before` blocks it (probed O23).
+- **With `codemode: false` on the server,** the model calls `probe_lookup` directly, with
+  `codemode: false`, and its `permission.evaluate` carries its own id; an ask applied there was
+  rejected by `opencode run` (probed O26).
 - **OpenCode's own tools have namespaces too,** such as `automation`, `opencode.session` and
   `browser`, so `namespace` alone does not mark an MCP tool. `ctx.mcp.list()` returns the MCP
-  servers by name, `{data: [{name, status}]}`, and the plugin names a tool `mcp:<server>/<tool>`
-  only when its namespace is one of them (probed with mode `ctx-keys`).
+  servers by their configured name, `{data: [{name, status}]}` (probed with mode `ctx-keys`).
+  OpenCode registers a server's tools in a namespace that writes every character of that name
+  but letters, digits, `_` and `-` as `_` (the 2.5.1 bundle), so the plugin compares the
+  namespace with each listed name written that way.
 - **`webfetch`** carries `{url, format}` and **`websearch`** `{query}`, each with a
   `permission.evaluate` under its own call id (probed O21, O22). A throw blocks `webfetch`
   (probed O24). Under `"permission": {"webfetch": "ask"}`, `opencode run` rejects the call
   (probed O25-none), and an `allow` from `permission.evaluate` runs it (probed O25-perm-allow).
 - End to end, the shipped plugin with a policy denying `mcp:probe/*` and allowing `web:fetch`
-  blocked the MCP call and fetched the page past the configured ask (probed E1, E2).
+  blocked the MCP call and fetched the page past the configured ask (probed E1, E2). With
+  `codemode: false` and a policy asking about `mcp:probe/*`, the plugin applied the ask to the
+  direct call's own check, which `opencode run` rejected (probed E3).
 
 ## pi
 

@@ -73,19 +73,27 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked
     Ok(Asked::new(context, actions))
 }
 
-/// Returns the web tools a `webrun` call uses: `web:search` for its `search_query`, and
-/// `web:fetch` for its `open`, which opens a page by URL or by a search result's id.
+/// Returns the web tools a `webrun` call uses, one for each operation it batches: `web:search`
+/// for `search_query` and `image_query`, and `web:fetch` for `open`, `click`, `find` and
+/// `screenshot`, which each read a page.
 ///
-/// It is `None` for a call with any other field but `response_length`, since what that field
-/// does was never probed.
+/// An operation given an empty list does nothing.
+/// It is `None` for a call with any other field but `response_length`, which Codex does not
+/// document.
 fn web_run(input: &serde_json::Value) -> Option<Vec<Action>> {
     let mut actions = Vec::new();
-    for field in input.as_object()?.keys() {
-        match field.as_str() {
-            "search_query" => actions.push(crate::tool("web:search".to_owned())),
-            "open" => actions.push(crate::tool("web:fetch".to_owned())),
-            "response_length" => {}
+    for (field, value) in input.as_object()? {
+        let tool = match field.as_str() {
+            "search_query" | "image_query" => "web:search",
+            "open" | "click" | "find" | "screenshot" => "web:fetch",
+            "response_length" => continue,
             _ => return None,
+        };
+        if value
+            .as_array()
+            .is_none_or(|operations| !operations.is_empty())
+        {
+            actions.push(crate::tool(tool.to_owned()));
         }
     }
     Some(actions)
@@ -274,8 +282,17 @@ mod tests {
         let open = serde_json::json!({"open": [{"ref_id": "turn0search5"}]});
         assert_eq!(named("webrun", open), tools(&["web:fetch"]));
 
-        // A field no probe saw leaves the whole call to Codex.
-        let unknown = serde_json::json!({"search_query": [], "click": [{"id": 1}]});
+        // A batch is each of its operations, as in Codex's own example, and an empty one is
+        // none.
+        let batch = serde_json::json!({
+            "search_query": [{"q": "Rust 2024 migration guide"}],
+            "find": [{"ref_id": "turn0search0", "pattern": "cargo fix"}],
+            "open": [],
+        });
+        assert_eq!(named("webrun", batch), tools(&["web:fetch", "web:search"]));
+
+        // A field Codex does not document leaves the whole call to Codex.
+        let unknown = serde_json::json!({"search_query": [{"q": "x"}], "weather": [{}]});
         assert_eq!(named("webrun", unknown), None);
     }
 

@@ -19,8 +19,10 @@ install it.
 An `allow` rule changes nothing in pi, since every call that `hellnah` does not stop runs.
 
 pi names an MCP tool `mcp__<server>__<tool>`, with every character but letters, digits and `_`
-written as `_`, so a rule names the server `my-docs` as `mcp:my_docs/*`. The extension sees a call
-from a codemode script as it sees a direct one. pi has no web tool of its own.
+written as `_`, so a rule names the server `my-docs` as `mcp:my_docs/*`. A name in which that
+leaves `__` inside the server, as `team--docs` does, splits more than one way, and `hellnah` leaves
+its calls to pi. The extension sees a call from a codemode script as it sees a direct one. pi has no
+web tool of its own.
 
 ## Limits
 

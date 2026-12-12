@@ -704,8 +704,10 @@ pub(crate) fn tool(name: String) -> Action {
 /// place, as in `docs___lookup`.
 pub(crate) fn mcp_named(name: &str) -> Option<Action> {
     let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
-    let one_way = !server.ends_with('_') && !tool.starts_with('_') && !tool.contains("__");
-    one_way.then(|| mcp_tool(server, tool)).flatten()
+    if server.ends_with('_') || tool.starts_with('_') || tool.contains("__") {
+        return None;
+    }
+    mcp_tool(server, tool)
 }
 
 /// Returns the call of `tool` on the MCP server `server`, as agy and OpenCode report the pair,

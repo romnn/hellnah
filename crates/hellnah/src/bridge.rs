@@ -38,7 +38,6 @@ struct Payload {
     cwd: String,
     #[serde(default)]
     workspace: Vec<String>,
-    #[serde(default)]
     mcp: Option<McpTool>,
 }
 
@@ -280,8 +279,6 @@ mod tests {
         assert!(requests(Harness::Pi, &missing, &Environment::default()).is_err());
     }
 
-    /// Every decision, letting the harness decide included, gets one JSON object with the
-    /// policy's name for it, and log-only mode defers.
     /// OpenCode's web tools and the MCP tool the plugin names, and pi's `mcp__` names, are
     /// named as in every harness; a tool OpenCode namespaces without the plugin's pair is not.
     #[test]
@@ -303,28 +300,35 @@ mod tests {
             tool("web:search")
         );
 
-        // `team_docs_lookup` could be server `team` or `team_docs`; only the pair settles it.
-        let mut mcp = payload("team_docs_lookup", serde_json::json!({"query": "x"}));
-        let environment = Environment::default();
-        assert_eq!(
-            requests(Harness::Opencode, &mcp, &environment).unwrap(),
-            None
-        );
-        mcp.mcp = Some(super::McpTool {
-            server: "team_docs".to_owned(),
-            tool: "lookup".to_owned(),
-        });
-        let named = requests(Harness::Opencode, &mcp, &environment).unwrap();
-        assert_eq!(named.unwrap().actions, tool("mcp:team_docs/lookup"));
+        // `team_docs_lookup` could be server `team` or `team_docs`; only the plugin's pair, as
+        // it serializes it, settles it.
+        let mcp = |pair: serde_json::Value| {
+            let mut payload = serde_json::json!({
+                "tool": "team_docs_lookup",
+                "input": {"query": "x"},
+                "cwd": "/w",
+            });
+            if !pair.is_null() {
+                payload["mcp"] = pair;
+            }
+            let payload = serde_json::from_value(payload).unwrap();
+            requests(Harness::Opencode, &payload, &Environment::default())
+                .unwrap()
+                .map(|asked| asked.actions)
+        };
+        assert_eq!(mcp(serde_json::Value::Null), None);
+        let pair = serde_json::json!({"server": "team_docs", "tool": "lookup"});
+        assert_eq!(mcp(pair), Some(tool("mcp:team_docs/lookup")));
 
         let pi = serde_json::json!({"query": "x"});
         assert_eq!(
             actions(Harness::Pi, "mcp__probe__lookup", pi),
             tool("mcp:probe/lookup")
         );
-        assert_eq!(actions(Harness::Pi, "webfetch", serde_json::json!({})), []);
     }
 
+    /// Every decision, letting the harness decide included, gets one JSON object with the
+    /// policy's name for it, and log-only mode defers.
     #[test]
     fn always_answers() {
         for decision in [

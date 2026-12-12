@@ -27,5 +27,8 @@ Register it in agy's global hooks file, `~/.gemini/config/hooks.json`. agy skips
   30 seconds for the hook unless its entry sets another `timeout`, and `hellnah` denies a call it
   cannot decide within 5 seconds itself.
 - **An MCP call starts with a read.** Before it calls an MCP tool, agy reads the tool's schema from
-  `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json` with `read_file`. A rule that denies or asks
-  about reads outside the workspace denies or asks about that read too, and so about the MCP call.
+  `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json` with `read_file`, a call of its own. A rule
+  that denies or asks about reads outside the workspace refuses that read, and the agent may then
+  not make the MCP call.
+- **An eager MCP tool** is one agy's docs call by its own name, `mcp_<server>_<tool>`, which splits
+  more than one way, so `hellnah` leaves it to agy.

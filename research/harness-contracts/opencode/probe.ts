@@ -21,13 +21,8 @@ export default {
   async setup(ctx: any) {
     log("setup", { location: ctx.location?.directory })
     if (mode() === "ctx-keys") {
-      const shape = (o: any) => (o && typeof o === "object" ? Object.keys(o) : typeof o)
-      log("ctx", Object.fromEntries(Object.keys(ctx).map((k) => [k, shape(ctx[k])])))
-      await ctx.tool.hook("execute.before", async () => {
-        const trim = (v: any) => JSON.stringify(v, (k, x) => (k === "description" || k === "input" || k === "output" ? undefined : x)).slice(0, 3000)
-        log("mcp.list", trim(await ctx.mcp.list()))
-        log("tool.list", trim(await ctx.tool.list()))
-      })
+      log("ctx", Object.keys(ctx))
+      log("mcp.list", await ctx.mcp.list())
     }
     if (mode() === "setup-throw") throw new Error("probe plugin failed to load")
     await ctx.permission.hook("evaluate", (event: any) => {

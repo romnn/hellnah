@@ -225,8 +225,8 @@ examples = [
   - `mcp:<server>/<tool>` for an MCP tool, with the server and the tool as the harness spells
     them, in every harness;
   - `web:fetch` for Claude Code's `WebFetch`, OpenCode's `webfetch` and a page Codex's `webrun`
-    opens, and `web:search` for Claude Code's `WebSearch`, OpenCode's `websearch`, agy's
-    `search_web` and a search through Codex's `webrun`.
+    opens, clicks, finds text in or screenshots, and `web:search` for Claude Code's `WebSearch`,
+    OpenCode's `websearch`, agy's `search_web` and a search through Codex's `webrun`.
 - A tool rule decides by the name alone, so it takes no `when` or `else`.
 - An allow needs a tool rule that allows the tool, and no access rule that denies or asks about a
   file it names. A tool no rule names is left to the harness.

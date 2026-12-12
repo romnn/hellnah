@@ -20,7 +20,8 @@ rest, with no execpolicy rules of your own: the policy holds every rule.
 A call that has to leave the sandbox, such as `git commit` writing `.git`, escalates: Codex asks its
 reviewer model or you. With `approve_escalations` on, `hellnah` answers Codex's `PermissionRequest`
 hook, which fires then, and approves the call when the policy allows it, so the reviewer and the
-prompt are skipped. Any other escalation goes to them as before.
+prompt are skipped. The hook also fires for an MCP call that Codex would ask you to approve, which
+an allow of its tool then approves. Any other escalation goes to them as before.
 
 ```toml {title="~/.config/hellnah/default.toml"}
 [settings.codex]
@@ -31,7 +32,7 @@ Register the hook for that event too, beside its `PreToolUse` registration:
 
 ```toml {title="~/.codex/config.toml"}
 [[hooks.PermissionRequest]]
-matcher = "^(Bash|apply_patch|webrun|mcp__.*)$"
+matcher = "^(Bash|apply_patch|mcp__.*)$"
 
 [[hooks.PermissionRequest.hooks]]
 type = "command"
