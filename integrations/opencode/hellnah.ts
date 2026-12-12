@@ -24,7 +24,7 @@ const TIMEOUT_MS = 10_000
 // can be shown there.
 // A shell call may have no check at all, as `cd dir` has none, so asking about a shell call, or
 // any other, denies it instead.
-const ASKED_BY_ID = new Set(["read", "write", "edit", "patch", "glob", "grep"])
+const ASKED_BY_ID = new Set(["read", "write", "edit", "patch", "glob", "grep", "webfetch", "websearch"])
 
 type Decision = "always_deny" | "ask_user" | "allow" | "let_harness_decide" | "defer"
 
@@ -35,6 +35,8 @@ interface Answer {
 
 interface ToolEvent {
   tool: string
+  // The tool as OpenCode registers it: an MCP server's tool is `name` in the server's namespace.
+  info?: { name?: string; options?: { namespace?: string } }
   input: Record<string, unknown>
   sessionID: string
   messageID: string
@@ -56,6 +58,7 @@ interface PluginContext {
     hook(name: "execute.after", handler: (event: ToolEvent) => void): Promise<void>
   }
   permission: { hook(name: "evaluate", handler: (event: PermissionEvent) => void): Promise<void> }
+  mcp: { list(): Promise<{ data?: { name: string }[] }> }
 }
 
 const DECISIONS: readonly string[] = ["always_deny", "ask_user", "allow", "let_harness_decide", "defer"]
@@ -127,6 +130,20 @@ function resolveInput(input: Record<string, unknown>, directory: string): Record
   return resolved
 }
 
+// Returns the server and tool of an MCP server's tool, or undefined for any other tool.
+// OpenCode's own tools have namespaces too, such as `automation`, so only a namespace that is
+// a configured MCP server names one; OpenCode's name for it, `<server>_<tool>`, splits more
+// than one way.
+async function mcpTool(ctx: PluginContext, event: ToolEvent): Promise<{ server: string; tool: string } | undefined> {
+  const server = event.info?.options?.namespace
+  const tool = event.info?.name
+  if (server === undefined || tool === undefined) {
+    return undefined
+  }
+  const servers = (await ctx.mcp.list()).data ?? []
+  return servers.some((configured) => configured.name === server) ? { server, tool } : undefined
+}
+
 // Names one call exactly: tool-call ids alone may repeat across messages.
 function key(sessionID: string, messageID: string, id: string): string {
   return JSON.stringify([sessionID, messageID, id])
@@ -149,6 +166,7 @@ export default {
           workspace: directory ? [directory] : [],
           session: event.sessionID,
           id: event.id,
+          mcp: await mcpTool(ctx, event),
         })
       } catch (error) {
         throw new Error(`hellnah blocked this call: ${(error as Error).message}`)

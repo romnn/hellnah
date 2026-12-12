@@ -18,6 +18,10 @@ install it.
 
 An `allow` rule changes nothing in pi, since every call that `hellnah` does not stop runs.
 
+pi names an MCP tool `mcp__<server>__<tool>`, with every character but letters, digits and `_`
+written as `_`, so a rule names the server `my-docs` as `mcp:my_docs/*`. The extension sees a call
+from a codemode script as it sees a direct one. pi has no web tool of its own.
+
 ## Limits
 
 - **An ask without a human** is blocked. Print mode has no UI, so the dialog answers no at once. In

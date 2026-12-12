@@ -21,9 +21,15 @@ OpenCode can only ask about a call it checks itself, and a shell command may get
 
 - `read`, `write`, `edit` and `patch`
 - `glob` and `grep`
+- `webfetch` and `websearch`
 
 Every other call an ask rule matches is denied, with a reason saying that a human must run it. That
-includes every shell command, and a file tool called from OpenCode's code mode.
+includes every shell command, and a tool called from OpenCode's code mode.
+
+OpenCode calls MCP tools from code mode, so an MCP call that a rule asks about is denied, and one
+that a rule allows is left to OpenCode's own rules, which see only the code-mode call around it.
+The plugin names a tool `mcp:<server>/<tool>` only when its namespace is one of the MCP servers
+OpenCode lists, since OpenCode's own tools have namespaces too.
 
 ## Limits
 

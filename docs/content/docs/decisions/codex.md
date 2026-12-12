@@ -6,7 +6,8 @@ weight: 2
 
 # Codex
 
-`hellnah hook codex` answers Codex's `PreToolUse` hook for shell commands and `apply_patch`.
+`hellnah hook codex` answers Codex's `PreToolUse` hook for shell commands, `apply_patch`, MCP tools
+and `webrun`, Codex's web search and page opener.
 [Getting started]({{< ref "/docs/getting-started.md#4-register-it-in-log-only-mode" >}}) shows how to
 register it.
 
@@ -30,7 +31,7 @@ Register the hook for that event too, beside its `PreToolUse` registration:
 
 ```toml {title="~/.codex/config.toml"}
 [[hooks.PermissionRequest]]
-matcher = "^(Bash|apply_patch)$"
+matcher = "^(Bash|apply_patch|webrun|mcp__.*)$"
 
 [[hooks.PermissionRequest.hooks]]
 type = "command"

@@ -83,9 +83,9 @@ harnesses:
     outcomes:
       always_deny: Blocked.
       ask_user: |
-        A shell command is denied, with a reason saying that a human must run it.
+        A shell command or an MCP call is denied, with a reason saying that a human must run it.
 
-        A file tool's call gets OpenCode's prompt with the reason, except:
+        A file or web tool's call gets OpenCode's prompt with the reason, except:
 
         - `opencode run` rejects the call
         - `opencode run --auto` approves it, which the plugin cannot see

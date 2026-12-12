@@ -9,6 +9,8 @@
 //!
 //! `tool` and `input` are the harness's own tool call, `cwd` its session directory, and
 //! `workspace` the roots the shim trusts; `session` and `id` only name the call in the log.
+//! The OpenCode plugin adds `"mcp": {"server": "...", "tool": "..."}` for a tool of a connected
+//! MCP server, since OpenCode's own name for it, `<server>_<tool>`, splits more than one way.
 //! hellnah answers with exactly one JSON object, `{"decision": "...", "reason": "..."}`, whose
 //! decision is the policy's name for it, or `defer` in log-only mode, which lets the call
 //! through.
@@ -36,6 +38,15 @@ struct Payload {
     cwd: String,
     #[serde(default)]
     workspace: Vec<String>,
+    #[serde(default)]
+    mcp: Option<McpTool>,
+}
+
+/// An MCP tool as OpenCode registers it: the server, and the tool's name on it.
+#[derive(Debug, Deserialize)]
+struct McpTool {
+    server: String,
+    tool: String,
 }
 
 /// Reads a shim's payload, or says why it is none.
@@ -86,6 +97,12 @@ fn requests(
     };
     let mut cwd = payload.cwd.clone();
     let actions = match (harness, payload.tool.as_str()) {
+        (Harness::Opencode, _) if let Some(mcp) = &payload.mcp => {
+            match crate::mcp_tool(&mcp.server, &mcp.tool) {
+                Some(action) => vec![action],
+                None => return Ok(None),
+            }
+        }
         // OpenCode names the shell `/bin/bash` and runs it in the call's `workdir`.
         (Harness::Opencode, "shell") => {
             if let Some(workdir) = optional("workdir") {
@@ -119,6 +136,13 @@ fn requests(
             FileAccess::List,
             optional("path").unwrap_or_else(|| payload.cwd.clone()),
         ),
+        (Harness::Opencode, "webfetch") => vec![crate::tool("web:fetch".to_owned())],
+        (Harness::Opencode, "websearch") => vec![crate::tool("web:search".to_owned())],
+        // pi names an MCP tool as Claude Code does, whether the model or a codemode script calls it.
+        (Harness::Pi, name) => match crate::mcp_named(name) {
+            Some(action) => vec![action],
+            None => return Ok(None),
+        },
         _ => return Ok(None),
     };
     let mut context = Context::reported(cwd, environment);
@@ -147,6 +171,7 @@ mod tests {
             input,
             cwd: "/w".to_owned(),
             workspace: vec!["/w".to_owned()],
+            mcp: None,
         }
     }
 
@@ -257,6 +282,49 @@ mod tests {
 
     /// Every decision, letting the harness decide included, gets one JSON object with the
     /// policy's name for it, and log-only mode defers.
+    /// OpenCode's web tools and the MCP tool the plugin names, and pi's `mcp__` names, are
+    /// named as in every harness; a tool OpenCode namespaces without the plugin's pair is not.
+    #[test]
+    fn names_mcp_and_web_tools() {
+        let tool = |name: &str| {
+            vec![Action::Tool {
+                tool: name.to_owned(),
+                files: Vec::new(),
+            }]
+        };
+        let fetch = serde_json::json!({"url": "https://example.com", "format": "html"});
+        assert_eq!(
+            actions(Harness::Opencode, "webfetch", fetch),
+            tool("web:fetch")
+        );
+        let search = serde_json::json!({"query": "rust"});
+        assert_eq!(
+            actions(Harness::Opencode, "websearch", search),
+            tool("web:search")
+        );
+
+        // `team_docs_lookup` could be server `team` or `team_docs`; only the pair settles it.
+        let mut mcp = payload("team_docs_lookup", serde_json::json!({"query": "x"}));
+        let environment = Environment::default();
+        assert_eq!(
+            requests(Harness::Opencode, &mcp, &environment).unwrap(),
+            None
+        );
+        mcp.mcp = Some(super::McpTool {
+            server: "team_docs".to_owned(),
+            tool: "lookup".to_owned(),
+        });
+        let named = requests(Harness::Opencode, &mcp, &environment).unwrap();
+        assert_eq!(named.unwrap().actions, tool("mcp:team_docs/lookup"));
+
+        let pi = serde_json::json!({"query": "x"});
+        assert_eq!(
+            actions(Harness::Pi, "mcp__probe__lookup", pi),
+            tool("mcp:probe/lookup")
+        );
+        assert_eq!(actions(Harness::Pi, "webfetch", serde_json::json!({})), []);
+    }
+
     #[test]
     fn always_answers() {
         for decision in [

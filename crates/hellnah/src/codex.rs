@@ -60,10 +60,35 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked
             shells: vec![Dialect::Bash, Dialect::Zsh],
         }],
         "apply_patch" => vec![patch(command?)?],
-        _ => return Ok(None),
+        "webrun" => match web_run(&payload.tool_input) {
+            Some(actions) => actions,
+            None => return Ok(None),
+        },
+        name => match crate::mcp_named(name) {
+            Some(action) => vec![action],
+            None => return Ok(None),
+        },
     };
     let context = Context::reported(payload.cwd.clone(), environment);
     Ok(Asked::new(context, actions))
+}
+
+/// Returns the web tools a `webrun` call uses: `web:search` for its `search_query`, and
+/// `web:fetch` for its `open`, which opens a page by URL or by a search result's id.
+///
+/// It is `None` for a call with any other field but `response_length`, since what that field
+/// does was never probed.
+fn web_run(input: &serde_json::Value) -> Option<Vec<Action>> {
+    let mut actions = Vec::new();
+    for field in input.as_object()?.keys() {
+        match field.as_str() {
+            "search_query" => actions.push(crate::tool("web:search".to_owned())),
+            "open" => actions.push(crate::tool("web:fetch".to_owned())),
+            "response_length" => {}
+            _ => return None,
+        }
+    }
+    Some(actions)
 }
 
 /// Returns the `edit` tool's call for a patch in the format of Codex's `apply_patch`, which
@@ -215,6 +240,43 @@ mod tests {
         assert_eq!(requests(&other, &environment).unwrap(), None);
         // A tool the adapter knows, without its command, is a malformed payload.
         assert!(requests(&payload("Bash", serde_json::json!({})), &environment).is_err());
+    }
+
+    /// MCP calls carry Claude Code's `mcp__<server>__<tool>` names, and `webrun` searches with
+    /// `search_query` and opens a page with `open`, as Codex 0.177 sent them.
+    #[test]
+    fn names_mcp_and_web_calls() {
+        let named = |tool: &str, input: serde_json::Value| {
+            requests(&payload(tool, input), &Environment::default())
+                .unwrap()
+                .map(|asked| asked.actions)
+        };
+        let tools = |names: &[&str]| {
+            Some(
+                names
+                    .iter()
+                    .map(|name| Action::Tool {
+                        tool: (*name).to_owned(),
+                        files: Vec::new(),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            named("mcp__probe__lookup", serde_json::json!({"query": "x"})),
+            tools(&["mcp:probe/lookup"]),
+        );
+        let search = serde_json::json!({
+            "search_query": [{"q": "rust stable version"}],
+            "response_length": "short",
+        });
+        assert_eq!(named("webrun", search), tools(&["web:search"]));
+        let open = serde_json::json!({"open": [{"ref_id": "turn0search5"}]});
+        assert_eq!(named("webrun", open), tools(&["web:fetch"]));
+
+        // A field no probe saw leaves the whole call to Codex.
+        let unknown = serde_json::json!({"search_query": [], "click": [{"id": 1}]});
+        assert_eq!(named("webrun", unknown), None);
     }
 
     /// A patch asks about every file it adds, updates, moves or deletes, each in the call's
