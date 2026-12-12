@@ -195,8 +195,8 @@ Keep a rule for a call the hook leaves to the harness, such as agy's eager MCP t
 called from OpenCode's code mode, and one whose scope a tool rule cannot state, such as Claude
 Code's `WebFetch(domain:example.com)`.
 In Codex, an allow takes effect only through `approve_escalations`, its `PermissionRequest`
-registration, and a session that sends the call to that hook, which plain `codex exec` does not, so
-keep Codex's own allows wherever those do not all hold.
+registration, and a session that sends the call to that hook, which plain `codex exec` does not for
+a shell command, so keep Codex's own allows wherever those do not all hold.
 Once you have removed rules, never put the harness back in log-only mode, since it would then lack
 them.
 
