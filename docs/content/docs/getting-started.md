@@ -88,7 +88,9 @@ Each harness has its own `[settings.<harness>]` table: `claude`, `codex`, `agy`,
 `pi`. A harness without one is answered. `hellnah` logs every call it decides while `log` is set,
 in log-only mode or not.
 
-Then register the hook:
+Then register the hook. If you registered it from an older version of this page, replace that
+registration with the one below, since an older matcher misses tools `hellnah` has learned since;
+Codex then asks you to trust the hook again.
 
 {{< tabs group="harness" >}}
 {{< tab name="claude" label="Claude Code" >}}
@@ -192,10 +194,9 @@ prompt or reviewer.
 Keep a rule for a call the hook leaves to the harness, such as agy's eager MCP tools or a tool
 called from OpenCode's code mode, and one whose scope a tool rule cannot state, such as Claude
 Code's `WebFetch(domain:example.com)`.
-In Codex, an allow takes effect only with `approve_escalations` and its `PermissionRequest`
-registration, so keep Codex's own allows until both are in place.
-If you registered the hook from an older version of this page, update the registration first: an
-older matcher misses tools `hellnah` has learned since.
+In Codex, an allow takes effect only through `approve_escalations`, its `PermissionRequest`
+registration, and a session that sends the call to that hook, which plain `codex exec` does not, so
+keep Codex's own allows wherever those do not all hold.
 Once you have removed rules, never put the harness back in log-only mode, since it would then lack
 them.
 
