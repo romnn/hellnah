@@ -186,7 +186,10 @@ log = "~/.local/state/hellnah/decisions.jsonl"
 mode = "answer"
 ```
 
-Then remove the harness's own command rules, allows included, since the policy holds every rule.
+Then remove the harness's own command and tool rules, allows included, since the policy holds every
+rule: the harness keeps only the hook registration, its sandbox and its own prompt or reviewer.
+In Codex an allow takes effect only through `approve_escalations`, and in OpenCode an MCP tool keeps
+OpenCode's own rule, since it runs in code mode; [Decisions]({{< ref "decisions" >}}) shows each.
 Once you have, never put it back in log-only mode: the harness would then have no rules at all.
 
 A call the policy denies now stops with the rule's `reason`, which the agent reads. What an ask
