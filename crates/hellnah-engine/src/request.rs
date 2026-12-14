@@ -55,6 +55,30 @@ pub struct FileUse {
 }
 
 impl Action {
+    /// Returns the call of a tool that names no file, such as an MCP tool, with what it is
+    /// asked, where a web tool's input always holds the key every harness names alike: `url`
+    /// for `web:fetch` and `query` for `web:search`, `null` when it gives none.
+    #[must_use]
+    pub fn named(tool: String, input: serde_json::Value) -> Self {
+        let key = match tool.as_str() {
+            "web:fetch" => Some("url"),
+            "web:search" => Some("query"),
+            _ => None,
+        };
+        let input = match (key, input) {
+            (Some(key), serde_json::Value::Object(mut arguments)) => {
+                arguments.entry(key).or_insert(serde_json::Value::Null);
+                serde_json::Value::Object(arguments)
+            }
+            (_, input) => input,
+        };
+        Self::Tool {
+            tool,
+            files: Vec::new(),
+            input: Some(input),
+        }
+    }
+
     /// Returns a file tool's call on one file.
     #[must_use]
     pub fn file(tool: &str, access: FileAccess, path: String) -> Self {

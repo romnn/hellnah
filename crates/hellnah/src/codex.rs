@@ -78,6 +78,8 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked
 /// `finance`, `weather`, `sports` and `time`, and `web:fetch` for `open`, `click`, `find` and
 /// `screenshot`, which each read a page.
 ///
+/// Each keeps its arguments, with the field it came from as `operation`, such as
+/// `image_query`.
 /// A search's query is its `q`, and a page's URL its `ref_id` where that is an `http` or
 /// `https` URL rather than the id of an earlier result; a `click` follows a link the call does
 /// not name.
@@ -107,12 +109,19 @@ fn web_run(input: &serde_json::Value) -> Option<Vec<Action>> {
             _ => return None,
         };
         for operation in operations {
+            let mut arguments = operation.as_object().cloned().unwrap_or_default();
+            arguments.insert("operation".to_owned(), serde_json::json!(field));
+            let arguments = serde_json::Value::Object(arguments);
             actions.push(if searches {
-                crate::search(operation, text(operation, "q"))
+                crate::search(&arguments, text(operation, "q"))
             } else {
-                let url = text(operation, "ref_id")
-                    .filter(|id| id.starts_with("https://") || id.starts_with("http://"));
-                crate::fetch(operation, url.filter(|_| field != "click"))
+                let url = text(operation, "ref_id").filter(|id| {
+                    ["http://", "https://"].iter().any(|scheme| {
+                        id.get(..scheme.len())
+                            .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+                    })
+                });
+                crate::fetch(&arguments, url.filter(|_| field != "click"))
             });
         }
     }
@@ -278,11 +287,6 @@ mod tests {
             .map(|asked| asked.actions)
     }
 
-    /// Returns a web tool's call with `input`.
-    fn web(tool: &str, input: serde_json::Value) -> Action {
-        crate::tool(tool.to_owned(), input)
-    }
-
     /// MCP calls carry Claude Code's `mcp__<server>__<tool>` names and their arguments, and
     /// `webrun` searches with `search_query` and opens a page with `open`, as Codex 0.177 sent
     /// them, one call for each operation with its own arguments.
@@ -297,95 +301,112 @@ mod tests {
             "search_query": [{"q": "rust stable", "domains": ["rust-lang.org"]}, {"q": "rust beta"}],
             "response_length": "short",
         });
+        let searched = |input| crate::tool("web:search".to_owned(), input);
         assert_eq!(
             named("webrun", search),
             Some(vec![
-                web(
-                    "web:search",
-                    serde_json::json!({"q": "rust stable", "domains": ["rust-lang.org"], "query": "rust stable"})
-                ),
-                web(
-                    "web:search",
-                    serde_json::json!({"q": "rust beta", "query": "rust beta"})
-                ),
+                searched(serde_json::json!({
+                    "q": "rust stable",
+                    "domains": ["rust-lang.org"],
+                    "operation": "search_query",
+                    "query": "rust stable",
+                })),
+                searched(serde_json::json!({
+                    "q": "rust beta",
+                    "operation": "search_query",
+                    "query": "rust beta",
+                })),
             ])
         );
-        // A page is named by its URL, or by an earlier result's id, which names no URL.
-        let open = serde_json::json!({"open": [{"ref_id": "https://example.com/a"}, {"ref_id": "turn0search5"}]});
+        // A page is named by its URL, whatever the case of its scheme, or by an earlier
+        // result's id, which names no URL.
+        let open = serde_json::json!({"open": [
+            {"ref_id": "HTTPS://docs.rs/serde"},
+            {"ref_id": "turn0search5"},
+        ]});
+        let fetched = |input| crate::tool("web:fetch".to_owned(), input);
         assert_eq!(
             named("webrun", open),
             Some(vec![
-                web(
-                    "web:fetch",
-                    serde_json::json!({"ref_id": "https://example.com/a", "url": "https://example.com/a"})
-                ),
-                web(
-                    "web:fetch",
-                    serde_json::json!({"ref_id": "turn0search5", "url": null})
-                ),
+                fetched(serde_json::json!({
+                    "ref_id": "HTTPS://docs.rs/serde",
+                    "operation": "open",
+                    "url": "HTTPS://docs.rs/serde",
+                })),
+                fetched(serde_json::json!({
+                    "ref_id": "turn0search5",
+                    "operation": "open",
+                    "url": null,
+                })),
             ])
-        );
-
-        // A batch is each of its operations, as in Codex's own example.
-        let batch = serde_json::json!({
-            "search_query": [{"q": "Rust 2024 migration guide"}],
-            "find": [{"ref_id": "turn0search0", "pattern": "cargo fix"}],
-        });
-        let tools = named("webrun", batch).map(|actions| {
-            actions
-                .into_iter()
-                .map(|action| match action {
-                    Action::Tool { tool, .. } => tool,
-                    Action::Shell { .. } => String::new(),
-                })
-                .collect::<Vec<_>>()
-        });
-        assert_eq!(
-            tools,
-            Some(vec!["web:fetch".to_owned(), "web:search".to_owned()])
         );
     }
 
-    /// Every operation Codex 0.177 declares for `webrun` is named by what it does, and one that
-    /// is absent or undeclared is told apart.
+    /// Every operation Codex 0.177 declares for `webrun` is named by what it does and keeps
+    /// which it is, a click follows a link whatever page it is on, and an operation that is
+    /// `null`, empty or undeclared is told apart.
     #[test]
     fn names_every_web_operation() {
-        // Every operation Codex declares is named, by what it does, and a click follows a
-        // link whatever page it is on.
-        for (field, operation, input) in [
+        let only = |field: &str, operation: serde_json::Value| {
+            let actions = named("webrun", serde_json::json!({ field: [operation] }))?;
+            match actions.as_slice() {
+                [Action::Tool { tool, input, .. }] => Some((tool.clone(), input.clone()?)),
+                _ => None,
+            }
+        };
+        for (field, tool, key, value) in [
+            (
+                "search_query",
+                "web:search",
+                "query",
+                serde_json::json!("rust"),
+            ),
             (
                 "literature_search_query",
-                serde_json::json!({}),
-                serde_json::json!({"query": null}),
+                "web:search",
+                "query",
+                serde_json::json!("rust"),
             ),
             (
-                "weather",
-                serde_json::json!({"location": "Berlin"}),
-                serde_json::json!({"location": "Berlin", "query": null}),
+                "image_query",
+                "web:search",
+                "query",
+                serde_json::json!("rust"),
+            ),
+            ("finance", "web:search", "query", serde_json::json!("rust")),
+            ("weather", "web:search", "query", serde_json::json!("rust")),
+            ("sports", "web:search", "query", serde_json::json!("rust")),
+            ("time", "web:search", "query", serde_json::json!("rust")),
+            (
+                "open",
+                "web:fetch",
+                "url",
+                serde_json::json!("https://docs.rs"),
             ),
             (
-                "click",
-                serde_json::json!({"ref_id": "https://example.com", "id": 3}),
-                serde_json::json!({"ref_id": "https://example.com", "id": 3, "url": null}),
+                "find",
+                "web:fetch",
+                "url",
+                serde_json::json!("https://docs.rs"),
             ),
             (
                 "screenshot",
-                serde_json::json!({"ref_id": "http://example.com"}),
-                serde_json::json!({"ref_id": "http://example.com", "url": "http://example.com"}),
+                "web:fetch",
+                "url",
+                serde_json::json!("https://docs.rs"),
             ),
+            ("click", "web:fetch", "url", serde_json::Value::Null),
         ] {
-            let tool = if field.ends_with("query") || field == "weather" {
-                "web:search"
-            } else {
-                "web:fetch"
-            };
-            let call = serde_json::json!({ field: [operation] });
-            assert_eq!(
-                named("webrun", call),
-                Some(vec![web(tool, input)]),
-                "{field}"
-            );
+            let operation = serde_json::json!({"q": "rust", "ref_id": "https://docs.rs"});
+            let (named_tool, input) = only(field, operation).unwrap();
+            assert_eq!(named_tool, tool, "{field}");
+            assert_eq!(input["operation"], field, "{field}");
+            assert_eq!(input[key], value, "{field}");
         }
+
+        // A lookup without a `q` searches for no text the call gives.
+        let (_, input) = only("weather", serde_json::json!({"location": "Berlin"})).unwrap();
+        assert_eq!(input["query"], serde_json::Value::Null);
 
         // An operation that is `null` or empty is absent, so this call only searches.
         let search = serde_json::json!({

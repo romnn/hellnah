@@ -252,8 +252,10 @@ examples = [
   wrote them, and a web tool's arguments with `url`, the page `web:fetch` reads, or `query`,
   the text `web:search` looks for, added under the same name in every harness, `null` where the
   harness does not give one, as for a Codex `click` or a page Codex names by an earlier result.
-  Codex's `webrun` is one call for each page or search it batches, each with its own input. A
-  file tool has no `input`: its files say what it acts on, and access rules judge them.
+  Codex's `webrun` is one call for each page or search it batches, each with its own input and
+  the field it came from as `operation`, such as `image_query`. A file tool has no `input`: its
+  files say what it acts on, and access rules judge them. An MCP tool's arguments are logged
+  and checked whole, text it writes included.
 - An allow needs a tool rule that allows the tool, and no access rule that denies or asks about a
   file it names. A tool no rule names is left to the harness.
 - An allow of a tool needs no `programs`, since a tool runs no file.
@@ -495,8 +497,9 @@ is an entry without a name or a `timeout`.
 - **What it answers.** `yes`, `no` or `unknown` on stdout, alone, and exit status 0. `unknown` is
   an answer like the others, and is the unknown of [conditions](#conditions): `false && unknown`
   is false and `!unknown` is unknown. An allow whose condition stays unknown does not allow. A
-  deny or ask asks when the call surely runs the command the rule names; any other, a `call`
-  rule's included, gives no answer but keeps the call from being allowed. Answer `unknown` where
+  deny or ask asks when the call surely runs the command or is the tool the rule names, as an
+  allow with a deny `else` does; any other, a `call` rule's included, gives no answer but keeps
+  the call from being allowed. Answer `unknown` where
   the check cannot tell, rather than fail, which denies.
 - **When it fails.** Anything but an answer, an exit status other than 0, other output, a program
   that does not start or one that has not answered within its `timeout` or when the call's time

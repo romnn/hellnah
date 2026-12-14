@@ -703,11 +703,7 @@ impl Asked {
 
 /// Returns the call of a tool that names no file, such as `web:fetch`, with what it is asked.
 pub(crate) fn tool(name: String, input: serde_json::Value) -> Action {
-    Action::Tool {
-        tool: name,
-        files: Vec::new(),
-        input: Some(input),
-    }
+    Action::named(name, input)
 }
 
 /// Returns the call of `web:fetch` with the harness's `arguments` and `url`, the page's URL, or

@@ -370,10 +370,13 @@ pub(super) fn example(table: toml::Table) -> Result<(Action, Decision, Option<St
                 .collect(),
             input: None,
         },
-        (None, Some(tool), [], None) => Action::Tool {
-            tool,
-            files: Vec::new(),
-            input: written.input,
+        (None, Some(tool), [], None) => match written.input {
+            Some(input) => Action::named(tool, input),
+            None => Action::Tool {
+                tool,
+                files: Vec::new(),
+                input: None,
+            },
         },
         (None, Some(_), ..) => return Err("a `tool`'s `path` and `access` go together".to_owned()),
         // A file tool's call, named by what it does.

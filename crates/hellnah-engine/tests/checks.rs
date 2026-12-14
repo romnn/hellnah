@@ -403,7 +403,7 @@ fn fetch(policy: &Policy, input: serde_json::Value) -> Verdict {
 
 /// A tool rule asks a check about what the call is asked, such as `web:fetch`'s URL, which its
 /// examples give, and a page the harness names no URL for leaves the check unknown, which
-/// never allows.
+/// never allows; an example without a `url` has it `null`, as such a call does.
 #[gtest]
 fn a_tool_rule_asks_a_check_about_the_input() -> Result<()> {
     let policy = policy(indoc! {r#"
@@ -419,6 +419,7 @@ fn a_tool_rule_asks_a_check_about_the_input() -> Result<()> {
         examples = [
           { tool = "web:fetch", input = { url = "https://docs.example/guide" }, expect = "allow" },
           { tool = "web:fetch", input = { url = "https://other.example/" }, expect = "deny" },
+          { tool = "web:fetch", input = { ref_id = "turn0search5" }, expect = "ask" },
         ]
     "#})
     .or_fail()?;
@@ -433,7 +434,7 @@ fn a_tool_rule_asks_a_check_about_the_input() -> Result<()> {
     expect_that!(other.decision, eq(Decision::AlwaysDeny));
     expect_that!(reasons(&other), contains_substring("[the web:fetch tool]"));
     let unnamed = serde_json::json!({"ref_id": "turn0search5", "url": null});
-    expect_that!(fetch(&policy, unnamed).decision, not(eq(Decision::Allow)));
+    expect_that!(fetch(&policy, unnamed).decision, eq(Decision::AskUser));
     Ok(())
 }
 
