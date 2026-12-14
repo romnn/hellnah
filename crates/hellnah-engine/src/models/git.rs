@@ -7,8 +7,7 @@
 //! Every subcommand's operands get the fallback's unknown effects, relative to `-C`, except
 //! for the `git config` forms whose only effect is on the file `--file` names, `git add` and
 //! `git stash`, which act on the pathspecs their options leave, and the subcommands that write
-//! or delete the paths they name in the work tree: `checkout`, `checkout-index`, `restore`,
-//! `clean`, `rm` and `mv`.
+//! or delete the paths they name in the work tree: `checkout`, `restore`, `clean` and `rm`.
 //! For the subcommands the model reads options of, rules read them as git does.
 //! A rule reads every option of the call, git's before the subcommand, such as `-C`, too.
 
@@ -22,7 +21,7 @@ use crate::repo::PushState;
 use std::sync::LazyLock;
 
 use super::published::{self, Cleanup, Published};
-use super::{Behavior, Child, climbs_after_a_name, fallback, files, join, literal};
+use super::{Behavior, Child, climbs_after_a_name, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
 use crate::truth::Truth;
 
@@ -536,7 +535,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "rev-parse" => (inspect(rest, REV_PARSE), Vec::new()),
         "ls-files" => (inspect(rest, LS_FILES), Vec::new()),
         "remote" => (remote(rest), Vec::new()),
-        "checkout-index" => checkout_index(rest),
+        "checkout-index" => (read_with(rest, CHECKOUT_INDEX), checkout_index(rest)),
         "push" => (read_with(rest, PUSH), Vec::new()),
         "reset" => (read_with(rest, RESET), reset(rest)),
         "checkout" => checkout(rest),
@@ -544,7 +543,6 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "switch" => (read_with(rest, SWITCH), switch(rest)),
         "clean" => clean(rest),
         "rm" => (rm(rest), Vec::new()),
-        "mv" => (mv(rest), Vec::new()),
         "add" => (add(rest), Vec::new()),
         "stash" => (stash(rest), Vec::new()),
         "branch" => branch(rest),
@@ -774,33 +772,34 @@ fn pathspecs(parsed: &Parsed) -> Truth {
     }
 }
 
-/// What a subcommand does to the pathspecs it reads: `kind` on each and the tree below it,
-/// acting on a symlink itself as git does, or nothing where `kind` is `None`, as when it
-/// changes only the index; and a read of the file `--pathspec-from-file` names, whose paths
-/// are unknown.
-fn on_paths(parsed: Parsed, paths: &[Arg], kind: Option<EffectKind>) -> Behavior {
+/// What a subcommand does to the pathspecs it reads: each of `kinds` on each, and maybe on the
+/// tree below it, since which paths there git tracks is the repository's to say; and a read of
+/// the file the last `--pathspec-from-file` names, whose paths are unknown.
+fn on_paths(parsed: Parsed, paths: &[Arg], kinds: &[EffectKind]) -> Behavior {
     let mut changed: Vec<Arg> = paths.iter().map(pathspec).collect();
     let mut lists = Vec::new();
-    for file in parsed.values("pathspec-from-file") {
-        match file.literal() {
-            // An empty file name reads no pathspecs.
-            Some("") => {}
-            Some("-") => changed.push(Arg::unknown()),
-            _ => {
-                lists.push(file.clone());
-                changed.push(Arg::unknown());
-            }
+    match parsed
+        .values("pathspec-from-file")
+        .last()
+        .map(|file| (file, file.literal()))
+    {
+        // An empty file name reads no pathspecs.
+        None | Some((_, Some(""))) => {}
+        Some((_, Some("-"))) => changed.push(Arg::unknown()),
+        Some((file, _)) => {
+            lists.push((*file).clone());
+            changed.push(Arg::unknown());
         }
     }
-    let behavior = Behavior {
+    let mut behavior = Behavior {
         options: Reading::Known(vec![parsed]),
         ..Behavior::nothing()
     }
     .on_each(EffectKind::Read, &lists, Recursion::No);
-    match kind {
-        Some(kind) => behavior.on_each_link(kind, &changed, Recursion::Physical),
-        None => behavior,
+    for &kind in kinds {
+        behavior = behavior.on_each_link(kind, &changed, Recursion::Unknown);
     }
+    behavior
 }
 
 /// Returns the path a pathspec names: the word itself, or an unknown path for a pattern, which
@@ -868,12 +867,35 @@ fn checkout(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         pathspecs(&parsed)
     };
     let facts = vec![("discards_changes", discards)];
-    let paths: Vec<Arg> = match operands(&parsed) {
-        _ if creates => Vec::new(),
+    let (either, paths): (Vec<Arg>, Vec<Arg>) = match operands(&parsed) {
+        _ if creates => (Vec::new(), Vec::new()),
         Operands::Unplaced => return (read_with(args, CHECKOUT), facts),
-        Operands::Placed { either, paths } => either.into_iter().chain(paths).cloned().collect(),
+        Operands::Placed { either, paths } => (
+            either.iter().map(|word| pathspec(word)).collect(),
+            paths.into_iter().cloned().collect(),
+        ),
     };
-    (on_paths(parsed, &paths, Some(EffectKind::Write)), facts)
+    let no_overlay = parsed.gives("--no-overlay") == Truth::Yes && !parsed.has("overlay");
+    let kinds = rewrites(&parsed, no_overlay);
+    // A word that may be a revision has an effect of unknown kind, as any operand has.
+    let behavior = on_paths(parsed, &paths, kinds).on_each_link(
+        EffectKind::Unknown,
+        &either,
+        Recursion::Unknown,
+    );
+    (behavior, facts)
+}
+
+/// Returns what a checkout or restore of paths does to them: it writes them, deletes those its
+/// source lacks unless it overlays, and with `--patch` does what the user picks.
+fn rewrites(parsed: &Parsed, deletes: bool) -> &'static [EffectKind] {
+    if parsed.has("patch") {
+        &[EffectKind::Unknown]
+    } else if deletes {
+        &[EffectKind::Write, EffectKind::Delete]
+    } else {
+        &[EffectKind::Write]
+    }
 }
 
 /// The options of `git checkout-index`.
@@ -891,23 +913,14 @@ const CHECKOUT_INDEX: &[Opt] = &[
     long("stdin", Takes::Nothing),
 ];
 
-/// `git checkout-index`, which writes the files it names, overwrites them with `-f`, and with
-/// `-a` writes every file the index holds.
-fn checkout_index(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
+/// `git checkout-index`, which overwrites working-tree files with `-f`, and with `-a` writes
+/// every file the index holds.
+fn checkout_index(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     let Some(parsed) = git_options(args, CHECKOUT_INDEX) else {
-        return (
-            read_with(args, CHECKOUT_INDEX),
-            unknown(&["discards_changes"]),
-        );
+        return unknown(&["discards_changes"]);
     };
     let discards = parsed.has("force") || parsed.has("all");
-    let facts = vec![("discards_changes", Truth::from_bool(discards))];
-    // `--temp` and `--prefix` write elsewhere than the names, and `--stdin` reads the names.
-    if parsed.has("temp") || parsed.has("stdin") || !parsed.values("prefix").is_empty() {
-        return (read_with(args, CHECKOUT_INDEX), facts);
-    }
-    let names: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
-    (on_paths(parsed, &names, Some(EffectKind::Write)), facts)
+    vec![("discards_changes", Truth::from_bool(discards))]
 }
 
 /// The options of `git config` its model reads: a file or scope, the read forms, and the write
@@ -1066,8 +1079,13 @@ fn restore(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     } else {
         Truth::Yes
     };
-    let kind = worktree.then_some(EffectKind::Write);
-    (on_paths(parsed, &paths, kind), vec![("discards_changes", discards)])
+    // Without `--overlay`, a path the source lacks is deleted.
+    let kinds = if worktree {
+        rewrites(&parsed, !parsed.has("overlay"))
+    } else {
+        &[]
+    };
+    (on_paths(parsed, &paths, kinds), vec![("discards_changes", discards)])
 }
 
 /// The options of `git switch`.
@@ -1126,8 +1144,12 @@ fn clean(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         Truth::Unknown
     };
     let paths: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
-    let kind = (deletes != Truth::No).then_some(EffectKind::Delete);
-    (on_paths(parsed, &paths, kind), vec![("clean_deletes", deletes)])
+    let kinds: &[EffectKind] = match deletes {
+        Truth::Yes => &[EffectKind::Delete],
+        Truth::Unknown => &[EffectKind::Unknown],
+        Truth::No => &[],
+    };
+    (on_paths(parsed, &paths, kinds), vec![("clean_deletes", deletes)])
 }
 
 /// `git rm`, which deletes the paths it names unless `--cached` keeps them in the work tree.
@@ -1147,33 +1169,12 @@ fn rm(args: &[Arg]) -> Behavior {
         return read_with(args, OPTIONS);
     };
     let paths: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
-    let deletes = !parsed.has("cached") && !parsed.has("dry-run");
-    on_paths(parsed, &paths, deletes.then_some(EffectKind::Delete))
-}
-
-/// `git mv`, which moves each source to where it lands, as `mv` does.
-fn mv(args: &[Arg]) -> Behavior {
-    const OPTIONS: &[Opt] = &[
-        both('v', "verbose", Takes::Nothing),
-        both('f', "force", Takes::Nothing),
-        both('n', "dry-run", Takes::Nothing),
-        short('k', Takes::Nothing),
-        long("sparse", Takes::Nothing),
-    ];
-    let Some(parsed) = git_options(args, OPTIONS) else {
-        return read_with(args, OPTIONS);
-    };
-    let (sources, targets) = if parsed.has("dry-run") {
-        (Vec::new(), Vec::new())
+    let kinds: &[EffectKind] = if parsed.has("cached") || parsed.has("dry-run") {
+        &[]
     } else {
-        files::landings(&parsed)
+        &[EffectKind::Delete]
     };
-    Behavior {
-        options: Reading::Known(vec![parsed]),
-        ..Behavior::nothing()
-    }
-    .on_each_link(EffectKind::Delete, &sources, Recursion::Physical)
-    .on_each_link(EffectKind::Write, &targets, Recursion::Physical)
+    on_paths(parsed, &paths, kinds)
 }
 
 /// `git add`, which acts on its pathspecs; its options are from git 2.56.

@@ -898,43 +898,85 @@ fn words_after_end_of_options_are_paths() -> Result<()> {
     ])
 }
 
-/// A git command that rewrites or deletes the paths it names in the work tree does so to them
-/// and the trees below them, and a pattern pathspec to any path below where it starts.
+/// A git command that rewrites or deletes the paths it names does so to each, and maybe to the
+/// tree below it, while a form that changes only the index or runs dry changes none.
 #[gtest]
 fn git_changes_the_paths_it_names() -> Result<()> {
-    assert_decisions(&[
-        // Rewritten
-        ("git restore ../x", Ask),
-        ("git restore -- build/out.o", Defer),
-        ("git -C .. restore x", Ask),
-        ("git checkout -- ../x", Ask),
-        ("git checkout main -- ../x", Ask),
-        ("git checkout-index -f ../x", Ask),
-        ("git restore --source HEAD~1 out/hosts", Ask),
-        // A tree below a pathspec, the repository's own `.git` included
-        ("git restore .", Ask),
-        ("git restore build", Defer),
-        // A word that may be a revision or a path is written as a path.
-        ("git checkout ../x", Ask),
-        ("git checkout main", Defer),
-        // A pattern or magic may match any path.
-        ("git restore 'build/*.o'", Unknown),
-        ("git restore ':(top)x'", Unknown),
-        // Deleted and moved
-        ("git rm ../x", Ask),
-        ("git rm -r -- --a/../build", Unknown),
-        ("git mv build ../b", Ask),
-        ("git mv ../a b", Ask),
-        // Only the index, a dry run or a new branch's start leaves the files alone.
-        ("git restore --staged ../x", Defer),
-        ("git rm --cached ../x", Defer),
-        ("git rm -n ../x", Defer),
-        ("git clean -n ../x", Defer),
-        ("git mv -n ../a b", Defer),
-        ("git checkout -b topic ../x", Defer),
-        // `--temp` writes elsewhere than the names.
-        ("git checkout-index --temp ../x", Unknown),
-    ])
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        guarded = ["/w/guarded"]
+        kept = ["/w/kept"]
+        git_dirs = ["**/.git", "**/.git/**"]
+
+        [fixture]
+        paths = ["/w/.git/HEAD", "/w/guarded", "/w/kept", "/w/build/out.o", "/w/sub/a"]
+        executables = ["/usr/bin/git"]
+
+        [[rule]]
+        command = "git"
+        then = "allow"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "inside(guarded)"
+        then = "deny"
+
+        [[rule]]
+        access = "delete"
+        when = "inside(kept)"
+        then = "deny"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "inside(git_dirs)"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        // Rewritten or deleted
+        ("git restore guarded", Deny),
+        ("git -C sub restore ../guarded", Deny),
+        ("git checkout -- guarded", Deny),
+        ("git checkout HEAD~1 -- guarded", Deny),
+        ("git rm guarded", Deny),
+        ("git clean -f -- guarded", Deny),
+        ("git restore build/out.o", Allow),
+        ("git rm -r -- build", Allow),
+        // A restore deletes a path its source lacks, unless it overlays, as a checkout does.
+        ("git restore kept", Deny),
+        ("git restore --overlay kept", Allow),
+        ("git checkout -- kept", Allow),
+        ("git checkout --no-overlay -- kept", Deny),
+        // Which paths below a directory git tracks is unknown, the repository's own `.git`
+        // never among them.
+        ("git restore .", Unknown),
+        ("git restore build", Allow),
+        // A word that may be a revision has an effect of unknown kind.
+        ("git checkout guarded", Unknown),
+        ("git checkout main", Allow),
+        // A pattern, magic or a path that climbs out of a name may be any path.
+        ("git restore 'guard*'", Unknown),
+        ("git restore ':(top)guarded'", Unknown),
+        ("git rm -r -- --a/../guarded", Unknown),
+        // The user picks what `--patch` and `-i` change.
+        ("git restore -p guarded", Unknown),
+        ("git clean -i -- guarded", Unknown),
+        // Only the index, a dry run or a new branch leaves the files alone.
+        ("git restore --staged guarded", Allow),
+        ("git rm --cached guarded", Allow),
+        ("git rm -n guarded", Allow),
+        ("git clean -n -- guarded", Allow),
+        ("git checkout -b topic main", Allow),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
 }
 
 /// An open for output leaves what a path names: a written file stays a file, and an absent
