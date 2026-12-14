@@ -81,10 +81,14 @@ fn request(payload: &Payload, environment: &Environment) -> Result<Option<Asked>
             payload.cwd.clone(),
         ),
         "edit_file" => (Action::edit(required("Path")?), payload.cwd.clone()),
-        "search_web" => (crate::tool("web:search".to_owned()), payload.cwd.clone()),
+        "search_web" => (
+            crate::search(args, optional("query").as_deref()),
+            payload.cwd.clone(),
+        ),
         // agy calls every MCP tool through this one tool, by its server and its name.
         "call_mcp_tool" => {
-            match crate::mcp_tool(&required("ServerName")?, &required("ToolName")?) {
+            let arguments = args.get("Arguments").unwrap_or(&serde_json::Value::Null);
+            match crate::mcp_tool(&required("ServerName")?, &required("ToolName")?, arguments) {
                 Some(action) => (action, payload.cwd.clone()),
                 None => return Ok(None),
             }
@@ -185,12 +189,6 @@ mod tests {
                 .unwrap()
                 .map(|asked| asked.actions)
         };
-        let tool = |name: &str| {
-            Some(vec![Action::Tool {
-                tool: name.to_owned(),
-                files: Vec::new(),
-            }])
-        };
         assert_eq!(
             actions(
                 "read_file",
@@ -214,16 +212,22 @@ mod tests {
                 "search_web",
                 serde_json::json!({"query": "rust", "domain": "rust-lang.org"})
             ),
-            tool("web:search"),
+            Some(vec![crate::tool(
+                "web:search".to_owned(),
+                serde_json::json!({"query": "rust", "domain": "rust-lang.org"})
+            )]),
         );
         let mcp = serde_json::json!({
             "ServerName": "micromux",
             "ToolName": "list_sessions",
-            "Arguments": {},
+            "Arguments": {"session": "hellnah"},
         });
         assert_eq!(
             actions("call_mcp_tool", mcp),
-            tool("mcp:micromux/list_sessions")
+            Some(vec![crate::tool(
+                "mcp:micromux/list_sessions".to_owned(),
+                serde_json::json!({"session": "hellnah"})
+            )])
         );
 
         // A server name with a `/` would read as another server's tool.

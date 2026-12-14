@@ -217,6 +217,24 @@ examples = [
 ]
 ```
 
+A check decides a tool by its input, such as the pages it may fetch:
+
+```toml
+[checks.docs_only]
+run = ["python3", "checks/docs_only.py"]
+
+[[rule]]
+tool = "web:fetch"
+when = "check(docs_only)"
+then = "allow"
+else = "deny"
+reason = "Fetch only the documentation sites."
+examples = [
+  { tool = "web:fetch", input = { url = "https://docs.rs/serde" }, expect = "allow" },
+  { tool = "web:fetch", input = { url = "https://example.com" }, expect = "deny" },
+]
+```
+
 - **`tool`** is a name, or a list of them, each of which may hold `*`, `?` and `[…]`. The names
   are the same in every harness:
   - `read`, `write`, `edit`, `search` and `list` for the file tools: Claude Code's `Read`;
@@ -229,8 +247,15 @@ examples = [
     opens, clicks, finds text in or screenshots, and `web:search` for Claude Code's `WebSearch`,
     OpenCode's `websearch`, agy's `search_web` and a search or a lookup, such as the weather,
     through Codex's `webrun`.
-- A tool rule decides by the name alone, so it takes no `when` or `else`; checks of a tool call's
-  input wait for hellnah to read it.
+- A tool rule's `when` reads what an MCP or web tool is asked only through
+  [checks](#checks), which get it as the call's `input`: an MCP tool's arguments as the model
+  wrote them, and a web tool's arguments with `url`, the page `web:fetch` reads, or `query`,
+  the text `web:search` looks for, added under the same name in every harness, `null` where the
+  harness does not give one, as for a Codex `click` or a page Codex names by an earlier result.
+  Codex's `webrun` is one call for each page or search it batches, each with its own input and
+  the field it came from as `operation`, such as `image_query`. A file tool has no `input`: its
+  files say what it acts on, and access rules judge them. An MCP tool's arguments are logged
+  and checked whole, text it writes included.
 - An allow needs a tool rule that allows the tool, and no access rule that denies or asks about a
   file it names. A tool no rule names is left to the harness.
 - An allow of a tool needs no `programs`, since a tool runs no file.
@@ -457,21 +482,24 @@ is an entry without a name or a `timeout`.
   ```
 
   `call` and `context` are the call as the [log]({{< ref "log-only.md" >}}) records it: a shell
-  command, or a tool with the files it names. `shell` is the shell `hellnah` reads the command
+  command, or a tool with the files it names and, for an MCP or web tool, its
+  [`input`](#rules-on-tools). `shell` is the shell `hellnah` reads the command
   for, so a check may run once for each: `"bash"`, `"zsh"` or `"sh"`, a shell `hellnah` does not
   read as the harness names it, such as `{ "unmodeled": "PowerShell" }`, which only a `call` rule
   sees, and `null` for a tool. The rule's subject comes last: for a `command` rule,
   `run` holds the program's name, the file that runs, its words after its name and the directory
   the process starts in, before any option of its own such as git's `-C`; for an `access` rule,
   `access` holds the `kind`, the path as written made absolute, `name`, so `cat ./notes.md` in
-  `/w` gives `/w/notes.md`, and the file it leads to, `path`; a `call` rule has neither. A value
+  `/w` gives `/w/notes.md`, and the file it leads to, `path`; a `call` or `tool` rule has
+  neither. A value
   `hellnah` cannot work out is `null`, and so is `args` when any word is unknown, since such a
   word may stand for any number of words.
 - **What it answers.** `yes`, `no` or `unknown` on stdout, alone, and exit status 0. `unknown` is
   an answer like the others, and is the unknown of [conditions](#conditions): `false && unknown`
   is false and `!unknown` is unknown. An allow whose condition stays unknown does not allow. A
-  deny or ask asks when the call surely runs the command the rule names; any other, a `call`
-  rule's included, gives no answer but keeps the call from being allowed. Answer `unknown` where
+  deny or ask asks when the call surely runs the command or is the tool the rule names, as an
+  allow with a deny `else` does; any other, a `call` rule's included, gives no answer but keeps
+  the call from being allowed. Answer `unknown` where
   the check cannot tell, rather than fail, which denies.
 - **When it fails.** Anything but an answer, an exit status other than 0, other output, a program
   that does not start or one that has not answered within its `timeout` or when the call's time

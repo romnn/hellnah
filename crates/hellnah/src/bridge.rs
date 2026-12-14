@@ -97,7 +97,7 @@ fn requests(
     let mut cwd = payload.cwd.clone();
     let actions = match (harness, payload.tool.as_str()) {
         (Harness::Opencode, _) if let Some(mcp) = &payload.mcp => {
-            match crate::mcp_tool(&mcp.server, &mcp.tool) {
+            match crate::mcp_tool(&mcp.server, &mcp.tool, input) {
                 Some(action) => vec![action],
                 None => return Ok(None),
             }
@@ -135,10 +135,12 @@ fn requests(
             FileAccess::List,
             optional("path").unwrap_or_else(|| payload.cwd.clone()),
         ),
-        (Harness::Opencode, "webfetch") => vec![crate::tool("web:fetch".to_owned())],
-        (Harness::Opencode, "websearch") => vec![crate::tool("web:search".to_owned())],
+        (Harness::Opencode, "webfetch") => vec![crate::fetch(input, optional("url").as_deref())],
+        (Harness::Opencode, "websearch") => {
+            vec![crate::search(input, optional("query").as_deref())]
+        }
         // pi names an MCP tool as Claude Code does, whether the model or a codemode script calls it.
-        (Harness::Pi, name) => match crate::mcp_named(name) {
+        (Harness::Pi, name) => match crate::mcp_named(name, input) {
             Some(action) => vec![action],
             None => return Ok(None),
         },
@@ -283,22 +285,24 @@ mod tests {
     /// named as in every harness; a tool OpenCode namespaces without the plugin's pair is not.
     #[test]
     fn names_mcp_and_web_tools() {
-        let tool = |name: &str| {
-            vec![Action::Tool {
-                tool: name.to_owned(),
-                files: Vec::new(),
-            }]
-        };
         let fetch = serde_json::json!({"url": "https://example.com", "format": "html"});
         assert_eq!(
             actions(Harness::Opencode, "webfetch", fetch),
-            tool("web:fetch")
+            [crate::tool(
+                "web:fetch".to_owned(),
+                serde_json::json!({"url": "https://example.com", "format": "html"})
+            )]
         );
         let search = serde_json::json!({"query": "rust"});
         assert_eq!(
             actions(Harness::Opencode, "websearch", search),
-            tool("web:search")
+            [crate::tool(
+                "web:search".to_owned(),
+                serde_json::json!({"query": "rust"})
+            )]
         );
+        let arguments = serde_json::json!({"query": "x"});
+        let tool = |name: &str| vec![crate::tool(name.to_owned(), arguments.clone())];
 
         // `team_docs_lookup` could be server `team` or `team_docs`; only the plugin's pair, as
         // it serializes it, settles it.

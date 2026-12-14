@@ -86,7 +86,7 @@ pub(crate) fn decide_outcome(
             }
             combine(outcomes)
         }
-        Action::Tool { tool, files } => {
+        Action::Tool { tool, files, .. } => {
             // A content search or listing walks the tree without following symlinks inside it,
             // and a delete removes a final symlink itself, as `rm` does.
             let effects = files

@@ -94,9 +94,9 @@ pub(crate) fn request(
             optional("path").unwrap_or_else(|| payload.cwd.clone()),
         ),
         "LS" => Action::file("list", FileAccess::List, required("path")?),
-        "WebFetch" => crate::tool("web:fetch".to_owned()),
-        "WebSearch" => crate::tool("web:search".to_owned()),
-        name => match crate::mcp_named(name) {
+        "WebFetch" => crate::fetch(input, optional("url").as_deref()),
+        "WebSearch" => crate::search(input, optional("query").as_deref()),
+        name => match crate::mcp_named(name, input) {
             Some(action) => action,
             None => return Ok(None),
         },
@@ -355,19 +355,30 @@ mod tests {
 
         // Web and MCP tools are named alike in every harness; an MCP name `__` splits more
         // than one way, and any other tool, gets no answer.
+        let input = serde_json::json!({"url": "https://example.com", "query": "rust"});
         let named = |tool: &str| {
-            request(&payload(tool, serde_json::json!({})), &environment, None)
+            request(&payload(tool, input.clone()), &environment, None)
                 .unwrap()
                 .map(|asked| asked.actions)
         };
-        let tool = |name: &str| {
-            Some(vec![Action::Tool {
-                tool: name.to_owned(),
-                files: Vec::new(),
-            }])
-        };
+        let tool = |name: &str| Some(vec![crate::tool(name.to_owned(), input.clone())]);
         assert_eq!(named("WebFetch"), tool("web:fetch"));
         assert_eq!(named("WebSearch"), tool("web:search"));
+        // A fetch without a URL says so.
+        let bare = request(
+            &payload("WebFetch", serde_json::json!({"prompt": "x"})),
+            &environment,
+            None,
+        )
+        .unwrap()
+        .map(|asked| asked.actions);
+        assert_eq!(
+            bare,
+            Some(vec![crate::tool(
+                "web:fetch".to_owned(),
+                serde_json::json!({"prompt": "x", "url": null})
+            )])
+        );
         assert_eq!(named("mcp__agentmux__prune"), tool("mcp:agentmux/prune"));
         assert_eq!(
             named("mcp__plugin_x_docs__lookup"),

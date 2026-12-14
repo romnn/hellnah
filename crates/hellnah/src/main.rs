@@ -602,6 +602,7 @@ fn replay(path: Result<&Path, &str>, log: &Path) -> ExitCode {
         }
         let logged = serde_json::from_slice::<Logged>(&line)
             .ok()
+            .filter(|logged| logged.actions.iter().all(recorded))
             .and_then(|logged| {
                 Some((
                     Asked::new(logged.context, logged.actions)?,
@@ -636,11 +637,17 @@ fn replay(path: Result<&Path, &str>, log: &Path) -> ExitCode {
     }
 }
 
+/// Returns whether a log line records all a check may read of an action: a tool that names no
+/// file, such as `web:fetch`, has its input only in lines written since the log kept it.
+fn recorded(action: &Action) -> bool {
+    !matches!(action, Action::Tool { files, input: None, .. } if files.is_empty())
+}
+
 /// Names a corpus case's or a logged call's action.
 fn describe(action: &Action) -> String {
     match action {
         Action::Shell { command, .. } => format!("{command:?}"),
-        Action::Tool { tool, files } => std::iter::once(format!("the {tool} tool"))
+        Action::Tool { tool, files, .. } => std::iter::once(format!("the {tool} tool"))
             .chain(files.iter().map(|file| format!("{:?}", file.path)))
             .collect::<Vec<_>>()
             .join(" "),
@@ -694,34 +701,50 @@ impl Asked {
     }
 }
 
-/// Returns the call of a tool that names no file, such as `web:fetch`.
-pub(crate) fn tool(name: String) -> Action {
-    Action::Tool {
-        tool: name,
-        files: Vec::new(),
-    }
+/// Returns the call of a tool that names no file, such as `web:fetch`, with what it is asked.
+pub(crate) fn tool(name: String, input: serde_json::Value) -> Action {
+    Action::named(name, input)
 }
 
-/// Returns an MCP tool's call from the name `mcp__<server>__<tool>` that Claude Code, Codex and
-/// pi give it.
+/// Returns the call of `web:fetch` with the harness's `arguments` and `url`, the page's URL, or
+/// `null` where the harness does not name the page by its URL.
+pub(crate) fn fetch(arguments: &serde_json::Value, url: Option<&str>) -> Action {
+    web("web:fetch", arguments, "url", url)
+}
+
+/// Returns the call of `web:search` with the harness's `arguments` and `query`, the text it
+/// searches for, or `null` where the harness gives none.
+pub(crate) fn search(arguments: &serde_json::Value, query: Option<&str>) -> Action {
+    web("web:search", arguments, "query", query)
+}
+
+/// Returns a web tool's call with the harness's arguments and the one every harness names alike.
+fn web(name: &str, arguments: &serde_json::Value, key: &str, value: Option<&str>) -> Action {
+    let mut input = arguments.as_object().cloned().unwrap_or_default();
+    input.insert(key.to_owned(), json!(value));
+    tool(name.to_owned(), serde_json::Value::Object(input))
+}
+
+/// Returns an MCP tool's call with its `arguments` from the name `mcp__<server>__<tool>` that
+/// Claude Code, Codex and pi give it.
 ///
 /// It is `None` when the name is no MCP tool's, or when its `__` could fall in more than one
 /// place, as in `docs___lookup`.
-pub(crate) fn mcp_named(name: &str) -> Option<Action> {
+pub(crate) fn mcp_named(name: &str, arguments: &serde_json::Value) -> Option<Action> {
     let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
     if server.ends_with('_') || tool.starts_with('_') || tool.contains("__") {
         return None;
     }
-    mcp_tool(server, tool)
+    mcp_tool(server, tool, arguments)
 }
 
 /// Returns the call of `tool` on the MCP server `server`, as agy and OpenCode report the pair,
-/// named `mcp:<server>/<tool>`.
+/// named `mcp:<server>/<tool>`, with its `arguments`.
 ///
 /// It is `None` when either is empty or the server holds a `/`, which would end its name early.
-pub(crate) fn mcp_tool(server: &str, tool: &str) -> Option<Action> {
+pub(crate) fn mcp_tool(server: &str, tool: &str, arguments: &serde_json::Value) -> Option<Action> {
     let named = !server.is_empty() && !tool.is_empty() && !server.contains('/');
-    named.then(|| self::tool(format!("mcp:{server}/{tool}")))
+    named.then(|| self::tool(format!("mcp:{server}/{tool}"), arguments.clone()))
 }
 
 /// A payload as a harness's module reads it.
@@ -1745,8 +1768,9 @@ mod tests {
         assert!(answer["reason"].as_str().unwrap().starts_with("hellnah:"));
     }
 
-    /// A tool call's log line reads back as the call, and one from before tools had names is
-    /// not replayable, since it does not say which tool it was.
+    /// A tool call's log line reads back as the call, one from before tools had names is not
+    /// replayable, since it does not say which tool it was, and neither is a web or MCP tool's
+    /// from before the log kept its input.
     #[test]
     fn reads_tool_records() {
         let edit = hellnah_engine::Action::edit("/w/a".to_owned());
@@ -1757,5 +1781,22 @@ mod tests {
         );
         let old = r#"{"access": "write", "path": "/w/a"}"#;
         assert!(serde_json::from_str::<hellnah_engine::Action>(old).is_err());
+
+        // A web or MCP tool's input reads back whole, an empty one included, while a line from
+        // before the log kept it reads with none, which `replay` skips.
+        for input in [serde_json::json!({}), serde_json::json!({"url": null})] {
+            let fetch = super::tool("web:fetch".to_owned(), input);
+            let line = serde_json::to_string(&fetch).unwrap();
+            let read = serde_json::from_str::<hellnah_engine::Action>(&line).unwrap();
+            assert_eq!(read, fetch);
+            assert!(super::recorded(&read));
+        }
+        let before = r#"{"tool": "web:fetch", "files": []}"#;
+        let read = serde_json::from_str::<hellnah_engine::Action>(before).unwrap();
+        assert!(!super::recorded(&read));
+        assert!(super::recorded(&edit));
+        // A line that mixes a shell command's fields with a tool's is no action.
+        let mixed = r#"{"command": "ls", "shells": ["bash"], "tool": "read", "files": []}"#;
+        assert!(serde_json::from_str::<hellnah_engine::Action>(mixed).is_err());
     }
 }

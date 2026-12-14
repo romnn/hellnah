@@ -109,7 +109,8 @@ export default function (pi: Pi) {
     let answer: Answer
     try {
       const input = { ...event.input }
-      if (typeof input.path === "string") {
+      // An MCP tool gets its arguments as the model wrote them, which no path rule reads.
+      if (typeof input.path === "string" && !event.toolName.startsWith("mcp__")) {
         input.path = resolvePath(input.path, ctx.cwd)
       }
       answer = await ask({

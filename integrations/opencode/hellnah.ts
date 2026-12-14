@@ -167,7 +167,8 @@ export default {
         mcp = await mcpTool(ctx, event)
         answer = await ask({
           tool: event.tool,
-          input: resolveInput(event.input, directory),
+          // An MCP tool gets its arguments as the model wrote them, which no path rule reads.
+          input: mcp ? event.input : resolveInput(event.input, directory),
           cwd: directory,
           workspace: directory ? [directory] : [],
           session: event.sessionID,
