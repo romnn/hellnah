@@ -301,6 +301,7 @@ struct ExampleToml {
     tool: Option<String>,
     access: Option<Accesses>,
     path: Option<String>,
+    input: Option<serde_json::Value>,
     expect: String,
     cwd: Option<String>,
 }
@@ -350,6 +351,11 @@ pub(super) fn example(table: toml::Table) -> Result<(Action, Decision, Option<St
             .collect::<Result<_, _>>()?,
         None => Vec::new(),
     };
+    if written.input.is_some() && (written.tool.is_none() || written.path.is_some()) {
+        return Err(
+            "only a tool that names no file, such as `web:fetch`, takes an `input`".to_owned(),
+        );
+    }
     let action = match (written.command, written.tool, &accesses[..], written.path) {
         (Some(command), None, [], None) => shell(&command),
         // A tool does each access to its file, as an edit reads and writes it.
@@ -362,10 +368,12 @@ pub(super) fn example(table: toml::Table) -> Result<(Action, Decision, Option<St
                     path: path.clone(),
                 })
                 .collect(),
+            input: None,
         },
         (None, Some(tool), [], None) => Action::Tool {
             tool,
             files: Vec::new(),
+            input: written.input,
         },
         (None, Some(_), ..) => return Err("a `tool`'s `path` and `access` go together".to_owned()),
         // A file tool's call, named by what it does.

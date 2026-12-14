@@ -136,9 +136,7 @@ impl Predicate {
                 "`{}()` reads an access's path; use it in an `access` rule",
                 self.name()
             )),
-            (_, Subject::Tools(_)) => {
-                Some("a tool rule decides by the tool's name alone".to_owned())
-            }
+            (_, Subject::Tools(_)) => Some(TOOL_READS_CHECKS.to_owned()),
         }
     }
 }
@@ -146,6 +144,10 @@ impl Predicate {
 /// Why a `call` rule takes no name or predicate but `check()`.
 pub(super) const CALL_READS_CHECKS: &str =
     "a `call` rule is about the command as a whole, which only `check()` reads";
+
+/// Why a `tool` rule takes no name or predicate but `check()`.
+pub(super) const TOOL_READS_CHECKS: &str =
+    "a `tool` rule is about a tool's call, whose input only `check()` reads";
 
 /// The programs whose models provide names of their own, which a condition writes
 /// `<program>.<name>`.
@@ -389,7 +391,7 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
         (Subject::Every | Subject::Access(_), None) => Err(format!(
             "`{spelling}` is known only for some commands; name them in the rule's `command`"
         )),
-        (Subject::Tools(_), _) => Err("a tool rule decides by the tool's name alone".to_owned()),
+        (Subject::Tools(_), _) => Err(TOOL_READS_CHECKS.to_owned()),
         (Subject::Call, _) => Err(CALL_READS_CHECKS.to_owned()),
     }
 }

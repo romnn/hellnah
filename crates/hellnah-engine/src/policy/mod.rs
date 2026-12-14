@@ -739,13 +739,6 @@ fn rule(
             format!("{kind} rule answers deny or ask; an allow needs a `command` rule"),
         ));
     }
-    // A tool is decided by its name until hellnah reads a tool's input (#94).
-    if matches!(subject, Subject::Tools(_)) && (written.when.is_some() || otherwise.is_some()) {
-        return Err(invalid(
-            label,
-            "a tool rule decides by the tool's name alone, so it takes no `when` or `else`",
-        ));
-    }
     let when = written
         .when
         .as_deref()
@@ -1015,11 +1008,13 @@ mod tests {
             ),
             (
                 rule("tool = \"edit\"\nwhen = \"read_only\"\nthen = \"ask\""),
-                "decides by the tool's name alone",
+                "whose input only `check()` reads",
             ),
             (
-                rule("tool = \"edit\"\nthen = \"ask\"\nelse = \"allow\""),
-                "decides by the tool's name alone",
+                rule(
+                    "tool = \"web:fetch\"\nwhen = 'check(\"./url.py\")'\nthen = \"allow\"\nelse = \"ask\"",
+                ),
+                "loaded",
             ),
             (rule("tool = \"\"\nthen = \"ask\""), "is no tool name"),
             (

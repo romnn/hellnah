@@ -50,7 +50,8 @@ One JSON object per call of a tool `hellnah` reads:
   kept the call from being allowed, such as
   `` no rule allows `tail -3` ``, `could not rule out: …` or `part of the command cannot be analyzed: …`.
 - `actions`: what the call does, each a shell `command` with the `shells` that may run it, or a
-  `tool` with the `files` it names, each an `access` and a `path`.
+  `tool` with the `files` it names, each an `access` and a `path`, and for an MCP or web tool its
+  `input`, whole, as a check reads it.
 - `context`: where the call runs, as the decision read it: the working directory, the workspace
   and temporary directories, the values of `HOME`, `PATH`, `CDPATH`, `GH_REPO`, `GH_HOST`,
   `GH_PROMPT_DISABLED`, `SHELL` and `XDG_CONFIG_HOME`, and the names of the exported variables
@@ -105,8 +106,8 @@ line 812: let_harness_decide -> ask_user: "kubectl delete pod web-0"
 
 It exits with status 1 when a decision changed, so it can gate a change to the policy, and with
 status 2 when it cannot compare: the policy does not load, the log cannot be read, or no call in
-it can be decided again. A line written before `hellnah` logged the `context`, an error, or a line
-a hook left unfinished is not replayable, and only counted.
+it can be decided again. A line written before `hellnah` logged the `context`, or an MCP or web
+tool's `input`, an error, or a line a hook left unfinished is not replayable, and only counted.
 
 It prints the commands and paths the log holds, so keep its output as private as the log, also
 when it runs as a check.

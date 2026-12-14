@@ -12,7 +12,7 @@ pub struct Request {
 }
 
 /// The operation of a tool call, written in a log line as `{"command", "shells"}` or
-/// `{"tool", "files"}`.
+/// `{"tool", "files", "input"}`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Action {
@@ -32,6 +32,15 @@ pub enum Action {
         tool: String,
         /// The files it names, and what it does with each.
         files: Vec<FileUse>,
+        /// What an MCP or web tool is asked: an MCP tool's arguments as the model wrote them,
+        /// and a web tool's arguments with `url` for `web:fetch` and `query` for `web:search`,
+        /// named alike in every harness and `null` where the harness does not give one.
+        ///
+        /// A file tool has none, since its files say what it acts on, so no file's content
+        /// reaches a log or a check; `None` for any other tool is a log line from before the
+        /// log kept the input.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<serde_json::Value>,
     },
 }
 
@@ -52,6 +61,7 @@ impl Action {
         Self::Tool {
             tool: tool.to_owned(),
             files: vec![FileUse { access, path }],
+            input: None,
         }
     }
 
@@ -71,6 +81,7 @@ impl Action {
                     path,
                 },
             ],
+            input: None,
         }
     }
 }

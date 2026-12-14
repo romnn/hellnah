@@ -61,7 +61,8 @@ examples = [
   real call.
 - **An example** is a `command`, run as Claude Code's `Bash` tool runs it, or a tool call: a
   `tool`, with the `path` of the file a file tool names and its `access`, or a list of them, as an
-  edit's `["read", "write"]`. An `access` of `read`,
+  edit's `["read", "write"]`, or the `input` an MCP or web tool is asked, such as
+  `input = { url = "https://docs.rs/serde" }`. An `access` of `read`,
   `write`, `delete`, `search` or `list` with its `path` alone is a call of the file tool that
   does it. Its `expect` is
   `deny`, `ask`, `allow` or `harness`, matched exactly, whichever rule gives it. An example may give

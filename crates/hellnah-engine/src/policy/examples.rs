@@ -156,7 +156,7 @@ fn uncovered(rule: &Rule, then: bool, otherwise: bool) -> impl Iterator<Item = &
 fn describe(example: &Example) -> String {
     match &example.action {
         Action::Shell { command, .. } => command.clone(),
-        Action::Tool { tool, files } => std::iter::once(format!("the {tool} tool"))
+        Action::Tool { tool, files, .. } => std::iter::once(format!("the {tool} tool"))
             .chain(files.iter().map(|file| file.path.clone()))
             .collect::<Vec<_>>()
             .join(" "),

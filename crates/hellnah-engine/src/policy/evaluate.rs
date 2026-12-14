@@ -18,7 +18,7 @@ use crate::execution::{EffectKind, Execution, Identity, Run, Subcommand};
 use crate::fs::FsView;
 use crate::models;
 use crate::path::Place;
-use crate::request::Dialect;
+use crate::request::{Action, Dialect};
 use crate::truth::Truth;
 use std::collections::BTreeSet;
 
@@ -228,8 +228,9 @@ impl<'policy> Evaluator<'policy> {
                         .tool
                         .as_deref()
                         .is_some_and(|tool| globs.iter().any(|glob| glob.matches(tool, false)));
+                    // A tool rule reads only the call, through its checks.
                     if named {
-                        let view = run_view(None, true);
+                        let view = View::Call { origin };
                         reached =
                             reached.max(self.apply(rule, Truth::Yes, true, &view, &mut allowed));
                     }
@@ -454,7 +455,10 @@ fn trigger(view: &View<'_>) -> String {
             }
             trigger
         }
-        View::Call { .. } => "the command".to_owned(),
+        View::Call { origin } => match &origin.request.action {
+            Action::Tool { tool, .. } => format!("the {tool} tool"),
+            Action::Shell { .. } => "the command".to_owned(),
+        },
     }
 }
 

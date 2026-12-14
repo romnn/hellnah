@@ -5079,6 +5079,7 @@ fn tool_rules_decide_tools_by_name() -> Result<()> {
     let tool = |name: &str| Action::Tool {
         tool: name.to_owned(),
         files: Vec::new(),
+        input: Some(serde_json::json!({})),
     };
     expect_that!(
         decide(file("read", FileAccess::Read, "/w/README.md")),
@@ -5103,6 +5104,7 @@ fn tool_rules_decide_tools_by_name() -> Result<()> {
                 path: "/w/b".to_owned(),
             },
         ],
+        input: None,
     };
     expect_that!(decide(patch), eq(Deny));
     expect_that!(decide(tool("mcp:github/search")), eq(Allow));

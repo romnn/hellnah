@@ -383,6 +383,89 @@ fn a_call_rule_takes_only_checks_and_restricts() {
     }
 }
 
+/// Returns the decision for `web:fetch` with `input` under `policy`.
+fn fetch(policy: &Policy, input: serde_json::Value) -> Verdict {
+    let request = Request {
+        action: Action::Tool {
+            tool: "web:fetch".to_owned(),
+            files: Vec::new(),
+            input: Some(input),
+        },
+        context: Context::reported("/".to_owned(), &Environment::default()),
+    };
+    hellnah_engine::decide_by(
+        policy,
+        &request,
+        &RealFilesystem,
+        Instant::now() + CHECK_BUDGET,
+    )
+}
+
+/// A tool rule asks a check about what the call is asked, such as `web:fetch`'s URL, which its
+/// examples give, and a page the harness names no URL for leaves the check unknown, which
+/// never allows.
+#[gtest]
+fn a_tool_rule_asks_a_check_about_the_input() -> Result<()> {
+    let policy = policy(indoc! {r#"
+        [checks.docs]
+        run = ["sh", "-c", 'case "$(cat)" in *\"url\":\"https://docs.example/*) echo yes;; *\"url\":null*) echo unknown;; *) echo no;; esac']
+
+        [[rule]]
+        tool = "web:fetch"
+        when = "check(docs)"
+        then = "allow"
+        else = "deny"
+        reason = "Only the docs."
+        examples = [
+          { tool = "web:fetch", input = { url = "https://docs.example/guide" }, expect = "allow" },
+          { tool = "web:fetch", input = { url = "https://other.example/" }, expect = "deny" },
+        ]
+    "#})
+    .or_fail()?;
+    expect_that!(policy.check_examples(), is_empty());
+
+    let docs = serde_json::json!({"url": "https://docs.example/guide", "prompt": "x"});
+    expect_that!(fetch(&policy, docs).decision, eq(Decision::Allow));
+    let other = fetch(
+        &policy,
+        serde_json::json!({"url": "https://other.example/"}),
+    );
+    expect_that!(other.decision, eq(Decision::AlwaysDeny));
+    expect_that!(reasons(&other), contains_substring("[the web:fetch tool]"));
+    let unnamed = serde_json::json!({"ref_id": "turn0search5", "url": null});
+    expect_that!(fetch(&policy, unnamed).decision, not(eq(Decision::Allow)));
+    Ok(())
+}
+
+/// A tool rule's check reads the call with its input, and neither a run nor an access.
+#[gtest]
+fn a_tool_check_reads_the_call() -> Result<()> {
+    let file = std::env::temp_dir().join(format!("hellnah-tool-input-{}.json", std::process::id()));
+    let saved = file.display();
+    let policy = policy(&formatdoc! {r#"
+        [[rule]]
+        tool = "web:*"
+        when = 'check("sh", "-c", "cat > \"$0\"; echo yes", "{saved}")'
+        then = "deny"
+    "#})
+    .or_fail()?;
+    let input = serde_json::json!({"url": "https://docs.example/", "prompt": "x"});
+    verify_that!(
+        fetch(&policy, input.clone()).decision,
+        eq(Decision::AlwaysDeny)
+    )?;
+    let read: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).or_fail()?).or_fail()?;
+    std::fs::remove_file(&file).or_fail()?;
+    expect_that!(read["version"], eq(&serde_json::json!(1)));
+    expect_that!(read["call"]["tool"], eq(&serde_json::json!("web:fetch")));
+    expect_that!(read["call"]["input"], eq(&input));
+    expect_that!(read["shell"], eq(&serde_json::Value::Null));
+    expect_that!(read.get("run"), none());
+    expect_that!(read.get("access"), none());
+    Ok(())
+}
+
 /// The load does not run a check rule's examples, which `hellnah test` runs instead.
 #[gtest]
 fn examples_of_a_check_rule_run_in_tests_only() -> Result<()> {
