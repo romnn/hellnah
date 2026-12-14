@@ -28,11 +28,15 @@ A policy is a set of `[[rule]]` tables. Each rule has exactly one subject:
   command or tool;
 - `tool`: a harness's tool by its name, the same in every harness, such as `edit` or
   `mcp:github/search` (#94). A tool rule takes no `when` or `else` until hellnah reads a tool's
-  input.
+  input;
+- `call = "shell"`: a shell command as a whole, once for each shell that may run it, even where
+  the walk cannot follow it, such as a `while` loop (#105). Its condition reads the command only
+  through `check()`.
 
 Then `when`, a condition that is absent for "always"; `then`; an optional `else`; `reason`; and
 `examples`. The answers are `deny`, `ask` and `allow`, and an `access` rule answers only `deny`
-or `ask`, since an allow takes evidence about the whole command. `then` applies when `when` is
+or `ask`, since an allow takes evidence about the whole command; so does a `call` rule, since an
+allow needs a rule for every program a command runs. `then` applies when `when` is
 true, `else` when it is false.
 
 An allow states what a call does, such as "every option is one of these", never "anything but
@@ -46,8 +50,14 @@ these bad forms", so an option nobody listed falls to `else`.
 - hellnah's predicates: `flag()`, `value()` and `arg()` for a `command` rule, and `inside()` and
   `outside()` for an `access` rule's path. `flag()` and `arg()` take strings in quotes or `[let]`
   lists and mean "any of", `value()` takes one option in quotes and gives its value, and
-  `inside()` and `outside()` take `[let]` lists and built-in locations. These five are all the
-  load accepts; `check()`, which would ask a check program of the user's, is proposed in #105;
+  `inside()` and `outside()` take `[let]` lists and built-in locations; and `check()` for any rule
+  with a condition, which runs a program of the user's, given as its argv in strings or as the
+  name of a `[checks]` entry, which holds the argv and an optional timeout and runs beside the
+  file that declares it, and is true when it answers `yes`, false for `no` and unknown for
+  `unknown` (#105). A check reads the call and the rule's subject as versioned JSON on stdin,
+  and any other answer, exit status or a timeout fails the evaluation, which denies, outside
+  CEL's logic, so `!` and `||` cannot read a failure as an answer. These six are all the load
+  accepts;
 - typed names: those every call has, such as `flags`, `args`, `read_only` and `dynamic_code`, and
   names in a namespace of the program that provides them, such as `git.force`, `git.pushed`,
   `git.checkout` and the text a call publishes, such as `git.message`;
@@ -76,6 +86,8 @@ The load rejects, naming the file, the line and the fix:
   them with `arg()`;
 - a comparison with a value of the wrong type, and a pattern that does not compile;
 - a rule without an example that reaches `then`, or with `else` but no example that reaches it.
+  The examples of a rule with a check run only in `hellnah test`, since the load would otherwise
+  run the check on every call, against a machine that knows nothing of the examples' context.
 
 So a misspelled or misplaced name never leaves a rule silently unable to fire. A retired name
 fails with what replaces it: a name, where the rule's subject provides it, or else with the
@@ -89,9 +101,9 @@ catches the typo only when its expected answer depends on that option alone:
 
 ### Three outcomes
 
-A value hellnah cannot work out is unknown, and `&&` and `||` absorb it on either side as CEL
-specifies, so `false && unknown` is false. The load checks make sure only hellnah's own unknowns
-reach this point, never a typo.
+A value hellnah cannot work out is unknown, as is a check that answers `unknown`, and `&&` and
+`||` absorb it on either side as CEL specifies, so `false && unknown` is false. The load checks
+make sure only these unknowns reach this point, never a typo.
 
 An undecided rule asks if its subject is a `command` other than `"*"` and its `then` or `else` is
 `ask` or `deny` (#89): the program the rule is about runs, and hellnah cannot tell which way the
@@ -128,6 +140,13 @@ file tool does: `read`, `write`, `search`, `list` or `delete`, or for a `tool`, 
   load, rather than on every call as the crate's `matches` would.
 - Unknown travels as a CEL error, since the crate has no unknown value. The checks keep any other
   error from reaching evaluation.
+- A check spends the hook's time and runs code of the user's on every call that reaches it, so
+  the checks of one call share a fixed budget, which a named check's `timeout` may only
+  shorten. hellnah answers every other predicate first; a check is then needed when, for some
+  yes or no of the other unanswered checks, its own yes and no give different results, an
+  unsettled result counting as one. The first needed check in source order runs, and with none
+  needed the condition is unknown. Working this out tries every answer of the other checks, so
+  a condition holds at most eight.
 - Rules about one program ask more often than today's rules, which leave every undecided call to
   the harness; rules about every call never do.
 

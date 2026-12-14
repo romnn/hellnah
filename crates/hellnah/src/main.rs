@@ -202,6 +202,9 @@ fn main() -> ExitCode {
             None => supervise(*harness, cli.policy.as_deref()),
         },
         Command::Hook { harness, .. } => {
+            // The checks' time starts with the hook, so finding the policy and loading it
+            // cannot push them past the hook's own deadline.
+            let deadline = std::time::Instant::now() + hellnah_engine::CHECK_BUDGET;
             let harness = *harness;
             let project_dir = match harness {
                 Harness::Claude => std::env::var("CLAUDE_PROJECT_DIR").ok(),
@@ -229,6 +232,7 @@ fn main() -> ExitCode {
                 harness,
                 policy.as_deref().map_err(String::as_str),
                 &environment,
+                deadline,
             )
         }
     }
@@ -608,7 +612,8 @@ fn replay(path: Result<&Path, &str>, log: &Path) -> ExitCode {
             skipped += 1;
             continue;
         };
-        let after = verdict(&policy, &asked).decision;
+        let deadline = std::time::Instant::now() + hellnah_engine::CHECK_BUDGET;
+        let after = verdict(&policy, &asked, deadline).decision;
         if after == before {
             unchanged += 1;
             continue;
@@ -739,7 +744,12 @@ struct Decided {
     outcome: Result<Option<(Asked, Verdict)>, String>,
 }
 
-fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) -> ExitCode {
+fn hook(
+    harness: Harness,
+    path: Result<&Path, &str>,
+    environment: &Environment,
+    deadline: std::time::Instant,
+) -> ExitCode {
     // A panic is reported once, below, instead of by the default hook.
     std::panic::set_hook(Box::new(|_| {}));
     let files = parsed(path);
@@ -761,7 +771,7 @@ fn hook(harness: Harness, path: Result<&Path, &str>, environment: &Environment) 
         return ExitCode::from(BLOCKED);
     }
     let decided = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        decide(harness, files, environment)
+        decide(harness, files, environment, deadline)
     }))
     .unwrap_or_else(|payload| {
         let message = payload
@@ -1159,6 +1169,7 @@ fn decide(
     harness: Harness,
     files: Result<PolicyFiles, String>,
     environment: &Environment,
+    deadline: std::time::Instant,
 ) -> Decided {
     let mut bytes = Vec::new();
     let read = std::io::stdin()
@@ -1202,7 +1213,7 @@ fn decide(
             outcome: asked.map(|asked| {
                 asked.map(|asked| {
                     let verdict = match compiled(files) {
-                        Ok(policy) => verdict(&policy, &asked),
+                        Ok(policy) => verdict(&policy, &asked, deadline),
                         // A broken policy cannot tell a hard deny from anything else, so it
                         // denies everything.
                         Err(message) => Verdict {
@@ -1237,10 +1248,12 @@ fn compiled(files: Result<PolicyFiles, String>) -> Result<Policy, String> {
 ///
 /// [`Decision`] orders its variants from the least strict to the most, so an allow needs every
 /// action allowed.
-fn verdict(policy: &Policy, asked: &Asked) -> Verdict {
+///
+/// The checks of every action share `deadline`.
+fn verdict(policy: &Policy, asked: &Asked, deadline: std::time::Instant) -> Verdict {
     let verdicts: Vec<Verdict> = asked
         .requests()
-        .map(|request| hellnah_engine::decide(policy, &request, &RealFilesystem))
+        .map(|request| hellnah_engine::decide_by(policy, &request, &RealFilesystem, deadline))
         .collect();
     let decision = verdicts
         .iter()

@@ -229,10 +229,27 @@ examples = [
     opens, clicks, finds text in or screenshots, and `web:search` for Claude Code's `WebSearch`,
     OpenCode's `websearch`, agy's `search_web` and a search or a lookup, such as the weather,
     through Codex's `webrun`.
-- A tool rule decides by the name alone, so it takes no `when` or `else`.
+- A tool rule decides by the name alone, so it takes no `when` or `else`; checks of a tool call's
+  input wait for hellnah to read it.
 - An allow needs a tool rule that allows the tool, and no access rule that denies or asks about a
   file it names. A tool no rule names is left to the harness.
 - An allow of a tool needs no `programs`, since a tool runs no file.
+
+## Rules on the whole command
+
+A `[[rule]]` with `call = "shell"` covers a shell command as a whole, once for each shell that may
+run it, even where `hellnah` cannot read it, such as a `while` loop or a shell it does not read,
+such as PowerShell. It reads the command only
+through [checks](#checks), and answers only `deny` or `ask`, since an allow needs a rule for every
+program the command runs:
+
+```toml
+[[rule]]
+call = "shell"
+when = 'check("python3", "checks/ci_wait.py")'
+then = "deny"
+reason = "Wait for CI with the wait-ci script, alone, as a background command."
+```
 
 ## Allowing what only reads
 
@@ -382,6 +399,103 @@ ask then asks, when the call surely runs the command the rule names and only `wh
 since that program runs and you decide. Any other unsettled rule gives no answer: a restriction
 that might apply keeps the call from being allowed, and an allow that might apply does not allow
 it.
+
+## Checks
+
+`check()` asks a program of your own, for what no name or predicate reads, such as what a file
+in the index is or how a command's pipeline is built. It takes the program and its arguments as
+strings, passed as written, without a shell, and is true when the program answers `yes`, false
+when it answers `no` and unknown when it answers `unknown`:
+
+```toml
+[[rule]]
+command = ["git checkout", "git restore"]
+when = 'git.rebasing && check("python3", "checks/rebase_files.py")'
+then = "allow"
+else = "ask"
+reason = "Outside a rebase, this overwrites uncommitted work."
+```
+
+That is the shorthand. To use a check in several rules, or to give it a time of its own, name it
+in a `[checks]` table and call it by its name alone:
+
+```toml
+[checks.ci_wait]
+run = ["python3", "checks/ci_wait.py"]
+timeout = "1s"
+
+[[rule]]
+call = "shell"
+when = 'check(ci_wait)'
+then = "deny"
+reason = "Wait for CI with the wait-ci script, alone, as a background command."
+```
+
+`run` holds the program and its arguments, and `timeout` is optional. A name is declared once
+across the policy's files, and a name no entry declares fails the load. A check written inline
+is an entry without a name or a `timeout`.
+
+- **Where it runs.** The program runs in the directory of the policy file that holds the rule,
+  or, for a named check, of the one that declares it, so `checks/rebase_files.py` above is the
+  one beside it. A program path that holds a `/` starts there too, and one that starts with `~/`
+  from your home, which fails the check when `HOME` is not set. The system finds any other name
+  as it finds every program `hellnah` starts: on the `PATH` `hellnah` runs with, and on Windows
+  first in the directory of `hellnah` itself and in the system directories. The program runs
+  directly, never through a shell, so on Windows name a native program or the interpreter of a
+  script, such as `python`, and not a `.bat` or `.cmd` file, which Windows runs through
+  `cmd.exe`.
+- **What it reads.** One JSON object on stdin, whose `version` is `1`:
+
+  ```json
+  {
+    "version": 1,
+    "call": { "command": "cd sub && git restore -- f", "shells": ["bash"] },
+    "context": { "cwd": "/w", "workspace": ["/w"], "tmp": ["/tmp"], "environment": { "HOME": "/h" } },
+    "shell": "bash",
+    "run": { "program": "git", "path": "/usr/bin/git", "args": ["restore", "--", "f"], "dir": "/w/sub" }
+  }
+  ```
+
+  `call` and `context` are the call as the [log]({{< ref "log-only.md" >}}) records it: a shell
+  command, or a tool with the files it names. `shell` is the shell `hellnah` reads the command
+  for, so a check may run once for each: `"bash"`, `"zsh"` or `"sh"`, a shell `hellnah` does not
+  read as the harness names it, such as `{ "unmodeled": "PowerShell" }`, which only a `call` rule
+  sees, and `null` for a tool. The rule's subject comes last: for a `command` rule,
+  `run` holds the program's name, the file that runs, its words after its name and the directory
+  the process starts in, before any option of its own such as git's `-C`; for an `access` rule,
+  `access` holds the `kind`, the path as written made absolute, `name`, so `cat ./notes.md` in
+  `/w` gives `/w/notes.md`, and the file it leads to, `path`; a `call` rule has neither. A value
+  `hellnah` cannot work out is `null`, and so is `args` when any word is unknown, since such a
+  word may stand for any number of words.
+- **What it answers.** `yes`, `no` or `unknown` on stdout, alone, and exit status 0. `unknown` is
+  an answer like the others, and is the unknown of [conditions](#conditions): `false && unknown`
+  is false and `!unknown` is unknown. An allow whose condition stays unknown does not allow. A
+  deny or ask asks when the call surely runs the command the rule names; any other, a `call`
+  rule's included, gives no answer but keeps the call from being allowed. Answer `unknown` where
+  the check cannot tell, rather than fail, which denies.
+- **When it fails.** Anything but an answer, an exit status other than 0, other output, a program
+  that does not start or one that has not answered within its `timeout` or when the call's time
+  for checks is up, denies the call with a reason that names the check, by its name if it has
+  one, however the condition reads its answer: neither `!`, `||` nor the rule's `else` turns a
+  failure into an answer. A check that exits and fails quotes the end of what it printed on
+  stderr; one that runs out of time quotes nothing.
+- **When it runs.** `hellnah` works out every other part of the condition first. A check then
+  runs only when its own answer could change the result, for some answers of the other checks
+  still to run, so in `flag("--force") && check(…)`, `check(…) || arg("main")` and
+  `(check(…) || arg("main")) && check(review)` the first check never runs on `git push origin
+  main`. The checks it needs run from left to right, and a condition holds at most eight. The
+  checks of one call share three seconds from when the hook starts, which leaves it time to
+  answer within its own deadline. A `timeout`, such as `"200ms"` or `"1s"`, gives a check less
+  of them, so a slow one fails early; it is more than zero and at most `"3s"`.
+- **What it sees.** The program reads the machine as it is when the call is decided, not after
+  the steps the command takes before the run, so gate it on what `hellnah` knows, as
+  `git.rebasing` above does: that is unknown after a step that may change the repository, as in
+  `git add f && git restore f`. The program is part of your setup, as `programs` is, so keep it
+  where an agent does not write.
+
+The hook runs no check while it loads the policy, so the examples of a rule with a check run only
+in `hellnah test`, which runs its check against the machine it runs on, with the examples' context
+as its input. `hellnah replay` and `explain` run a check again, against the machine as it is then.
 
 ## Examples
 

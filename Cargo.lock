@@ -649,6 +649,7 @@ dependencies = [
  "regex",
  "rustix",
  "serde",
+ "serde_json",
  "thiserror",
  "toml",
 ]

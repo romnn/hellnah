@@ -8,6 +8,7 @@ use std::fmt;
 use super::corpus::{World, shell};
 use super::evaluate::Outcome;
 use super::{Example, Policy, PolicyError, Rule};
+use crate::condition::Condition;
 use crate::decision::Verdict;
 use crate::request::Action;
 use crate::truth::Truth;
@@ -100,11 +101,18 @@ impl Policy {
     /// Checks that every rule has examples that surely reach its branches, as the load does,
     /// running each rule's examples only until they do.
     ///
+    /// A rule whose condition runs a check is left to [`Policy::check_examples`], since its
+    /// examples would run the check on every load, with the examples' context, which the host
+    /// the check reads knows nothing of.
+    ///
     /// # Errors
     ///
     /// Returns [`PolicyError::Invalid`] for a rule with a branch no example surely reaches.
     pub fn check_branches(&self) -> Result<(), PolicyError> {
         for (index, rule) in self.rules().iter().enumerate() {
+            if rule.when.as_ref().is_some_and(Condition::runs_checks) {
+                continue;
+            }
             let (mut then, mut otherwise) = (false, rule.otherwise.is_none());
             for example in &rule.examples {
                 if then && otherwise {

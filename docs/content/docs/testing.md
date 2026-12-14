@@ -56,7 +56,9 @@ examples = [
   A directory in no repository is in none.
 - **Nothing is assumed.** A field left out is one the harness did not report: `HOME` and `PATH` are
   unknown, the workspace has no root, and the filesystem holds only the working directory, the
-  workspace, `/tmp` and home. Nothing runs, so the paths need not exist on your machine.
+  workspace, `/tmp` and home. The commands never run, so the paths need not exist on your
+  machine, but a rule's [checks]({{< ref "policy.md#checks" >}}) run on it, as they do for a
+  real call.
 - **An example** is a `command`, run as Claude Code's `Bash` tool runs it, or a tool call: a
   `tool`, with the `path` of the file a file tool names and its `access`, or a list of them, as an
   edit's `["read", "write"]`. An `access` of `read`,

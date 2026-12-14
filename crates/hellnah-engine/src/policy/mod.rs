@@ -13,11 +13,13 @@ mod locations;
 mod settings;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use serde::Deserialize;
 
 use arity::Arities;
 
+use crate::check::{self, Check};
 use crate::condition::{self, Condition, Subject};
 use crate::decision::Decision;
 use crate::execution::EffectKind;
@@ -136,6 +138,8 @@ struct PolicyFile {
     #[serde(default, rename = "let")]
     lets: BTreeMap<String, Vec<String>>,
     #[serde(default)]
+    checks: BTreeMap<String, CheckFile>,
+    #[serde(default)]
     fixture: FixtureFile,
     #[serde(default)]
     options: BTreeMap<String, BTreeMap<String, u8>>,
@@ -147,6 +151,16 @@ struct PolicyFile {
     locations: Option<toml::Value>,
     repositories: Option<toml::Value>,
     path: Option<toml::Value>,
+}
+
+/// A `[checks]` entry: a check a condition calls by its name.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckFile {
+    /// The program and its arguments.
+    run: Vec<String>,
+    /// How long it may take, such as `"200ms"`.
+    timeout: Option<String>,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -200,6 +214,7 @@ struct RuleFile {
     command: Option<OneOrMany>,
     access: Option<OneOrMany>,
     tool: Option<toml::Value>,
+    call: Option<String>,
     when: Option<String>,
     then: String,
     #[serde(rename = "else")]
@@ -408,6 +423,7 @@ impl PolicyFiles {
         let mut locations = BTreeMap::new();
         let mut lets: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut defined_in: BTreeMap<String, String> = BTreeMap::new();
+        let mut checks: BTreeMap<String, Check> = BTreeMap::new();
         let mut fixture = Fixture::default();
         let mut arities = Arities::default();
         let mut parsed = Vec::new();
@@ -460,6 +476,7 @@ impl PolicyFiles {
                 }
                 lets.insert(list, values);
             }
+            add_checks(&mut checks, file.checks, &name)?;
             add_fixture(&mut fixture, &file.fixture).map_err(|problem| problem.in_file(&name))?;
             for (prefix, options) in file.options {
                 let label = format!("options {prefix:?}");
@@ -475,7 +492,7 @@ impl PolicyFiles {
         for (name, text, tables) in parsed {
             for table in tables {
                 let line = line_of(&text, table.span().start);
-                let rule = rule(&name, line, table.into_inner(), &lets)
+                let rule = rule(&name, line, table.into_inner(), &lets, &checks)
                     .map_err(|problem| problem.in_file(&name))?;
                 rules.push(rule);
             }
@@ -664,6 +681,7 @@ fn rule(
     line: usize,
     table: toml::Table,
     lets: &BTreeMap<String, Vec<String>>,
+    checks: &BTreeMap<String, Check>,
 ) -> Result<Rule, Problem> {
     let at = format!("rule at line {line}");
     if let Some((_, replacement)) = REPLACED_FIELDS
@@ -674,28 +692,29 @@ fn rule(
     }
     let written = RuleFile::deserialize(toml::Value::Table(table))
         .map_err(|error| invalid(at.clone(), error.message().to_owned()))?;
-    let (subject, label) = match (written.command, written.access, written.tool) {
-        (Some(commands), None, None) => {
+    let (subject, label) = match (written.command, written.access, written.tool, written.call) {
+        (Some(commands), None, None, None) => {
             let commands = commands.into_vec();
             let label = format!("{at} ({})", commands.join(", "));
             (command_subject(&label, &commands)?, label)
         }
-        (None, Some(kinds), None) => {
+        (None, Some(kinds), None, None) => {
             let kinds = kinds.into_vec();
             let label = format!("{at} ({} access)", kinds.join("/"));
             (access_subject(&label, &kinds)?, label)
         }
-        (None, None, Some(tools)) => {
+        (None, None, Some(tools), None) => {
             let tools = OneOrMany::deserialize(tools)
                 .map_err(|error| invalid(at.clone(), error.message().to_owned()))?
                 .into_vec();
             let label = format!("{at} ({} tool)", tools.join(", "));
             (tool_subject(&label, &tools)?, label)
         }
+        (None, None, None, Some(call)) => call_subject(&at, &call)?,
         _ => {
             return Err(invalid(
                 at,
-                "a rule needs exactly one of `command`, `access` and `tool`",
+                "a rule needs exactly one of `command`, `access`, `tool` and `call`",
             ));
         }
     };
@@ -705,13 +724,19 @@ fn rule(
         .as_deref()
         .map(|name| answer(&label, "else", name))
         .transpose()?;
-    // An access rule can only restrict: allowing a call takes evidence about its whole command.
-    if matches!(subject, Subject::Access(_))
+    // An access or call rule can only restrict: allowing a call takes an allow for every
+    // program it runs.
+    if matches!(subject, Subject::Access(_) | Subject::Call)
         && (then == Decision::Allow || otherwise == Some(Decision::Allow))
     {
+        let kind = if matches!(subject, Subject::Call) {
+            "a call"
+        } else {
+            "an access"
+        };
         return Err(invalid(
             label,
-            "an access rule answers deny or ask; an allow needs a `command` rule",
+            format!("{kind} rule answers deny or ask; an allow needs a `command` rule"),
         ));
     }
     // A tool is decided by its name until hellnah reads a tool's input (#94).
@@ -725,7 +750,9 @@ fn rule(
         .when
         .as_deref()
         .map(|source| {
-            Condition::compile(source, &subject, lets).map_err(|error| {
+            // A check written inline runs beside the file that holds its rule.
+            let dir = dir_of(file).map_err(|problem| invalid(label.clone(), problem))?;
+            Condition::compile(source, &subject, lets, checks, &dir).map_err(|error| {
                 invalid(
                     label.clone(),
                     format!(
@@ -758,6 +785,53 @@ fn rule(
         label,
         file: file.to_owned(),
     })
+}
+
+/// Adds the `[checks]` entries of `file`, since a policy declares each name once.
+fn add_checks(
+    checks: &mut BTreeMap<String, Check>,
+    entries: BTreeMap<String, CheckFile>,
+    file: &str,
+) -> Result<(), PolicyError> {
+    for (name, entry) in entries {
+        let label = format!("[checks] entry {name:?}");
+        if checks.contains_key(&name) {
+            return Err(invalid(label, "is declared in another file too").in_file(file));
+        }
+        let check = named_check(&name, entry, file)
+            .map_err(|problem| invalid(label, problem).in_file(file))?;
+        checks.insert(name, check);
+    }
+    Ok(())
+}
+
+/// Reads the `[checks]` entry `name` of `file`, which runs beside that file.
+fn named_check(name: &str, entry: CheckFile, file: &str) -> Result<Check, String> {
+    let timeout = entry.timeout.as_deref().map(check::timeout).transpose()?;
+    Check::new(entry.run, dir_of(file)?, timeout, Some(name.to_owned()))
+        .map_err(|problem| format!("`run` {problem}"))
+}
+
+/// Returns the directory of a policy file, made absolute once, so that a check finds its
+/// program and runs in the same place whatever the directory a process starts it from; a
+/// policy given as text alone is in the current directory.
+fn dir_of(file: &str) -> Result<PathBuf, String> {
+    let mut dir = std::path::absolute(file)
+        .map_err(|err| format!("the directory of {file} cannot be found: {err}"))?;
+    dir.pop();
+    Ok(dir)
+}
+
+/// Reads a rule's `call`, which only a shell command can be, with the rule's label.
+fn call_subject(at: &str, call: &str) -> Result<(Subject, String), Problem> {
+    if call == "shell" {
+        Ok((Subject::Call, format!("{at} (shell call)")))
+    } else {
+        Err(invalid(
+            at.to_owned(),
+            format!("`call` is {call:?}; a `call` rule is about a shell command, `\"shell\"`"),
+        ))
+    }
 }
 
 /// Reads a rule's `tool`: names such as `edit` or `mcp:github/search`, each of which may hold
@@ -928,11 +1002,11 @@ mod tests {
             ),
             (
                 rule("then = \"deny\""),
-                "exactly one of `command`, `access` and `tool`",
+                "exactly one of `command`, `access`, `tool` and `call`",
             ),
             (
                 rule("command = \"rm\"\naccess = \"delete\"\nthen = \"deny\""),
-                "exactly one of `command`, `access` and `tool`",
+                "exactly one of `command`, `access`, `tool` and `call`",
             ),
             (rule("tool = \"web:fetch\"\nthen = \"allow\""), "loaded"),
             (

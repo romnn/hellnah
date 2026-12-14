@@ -12,8 +12,10 @@ mod names;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use cel::common::ast::Expr;
 use cel::common::value::CowVal;
@@ -26,6 +28,7 @@ pub(crate) use names::is_built_in;
 use names::{Name, Predicate, PushName};
 pub use names::{Reference, reference};
 
+use crate::check::Check;
 use crate::execution::{Arg, Effect, EffectKind, Run};
 use crate::fs::Entry;
 use crate::fs::FsView;
@@ -37,6 +40,7 @@ use crate::path::{AbsPath, Place};
 use crate::pattern::Glob;
 use crate::policy::{Locations, Named, Policy};
 use crate::repo::Repo;
+use crate::request::{Dialect, Request};
 use crate::truth::Truth;
 
 /// What a rule is about, which decides the names its condition may read.
@@ -50,15 +54,31 @@ pub(crate) enum Subject {
     Access(Vec<EffectKind>),
     /// A call of a tool whose name matches one of these globs, such as `mcp:github/*`.
     Tools(Vec<crate::pattern::Glob>),
+    /// A shell command as a whole, once for each shell that may run it: `call = "shell"`.
+    Call,
 }
 
-/// A predicate call, whose arguments are fixed when the policy loads.
+/// A call in a condition, whose arguments are fixed when the policy loads.
 #[derive(Clone, Debug)]
 pub(crate) struct Call {
     /// The call's node, which names the variable that holds its answer.
     id: u64,
-    predicate: Predicate,
-    arguments: Vec<Argument>,
+    kind: Kind,
+}
+
+/// What a call asks.
+#[derive(Clone, Debug)]
+enum Kind {
+    /// One of hellnah's predicates, with its arguments as written.
+    Predicate(Predicate, Vec<Argument>),
+    /// A program of the user's.
+    Check(Check),
+}
+
+impl Call {
+    const fn is_check(&self) -> bool {
+        matches!(self.kind, Kind::Check(_))
+    }
 }
 
 /// Why a condition does not load, at a line and column of the expression, counted from 1.
@@ -84,6 +104,15 @@ pub(crate) struct Condition {
     patterns: Arc<BTreeMap<String, regex::Regex>>,
 }
 
+/// The call a condition is evaluated for, as a check reads it.
+pub(crate) struct Origin<'a> {
+    pub(crate) request: &'a Request,
+    /// The shell the walk reads the command for, or `None` for a tool.
+    pub(crate) shell: Option<&'a Dialect>,
+    /// When every check of the decision must have answered.
+    pub(crate) deadline: Instant,
+}
+
 /// What a condition is evaluated against.
 pub(crate) enum View<'a> {
     /// One execution, of the command the rule names, or of any program for `"*"`.
@@ -95,21 +124,41 @@ pub(crate) enum View<'a> {
         policy: &'a Policy,
         /// The filesystem as the run sees it, which holds its repository.
         fs: &'a FsView<'a>,
+        /// The directory the run starts in.
+        dir: &'a Place,
+        origin: &'a Origin<'a>,
     },
     /// One path an execution acts on.
     Access {
         effect: &'a Effect,
         locations: &'a Locations,
         fs: &'a FsView<'a>,
+        origin: &'a Origin<'a>,
     },
+    /// A shell command as a whole.
+    Call { origin: &'a Origin<'a> },
+}
+
+impl<'a> View<'a> {
+    /// Returns the call the view is part of.
+    pub(crate) const fn origin(&self) -> &'a Origin<'a> {
+        match self {
+            Self::Run { origin, .. } | Self::Access { origin, .. } | Self::Call { origin } => {
+                origin
+            }
+        }
+    }
 }
 
 impl Condition {
-    /// Parses and checks a condition for a subject, with the policy's `[let]` lists.
+    /// Parses and checks a condition for a subject, with the policy's `[let]` lists and
+    /// `[checks]`, for a rule in a policy file in `dir`.
     pub(crate) fn compile(
         source: &str,
         subject: &Subject,
         lets: &BTreeMap<String, Vec<String>>,
+        checks: &BTreeMap<String, Check>,
+        dir: &Path,
     ) -> Result<Self, ConditionError> {
         // The parser folds `--x` into `x`, so a minus never reaches the checks; outside a string
         // it can only be arithmetic, which a condition does not take.
@@ -135,7 +184,7 @@ impl Condition {
                 message: first.map_or_else(|| errors.to_string(), |error| error.msg.clone()),
             }
         })?;
-        let mut walk = Walk::new(subject, lets);
+        let mut walk = Walk::new(subject, lets, checks, dir);
         walk.condition(program.expression()).map_err(|rejected| {
             let (line, column) = program
                 .source_info()
@@ -159,21 +208,29 @@ impl Condition {
         })
     }
 
-    /// Evaluates the condition, or reports how evaluating it failed, which only a defect of
-    /// hellnah can cause.
+    /// Returns whether evaluating the condition may run a check.
+    pub(crate) fn runs_checks(&self) -> bool {
+        self.calls.iter().any(Call::is_check)
+    }
+
+    /// Evaluates the condition, or reports how evaluating it failed: a check that gave no
+    /// answer, or a defect of hellnah.
     ///
-    /// A predicate is answered only once CEL looks its variable up, so a call in a branch CEL
-    /// skips does no work: each pass records the first unanswered call CEL reads, which is
-    /// then answered for the next pass. A name or answer hellnah cannot work out stays
-    /// unbound.
+    /// A call is answered only once CEL looks its variable up, so a call in a branch CEL skips
+    /// does no work: each pass answers one unanswered call CEL read, for the next pass, until
+    /// the whole expression has a result. A pass answers the first predicate it read, and
+    /// runs a check only once no predicate is left: the first check, in source order, that is
+    /// needed, one whose yes and no give different results, unsettled counting as one, for
+    /// some yes or no of the other unanswered checks. With no check needed, the condition is
+    /// unknown. A name or answer hellnah cannot work out stays unbound.
     pub(crate) fn evaluate(&self, view: &View<'_>) -> Result<Truth, String> {
         let demand = Demand(Mutex::new(Pending {
-            calls: self
+            variables: self
                 .calls
                 .iter()
                 .map(|call| Some(variable(call.id)))
                 .collect(),
-            first: None,
+            read: BTreeSet::new(),
         }));
         let mut context = Context::default();
         context.set_variable_resolver(&demand);
@@ -199,28 +256,104 @@ impl Condition {
             .map_err(|err| err.to_string())?;
         loop {
             let result = context.resolve(&self.expression);
+            let read = demand.take_read();
             // A definite result stands, whatever else CEL looked up on the way.
-            let Some(call) = result
-                .is_err()
-                .then(|| demand.take_first())
-                .flatten()
-                .and_then(|index| self.calls.get(index))
+            if result.is_ok() {
+                return self.read(result);
+            }
+            let Some((index, call)) = self
+                .first_predicate(&read)
+                .or_else(|| self.needed(&context, &demand, &read))
+                .and_then(|index| Some((index, self.calls.get(index)?)))
             else {
                 return self.read(result);
             };
-            // `flag()` and `value()` read their arguments as option spellings, `arg()` as globs.
-            let spelled = if matches!(
-                call.predicate,
-                Predicate::Flag | Predicate::Value | Predicate::Arg
-            ) {
-                self.spelled(&call.arguments)
-            } else {
-                Vec::new()
+            demand.answered(index);
+            let value = match &call.kind {
+                // A check that gives no answer fails the evaluation, outside CEL, so that
+                // neither `!` nor `||` can read the failure as an answer, while one that answers
+                // `unknown` stays unbound like every other unknown.
+                Kind::Check(check) => {
+                    let input = || crate::check::input(view);
+                    known(check.run(input, view.origin().deadline)?)
+                }
+                Kind::Predicate(predicate, arguments) => {
+                    // `flag()` and `value()` read their arguments as option spellings, `arg()`
+                    // as globs.
+                    let spelled = if matches!(
+                        predicate,
+                        Predicate::Flag | Predicate::Value | Predicate::Arg
+                    ) {
+                        self.spelled(arguments)
+                    } else {
+                        Vec::new()
+                    };
+                    answer(*predicate, arguments, &spelled, &self.lets, view)
+                }
             };
-            if let Some(value) = answer(call, &spelled, &self.lets, view) {
+            if let Some(value) = value {
                 context.add_variable_from_value(variable(call.id), value);
             }
         }
+    }
+
+    /// Returns the first predicate, in source order, of the calls `read`.
+    fn first_predicate(&self, read: &BTreeSet<usize>) -> Option<usize> {
+        read.iter()
+            .copied()
+            .find(|&index| self.calls.get(index).is_some_and(|call| !call.is_check()))
+    }
+
+    /// Returns the call to answer next once a pass read no predicate: the first of the checks
+    /// it read, in source order, whose yes and no give different results for some yes or no of
+    /// the other unanswered checks, an unsettled result counting as one.
+    ///
+    /// The others are all the unanswered checks, not only those the pass read, since CEL
+    /// stops reading a comparison such as `==` at its first unbound side. For the same reason a
+    /// probe may read a predicate the pass did not, which may decide which checks are needed,
+    /// so such a predicate is answered first.
+    fn needed(
+        &self,
+        context: &Context<'_, '_>,
+        demand: &Demand,
+        read: &BTreeSet<usize>,
+    ) -> Option<usize> {
+        let checks: Vec<(usize, u64)> = demand
+            .unanswered()
+            .into_iter()
+            .filter_map(|index| {
+                let call = self.calls.get(index)?;
+                call.is_check().then_some((index, call.id))
+            })
+            .collect();
+        let needed = checks
+            .iter()
+            .filter(|(index, _)| read.contains(index))
+            .find(|&&(candidate, id)| {
+                let others: Vec<u64> = checks
+                    .iter()
+                    .filter(|&&(other, _)| other != candidate)
+                    .map(|&(_, other)| other)
+                    .collect();
+                (0..1_u32 << others.len()).any(|answers| {
+                    let result = |answer: bool| {
+                        let mut scope = context.new_inner_scope();
+                        for (bit, other) in others.iter().enumerate() {
+                            scope.add_variable_from_value(
+                                variable(*other),
+                                (answers >> bit) & 1 == 1,
+                            );
+                        }
+                        scope.add_variable_from_value(variable(id), answer);
+                        scope.resolve(&self.expression).ok()
+                    };
+                    result(true) != result(false)
+                })
+            });
+        // The probes bind every unanswered check, so they can only have read predicates.
+        let probed = demand.take_read();
+        self.first_predicate(&probed)
+            .or_else(|| needed.map(|&(index, _)| index))
     }
 
     /// Reads CEL's result: a boolean, or the error of something hellnah could not work out,
@@ -256,38 +389,59 @@ impl Condition {
     }
 }
 
-/// The predicates of one evaluation that CEL has yet to read, and the first of them it looked
-/// up in a pass, which a variable resolver records.
+/// The calls of one evaluation that CEL has yet to read, and those a pass looked up, which a
+/// variable resolver records.
 struct Demand(Mutex<Pending>);
 
 struct Pending {
     /// The variable of each call, or `None` once the call is answered, in the order of the
     /// condition's calls.
-    calls: Vec<Option<String>>,
-    /// The index of the first call looked up in this pass.
-    first: Option<usize>,
+    variables: Vec<Option<String>>,
+    /// The unanswered calls a pass looked up, by their place in that order.
+    read: BTreeSet<usize>,
 }
 
 impl Demand {
-    /// Takes the index of the first call the last pass looked up, which is no longer pending.
-    fn take_first(&self) -> Option<usize> {
-        let mut pending = self.0.lock().ok()?;
-        let first = pending.first.take()?;
-        if let Some(call) = pending.calls.get_mut(first) {
-            *call = None;
+    /// Takes the calls looked up since the last take.
+    fn take_read(&self) -> BTreeSet<usize> {
+        self.0
+            .lock()
+            .map(|mut pending| std::mem::take(&mut pending.read))
+            .unwrap_or_default()
+    }
+
+    /// Returns the calls not yet answered, by their place in the condition's order.
+    fn unanswered(&self) -> Vec<usize> {
+        self.0
+            .lock()
+            .map(|pending| {
+                let variables = pending.variables.iter().enumerate();
+                variables
+                    .filter_map(|(index, variable)| variable.as_ref().map(|_| index))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Marks a call answered, so that no later pass reads it as pending.
+    fn answered(&self, index: usize) {
+        if let Ok(mut pending) = self.0.lock()
+            && let Some(variable) = pending.variables.get_mut(index)
+        {
+            *variable = None;
         }
-        Some(first)
     }
 }
 
 impl VariableResolver for Demand {
     fn resolve<'b>(&'b self, variable: &str) -> Option<CowVal<'b, 'b>> {
         let mut pending = self.0.lock().ok()?;
-        if pending.first.is_none() {
-            pending.first = pending
-                .calls
-                .iter()
-                .position(|call| call.as_deref() == Some(variable));
+        if let Some(read) = pending
+            .variables
+            .iter()
+            .position(|pending| pending.as_deref() == Some(variable))
+        {
+            pending.read.insert(read);
         }
         // The variables bound in the context answer every other name.
         None
@@ -542,12 +696,13 @@ fn rebasing(fs: &FsView<'_>, repository: &Repo) -> Option<bool> {
 /// Returns a predicate call's answer for the view, given the strings its arguments stand for,
 /// or `None` when hellnah cannot work it out.
 fn answer(
-    call: &Call,
+    predicate: Predicate,
+    arguments: &[Argument],
     spelled: &[String],
     lets: &BTreeMap<String, Vec<String>>,
     view: &View<'_>,
 ) -> Option<Value> {
-    match (call.predicate, view) {
+    match (predicate, view) {
         // Like `flags` and `value()`, every option of the call, those before its command too.
         (Predicate::Flag, View::Run { run, policy, .. }) => known(placed(policy, run, spelled)),
         // Like `flags`, every option of the call, as tmux's `-L` comes before its command.
@@ -590,11 +745,12 @@ fn answer(
                 effect,
                 locations,
                 fs,
+                ..
             },
         ) => {
             let mut names = Vec::new();
             let mut patterns = Vec::new();
-            for argument in &call.arguments {
+            for argument in arguments {
                 match argument {
                     Argument::Location(name) => names.push(name.clone()),
                     Argument::Let(name) => {
@@ -609,7 +765,8 @@ fn answer(
             arg(spelled, run, *named).map(Value::Bool)
         }
         (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
-        | (Predicate::Inside | Predicate::Outside, View::Run { .. }) => None,
+        | (Predicate::Inside | Predicate::Outside, View::Run { .. })
+        | (_, View::Call { .. }) => None,
     }
 }
 

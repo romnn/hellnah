@@ -8,7 +8,8 @@
 //! unless the scenario gives one.
 //! Each example has the shape of a rule's: a `command`, or an `access` and a `path` for a file
 //! tool, and the answer it `expect`s.
-//! Nothing runs; every example is decided against the mock filesystem.
+//! Every example is decided against the mock filesystem, and its commands never run, but a
+//! rule's checks run on this machine, as they do for a real call.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -120,7 +121,8 @@ impl World {
             action: action.clone(),
             context: self.context.clone(),
         };
-        engine::decide_outcome(policy, only, false, &request, &self.filesystem)
+        let deadline = std::time::Instant::now() + crate::CHECK_BUDGET;
+        engine::decide_outcome(policy, only, false, &request, &self.filesystem, deadline)
     }
 }
 

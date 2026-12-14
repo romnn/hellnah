@@ -159,7 +159,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             work: &self.work,
             lookups: self.lookups,
         };
-        self.evaluator.observe(execution, view);
+        self.evaluator.observe(execution, view, &state.cwd.physical);
     }
 
     /// Records opaque code inside a command, such as an expansion the walk cannot read, after

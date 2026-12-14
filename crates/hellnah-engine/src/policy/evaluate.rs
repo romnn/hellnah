@@ -12,11 +12,12 @@
 //! otherwise it is left to the harness.
 
 use super::{Locations, Named, Policy, Rule};
-use crate::condition::{Subject, View};
+use crate::condition::{Origin, Subject, View};
 use crate::decision::{Decision, Reason, Verdict};
 use crate::execution::{EffectKind, Execution, Identity, Run, Subcommand};
 use crate::fs::FsView;
 use crate::models;
+use crate::path::Place;
 use crate::request::Dialect;
 use crate::truth::Truth;
 use std::collections::BTreeSet;
@@ -98,6 +99,8 @@ impl Answered {
 pub(crate) struct Evaluator<'policy> {
     policy: &'policy Policy,
     locations: &'policy Locations,
+    /// The call this reading is of.
+    origin: &'policy Origin<'policy>,
     /// The rules that apply: the policy's, or the one whose examples run.
     rules: &'policy [Rule],
     runs: usize,
@@ -119,6 +122,7 @@ impl<'policy> Evaluator<'policy> {
     pub(crate) fn new(
         policy: &'policy Policy,
         locations: &'policy Locations,
+        origin: &'policy Origin<'policy>,
         only: Option<usize>,
     ) -> Self {
         let rules = match only {
@@ -128,6 +132,7 @@ impl<'policy> Evaluator<'policy> {
         Self {
             policy,
             locations,
+            origin,
             rules,
             runs: 0,
             all_allowed: true,
@@ -151,8 +156,22 @@ impl<'policy> Evaluator<'policy> {
         self.reached = self.reached.max(reached);
     }
 
-    /// Takes one execution into account.
-    pub(crate) fn observe(&mut self, execution: &Execution, view: FsView<'_>) {
+    /// Takes the shell command as a whole into account, under the `call` rules.
+    pub(crate) fn observe_call(&mut self) {
+        let mut allowed = false;
+        let view = View::Call {
+            origin: self.origin,
+        };
+        for rule in self.rules {
+            if matches!(rule.subject, Subject::Call) {
+                let reached = self.apply(rule, Truth::Yes, false, &view, &mut allowed);
+                self.record(reached);
+            }
+        }
+    }
+
+    /// Takes one execution into account, which starts in `dir`.
+    pub(crate) fn observe(&mut self, execution: &Execution, view: FsView<'_>, dir: &Place) {
         if let Some(trace) = &mut self.trace {
             trace.push(Traced {
                 reading: None,
@@ -168,13 +187,22 @@ impl<'policy> Evaluator<'policy> {
                     format!("part of the command cannot be analyzed: {reason}"),
                 );
             }
-            Execution::Run(run) => self.observe_run(run, &view),
+            Execution::Run(run) => self.observe_run(run, &view, dir),
         }
     }
 
-    fn observe_run(&mut self, run: &Run, view: &FsView<'_>) {
+    fn observe_run(&mut self, run: &Run, view: &FsView<'_>, dir: &Place) {
         let mut allowed = false;
-        let policy = self.policy;
+        let (policy, origin) = (self.policy, self.origin);
+        let run_view = |named, surely| View::Run {
+            run,
+            named,
+            surely,
+            policy,
+            fs: view,
+            dir,
+            origin,
+        };
         for rule in self.rules {
             let mut reached = Reached::NEITHER;
             match &rule.subject {
@@ -183,13 +211,7 @@ impl<'policy> Evaluator<'policy> {
                     for named in entries {
                         let words = self.words(named, run);
                         if words != Truth::No {
-                            let view = View::Run {
-                                run,
-                                named: Some(named),
-                                surely: words == Truth::Yes,
-                                policy,
-                                fs: view,
-                            };
+                            let view = run_view(Some(named), words == Truth::Yes);
                             reached =
                                 reached.max(self.apply(rule, words, true, &view, &mut allowed));
                         }
@@ -198,13 +220,7 @@ impl<'policy> Evaluator<'policy> {
                 // `"*"` covers every program a shell command runs, and the shell's own steps.
                 Subject::Every if run.tool.is_some() => {}
                 Subject::Every => {
-                    let view = View::Run {
-                        run,
-                        named: None,
-                        surely: true,
-                        policy,
-                        fs: view,
-                    };
+                    let view = run_view(None, true);
                     reached = reached.max(self.apply(rule, Truth::Yes, false, &view, &mut allowed));
                 }
                 Subject::Tools(globs) => {
@@ -213,17 +229,13 @@ impl<'policy> Evaluator<'policy> {
                         .as_deref()
                         .is_some_and(|tool| globs.iter().any(|glob| glob.matches(tool, false)));
                     if named {
-                        let view = View::Run {
-                            run,
-                            named: None,
-                            surely: true,
-                            policy,
-                            fs: view,
-                        };
+                        let view = run_view(None, true);
                         reached =
                             reached.max(self.apply(rule, Truth::Yes, true, &view, &mut allowed));
                     }
                 }
+                // A `call` rule reads the command as a whole, once, in `observe_call`.
+                Subject::Call => {}
                 Subject::Access(kinds) => {
                     for effect in &run.effects {
                         let kind = if kinds.contains(&effect.kind) {
@@ -238,6 +250,7 @@ impl<'policy> Evaluator<'policy> {
                                 effect,
                                 locations: self.locations,
                                 fs: view,
+                                origin,
                             };
                             reached =
                                 reached.max(self.apply(rule, kind, false, &view, &mut allowed));
@@ -318,8 +331,8 @@ impl<'policy> Evaluator<'policy> {
             None => Truth::Yes,
             Some(condition) => match condition.evaluate(view) {
                 Ok(truth) => truth,
-                // The checks leave only hellnah's own unknowns, so this is a defect, which
-                // denies like every other failure.
+                // A check that gave no answer, or a defect of hellnah, since the load's checks
+                // leave only hellnah's own unknowns; either denies like every other failure.
                 Err(error) => {
                     self.denials.add(
                         trigger(view),
@@ -441,6 +454,7 @@ fn trigger(view: &View<'_>) -> String {
             }
             trigger
         }
+        View::Call { .. } => "the command".to_owned(),
     }
 }
 

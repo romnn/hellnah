@@ -1265,3 +1265,33 @@ fn approves_codex_escalations_when_asked() -> Result<()> {
     expect_that!(output.stdout, is_empty());
     Ok(())
 }
+
+/// A check's program, given relative to its policy file, is found there however `--policy`
+/// names the policy and wherever `hellnah` runs.
+#[cfg(unix)]
+#[gtest]
+fn a_check_runs_beside_its_policy_file() -> Result<()> {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("relative-check");
+    let checks = root.join("config/checks");
+    std::fs::create_dir_all(&checks)?;
+    // A link to `echo`, which a multi-call coreutils reads from the link's name.
+    std::fs::remove_file(checks.join("echo")).ok();
+    std::os::unix::fs::symlink("/bin/echo", checks.join("echo"))?;
+    std::fs::write(
+        root.join("config/policy.toml"),
+        indoc! {r#"
+            [[rule]]
+            command = "git push"
+            when = 'check("./checks/echo", "yes")'
+            then = "deny"
+            reason = "The check said yes."
+        "#},
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["--policy", "config/policy.toml", "explain", "git push"])
+        .current_dir(&root)
+        .output()?;
+    let text = String::from_utf8(output.stdout)?;
+    expect_that!(text, starts_with("deny\n  [git push] The check said yes."));
+    Ok(())
+}

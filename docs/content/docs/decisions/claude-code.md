@@ -8,7 +8,9 @@ weight: 1
 
 `hellnah hook claude` answers Claude Code's `PreToolUse` hook for the tools it reads: `Bash`,
 `PowerShell`, `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Grep`, `Glob` and `LS`. A
-`PowerShell` command is left to Claude Code, since `hellnah` does not read PowerShell.
+`PowerShell` command is left to Claude Code, since `hellnah` does not read PowerShell, unless a
+[rule on the whole command]({{< ref "/docs/policy.md#rules-on-the-whole-command" >}}) denies or
+asks about it through a check.
 [Getting started]({{< ref "/docs/getting-started.md" >}}) shows how to register it.
 
 ## What each decision does

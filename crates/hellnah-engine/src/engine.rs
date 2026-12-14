@@ -1,7 +1,9 @@
 //! Deciding one request: every reading of a shell command, or one file operation.
 
 use std::cell::Cell;
+use std::time::Instant;
 
+use crate::condition::Origin;
 use crate::decision::Verdict;
 use crate::execution::{Arg, EffectKind, Execution, Operation, Recursion, Run};
 use crate::fs::{Changes, Filesystem, FsView};
@@ -11,10 +13,23 @@ use crate::policy::{Evaluator, Locations, Outcome, Policy, combine};
 use crate::request::{Action, Dialect, FileAccess, Request};
 use crate::shell;
 
-/// Decides a request under a policy, reading paths from `fs`.
+/// Decides a request under a policy, reading paths from `fs`, with
+/// [`CHECK_BUDGET`](crate::CHECK_BUDGET) for the checks the policy runs for it.
 #[must_use]
 pub fn decide(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> Verdict {
-    decide_outcome(policy, None, false, request, fs).verdict
+    decide_by(policy, request, fs, Instant::now() + crate::CHECK_BUDGET)
+}
+
+/// Decides a request as [`decide`] does, with every check the policy runs for it answered by
+/// `deadline`, which the requests of one call share so that their checks fit the hook's time.
+#[must_use]
+pub fn decide_by(
+    policy: &Policy,
+    request: &Request,
+    fs: &dyn Filesystem,
+    deadline: Instant,
+) -> Verdict {
+    decide_outcome(policy, None, false, request, fs, deadline).verdict
 }
 
 /// Decides a request, under the policy's rule `only` when given, and reports how far it reached
@@ -25,16 +40,9 @@ pub(crate) fn decide_outcome(
     traced: bool,
     request: &Request,
     fs: &dyn Filesystem,
+    deadline: Instant,
 ) -> Outcome {
     let locations = Locations::new(policy, &request.context, fs);
-    let new_evaluator = || {
-        let evaluator = Evaluator::new(policy, &locations, only);
-        if traced {
-            evaluator.traced()
-        } else {
-            evaluator
-        }
-    };
     let cwd = AbsPath::parse(&request.context.cwd).map_or(Place::Unknown, Place::Exact);
     let changes = Changes::default();
     let work = Cell::new(0);
@@ -55,11 +63,17 @@ pub(crate) fn decide_outcome(
             }
             let mut outcomes = Vec::new();
             for dialect in &dialects {
-                let mut evaluator = new_evaluator();
+                let origin = Origin {
+                    request,
+                    shell: Some(dialect),
+                    deadline,
+                };
+                let mut evaluator = evaluator(policy, &locations, &origin, only, traced);
+                evaluator.observe_call();
                 if let Dialect::Unmodeled(name) = dialect {
                     let reason =
                         format!("the command runs in {name}, which the engine does not model");
-                    evaluator.observe(&Execution::Opaque { reason }, view);
+                    evaluator.observe(&Execution::Opaque { reason }, view, &cwd);
                 } else {
                     let context = &request.context;
                     shell::analyze(command, dialect, &cwd, context, fs, &mut evaluator, lookups);
@@ -106,9 +120,30 @@ pub(crate) fn decide_outcome(
                 gh: None,
                 published: Vec::new(),
             };
-            let mut evaluator = new_evaluator();
-            evaluator.observe(&Execution::Run(Box::new(run)), view);
+            let origin = Origin {
+                request,
+                shell: None,
+                deadline,
+            };
+            let mut evaluator = evaluator(policy, &locations, &origin, only, traced);
+            evaluator.observe(&Execution::Run(Box::new(run)), view, &cwd);
             evaluator.finish()
         }
+    }
+}
+
+/// Returns an evaluator for one reading of a call, which keeps every execution when `traced`.
+fn evaluator<'a>(
+    policy: &'a Policy,
+    locations: &'a Locations,
+    origin: &'a Origin<'a>,
+    only: Option<usize>,
+    traced: bool,
+) -> Evaluator<'a> {
+    let evaluator = Evaluator::new(policy, locations, origin, only);
+    if traced {
+        evaluator.traced()
+    } else {
+        evaluator
     }
 }

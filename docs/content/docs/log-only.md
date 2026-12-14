@@ -19,6 +19,9 @@ Set `log` under `[settings]` and `mode = "log_only"` under the harness's `[setti
 how to register the hook, whose command stays the same in either mode. While `log` is set,
 `hellnah` logs every call it decides, the calls it answers included.
 
+[Checks]({{< ref "policy.md#checks" >}}) run in log-only mode as in any other, so a check that
+reads a service still reads it, and a failed check logs the deny it would give.
+
 `hellnah` creates the file and its directory. On Unix only you can read the file; on Windows it
 takes its directory's permissions. An error, a rule that does not load included, goes into the log
 instead of stopping the call.
