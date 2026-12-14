@@ -87,8 +87,8 @@ pub(super) struct Known {
 }
 
 /// What a local git command that changes a repository leaves unpredicted.
-const GIT_REPOSITORY: &str =
-    "#53: git changes the work tree and the repository, which the git model does not predict";
+const GIT_REPOSITORY: &str = "#53: git changes its repository, and work-tree files the call does \
+     not name, which ADR 20 leaves out (X1)";
 
 /// What a hard reset that keeps the branch where it is writes.
 const RESET: &[&str] = &[
@@ -107,9 +107,6 @@ const RESET_MOVING: &[&str] = &[
     r#"Write("/w/.git/refs/heads/main")"#,
     r#"Write("/w/tracked")"#,
 ];
-
-/// Writing the tracked file back from the index, which git refreshes as it goes.
-const RESTORE: &[&str] = &[r#"Write("/w/.git/index")"#, r#"Write("/w/tracked")"#];
 
 /// Returns a known case of the git issue.
 const fn git(file: &'static str, line: usize, events: &'static [&'static str]) -> Known {
@@ -154,8 +151,6 @@ const KNOWN: &[Known] = &[
     git("hard-reset.toml", 15, RESET_MOVING),
     git("hard-reset.toml", 17, RESET),
     git("hard-reset.toml", 18, RESET),
-    git("hard-reset.toml", 20, RESTORE),
-    git("hard-reset.toml", 21, RESTORE),
     git("hard-reset.toml", 22, &[r#"Write("/w/tracked")"#]),
     git("hard-reset.toml", 23, &[r#"Delete("/w/untracked")"#]),
     git(
