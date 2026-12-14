@@ -772,9 +772,11 @@ fn pathspecs(parsed: &Parsed) -> Truth {
     }
 }
 
-/// What a subcommand does to the pathspecs it reads: each of `kinds` on each, and maybe on the
-/// tree below it, since which paths there git tracks is the repository's to say; and a read of
-/// the file the last `--pathspec-from-file` names, whose paths are unknown.
+/// What a subcommand does to the pathspecs it reads: each of `kinds` on each, and a read of the
+/// file the last `--pathspec-from-file` names, whose paths are unknown.
+///
+/// Which paths below a directory git tracks is the repository's to say, so the effect is on
+/// the path a pathspec names alone.
 fn on_paths(parsed: Parsed, paths: &[Arg], kinds: &[EffectKind]) -> Behavior {
     let mut changed: Vec<Arg> = paths.iter().map(pathspec).collect();
     let mut lists = Vec::new();
@@ -797,7 +799,7 @@ fn on_paths(parsed: Parsed, paths: &[Arg], kinds: &[EffectKind]) -> Behavior {
     }
     .on_each(EffectKind::Read, &lists, Recursion::No);
     for &kind in kinds {
-        behavior = behavior.on_each_link(kind, &changed, Recursion::Unknown);
+        behavior = behavior.on_each_link(kind, &changed, Recursion::No);
     }
     behavior
 }
@@ -867,16 +869,20 @@ fn checkout(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         pathspecs(&parsed)
     };
     let facts = vec![("discards_changes", discards)];
+    // With `--detach` or `--pathspec-from-file`, every operand is a revision.
+    let revisions = parsed.has("detach") || !parsed.values("pathspec-from-file").is_empty();
     let (either, paths): (Vec<Arg>, Vec<Arg>) = match operands(&parsed) {
-        _ if creates => (Vec::new(), Vec::new()),
+        _ if creates || revisions => (Vec::new(), Vec::new()),
         Operands::Unplaced => return (read_with(args, CHECKOUT), facts),
         Operands::Placed { either, paths } => (
             either.iter().map(|word| pathspec(word)).collect(),
             paths.into_iter().cloned().collect(),
         ),
     };
+    // An operand that is no path may be the tree the paths come from.
+    let from_tree = parsed.operands().len() > paths.len();
     let no_overlay = parsed.gives("--no-overlay") == Truth::Yes && !parsed.has("overlay");
-    let kinds = rewrites(&parsed, no_overlay);
+    let kinds = rewrites(&parsed, no_overlay && from_tree);
     // A word that may be a revision has an effect of unknown kind, as any operand has.
     let behavior = on_paths(parsed, &paths, kinds).on_each_link(
         EffectKind::Unknown,
@@ -886,13 +892,14 @@ fn checkout(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     (behavior, facts)
 }
 
-/// Returns what a checkout or restore of paths does to them: it writes them, deletes those its
-/// source lacks unless it overlays, and with `--patch` does what the user picks.
-fn rewrites(parsed: &Parsed, deletes: bool) -> &'static [EffectKind] {
+/// Returns what a checkout or restore of paths does to them: it writes them from the index, and
+/// from a tree that may lack one, unless it overlays, writes or deletes each; with `--patch` it
+/// shows their changes and does what the user picks.
+fn rewrites(parsed: &Parsed, may_delete: bool) -> &'static [EffectKind] {
     if parsed.has("patch") {
+        &[EffectKind::Read, EffectKind::Unknown]
+    } else if may_delete {
         &[EffectKind::Unknown]
-    } else if deletes {
-        &[EffectKind::Write, EffectKind::Delete]
     } else {
         &[EffectKind::Write]
     }
@@ -1079,9 +1086,11 @@ fn restore(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     } else {
         Truth::Yes
     };
-    // Without `--overlay`, a path the source lacks is deleted.
+    // `--staged` with `--worktree` restores both from `HEAD`, and without `--overlay` a path the
+    // tree lacks is deleted.
+    let from_tree = !parsed.values("source").is_empty() || parsed.has("staged");
     let kinds = if worktree {
-        rewrites(&parsed, !parsed.has("overlay"))
+        rewrites(&parsed, from_tree && !parsed.has("overlay"))
     } else {
         &[]
     };

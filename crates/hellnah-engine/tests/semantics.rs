@@ -909,10 +909,11 @@ fn git_changes_the_paths_it_names() -> Result<()> {
         [let]
         guarded = ["/w/guarded"]
         kept = ["/w/kept"]
+        secret = ["/w/secret"]
         git_dirs = ["**/.git", "**/.git/**"]
 
         [fixture]
-        paths = ["/w/.git/HEAD", "/w/guarded", "/w/kept", "/w/build/out.o", "/w/sub/a"]
+        paths = ["/w/.git/HEAD", "/w/guarded", "/w/kept", "/w/secret", "/w/build/out.o", "/w/sub/a"]
         executables = ["/usr/bin/git"]
 
         [[rule]]
@@ -930,6 +931,11 @@ fn git_changes_the_paths_it_names() -> Result<()> {
         then = "deny"
 
         [[rule]]
+        access = "read"
+        when = "inside(secret)"
+        then = "deny"
+
+        [[rule]]
         access = ["write", "delete"]
         when = "inside(git_dirs)"
         then = "ask"
@@ -944,24 +950,30 @@ fn git_changes_the_paths_it_names() -> Result<()> {
         ("git clean -f -- guarded", Deny),
         ("git restore build/out.o", Allow),
         ("git rm -r -- build", Allow),
-        // A restore deletes a path its source lacks, unless it overlays, as a checkout does.
-        ("git restore kept", Deny),
-        ("git restore --overlay kept", Allow),
-        ("git checkout -- kept", Allow),
-        ("git checkout --no-overlay -- kept", Deny),
-        // Which paths below a directory git tracks is unknown, the repository's own `.git`
-        // never among them.
-        ("git restore .", Unknown),
-        ("git restore build", Allow),
-        // A word that may be a revision has an effect of unknown kind.
+        // A restore or checkout from the index writes; one from a tree may delete a path the
+        // tree lacks, unless it overlays.
+        ("git restore kept", Allow),
+        ("git checkout --no-overlay -- kept", Allow),
+        ("git restore --source HEAD~1 kept", Unknown),
+        ("git restore --source HEAD~1 --overlay kept", Allow),
+        ("git checkout --no-overlay HEAD~1 -- kept", Unknown),
+        ("git checkout HEAD~1 -- kept", Allow),
+        // The effect is on the path named alone, since which paths below it git tracks is
+        // the repository's to say.
+        ("git restore .", Allow),
+        ("git clean -f -- build", Allow),
+        // A word that may be a revision has an effect of unknown kind, and is one with
+        // `--detach`.
         ("git checkout guarded", Unknown),
+        ("git checkout --detach guarded", Allow),
         ("git checkout main", Allow),
         // A pattern, magic or a path that climbs out of a name may be any path.
         ("git restore 'guard*'", Unknown),
         ("git restore ':(top)guarded'", Unknown),
         ("git rm -r -- --a/../guarded", Unknown),
-        // The user picks what `--patch` and `-i` change.
+        // `--patch` shows the changes and the user picks, as `-i` does for clean.
         ("git restore -p guarded", Unknown),
+        ("git restore -p secret", Deny),
         ("git clean -i -- guarded", Unknown),
         // Only the index, a dry run or a new branch leaves the files alone.
         ("git restore --staged guarded", Allow),
