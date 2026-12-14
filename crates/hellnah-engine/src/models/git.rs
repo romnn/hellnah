@@ -702,11 +702,12 @@ fn reset(args: &[Arg]) -> Vec<(&'static str, Truth)> {
 
 /// How `git checkout` places its operands, other than those `--pathspec-from-file` lists.
 enum Operands<'a> {
-    /// Its pathspecs, and a word it reads as a revision where one has that name and as a path
-    /// otherwise.
+    /// Its pathspecs, a word it reads as a revision where one has that name and as a path
+    /// otherwise, and whether a word before the paths may name the tree they come from.
     Placed {
         either: Option<&'a Arg>,
         paths: Vec<&'a Arg>,
+        tree: bool,
     },
     /// A word of unknown text may be the `--` that ends the revisions.
     Unplaced,
@@ -733,21 +734,25 @@ fn operands(parsed: &Parsed) -> Operands<'_> {
         _ if separated => Operands::Placed {
             either: None,
             paths: after,
+            tree: !before.is_empty(),
         },
         // No branch name starts with `.`, so `.` and `./x` are paths.
         Some((&first, [])) if first.literal().is_some_and(|text| text.starts_with('.')) => {
             Operands::Placed {
                 either: None,
                 paths: vec![first],
+                tree: false,
             }
         }
         Some((&first, rest)) => Operands::Placed {
             either: Some(first),
             paths: rest.to_vec(),
+            tree: true,
         },
         None => Operands::Placed {
             either: None,
             paths: Vec::new(),
+            tree: false,
         },
     }
 }
@@ -869,18 +874,25 @@ fn checkout(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         pathspecs(&parsed)
     };
     let facts = vec![("discards_changes", discards)];
-    // With `--detach` or `--pathspec-from-file`, every operand is a revision.
-    let revisions = parsed.has("detach") || !parsed.values("pathspec-from-file").is_empty();
-    let (either, paths): (Vec<Arg>, Vec<Arg>) = match operands(&parsed) {
-        _ if creates || revisions => (Vec::new(), Vec::new()),
+    // With `--detach` or a list of paths, every operand is a revision, and so a tree.
+    let listed = parsed
+        .values("pathspec-from-file")
+        .last()
+        .is_some_and(|file| file.literal() != Some(""));
+    let revisions = parsed.has("detach") || listed;
+    let (either, paths, from_tree): (Vec<Arg>, Vec<Arg>, bool) = match operands(&parsed) {
+        _ if creates || revisions => (Vec::new(), Vec::new(), !parsed.operands().is_empty()),
         Operands::Unplaced => return (read_with(args, CHECKOUT), facts),
-        Operands::Placed { either, paths } => (
+        Operands::Placed {
+            either,
+            paths,
+            tree,
+        } => (
             either.iter().map(|word| pathspec(word)).collect(),
             paths.into_iter().cloned().collect(),
+            tree,
         ),
     };
-    // An operand that is no path may be the tree the paths come from.
-    let from_tree = parsed.operands().len() > paths.len();
     let no_overlay = parsed.gives("--no-overlay") == Truth::Yes && !parsed.has("overlay");
     let kinds = rewrites(&parsed, no_overlay && from_tree);
     // A word that may be a revision has an effect of unknown kind, as any operand has.

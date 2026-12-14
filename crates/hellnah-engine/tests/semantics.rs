@@ -957,6 +957,8 @@ fn git_changes_the_paths_it_names() -> Result<()> {
         ("git restore --source HEAD~1 kept", Unknown),
         ("git restore --source HEAD~1 --overlay kept", Allow),
         ("git checkout --no-overlay HEAD~1 -- kept", Unknown),
+        ("git checkout --no-overlay --end-of-options -- guarded", Deny),
+        ("git checkout --pathspec-from-file= -- guarded", Deny),
         ("git checkout HEAD~1 -- kept", Allow),
         // The effect is on the path named alone, since which paths below it git tracks is
         // the repository's to say.
