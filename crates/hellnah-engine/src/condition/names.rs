@@ -88,6 +88,10 @@ pub(crate) enum Predicate {
     Outside,
 }
 
+/// The name of the call that runs a check, a program of the user's, which no predicate's rules
+/// govern.
+pub(crate) const CHECK: &str = "check";
+
 impl Predicate {
     /// Returns the predicate a call names, if it names one.
     pub(crate) fn named(name: &str) -> Option<Self> {
@@ -123,6 +127,7 @@ impl Predicate {
         match (self, subject) {
             (Self::Flag | Self::Value | Self::Arg, Subject::Commands(_) | Subject::Every)
             | (Self::Inside | Self::Outside, Subject::Access(_)) => None,
+            (_, Subject::Call) => Some(CALL_READS_CHECKS.to_owned()),
             (Self::Flag | Self::Value | Self::Arg, Subject::Access(_)) => Some(format!(
                 "`{}()` reads a command's words; an `access` rule is about a path",
                 self.name()
@@ -137,6 +142,10 @@ impl Predicate {
         }
     }
 }
+
+/// Why a `call` rule takes no name or predicate but `check()`.
+pub(super) const CALL_READS_CHECKS: &str =
+    "a `call` rule is about the command as a whole, which only `check()` reads";
 
 /// The programs whose models provide names of their own, which a condition writes
 /// `<program>.<name>`.
@@ -350,7 +359,11 @@ pub(crate) fn is_name(name: &str) -> bool {
 
 /// The names built into hellnah, which no `[let]` list may take.
 pub(crate) fn is_built_in(name: &str) -> bool {
-    name == WRITABLE || is_name(name) || is_location(name) || Predicate::named(name).is_some()
+    name == WRITABLE
+        || name == CHECK
+        || is_name(name)
+        || is_location(name)
+        || Predicate::named(name).is_some()
 }
 
 /// Returns the name a spelling such as `git.force` stands for and its type, or why the subject
@@ -377,6 +390,7 @@ pub(crate) fn resolve(spelling: &str, subject: &Subject) -> Result<(Name, Type),
             "`{spelling}` is known only for some commands; name them in the rule's `command`"
         )),
         (Subject::Tools(_), _) => Err("a tool rule decides by the tool's name alone".to_owned()),
+        (Subject::Call, _) => Err(CALL_READS_CHECKS.to_owned()),
     }
 }
 
@@ -502,6 +516,16 @@ pub fn reference(program: Option<&str>) -> Vec<Reference> {
             "outside(location, …)",
             Type::Bool.describe(),
             "an access rule",
+        ),
+        line(
+            "check(name)",
+            Type::Bool.describe(),
+            "a command, access or call rule",
+        ),
+        line(
+            "check(program, argument, …)",
+            Type::Bool.describe(),
+            "a command, access or call rule",
         ),
     ]);
     for &location in crate::policy::BUILT_IN_LOCATIONS

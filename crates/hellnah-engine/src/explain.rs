@@ -15,7 +15,8 @@ use crate::truth::Truth;
 /// reached. Readings that come out alike print once.
 #[must_use]
 pub fn explain(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> String {
-    let outcome = decide_outcome(policy, None, true, request, fs);
+    let deadline = std::time::Instant::now() + crate::CHECK_BUDGET;
+    let outcome = decide_outcome(policy, None, true, request, fs, deadline);
     let verdict = &outcome.verdict;
     let mut text = format!("{}\n", verdict.decision.policy_name());
     for reason in &verdict.reasons {

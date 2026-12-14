@@ -24,6 +24,8 @@ the same list, and `hellnah reference git` only the names every call has and git
 | `arg(glob, …)` | a boolean | a command rule |
 | `inside(location, …)` | a boolean | an access rule |
 | `outside(location, …)` | a boolean | an access rule |
+| `check(name)` | a boolean | a command, access or call rule |
+| `check(program, argument, …)` | a boolean | a command, access or call rule |
 | `workspace` | a location | inside() and outside() |
 | `tmp` | a location | inside() and outside() |
 | `home` | a location | inside() and outside() |

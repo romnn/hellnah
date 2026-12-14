@@ -3,17 +3,18 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::Path;
 
 use googletest::prelude::*;
 use indoc::indoc;
 
 use super::names::Replacement;
-use super::{Condition, ConditionError, Subject, View};
+use super::{Condition, ConditionError, Origin, Subject, View};
 use crate::execution::{EffectKind, Execution, Run};
 use crate::fs::{Changes, Entry, Filesystem, FsView};
 use crate::path::{AbsPath, Place};
 use crate::policy::{Evaluator, Locations, Named, Policy, World};
-use crate::request::Dialect;
+use crate::request::{Action, Dialect, Request};
 use crate::truth::Truth;
 
 const POLICY: &str = indoc! {r#"
@@ -48,9 +49,35 @@ fn lets(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
         .collect()
 }
 
+/// Returns a bash command as a request in the context of a world.
+fn request(command: &str, world: &World) -> Request {
+    Request {
+        action: Action::Shell {
+            command: command.to_owned(),
+            shells: vec![Dialect::Bash],
+        },
+        context: world.context.clone(),
+    }
+}
+
+/// Returns the call a condition is evaluated for, which only a check reads.
+fn origin(request: &Request) -> Origin<'_> {
+    Origin {
+        request,
+        shell: Some(&Dialect::Bash),
+        deadline: std::time::Instant::now() + crate::CHECK_BUDGET,
+    }
+}
+
 /// Returns why a condition does not load for a subject.
 fn refused(source: &str, subject: &Subject) -> ConditionError {
-    match Condition::compile(source, subject, &lets(&[("near", &["workspace"])])) {
+    match Condition::compile(
+        source,
+        subject,
+        &lets(&[("near", &["workspace"])]),
+        &BTreeMap::new(),
+        Path::new(""),
+    ) {
         Ok(_) => ConditionError {
             line: 0,
             column: 0,
@@ -69,7 +96,9 @@ fn runs(command: &str) -> Vec<Run> {
 fn runs_in(policy: &Policy, command: &str) -> Vec<Run> {
     let world = World::example(policy);
     let locations = Locations::new(policy, &world.context, &world.filesystem);
-    let mut evaluator = Evaluator::new(policy, &locations, None).traced();
+    let request = request(command, &world);
+    let origin = origin(&request);
+    let mut evaluator = Evaluator::new(policy, &locations, &origin, None).traced();
     let cwd = AbsPath::parse("/w").map_or(Place::Unknown, Place::Exact);
     crate::shell::analyze(
         command,
@@ -115,7 +144,8 @@ fn truth_in(
     } else {
         command(subject_words)
     };
-    let condition = Condition::compile(source, &subject, lists).map_err(|err| err.message)?;
+    let condition = Condition::compile(source, &subject, lists, &BTreeMap::new(), Path::new(""))
+        .map_err(|err| err.message)?;
     let policy = Policy::parse(policy).map_err(|err| err.to_string())?;
     let program = subject_words.split(' ').next().unwrap_or_default();
     let mut found = runs_in(&policy, shell).into_iter().filter(|run| {
@@ -131,7 +161,7 @@ fn truth_in(
     .ok_or_else(|| format!("no run of {program} in {shell:?}"))?;
     let named = match &subject {
         Subject::Commands(commands) => commands.first(),
-        Subject::Every | Subject::Access(_) | Subject::Tools(_) => None,
+        Subject::Every | Subject::Access(_) | Subject::Tools(_) | Subject::Call => None,
     };
     let changes = crate::fs::Changes::default();
     let work = std::cell::Cell::new(0);
@@ -142,12 +172,15 @@ fn truth_in(
         work: &work,
         lookups: &lookups,
     };
+    let request = request(shell, &World::example(&policy));
     condition.evaluate(&View::Run {
         run: &run,
         named,
         surely: true,
         policy: &policy,
         fs: &fs,
+        dir: &Place::Unknown,
+        origin: &origin(&request),
     })
 }
 
@@ -351,7 +384,8 @@ fn retired_recipes_load_where_they_say() {
         expect_that!(conditions, not(is_empty()), "{}", retired.name);
         for (condition, subject) in conditions {
             expect_that!(
-                Condition::compile(&condition, &subject, &none).map(|_| ()),
+                Condition::compile(&condition, &subject, &none, &BTreeMap::new(), Path::new(""))
+                    .map(|_| ()),
                 ok(anything()),
                 "{condition} on {subject:?}"
             );
@@ -514,7 +548,14 @@ fn names_load_only_where_they_are_provided() {
     ] {
         // Compared with itself, a name of any type makes a condition.
         let compared = format!("{name} == {name}");
-        let loads = Condition::compile(&compared, &command(provider), &none).map(|_| ());
+        let loads = Condition::compile(
+            &compared,
+            &command(provider),
+            &none,
+            &BTreeMap::new(),
+            Path::new(""),
+        )
+        .map(|_| ());
         expect_that!(loads, ok(anything()), "{name} on {provider}");
         expect_that!(
             refused(name, &command(other)).message,
@@ -1534,6 +1575,8 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         "inside(secrets)",
         &Subject::Access(vec![EffectKind::Read]),
         &lets(&[("secrets", &["**/.env"])]),
+        &BTreeMap::new(),
+        Path::new(""),
     )
     .map_err(|err| err.message)
     .or_fail()?;
@@ -1549,6 +1592,8 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         "inside(secrets) && inside(workspace)",
         &Subject::Access(vec![EffectKind::Read]),
         &lets(&[("secrets", &["/elsewhere/**"])]),
+        &BTreeMap::new(),
+        Path::new(""),
     )
     .map_err(|err| err.message)
     .or_fail()?;
@@ -1557,6 +1602,7 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         effect: run.effects.first().or_fail()?,
         locations: &locations,
         fs: &fs,
+        origin: &origin(&request("cat", &world)),
     });
     expect_that!(answer, ok(eq(&Truth::No)), "each call keeps its own answer");
     for (shell, expected) in [("cat .env", Truth::Yes), ("cat README.md", Truth::No)] {
@@ -1566,6 +1612,7 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
             effect,
             locations: &locations,
             fs: &fs,
+            origin: &origin(&request("cat", &world)),
         });
         expect_that!(answer, ok(eq(&expected)), "{shell}");
     }
@@ -1628,14 +1675,20 @@ fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
             work: &work,
             lookups: &crate::repo::Lookups::default(),
         };
-        let condition =
-            Condition::compile(source, &Subject::Access(vec![EffectKind::Read]), &lists)
-                .map_err(|err| err.message)
-                .or_fail()?;
+        let condition = Condition::compile(
+            source,
+            &Subject::Access(vec![EffectKind::Read]),
+            &lists,
+            &BTreeMap::new(),
+            Path::new(""),
+        )
+        .map_err(|err| err.message)
+        .or_fail()?;
         let answer = condition.evaluate(&View::Access {
             effect,
             locations: &locations,
             fs: &fs,
+            origin: &origin(&request("cat", &world)),
         });
         expect_that!(answer, ok(eq(&Truth::Yes)), "{source}");
         let listed = counting

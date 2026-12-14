@@ -2,12 +2,14 @@
 //! part, and checks that the rule's subject provides every name it reads.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use cel::common::ast::operators;
 use cel::common::ast::{CallExpr, ComprehensionExpr, Expr, IdedExpr, LiteralValue, SelectExpr};
 
 use super::names::{self, Name, Predicate, Type};
-use super::{Call, Subject};
+use super::{Call, Kind, Subject};
+use crate::check::Check;
 
 /// The accumulator the `all` and `exists` macros expand to.
 const ACCUMULATOR: &str = "@result";
@@ -32,15 +34,26 @@ pub(super) struct Rejected {
 pub(super) struct Walk<'a> {
     pub(super) subject: &'a Subject,
     pub(super) lets: &'a BTreeMap<String, Vec<String>>,
+    /// The checks the policy names in `[checks]`.
+    checks: &'a BTreeMap<String, Check>,
+    /// The directory of the rule's policy file, where a check written inline runs.
+    dir: &'a Path,
     pub(super) found: Found,
     locals: Vec<String>,
 }
 
 impl<'a> Walk<'a> {
-    pub(super) fn new(subject: &'a Subject, lets: &'a BTreeMap<String, Vec<String>>) -> Self {
+    pub(super) fn new(
+        subject: &'a Subject,
+        lets: &'a BTreeMap<String, Vec<String>>,
+        checks: &'a BTreeMap<String, Check>,
+        dir: &'a Path,
+    ) -> Self {
         Self {
             subject,
             lets,
+            checks,
+            dir,
             found: Found::default(),
             locals: Vec::new(),
         }
@@ -182,6 +195,7 @@ impl<'a> Walk<'a> {
                 }
                 Ok(Type::Bool)
             }
+            (names::CHECK, None, arguments) => self.check(node, arguments),
             (_, None, arguments) if Predicate::named(name).is_some() => {
                 let predicate = Predicate::named(name).unwrap_or(Predicate::Flag);
                 self.predicate(node, predicate, arguments)
@@ -197,7 +211,7 @@ impl<'a> Walk<'a> {
         predicate: Predicate,
         name: &str,
     ) -> Result<(), Rejected> {
-        let (check, holds): (Check, &str) = match predicate {
+        let (check, holds): (Validate, &str) = match predicate {
             Predicate::Flag => (check_spelling, "holds options"),
             Predicate::Arg => (check_glob, "holds globs"),
             Predicate::Inside | Predicate::Outside => {
@@ -294,14 +308,63 @@ impl<'a> Walk<'a> {
         }
         self.found.calls.push(Call {
             id: node.id,
-            predicate,
-            arguments: written,
+            kind: Kind::Predicate(predicate, written),
         });
         Ok(if predicate == Predicate::Value {
             Type::String
         } else {
             Type::Bool
         })
+    }
+
+    /// Checks a `check()` call: the name of a `[checks]` entry alone, or the program and its
+    /// arguments written inline, which run beside the rule's file.
+    fn check(&mut self, node: &IdedExpr, arguments: &[IdedExpr]) -> Result<Type, Rejected> {
+        if self
+            .found
+            .calls
+            .iter()
+            .filter(|call| call.is_check())
+            .count()
+            >= MAX_CHECKS
+        {
+            return Err(reject(
+                node,
+                format!(
+                    "a condition runs at most {MAX_CHECKS} checks, since hellnah tries their \
+                     answers to work out which it needs"
+                ),
+            ));
+        }
+        let check = if let [argument] = arguments
+            && let Expr::Ident(name) = &argument.expr
+        {
+            self.checks.get(name).cloned().ok_or_else(|| {
+                reject(
+                    argument,
+                    format!("no entry in `[checks]` is named `{name}`"),
+                )
+            })?
+        } else {
+            let mut argv = Vec::new();
+            for argument in arguments {
+                let Expr::Literal(LiteralValue::String(text)) = &argument.expr else {
+                    return Err(reject(
+                        argument,
+                        "`check()` takes the name of a `[checks]` entry alone, or the program \
+                         and its arguments as strings in quotes",
+                    ));
+                };
+                argv.push(text.to_string());
+            }
+            Check::new(argv, self.dir.to_owned(), None, None)
+                .map_err(|problem| reject(node, format!("`check()` {problem}")))?
+        };
+        self.found.calls.push(Call {
+            id: node.id,
+            kind: Kind::Check(check),
+        });
+        Ok(Type::Bool)
     }
 
     /// Checks the comprehension the `all` and `exists` macros expand to, over a list.
@@ -352,6 +415,10 @@ impl<'a> Walk<'a> {
     }
 }
 
+/// The most checks one condition may hold, since working out which of them a call needs tries
+/// every answer of the others.
+const MAX_CHECKS: usize = 8;
+
 /// A predicate's argument as the condition writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Argument {
@@ -391,7 +458,7 @@ fn macro_body(comprehension: &ComprehensionExpr) -> Option<&IdedExpr> {
 }
 
 /// Checks one entry of a `[let]` list a predicate takes, returning why it is wrong.
-type Check = fn(&str) -> Result<(), String>;
+type Validate = fn(&str) -> Result<(), String>;
 
 /// Returns why a text is no glob an argument can match, if it is not.
 fn check_glob(text: &str) -> Result<(), String> {

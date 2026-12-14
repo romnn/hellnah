@@ -19,6 +19,7 @@
 //! # Ok::<_, hellnah_engine::PolicyError>(())
 //! ```
 
+mod check;
 mod condition;
 mod decision;
 mod engine;
@@ -36,9 +37,10 @@ mod request;
 mod shell;
 mod truth;
 
+pub use check::CHECK_BUDGET;
 pub use condition::{Reference, reference};
 pub use decision::{Decision, Reason, Verdict};
-pub use engine::decide;
+pub use engine::{decide, decide_by};
 pub use explain::explain;
 pub use fs::{Entry, Filesystem, RealFilesystem};
 pub use path::AbsPath;
