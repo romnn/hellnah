@@ -269,7 +269,7 @@ fn backups(parsed: &Parsed) -> Behavior {
 
 /// Returns the sources of `cp`, `mv` or `ln` and the paths they may land on: inside the `-t`
 /// directory, or the last operand and, unless `-T`, the name each source takes inside it.
-fn landings(parsed: &Parsed) -> (Vec<Arg>, Vec<Arg>) {
+pub(super) fn landings(parsed: &Parsed) -> (Vec<Arg>, Vec<Arg>) {
     let mut sources: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
     if let Some(&directory) = parsed.values("target-directory").last() {
         let targets = sources

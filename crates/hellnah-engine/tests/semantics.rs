@@ -898,6 +898,45 @@ fn words_after_end_of_options_are_paths() -> Result<()> {
     ])
 }
 
+/// A git command that rewrites or deletes the paths it names in the work tree does so to them
+/// and the trees below them, and a pattern pathspec to any path below where it starts.
+#[gtest]
+fn git_changes_the_paths_it_names() -> Result<()> {
+    assert_decisions(&[
+        // Rewritten
+        ("git restore ../x", Ask),
+        ("git restore -- build/out.o", Defer),
+        ("git -C .. restore x", Ask),
+        ("git checkout -- ../x", Ask),
+        ("git checkout main -- ../x", Ask),
+        ("git checkout-index -f ../x", Ask),
+        ("git restore --source HEAD~1 out/hosts", Ask),
+        // A tree below a pathspec, the repository's own `.git` included
+        ("git restore .", Ask),
+        ("git restore build", Defer),
+        // A word that may be a revision or a path is written as a path.
+        ("git checkout ../x", Ask),
+        ("git checkout main", Defer),
+        // A pattern or magic may match any path.
+        ("git restore 'build/*.o'", Unknown),
+        ("git restore ':(top)x'", Unknown),
+        // Deleted and moved
+        ("git rm ../x", Ask),
+        ("git rm -r -- --a/../build", Unknown),
+        ("git mv build ../b", Ask),
+        ("git mv ../a b", Ask),
+        // Only the index, a dry run or a new branch's start leaves the files alone.
+        ("git restore --staged ../x", Defer),
+        ("git rm --cached ../x", Defer),
+        ("git rm -n ../x", Defer),
+        ("git clean -n ../x", Defer),
+        ("git mv -n ../a b", Defer),
+        ("git checkout -b topic ../x", Defer),
+        // `--temp` writes elsewhere than the names.
+        ("git checkout-index --temp ../x", Unknown),
+    ])
+}
+
 /// An open for output leaves what a path names: a written file stays a file, and an absent
 /// one becomes a file at most, while whether it exists afterwards stays unknown.
 #[gtest]
@@ -4136,7 +4175,7 @@ fn models_read_their_own_options() -> Result<()> {
         // An abbreviated negation leaves `git config` unread, so `--patch` may be its file.
         ("git config --no-glo --file --patch --list", Unknown),
         // A dash name after `--` is a path to the fallback too.
-        ("git rm -- --patch", Deny),
+        ("git reset -- --patch", Deny),
         // git's parse knows a repository option's value is a path.
         ("git --git-dir --patch log", Deny),
     ] {
