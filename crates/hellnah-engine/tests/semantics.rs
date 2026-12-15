@@ -898,6 +898,48 @@ fn words_after_end_of_options_are_paths() -> Result<()> {
     ])
 }
 
+/// A `cd` into a directory the snapshot lacks may still work, since an earlier step may make it
+/// without naming it, so the steps after it are decided too.
+#[gtest]
+fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/bin/*", "/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/sudo", "/usr/bin/tar"]
+
+        [[rule]]
+        command = "git push"
+        when = "git.force && !git.pinned_lease"
+        then = "deny"
+
+        [[rule]]
+        command = "sudo"
+        then = "deny"
+
+        [[rule]]
+        command = ["cd", "tar", "curl", "make", "git clone"]
+        then = "allow"
+    "#})?;
+    for command in [
+        "git clone https://github.com/a/b && cd b && git push --force",
+        "make build && cd dist && git push -f origin main",
+        "curl -sLO https://example.com/x.tgz && tar xzf x.tgz && cd x-1.0 && sudo ./install.sh",
+        "make build && (cd dist && git push -f origin main)",
+        "make build && if cd dist; then git push -f origin main; fi",
+        "make build; cd dist || exit 1; git push -f origin main",
+        "cd nonexistent && git push --force",
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(Deny),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A git command that rewrites or deletes the paths it names does so to each, and maybe to the
 /// tree below it, while a form that changes only the index or runs dry changes none.
 #[gtest]

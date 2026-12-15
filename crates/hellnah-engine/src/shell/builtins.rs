@@ -271,8 +271,11 @@ impl Walker<'_, '_> {
         Ok(true)
     }
 
-    /// `cd`, which fails into a path that is no directory, surely works into a plain name, and
-    /// otherwise forks into a path where it worked and one where it did not.
+    /// `cd`, which surely works into a plain name, and otherwise forks into a path where it
+    /// worked and one where it did not.
+    ///
+    /// A directory the snapshot lacks may be one an earlier step makes without naming it, as
+    /// `git clone URL` or an archive's top directory, so a `cd` into it may still work.
     ///
     /// A plain name is written without `..` or `-P`, from a directory whose name holds no link,
     /// and leads through directories alone into one the user may search, as [`FsView::enters`]
@@ -316,17 +319,14 @@ impl Walker<'_, '_> {
             Some(CdTarget::Dir { text, physical: false })
                 if !text.split('/').any(|part| part == "..")
         ) && cwd.logical == cwd.physical;
-        let enters = match &cwd.physical {
-            Place::Exact(path) => {
-                let view = self.view(&state);
-                match view.is_directory(path) {
-                    Truth::No => Truth::No,
-                    Truth::Yes if plain && view.enters(path) => Truth::Yes,
-                    Truth::Yes | Truth::Unknown => Truth::Unknown,
+        let surely = plain
+            && match &cwd.physical {
+                Place::Exact(path) => {
+                    let view = self.view(&state);
+                    view.is_directory(path) == Truth::Yes && view.enters(path)
                 }
-            }
-            Place::Below(_) | Place::Unknown => Truth::Unknown,
-        };
+                Place::Below(_) | Place::Unknown => false,
+            };
         let mut moved = state.clone();
         match state.cwd.logical.exact() {
             Some(old) => moved.set_var("OLDPWD", Value::Literal(old.as_str().to_owned())),
@@ -334,14 +334,14 @@ impl Walker<'_, '_> {
         }
         moved.cwd = cwd;
         moved.forget_var("PWD");
-        match enters {
-            Truth::No => Outcomes::fail_only(vec![state]),
-            Truth::Yes => Outcomes::ok_only(vec![moved]),
-            Truth::Unknown => Outcomes {
+        if surely {
+            Outcomes::ok_only(vec![moved])
+        } else {
+            Outcomes {
                 ok: vec![moved],
                 fail: vec![state],
                 ..Outcomes::default()
-            },
+            }
         }
     }
 
