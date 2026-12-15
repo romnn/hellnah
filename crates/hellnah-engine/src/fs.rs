@@ -403,10 +403,10 @@ const MAX_ENTRIES_READ: u32 = 4096;
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Changes {
     everything: bool,
-    paths: BTreeSet<AbsPath>,
-    /// Where the recorded changes resolved to, which alone may have made the directories on
-    /// their way, as `mkdir -p a/b/c` makes `a/b`; a name as written may lead elsewhere.
-    resolved: BTreeSet<AbsPath>,
+    /// The changed paths, each with whether a change resolved to it, which alone may have made
+    /// the directories on its way, as `mkdir -p a/b/c` makes `a/b`; a name as written may lead
+    /// elsewhere.
+    paths: BTreeMap<AbsPath, bool>,
     /// Paths an open for output may have written, whose kind it left as it was.
     written: BTreeSet<AbsPath>,
     /// Symlinks the command made, by path, with their targets as written, which is all that
@@ -437,7 +437,7 @@ impl Changes {
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
         if !self.everything {
-            self.paths.insert(path.clone());
+            self.paths.entry(path.clone()).or_insert(false);
             self.links.retain(|link, _| !link.is_at_or_below(path));
         }
     }
@@ -445,9 +445,17 @@ impl Changes {
     /// Records a change at `path`, the place it resolved to.
     pub(crate) fn record_resolved(&mut self, path: &AbsPath) {
         self.record(path);
-        if !self.everything {
-            self.resolved.insert(path.clone());
+        if let Some(resolved) = self.paths.get_mut(path) {
+            *resolved = true;
         }
+    }
+
+    /// Returns the places changes resolved to.
+    fn resolved(&self) -> impl Iterator<Item = &AbsPath> {
+        self.paths
+            .iter()
+            .filter(|&(_, &resolved)| resolved)
+            .map(|(path, _)| path)
     }
 
     /// Records that an open for output may have written `path`.
@@ -461,7 +469,6 @@ impl Changes {
     pub(crate) fn record_everything(&mut self) {
         self.everything = true;
         self.paths.clear();
-        self.resolved.clear();
         self.written.clear();
         self.links.clear();
     }
@@ -485,8 +492,12 @@ impl Changes {
         if other.everything {
             self.record_everything();
         } else {
-            for path in &other.paths {
-                self.record(path);
+            for (path, &resolved) in &other.paths {
+                if resolved {
+                    self.record_resolved(path);
+                } else {
+                    self.record(path);
+                }
             }
             for path in &other.written {
                 self.write(path);
@@ -500,7 +511,7 @@ impl Changes {
         self.everything
             || self
                 .paths
-                .iter()
+                .keys()
                 .any(|changed| path.is_at_or_below(changed))
     }
 
@@ -510,7 +521,7 @@ impl Changes {
         self.everything
             || self
                 .paths
-                .iter()
+                .keys()
                 .any(|changed| changed.parent() == *directory || directory.is_at_or_below(changed))
             || self
                 .written
@@ -589,7 +600,7 @@ impl FsView<'_> {
     fn listing_changed(&self, directory: &AbsPath) -> bool {
         let depth = directory.components().count();
         self.changes.listing_changed(directory)
-            || self.changes.resolved.iter().any(|changed| {
+            || self.changes.resolved().any(|changed| {
                 changed != directory
                     && changed.is_at_or_below(directory)
                     && changed.components().nth(depth).is_none_or(|name| {
@@ -612,8 +623,7 @@ impl FsView<'_> {
         if entry == Entry::Missing
             && self
                 .changes
-                .resolved
-                .iter()
+                .resolved()
                 .any(|changed| changed != path && changed.is_at_or_below(path))
         {
             return None;
