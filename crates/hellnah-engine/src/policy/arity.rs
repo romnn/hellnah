@@ -221,14 +221,14 @@ impl Arities {
                     index += 1;
                 }
                 // A value whose text is unknown may be no word or several, unless it is one. With
-                // a word surely after it, the option has a value, but where the next word starts
-                // is unread.
+                // a word surely there, one that starts with known text or one after it, the option
+                // has a value, but where the next word starts is unread.
                 Some(_) => match args.get(index + 1) {
                     Some(value) if value.is_one_word() => {
                         reading.given.push((text, text, Some(value.clone())));
                         index += 2;
                     }
-                    _ if args.iter().skip(index + 2).any(Arg::is_one_word) => {
+                    _ if args.iter().skip(index + 1).any(Arg::surely_a_word) => {
                         reading.given.push((text, text, Some(Arg::unknown())));
                         return stop(reading, index + 1);
                     }
@@ -361,7 +361,7 @@ mod tests {
             Some(Truth::Yes)
         );
         assert_eq!(
-            given("docker compose config --file $x", "--file"),
+            given("docker compose --file $x", "--file"),
             Some(Truth::Unknown)
         );
         assert_eq!(

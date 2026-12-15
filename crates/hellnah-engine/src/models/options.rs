@@ -434,7 +434,7 @@ pub(crate) struct Leading {
 /// A word that may give one is unknown: a bundle of short options that holds a listed letter, a
 /// prefix of a listed long option, which GNU and git programs accept, or a word whose text is
 /// unknown, unless that word is a path known to start with a name, such as one `find` passes on,
-/// or one word known to start with a letter or digit.
+/// or one word known to start with a letter, a digit, `.`, `/` or `_`, which no option does.
 pub(crate) fn word_gives<S: AsRef<str>>(arg: &Arg, options: &[S]) -> Truth {
     let word = match arg {
         Arg::Literal(word) => word,
@@ -444,7 +444,9 @@ pub(crate) fn word_gives<S: AsRef<str>>(arg: &Arg, options: &[S]) -> Truth {
         Arg::Unknown {
             prefix,
             one_word: true,
-        } if prefix.starts_with(|first: char| first.is_ascii_alphanumeric()) => {
+        } if prefix
+            .starts_with(|first: char| first.is_ascii_alphanumeric() || "./_".contains(first)) =>
+        {
             return Truth::No;
         }
         Arg::Unknown { .. } | Arg::Below { .. } => return Truth::Unknown,
@@ -806,7 +808,9 @@ mod tests {
             word_gives(&word("web-", false), &["--file"]),
             Truth::Unknown
         );
+        assert_eq!(word_gives(&word("./env.", true), &["--file"]), Truth::No);
         assert_eq!(word_gives(&word("+", true), &["-c"]), Truth::Unknown);
+        assert_eq!(word_gives(&word("@", true), &["-c"]), Truth::Unknown);
         assert_eq!(word_gives(&word("-", true), &["--file"]), Truth::Unknown);
         assert_eq!(word_gives(&Arg::unknown(), &in_place), Truth::Unknown);
         // A path known to start with `.` is no option.

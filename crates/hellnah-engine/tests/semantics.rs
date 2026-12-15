@@ -528,7 +528,8 @@ fn a_listed_option_matches_its_value() -> Result<()> {
     "#})?;
     for (command, expected) in [
         ("docker compose --file $COMPOSE_FILE config", Deny),
-        ("docker compose config --file $COMPOSE_FILE", Ask),
+        ("docker compose --file $COMPOSE_FILE", Ask),
+        ("docker compose --file team-$TEAM.yml", Deny),
         ("vim \"notes-$day.md\"", Defer),
         ("vim \"+$VIM_COMMAND\" README.md", Ask),
     ] {
