@@ -909,7 +909,7 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         [fixture]
         executables = [
             "/usr/bin/git", "/usr/bin/sudo", "/usr/bin/tar", "/usr/bin/make", "/usr/bin/curl",
-            "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/mkdir", "/usr/bin/cp", "/usr/bin/zsh", "/usr/bin/ln", "/usr/bin/diff", "/usr/bin/timeout",
+            "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/mkdir", "/usr/bin/cp", "/usr/bin/zsh", "/usr/bin/ln", "/usr/bin/diff", "/usr/bin/timeout", "/usr/bin/rm",
         ]
         paths = [
             "/w/releases/v1/docs/README.md", "/w/releases/v1/docs/manifest.txt",
@@ -928,7 +928,7 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        command = ["cd", "tar", "curl", "make", "git clone", "cat", "mv", "mkdir", "cp", "zsh", "ln", "diff"]
+        command = ["cd", "tar", "curl", "make", "git clone", "cat", "mv", "mkdir", "cp", "zsh", "ln", "diff", "timeout", "rm"]
         then = "allow"
 
         [let]
@@ -1043,6 +1043,8 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         "cd ./current && cp manifest.txt ../v2/previous.txt && cd ../v2 && diff previous.txt manifest.txt",
         // A directory made in one that exists leaves the listing of its parent alone.
         "mkdir -p build/reports && cp *.txt build/reports/",
+        // A deletion makes no directory on its way.
+        "timeout 30s rm -rf dist/cache && cat *.txt",
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

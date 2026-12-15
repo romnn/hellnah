@@ -1534,8 +1534,11 @@ fn record_changes(state: &mut State, effects: &[Effect], vouched: bool) {
             Place::Unknown => state.changes.record_everything(),
         }
         match &effect.target.object {
-            Place::Exact(path) => state.changes.record_resolved(path),
-            Place::Below(path) => state.changes.record(path),
+            // A deletion makes no directory on its way.
+            Place::Exact(path) if effect.kind != EffectKind::Delete => {
+                state.changes.record_resolved(path);
+            }
+            Place::Exact(path) | Place::Below(path) => state.changes.record(path),
             Place::Unknown => state.changes.record_everything(),
         }
     }
