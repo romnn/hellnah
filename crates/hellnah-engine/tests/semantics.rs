@@ -4322,6 +4322,8 @@ fn a_shell_with_noexec_runs_nothing() -> Result<()> {
         ("zsh --no_exec script.sh", Allow),
         ("zsh --no-exec script.sh", Allow),
         ("zsh -o NO_EXEC script.sh", Allow),
+        // zsh reads a dash as an underscore only in a long option.
+        ("zsh -o no-exec script.sh", Unknown),
         // `-noexec` is `-n` and then `-o exec`, and `noexec` alone is a script.
         ("zsh -noexec script.sh", Unknown),
         ("zsh noexec", Defer),

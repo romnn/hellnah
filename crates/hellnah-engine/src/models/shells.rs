@@ -95,9 +95,10 @@ fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'sta
             }
             "--login" => options.startup = true,
             "--noprofile" | "--norc" | "--verbose" | "--version" | "--help" | "--noediting" => {}
-            text if text
-                .strip_prefix("--")
-                .is_some_and(|name| *dialect == Dialect::Zsh && is_noexec(name, dialect)) =>
+            // zsh reads a dash in a long option's name as an underscore.
+            text if text.strip_prefix("--").is_some_and(|name| {
+                *dialect == Dialect::Zsh && is_noexec(&name.replace('-', "_"), dialect)
+            }) =>
             {
                 options.noexec = true;
             }
@@ -235,11 +236,11 @@ fn may_be_option(arg: &Arg) -> bool {
     }
 }
 
-/// Returns whether a `-o` option or zsh's long option is `noexec`: as bash and sh spell it, or
-/// in zsh in any case and with any underscores or dashes, as `NO_EXEC` and `--no-exec`.
+/// Returns whether a `-o` option is `noexec`: as bash and sh spell it, or in zsh in any case
+/// and with any underscores, as `NO_EXEC`.
 fn is_noexec(name: &str, dialect: &Dialect) -> bool {
     match dialect {
-        Dialect::Zsh => name.to_lowercase().replace(['_', '-'], "") == "noexec",
+        Dialect::Zsh => name.to_lowercase().replace('_', "") == "noexec",
         Dialect::Bash | Dialect::Sh => name == "noexec",
         Dialect::Unmodeled(_) => false,
     }
