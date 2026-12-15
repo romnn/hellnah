@@ -380,21 +380,18 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
             return Behavior::nothing();
         };
         index += 1;
-        let Arg::Literal(text) = arg else {
+        let Some((word, name, attached)) = option_word(arg) else {
             return unread();
         };
-        let (name, attached) = match text.split_once('=') {
-            Some((name, value)) if name.starts_with("--") => (name, Some(value)),
-            _ => (text.as_str(), None),
-        };
-        // A word whose text is unknown may be several, so the subcommand may come later.
+        // A value of unknown text is one word when quoted, as `-C "$repo"` is, but an unquoted
+        // one may be several, so the subcommand may come later.
         let mut value = || -> Option<Arg> {
-            let value = attached.map(literal).or_else(|| {
+            let value = attached.clone().or_else(|| {
                 let next = args.get(index).cloned();
                 index += 1;
                 next
             });
-            value.filter(|value| !matches!(value, Arg::Unknown { .. }))
+            value.filter(Arg::is_one_word)
         };
         // These print something and end git, leaving the words after them unread.
         let terminal = matches!(name, "-v" | "--version" | "-h" | "--help")
@@ -406,7 +403,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
             };
         }
         if !name.starts_with('-') {
-            break text.clone();
+            break word.to_owned();
         }
         let Some(option) = GLOBAL.iter().find(|option| option.spelled(name)) else {
             return unread();
@@ -437,7 +434,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
             option,
             value,
             negated: false,
-            word: Rc::from(text.as_str()),
+            word: Rc::from(word),
         });
     };
     let rest = args.get(index..).unwrap_or_default();
@@ -465,6 +462,30 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     behavior.subcommand = subcommand;
     behavior.facts = facts;
     behavior
+}
+
+/// Returns a word before git's subcommand as the word, its name and the value attached to a
+/// long option, which may be of unknown text when the word is one, as `--work-tree="$w"` is;
+/// `None` for a word that may be several, or whose name is unknown.
+fn option_word(arg: &Arg) -> Option<(&str, &str, Option<Arg>)> {
+    match arg {
+        Arg::Literal(text) => Some(match text.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (text, name, Some(literal(value))),
+            _ => (text, text, None),
+        }),
+        Arg::Unknown {
+            prefix,
+            one_word: true,
+        } if prefix.starts_with("--") && prefix.ends_with('=') => Some((
+            prefix,
+            prefix.trim_end_matches('='),
+            Some(Arg::Unknown {
+                prefix: String::new(),
+                one_word: true,
+            }),
+        )),
+        Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => None,
+    }
 }
 
 /// Returns the message a `git commit` or `git tag` publishes, from its options and git's own
@@ -772,7 +793,10 @@ fn pathspecs(parsed: &Parsed) -> Truth {
     }
     match operands(parsed) {
         Operands::Placed { paths, .. } if !paths.is_empty() => Truth::Yes,
-        Operands::Placed { either: Some(_), .. } | Operands::Unplaced => Truth::Unknown,
+        Operands::Placed {
+            either: Some(_), ..
+        }
+        | Operands::Unplaced => Truth::Unknown,
         Operands::Placed { either: None, .. } => Truth::No,
     }
 }
@@ -1106,7 +1130,10 @@ fn restore(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     } else {
         &[]
     };
-    (on_paths(parsed, &paths, kinds), vec![("discards_changes", discards)])
+    (
+        on_paths(parsed, &paths, kinds),
+        vec![("discards_changes", discards)],
+    )
 }
 
 /// The options of `git switch`.
@@ -1170,7 +1197,10 @@ fn clean(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         Truth::Unknown => &[EffectKind::Unknown],
         Truth::No => &[],
     };
-    (on_paths(parsed, &paths, kinds), vec![("clean_deletes", deletes)])
+    (
+        on_paths(parsed, &paths, kinds),
+        vec![("clean_deletes", deletes)],
+    )
 }
 
 /// `git rm`, which deletes the paths it names unless `--cached` keeps them in the work tree.

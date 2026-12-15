@@ -1055,6 +1055,60 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
     Ok(())
 }
 
+/// An option before the subcommand whose value is one word of unknown text, quoted or
+/// attached, leaves the subcommand known, while an unquoted one may be several words.
+#[gtest]
+fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/gh", "/usr/bin/timeout", "/usr/bin/sudo"]
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "deny"
+
+        [[rule]]
+        command = ["git stash", "git clean", "sudo"]
+        then = "deny"
+
+        [[rule]]
+        command = "gh pr merge"
+        when = 'flag("--delete-branch")'
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        (r#"git -C "$REPO" push --force"#, Deny),
+        (
+            r#"git -C "$(git rev-parse --show-toplevel)" push --force"#,
+            Deny,
+        ),
+        (r#"git -C "$REPO" stash"#, Deny),
+        (r#"git -C "${ROOT}/sub" push --force"#, Deny),
+        (r#"git -c "$cfg" push --force"#, Deny),
+        (r#"git --git-dir "$g" clean -fd"#, Deny),
+        (r#"git --work-tree="$w" clean -fd"#, Deny),
+        (r#"gh -R "$repo" pr merge 1 -d"#, Deny),
+        ("gh -R owner/repo pr merge 1 -d", Deny),
+        (r#"gh --repo="$repo" pr merge 1 -d"#, Deny),
+        (r#"timeout "$t" git push --force"#, Deny),
+        (r#"timeout "$t" sudo ls"#, Deny),
+        // An unquoted word may be no word or several, so the subcommand is unknown.
+        ("git -C $REPO stash", Unknown),
+        ("gh -R $repo pr merge 1 -d", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A git command that rewrites or deletes the paths it names does so to each, and maybe to the
 /// tree below it, while a form that changes only the index or runs dry changes none.
 #[gtest]

@@ -49,8 +49,13 @@ case "$state" in
 esac
 SCRIPT
 
+# gh reads its repository before the command as after it.
 COPY --chmod=755 <<'SCRIPT' /usr/bin/gh
 #!/bin/sh
+case "$1" in
+    -R | --repo) [ "$#" -ge 2 ] && shift 2 ;;
+    --repo=*) shift ;;
+esac
 [ "$1" = api ] || exec /usr/lib/hellnah/unexpected gh "$@"
 echo '{}'
 SCRIPT

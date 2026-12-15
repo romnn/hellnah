@@ -125,3 +125,19 @@ examples = [
   { command = "git push --force-with-lease=main:c9b2915 origin main:main", expect = "deny" },
   { command = "git push --force-with-lease --no-force-with-lease origin main:main", expect = "ask" },
 ]
+
+# An option before the subcommand whose value is one word of unknown text, quoted or attached,
+# leaves the subcommand known; an unquoted one may be no word or several.
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.executables = ["/usr/bin/git", "/usr/bin/timeout"]
+examples = [
+  { command = "git -C \"$REPO\" push --force", expect = "deny" },
+  { command = "git --work-tree=\"$w\" push --force", expect = "deny" },
+  { command = "timeout \"$t\" git push --force", expect = "deny" },
+  { command = "git -C $REPO push --force", expect = "harness" },
+  { command = "timeout $t git push --force", expect = "harness" },
+]

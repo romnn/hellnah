@@ -133,6 +133,9 @@ pub(super) fn behavior(args: &[Arg], stdin: &Stream) -> Behavior {
 
 /// Returns what a gh call does apart from the git it runs.
 fn command(args: &[Arg], stdin: &Stream) -> Behavior {
+    if let Some(moved) = repository_last(args) {
+        return command(&moved, stdin);
+    }
     let Some((first, rest)) = args.split_first() else {
         return Behavior::nothing();
     };
@@ -207,6 +210,40 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
         behavior.children.push(Child::Opaque(DISPATCH));
     }
     behavior
+}
+
+/// Returns the words of a call that names its repository before its command, as
+/// `gh -R owner/repo pr merge 1` does, with that option moved after the command's words and
+/// before any `--`, where gh reads it alike.
+///
+/// The value is one word, even of unknown text when quoted, as `-R "$repo"` is.
+fn repository_last(args: &[Arg]) -> Option<Vec<Arg>> {
+    let (option, rest): (&[Arg], &[Arg]) = match args {
+        [Arg::Literal(flag), value, ..]
+            if (flag == "-R" || flag == "--repo") && value.is_one_word() =>
+        {
+            args.split_at(2)
+        }
+        [Arg::Literal(flag), ..]
+            if flag.starts_with("--repo=") || (flag.starts_with("-R") && flag.len() > 2) =>
+        {
+            args.split_at(1)
+        }
+        [
+            Arg::Unknown {
+                prefix,
+                one_word: true,
+            },
+            ..,
+        ] if prefix.starts_with("--repo=") || prefix.starts_with("-R") => args.split_at(1),
+        _ => return None,
+    };
+    let end = rest
+        .iter()
+        .position(|arg| arg.literal() == Some("--"))
+        .unwrap_or(rest.len());
+    let (words, after) = rest.split_at(end);
+    Some([words, option, after].concat())
 }
 
 /// The options of `gh pr merge`, and those every `gh pr` command takes.

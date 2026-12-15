@@ -181,6 +181,19 @@ fn timeout(args: &[Arg], stdin: &Stream) -> Behavior {
         HELP,
         VERSION,
     ];
+    // A duration of unknown text quoted to one word, as `timeout "$t" git push` writes it, is
+    // the operand before the command.
+    if let [
+        Arg::Unknown {
+            prefix,
+            one_word: true,
+        },
+        command @ ..,
+    ] = args
+        && !prefix.starts_with('-')
+    {
+        return run(command.to_vec(), stdin);
+    }
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
         return opaque("timeout options the model does not read");
     };
