@@ -2019,7 +2019,7 @@ pub(crate) fn resolve_push(parsed: &Parsed, state: Option<&PushState>) -> Push {
     let argv = forced_by_argv(parsed);
     // An explicit `src:dst` bypasses the push mappings, and git refuses a mirror with one.
     let operands = parsed.operands();
-    let explicit = names_destinations(parsed)
+    let explicit = bypasses_mappings(parsed)
         && parsed
             .values("recurse-submodules")
             .last()
@@ -2084,8 +2084,9 @@ fn forced_by_argv(parsed: &Parsed) -> Option<bool> {
     Some(plus && !parsed.has("delete"))
 }
 
-/// Returns whether every refspec a push gives names its destination, as `src:dst` does.
-fn names_destinations(parsed: &Parsed) -> bool {
+/// Returns whether every refspec a push gives has a `:`, which git pushes as written, bypassing
+/// the remote's push mappings.
+fn bypasses_mappings(parsed: &Parsed) -> bool {
     let operands = parsed.operands();
     let refspecs = operands.get(1..).unwrap_or_default();
     !refspecs.is_empty()
@@ -2094,17 +2095,16 @@ fn names_destinations(parsed: &Parsed) -> bool {
             .all(|refspec| refspec.literal().is_some_and(|text| text.contains(':')))
 }
 
-/// Returns the remote's push mappings that apply to a push: none when every refspec it gives
-/// names its destination.
+/// Returns the remote's push mappings, unless the push's refspecs bypass them.
 fn mappings<'a>(parsed: &Parsed, state: &'a PushState, remote: &str) -> Vec<&'a str> {
-    if names_destinations(parsed) {
+    if bypasses_mappings(parsed) {
         return Vec::new();
     }
     state.values(&format!("remote.{remote}.push"))
 }
 
 /// Returns whether a remote's settings force a push to it: a mirror, or a push mapping with `+`
-/// that applies to it.
+/// that the push does not bypass.
 fn forced_by_config(parsed: &Parsed, state: &PushState, remote: &str) -> bool {
     mappings(parsed, state, remote)
         .iter()
