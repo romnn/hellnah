@@ -1607,6 +1607,35 @@ fn flag_reads_the_options_a_model_places() {
     }
 }
 
+/// `flag()` compares the known start of a value of unknown text.
+#[gtest]
+fn flag_compares_the_known_start_of_a_value() {
+    let none = BTreeMap::new();
+    for (source, shell, expected) in [
+        (
+            "flag(\"--namespace=prod\")",
+            r#"kubectl --namespace="team-${team}" get pods"#,
+            Truth::No,
+        ),
+        (
+            "flag(\"--namespace=\")",
+            r#"kubectl --namespace="team-${team}" get pods"#,
+            Truth::No,
+        ),
+        (
+            "flag(\"--namespace=prod\")",
+            r#"kubectl --namespace="prod${suffix}" get pods"#,
+            Truth::Unknown,
+        ),
+    ] {
+        expect_that!(
+            truth(source, "kubectl get", &none, shell),
+            ok(eq(&expected)),
+            "{source} on {shell}"
+        );
+    }
+}
+
 /// `dynamic_code` is a name every execution has.
 #[gtest]
 fn every_execution_has_dynamic_code() {

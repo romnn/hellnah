@@ -307,6 +307,11 @@ impl Parsed {
                 (true, Some(wanted), Some(Arg::Literal(value))) => {
                     Truth::from_bool(wanted == value)
                 }
+                (true, Some(wanted), Some(Arg::Unknown { prefix, .. }))
+                    if !wanted.starts_with(prefix.as_str()) =>
+                {
+                    Truth::No
+                }
                 (true, Some(_), Some(_)) => Truth::Unknown,
                 _ => Truth::No,
             }
