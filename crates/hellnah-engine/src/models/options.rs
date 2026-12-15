@@ -529,9 +529,11 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
                     prefix: value.to_owned(),
                     one_word: true,
                 };
+                // The word as far as its name, since the rest of its value is unknown.
+                let word = format!("--{name}=");
                 index += long_option(
                     syntax,
-                    prefix,
+                    &word,
                     name,
                     Some(attached),
                     args.get(index),

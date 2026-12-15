@@ -219,13 +219,21 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
     behavior
 }
 
-/// Returns how many words a repository option before gh's command takes: two for `-R` or
+/// Returns how many words the repository options before gh's command take: two for `-R` or
 /// `--repo` and a value that is one word, even of unknown text when quoted, and one for a
 /// value attached to it, as in `-Rowner/repo` or `--repo="$repo"`.
 ///
 /// A word that is `-R` and unknown text may be `-R` alone, which takes the next word as its
 /// value, so it takes none.
 fn repository_words(args: &[Arg]) -> usize {
+    match repository_option(args) {
+        0 => 0,
+        taken => taken + repository_words(args.get(taken..).unwrap_or_default()),
+    }
+}
+
+/// Returns how many words one repository option at the start of `args` takes.
+fn repository_option(args: &[Arg]) -> usize {
     match args {
         [Arg::Literal(flag), value, ..]
             if (flag == "-R" || flag == "--repo") && value.is_one_word() =>

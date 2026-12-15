@@ -1064,7 +1064,12 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/gh", "/usr/bin/timeout", "/usr/bin/sudo"]
+        executables = [
+            "/usr/bin/git", "/usr/bin/gh", "/usr/bin/timeout", "/usr/bin/sudo", "/usr/bin/kubectl",
+        ]
+
+        [let]
+        protected = ["/w/protected.pprof"]
 
         [[rule]]
         command = "git push"
@@ -1078,6 +1083,16 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
         [[rule]]
         command = "gh pr merge"
         when = 'flag("--delete-branch")'
+        then = "deny"
+
+        [[rule]]
+        command = "kubectl get"
+        when = 'flag("--namespace=prod")'
+        then = "deny"
+
+        [[rule]]
+        access = "write"
+        when = "inside(protected)"
         then = "deny"
     "#})?;
     for (command, expected) in [
@@ -1099,8 +1114,20 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
         (r#"git --git-dir="/srv/${project}/.git" push --force"#, Deny),
         // gh reads its options from every word in order, the last repository winning and a
         // value of `--` being a value.
-        ("gh -R o/r pr merge 1 --squash --body -- --delete-branch", Deny),
+        (
+            "gh -R o/r pr merge 1 --squash --body -- --delete-branch",
+            Deny,
+        ),
         ("gh -R o/a pr merge 1 -d -R o/b", Deny),
+        ("gh -R o/a -R o/b pr merge 1 -d", Deny),
+        // An attached value of unknown text may be any value that starts as it does, and a
+        // profile of unknown name may be `none`, which writes nothing.
+        (r#"kubectl --namespace="prod${suffix}" get pods"#, Ask),
+        (r#"kubectl --namespace="$ns" get pods"#, Ask),
+        (
+            r#"kubectl get pods --profile="$profile" --profile-output=/w/protected.pprof"#,
+            Unknown,
+        ),
         ("gh -R o/r", Defer),
         // `gh api` takes no repository option, so gh refuses the call.
         (r#"gh -R "$repo" api repos/o/r"#, Unknown),

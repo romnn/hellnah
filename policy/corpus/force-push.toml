@@ -140,4 +140,6 @@ examples = [
   { command = "timeout \"$t\" git push --force", expect = "deny" },
   { command = "git -C $REPO push --force", expect = "harness" },
   { command = "timeout $t git push --force", expect = "harness" },
+  # A lease of unknown text may name the full id the branch had, as after a rebase.
+  { command = "git push --force-with-lease=\"refs/heads/topic:$(git rev-parse origin/topic)\" origin topic:topic", expect = "ask" },
 ]

@@ -484,8 +484,10 @@ fn option_word(arg: &Arg) -> Option<(&str, &str, Option<Arg>)> {
             one_word: true,
         } if prefix.starts_with("--") => {
             let (name, value) = prefix.split_once('=')?;
+            // The word as far as its name, since the rest of its value is unknown.
+            let word = prefix.get(..=name.len())?;
             Some((
-                prefix,
+                word,
                 name,
                 Some(Arg::Unknown {
                     prefix: value.to_owned(),
@@ -2398,21 +2400,34 @@ fn pinned_lease(parsed: &Parsed, state: Option<&PushState>, remote: Option<&str>
         .any(|refspec| refspec.literal().is_none_or(|text| text.starts_with('+')));
     // The id each lease expects, if it is one of a full length, which one of the repository's
     // object format is; any other lease follows what a ref resolves to when the push runs.
-    let ids: Option<Vec<usize>> = leases
-        .iter()
-        .map(|lease| {
-            let (_, expected) = (*lease)?.literal()?.split_once(':')?;
-            let id = matches!(expected.len(), 40 | 64)
-                && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
-                && expected.bytes().any(|byte| byte != b'0');
-            id.then_some(expected.len())
-        })
-        .collect();
-    let Some(ids) = ids else {
-        return Some(false);
-    };
+    // A lease of unknown text, as `--force-with-lease="main:$(git rev-parse origin/main)"`
+    // writes it, may name a full id.
+    let mut unknown = false;
+    let mut ids = Vec::new();
+    for lease in &leases {
+        let Some(text) = lease.map(Arg::literal) else {
+            return Some(false);
+        };
+        let Some(text) = text else {
+            unknown = true;
+            continue;
+        };
+        let Some((_, expected)) = text.split_once(':') else {
+            return Some(false);
+        };
+        let id = matches!(expected.len(), 40 | 64)
+            && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && expected.bytes().any(|byte| byte != b'0');
+        if !id {
+            return Some(false);
+        }
+        ids.push(expected.len());
+    }
     if leases.is_empty() || parsed.has("force") || parsed.has("mirror") || plus {
         return Some(false);
+    }
+    if unknown {
+        return None;
     }
     let state = state?;
     let remote = remote?;
