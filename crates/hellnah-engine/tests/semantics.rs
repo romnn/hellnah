@@ -509,6 +509,37 @@ fn a_listed_option_matches_its_value() -> Result<()> {
         when = 'value("--file") == "prod.yml"'
         then = "deny"
     "#})?;
+    // An option the table places is given, whatever its value turns out to be, unless the
+    // value may be no word at all; and a word that starts with a letter is no option.
+    let given = Policy::parse(indoc! {r#"
+        [options]
+        "docker compose" = { "--file" = 1 }
+        vim = { "-c" = 1 }
+
+        [[rule]]
+        command = "docker compose"
+        when = 'flag("--file")'
+        then = "deny"
+
+        [[rule]]
+        command = "vim"
+        when = 'flag("-c")'
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("docker compose --file $COMPOSE_FILE config", Deny),
+        ("docker compose --file $COMPOSE_FILE", Ask),
+        ("docker compose --file team-$TEAM.yml", Deny),
+        ("docker compose --file $COMPOSE_FILE \"$SERVICE\"", Deny),
+        ("vim \"notes-$day.md\"", Defer),
+        ("vim \"+$VIM_COMMAND\" README.md", Ask),
+    ] {
+        expect_that!(
+            outcome(&given.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
     for (command, expected) in [
         ("docker compose --file compose.yml config", Deny),
         ("docker compose --file=compose.yml config", Deny),
@@ -521,6 +552,17 @@ fn a_listed_option_matches_its_value() -> Result<()> {
         // `args` keeps the option between the words the rule names.
         ("docker compose --file other.yml config", Ask),
         ("docker compose --file other.yml config --quiet", Defer),
+        // Words the table cannot read still rule out what they cannot give.
+        ("docker compose logs \"web-$service\"", Defer),
+        ("docker compose --file team.yml config -- web", Defer),
+        (
+            "docker compose --env-file dev.env --file=staging.yml logs",
+            Defer,
+        ),
+        (
+            "docker compose --env-file dev.env --file=compose.yml logs",
+            Ask,
+        ),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

@@ -41,6 +41,15 @@ impl Arg {
     }
 
     /// Returns whether the argument is exactly one word: anything but an unknown run of words.
+    /// Returns whether the argument surely gives at least one word: it is one, or starts with
+    /// known text.
+    pub(crate) fn surely_a_word(&self) -> bool {
+        match self {
+            Self::Unknown { prefix, one_word } => *one_word || !prefix.is_empty(),
+            Self::Literal(_) | Self::Below { .. } | Self::Pipe(_) => true,
+        }
+    }
+
     pub(crate) const fn is_one_word(&self) -> bool {
         !matches!(
             self,
