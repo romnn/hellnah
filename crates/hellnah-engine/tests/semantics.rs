@@ -2929,6 +2929,59 @@ fn login_shells_run_opaque_startup_files() -> Result<()> {
     Ok(())
 }
 
+/// A POSIX shell, as `sh` is, exits when a special builtin's redirection fails, so a step
+/// after `exec PROGRAM` never runs there, while bash goes on.
+#[gtest]
+fn a_failed_special_builtin_redirection_ends_sh() -> Result<()> {
+    let policy = policy()?;
+    let decide = |command: &str, dialect: Dialect| {
+        let request = Request {
+            action: shell(command, &[dialect]),
+            context: context(),
+        };
+        outcome(&hellnah_engine::decide(&policy, &request, &OneFile))
+    };
+    for (dialect, command, expected) in [
+        (
+            Dialect::Sh,
+            "exec ls < missing.txt; git push --force",
+            Allow,
+        ),
+        (
+            Dialect::Bash,
+            "exec ls < missing.txt; git push --force",
+            Deny,
+        ),
+        (
+            Dialect::Zsh,
+            "exec ls < missing.txt; git push --force",
+            Deny,
+        ),
+        // Where the redirection cannot fail, `:` goes on, and `command` takes the builtin's
+        // special properties away.
+        (Dialect::Sh, ": > /dev/null; git push --force", Deny),
+        // A pipeline's last stage may run in a child, where ending it ends only the child.
+        (Dialect::Sh, "ls | { ls; : > missing/x; }; ls", Defer),
+        (
+            Dialect::Sh,
+            "ls | { ls; : > missing/x; }; git push --force",
+            Deny,
+        ),
+        (
+            Dialect::Sh,
+            "command exec ls < missing.txt; git push --force",
+            Deny,
+        ),
+    ] {
+        expect_that!(
+            decide(command, dialect.clone()),
+            eq(expected),
+            "for {command:?} in {dialect:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Each precommand modifier sets how the name after it is looked up, and a name whose lookup
 /// zsh's options decide, or that may be a builtin a module adds, is left to the harness.
 #[gtest]
@@ -3067,11 +3120,11 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
     });
     // bash runs the last stage of a pipeline in a subshell, unless `lastpipe`, which it may
     // inherit, runs it in the shell itself, and `sh` may be bash, so the walk stops after a last
-    // stage that would leave the shell otherwise there.
+    // stage that would leave the shell otherwise there, and goes on after one that may end it.
     let last_stage = [
         (": | ls; git push --force", Deny),
         (": | cd /; ls > marker", Unknown),
-        ("ls | exec ls; git push --force", Unknown),
+        ("ls | exec ls; git push --force", Deny),
         ("x=ls; : | x=rm; $x foo", Unknown),
         (
             "demo=before; : | demo=after; printf '%s\\n' \"$demo\"",

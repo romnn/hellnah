@@ -438,16 +438,22 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         }
         let ran = match self.dialect {
             Dialect::Zsh => self.command(last, current, &input),
-            // `sh` may be bash, which `BASHOPTS` can put in POSIX mode with `lastpipe`.
+            // `sh` may be bash, which `BASHOPTS` can put in POSIX mode with `lastpipe`. Run in
+            // the shell itself, a stage that ends ends the shell, and one that changes it
+            // changes it.
             Dialect::Bash | Dialect::Sh | Dialect::Unmodeled(_) => {
                 let mut placement_matters = false;
+                let mut ends_shell = Outcomes::default();
                 let mut ran = self.in_child(current, |walker, states| {
                     let ran = walker.command(last, states.clone(), &input);
-                    placement_matters |= ran.outcomes.ended.any()
-                        || ran
-                            .outcomes
-                            .returning()
-                            .any(|after| !states.iter().any(|before| before.same_shell(after)));
+                    ends_shell.add(Outcomes {
+                        ended: ran.outcomes.ended.clone(),
+                        ..Outcomes::default()
+                    });
+                    placement_matters |= ran
+                        .outcomes
+                        .returning()
+                        .any(|after| !states.iter().any(|before| before.same_shell(after)));
                     ran
                 });
                 if placement_matters {
@@ -455,6 +461,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                     let reason = "a pipeline's last stage, which the shell may run in itself";
                     ran.outcomes.add(self.stop_all(returning, reason));
                 }
+                ran.outcomes.add(ends_shell);
                 ran
             }
         };

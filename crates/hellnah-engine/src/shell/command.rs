@@ -54,6 +54,28 @@ impl Redirected {
     }
 }
 
+/// Returns whether a name is one of POSIX's special builtins.
+fn is_special_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "break"
+            | ":"
+            | "."
+            | "continue"
+            | "eval"
+            | "exec"
+            | "exit"
+            | "export"
+            | "readonly"
+            | "return"
+            | "set"
+            | "shift"
+            | "times"
+            | "trap"
+            | "unset"
+    )
+}
+
 /// The builtins whose `NAME=value` arguments are assignments.
 pub(super) fn is_declaration(name: &str) -> bool {
     matches!(
@@ -207,6 +229,21 @@ impl Walker<'_, '_> {
         if command.word_or_name.is_none() && redirects.is_empty() && assignments_succeed {
             outcomes.fail.clear();
         }
+        // A POSIX shell, which `sh` is as dash and as bash, exits when a special builtin's
+        // redirection fails, while bash and zsh go on.
+        let special = argvs.iter().all(|argv| {
+            argv.first()
+                .and_then(Arg::literal)
+                .is_some_and(is_special_builtin)
+        });
+        let failed = if special && self.dialect == Dialect::Sh {
+            for state in failed {
+                outcomes.add(Outcomes::ended(Truth::No, state.changes));
+            }
+            Vec::new()
+        } else {
+            failed
+        };
         outcomes = self.after_redirects(outcomes, failed);
         // A redirection that fails keeps the command from running, so that it writes nothing;
         // only a duplicated descriptor, which opens no file, and `/dev/null` never fail.
