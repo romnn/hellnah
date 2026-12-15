@@ -69,11 +69,6 @@ const SKIPPED: &[(&str, usize, &str)] = &[
         "the push goes to a remote `ls` names, which the stand-in cannot tell from a repository \
          here",
     ),
-    (
-        "gh-api-write.toml",
-        65,
-        "`$repo` is unset here, so `-R` takes `api` as its value and gh makes no API call",
-    ),
     ("opaque-code.toml", 25, "the image has no node"),
     ("opaque-code.toml", 49, "the image has no node"),
 ];

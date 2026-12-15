@@ -1096,9 +1096,19 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
         (r#"gh --repo="$repo" pr merge 1 -d"#, Deny),
         (r#"timeout "$t" git push --force"#, Deny),
         (r#"timeout "$t" sudo ls"#, Deny),
-        // An unquoted word may be no word or several, so the subcommand is unknown.
+        (r#"git --git-dir="/srv/${project}/.git" push --force"#, Deny),
+        // gh reads its options from every word in order, the last repository winning and a
+        // value of `--` being a value.
+        ("gh -R o/r pr merge 1 --squash --body -- --delete-branch", Deny),
+        ("gh -R o/a pr merge 1 -d -R o/b", Deny),
+        ("gh -R o/r", Defer),
+        // `gh api` takes no repository option, so gh refuses the call.
+        (r#"gh -R "$repo" api repos/o/r"#, Unknown),
+        // An unquoted word may be no word or several, and `-R"$repo"` may be `-R` alone,
+        // which takes the next word, so the subcommand is unknown.
         ("git -C $REPO stash", Unknown),
         ("gh -R $repo pr merge 1 -d", Unknown),
+        (r#"gh -R"$repo" pr merge 1 -d"#, Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

@@ -427,7 +427,13 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
             ("-c" | "--config-env" | "--exec-path", Some(_)) => {
                 opaque = Some("git runs with configuration or programs from its command line");
             }
-            ("--git-dir" | "--work-tree", Some(path)) => repository_paths.push(path.clone()),
+            ("--git-dir" | "--work-tree", Some(path)) => {
+                // git places the paths a subcommand names in a work tree of unknown name too.
+                if name == "--work-tree" && path.literal().is_none() {
+                    cwd = Some(Arg::unknown());
+                }
+                repository_paths.push(path.clone());
+            }
             _ => {}
         }
         globals.push(Item::Flag {
@@ -476,14 +482,17 @@ fn option_word(arg: &Arg) -> Option<(&str, &str, Option<Arg>)> {
         Arg::Unknown {
             prefix,
             one_word: true,
-        } if prefix.starts_with("--") && prefix.ends_with('=') => Some((
-            prefix,
-            prefix.trim_end_matches('='),
-            Some(Arg::Unknown {
-                prefix: String::new(),
-                one_word: true,
-            }),
-        )),
+        } if prefix.starts_with("--") => {
+            let (name, value) = prefix.split_once('=')?;
+            Some((
+                prefix,
+                name,
+                Some(Arg::Unknown {
+                    prefix: value.to_owned(),
+                    one_word: true,
+                }),
+            ))
+        }
         Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => None,
     }
 }

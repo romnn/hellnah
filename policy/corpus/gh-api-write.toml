@@ -51,16 +51,3 @@ path = "/usr/bin:/bin"
 exported = ["pager"]
 fixture.executables = ["/usr/bin/gh", "/usr/bin/git", "/usr/bin/timeout"]
 examples = [{ command = "pager=cat; gh api repos/o/r/pulls", expect = "harness" }]
-
-# gh reads its repository before the command as after it, its value one word when quoted.
-[[scenario]]
-cwd = "/w"
-workspace = "/w"
-home = "/h"
-path = "/usr/bin:/bin"
-fixture.executables = ["/usr/bin/gh", "/usr/bin/git"]
-examples = [
-  { command = "gh -R \"$repo\" api -X POST repos/o/r/issues", expect = "ask" },
-  { command = "gh --repo=\"$repo\" api -X POST repos/o/r/issues", expect = "ask" },
-  { command = "gh -R $repo api -X POST repos/o/r/issues", expect = "harness" },
-]
