@@ -909,9 +909,13 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         [fixture]
         executables = [
             "/usr/bin/git", "/usr/bin/sudo", "/usr/bin/tar", "/usr/bin/make", "/usr/bin/curl",
-            "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/mkdir", "/usr/bin/cp", "/usr/bin/zsh",
+            "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/mkdir", "/usr/bin/cp", "/usr/bin/zsh", "/usr/bin/ln",
         ]
-        paths = ["/w/releases/v1/docs/README.md", "/w/releases/v1/manifest.txt", "/w/manifest.txt"]
+        paths = [
+            "/w/releases/v1/docs/README.md", "/w/releases/v1/docs/manifest.txt",
+            "/w/releases/v1/manifest.txt", "/w/releases/v2/manifest.txt", "/w/manifest.txt",
+            "/w/build/old.log", "/w/secret.txt",
+        ]
         links = { "/w/current" = "releases/v1" }
 
         [[rule]]
@@ -924,12 +928,15 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        command = ["cd", "tar", "curl", "make", "git clone", "cat", "mv", "mkdir", "cp", "zsh"]
+        command = ["cd", "tar", "curl", "make", "git clone", "cat", "mv", "mkdir", "cp", "zsh", "ln"]
         then = "allow"
 
         [let]
         guarded = ["**/.env", "/w/dist/assets/manifest.txt", "/w/current/manifest.txt"]
         written = ["/w/releases/backup/manifest.txt", "/w/current/dist/manifest.txt"]
+        denied = [
+            "/w/releases/v1/docs/manifest.txt", "/w/releases/v2/manifest.txt", "/w/secret.txt",
+        ]
 
         [[rule]]
         access = "read"
@@ -940,6 +947,11 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         access = "write"
         when = "inside(written)"
         then = "ask"
+
+        [[rule]]
+        access = "read"
+        when = "inside(denied)"
+        then = "deny"
     "#})?;
     for command in [
         "git clone https://github.com/a/b && cd b && git push --force",
@@ -1004,6 +1016,20 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         )),
         eq(Deny)
     );
+    // Where the name leads to no directory and the text from the directory itself does, bash
+    // falls back to it.
+    for command in [
+        r#"cd ./current && ln -sfn /w/releases/v2 /w/current && cd ./docs && cat "$PWD/manifest.txt""#,
+        "cd ./current && cat manifest.txt && cd ../v2 && cat manifest.txt",
+        // A directory made in one that exists leaves the listing of its parent alone.
+        "mkdir -p build/reports && cp *.txt build/reports/",
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(Deny),
+            "for {command:?}"
+        );
+    }
     Ok(())
 }
 

@@ -358,15 +358,16 @@ impl Walker<'_, '_> {
         let shown = |place: &Place| {
             matches!(place, Place::Exact(path) if view.is_directory(path) == Truth::Yes)
         };
+        let fallback = Cwd {
+            logical: direct.clone(),
+            physical: if shown(&direct) {
+                direct.clone()
+            } else {
+                Place::Unknown
+            },
+        };
         if physical {
-            return Cwd {
-                physical: if shown(&direct) {
-                    direct.clone()
-                } else {
-                    Place::Unknown
-                },
-                logical: direct,
-            };
+            return fallback;
         }
         let logical = logical_place(&state.cwd.logical, text);
         let Place::Exact(name) = &logical else {
@@ -384,8 +385,10 @@ impl Walker<'_, '_> {
                 logical,
                 physical: direct,
             },
-            // The name may lead to a directory an earlier step made, or bash falls back to the
-            // text from the directory itself, which is the same place unless `..` parts them.
+            // Bash falls back to the text from the directory itself where that is a directory.
+            Truth::No if shown(&direct) => fallback,
+            // Otherwise an earlier step made one of them, which are the same place unless `..`
+            // parts them.
             Truth::No if !text.split('/').any(|part| part == "..") || direct == logical => Cwd {
                 logical,
                 physical: Place::Unknown,

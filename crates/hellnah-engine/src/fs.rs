@@ -493,13 +493,13 @@ impl Changes {
     }
 
     /// Returns whether a directory may list names other than the filesystem shows: names a
-    /// change created or removed in it, or below it, as `mkdir -p a/b/c` makes `b` in `a`, or
-    /// a write may have created.
+    /// change created or removed in it, or a write may have created.
     fn listing_changed(&self, directory: &AbsPath) -> bool {
         self.everything
-            || self.paths.iter().any(|changed| {
-                changed.is_at_or_below(directory) || directory.is_at_or_below(changed)
-            })
+            || self
+                .paths
+                .iter()
+                .any(|changed| changed.parent() == *directory || directory.is_at_or_below(changed))
             || self
                 .written
                 .iter()
@@ -571,6 +571,22 @@ impl FsView<'_> {
     ///
     /// A written path names what it did, except that an absent one may now be a file, and that
     /// a file may now hold anything, so whether it runs as a program is unknown.
+    /// Returns whether a directory may list names other than the filesystem shows: those
+    /// [`Changes`] says a change made, and the directory a change below it made on its way,
+    /// as `mkdir -p a/b/c` makes `b` in `a` where the filesystem shows no `b`.
+    fn listing_changed(&self, directory: &AbsPath) -> bool {
+        let depth = directory.components().count();
+        self.changes.listing_changed(directory)
+            || self.changes.paths.iter().any(|changed| {
+                changed != directory
+                    && changed.is_at_or_below(directory)
+                    && changed.components().nth(depth).is_none_or(|name| {
+                        self.entry_of(&directory.child(name))
+                            .is_none_or(|entry| entry == Entry::Missing)
+                    })
+            })
+    }
+
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
         if let Some(target) = self.changes.links.get(path) {
             return Some(Entry::Symlink(target.clone()));
@@ -760,7 +776,7 @@ impl FsView<'_> {
             let names = if let Some(names) = probed {
                 names
             } else {
-                if self.changes.listing_changed(&directory) {
+                if self.listing_changed(&directory) {
                     result = Truth::Unknown;
                 }
                 let Some(names) = self.list(&directory) else {
@@ -832,7 +848,7 @@ impl FsView<'_> {
                         needs_existence_check = true;
                     }
                     GlobComponent::Pattern(glob) => {
-                        if self.changes.listing_changed(&directory) {
+                        if self.listing_changed(&directory) {
                             return GlobExpansion::Unknown;
                         }
                         let Some(mut names) = self.list(&directory) else {
