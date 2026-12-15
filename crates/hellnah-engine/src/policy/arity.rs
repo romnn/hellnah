@@ -143,7 +143,8 @@ impl Arities {
                 given: match value {
                     None => Given::Switch,
                     Some(Arg::Literal(text)) => Given::Text(text),
-                    Some(_) => Given::Unknown,
+                    Some(Arg::Unknown { prefix, .. }) => Given::Unknown(prefix),
+                    Some(Arg::Below { .. } | Arg::Pipe(_)) => Given::Unknown(String::new()),
                 },
                 leading: false,
             })

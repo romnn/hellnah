@@ -3914,9 +3914,9 @@ fn tmux_default_server() -> Result<()> {
         ("tmux display-message ready \\; kill-server", Unknown),
         ("tmux \"$x\" kill-server", Unknown),
         ("tmux -L agent-fix kill-server", Defer),
-        // A label attached as unknown text leaves the command to the rule, which cannot read
-        // it, while `-L"$label"` may be `-L` alone, taking `kill-server` as its label.
-        (r#"tmux -L"agent-$task" kill-server"#, Ask),
+        // A label attached as unknown text starts with `agent-`, while `-L"$label"` may be
+        // `-L` alone, taking `kill-server` as its label.
+        (r#"tmux -L"agent-$task" kill-server"#, Defer),
         (r#"tmux -L"$label" kill-server"#, Unknown),
         ("tmux -S /tmp/agent.sock -L default kill-server", Defer),
         ("tmux -L agent-fix ls", Defer),

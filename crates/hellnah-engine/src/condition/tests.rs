@@ -1636,6 +1636,44 @@ fn flag_compares_the_known_start_of_a_value() {
     }
 }
 
+/// A comparison of `value()` with a string, or `startsWith`, is settled by how a value of unknown
+/// text starts where every value that starts so gives the same answer, and any other use of it
+/// stays unknown.
+#[gtest]
+fn value_compares_the_known_start() {
+    let none = BTreeMap::new();
+    let team = r#"kubectl --namespace="team-${team}" get pods"#;
+    for (source, expected) in [
+        (r#"value("--namespace") == "prod""#, Truth::No),
+        (r#""prod" == value("--namespace")"#, Truth::No),
+        (r#"value("--namespace") != "prod""#, Truth::Yes),
+        (r#"value("--namespace") == "team-prod""#, Truth::Unknown),
+        (r#"!(value("--namespace") == "team-prod")"#, Truth::Unknown),
+        (r#"value("--namespace").startsWith("team-")"#, Truth::Yes),
+        (
+            r#"value("--namespace").startsWith("team-a")"#,
+            Truth::Unknown,
+        ),
+        (r#"value("--namespace").startsWith("prod")"#, Truth::No),
+        (r#"value("--namespace") in ["prod"]"#, Truth::Unknown),
+    ] {
+        expect_that!(
+            truth(source, "kubectl get", &none, team),
+            ok(eq(&expected)),
+            "{source}"
+        );
+    }
+    expect_that!(
+        truth(
+            r#"value("--namespace") == "prod""#,
+            "kubectl get",
+            &none,
+            "kubectl --namespace=prod get pods"
+        ),
+        ok(eq(&Truth::Yes))
+    );
+}
+
 /// `dynamic_code` is a name every execution has.
 #[gtest]
 fn every_execution_has_dynamic_code() {
