@@ -23,6 +23,6 @@ examples = [
   { command = "tmux -L agent-review -L default kill-server", expect = "ask" },
   # Another command
   { command = "tmux kill-session -t main", expect = "harness" },
-  # A label attached as unknown text still leaves the command to the rule, which cannot read it.
-  { command = "tmux -L\"agent-$task\" kill-server", expect = "ask" },
+  # A label attached as unknown text that starts with `agent-` is an agent's own server.
+  { command = "tmux -L\"agent-$task\" kill-server", expect = "harness" },
 ]

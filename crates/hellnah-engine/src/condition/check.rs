@@ -8,7 +8,7 @@ use cel::common::ast::operators;
 use cel::common::ast::{CallExpr, ComprehensionExpr, Expr, IdedExpr, LiteralValue, SelectExpr};
 
 use super::names::{self, Name, Predicate, Type};
-use super::{Call, Kind, Subject};
+use super::{Call, Comparison, Kind, Subject};
 use crate::check::Check;
 
 /// The accumulator the `all` and `exists` macros expand to.
@@ -174,8 +174,23 @@ impl<'a> Walk<'a> {
                 checked.map(|()| Type::Bool)
             }
             (operators::EQUALS | operators::NOT_EQUALS, None, [left, right]) => {
+                let comparison = if name == operators::EQUALS {
+                    Comparison::Equals
+                } else {
+                    Comparison::NotEquals
+                };
+                if self.comparison(node, comparison, left, right)?
+                    || self.comparison(node, comparison, right, left)?
+                {
+                    return Ok(Type::Bool);
+                }
                 let ty = self.expr(left)?;
                 self.expect(right, ty)?;
+                Ok(Type::Bool)
+            }
+            ("startsWith", Some(target), [argument])
+                if self.comparison(node, Comparison::StartsWith, target, argument)? =>
+            {
                 Ok(Type::Bool)
             }
             (operators::IN, None, [item, list]) => {
@@ -237,6 +252,58 @@ impl<'a> Walk<'a> {
         predicate: Predicate,
         arguments: &[IdedExpr],
     ) -> Result<Type, Rejected> {
+        let written = self.arguments(node, predicate, arguments)?;
+        self.found.calls.push(Call {
+            id: node.id,
+            kind: Kind::Predicate(predicate, written),
+        });
+        Ok(if predicate == Predicate::Value {
+            Type::String
+        } else {
+            Type::Bool
+        })
+    }
+
+    /// Checks `value(o) == "text"` or `!=`, `value` on either side, and
+    /// `value(o).startsWith("text")` as one call, which a value known only by how it starts may
+    /// settle; returns `false` for any other shape, which the caller checks as usual.
+    fn comparison(
+        &mut self,
+        node: &IdedExpr,
+        comparison: Comparison,
+        value: &IdedExpr,
+        text: &IdedExpr,
+    ) -> Result<bool, Rejected> {
+        let (Expr::Call(call), Expr::Literal(LiteralValue::String(text))) =
+            (&value.expr, &text.expr)
+        else {
+            return Ok(false);
+        };
+        if call.target.is_some() || Predicate::named(&call.func_name) != Some(Predicate::Value) {
+            return Ok(false);
+        }
+        let written = self.arguments(value, Predicate::Value, &call.args)?;
+        let [Argument::Text(option)] = written.as_slice() else {
+            return Ok(false);
+        };
+        self.found.calls.push(Call {
+            id: node.id,
+            kind: Kind::Compare {
+                option: option.clone(),
+                comparison,
+                text: text.to_string(),
+            },
+        });
+        Ok(true)
+    }
+
+    /// Checks a predicate call's arguments, returning them as written.
+    fn arguments(
+        &mut self,
+        node: &IdedExpr,
+        predicate: Predicate,
+        arguments: &[IdedExpr],
+    ) -> Result<Vec<Argument>, Rejected> {
         if let Some(message) = predicate.unavailable(self.subject) {
             return Err(reject(node, message));
         }
@@ -314,15 +381,7 @@ impl<'a> Walk<'a> {
                 }
             }
         }
-        self.found.calls.push(Call {
-            id: node.id,
-            kind: Kind::Predicate(predicate, written),
-        });
-        Ok(if predicate == Predicate::Value {
-            Type::String
-        } else {
-            Type::Bool
-        })
+        Ok(written)
     }
 
     /// Checks a `check()` call: the name of a `[checks]` entry alone, or the program and its

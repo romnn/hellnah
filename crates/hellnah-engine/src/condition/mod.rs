@@ -71,8 +71,23 @@ pub(crate) struct Call {
 enum Kind {
     /// One of hellnah's predicates, with its arguments as written.
     Predicate(Predicate, Vec<Argument>),
+    /// A comparison of the value a call gives `option` with `text`, which a value known only by
+    /// how it starts may settle.
+    Compare {
+        option: String,
+        comparison: Comparison,
+        text: String,
+    },
     /// A program of the user's.
     Check(Check),
+}
+
+/// How a condition compares an option's value with a string.
+#[derive(Clone, Copy, Debug)]
+enum Comparison {
+    Equals,
+    NotEquals,
+    StartsWith,
 }
 
 impl Call {
@@ -277,6 +292,11 @@ impl Condition {
                     let input = || crate::check::input(view);
                     known(check.run(input, view.origin().deadline)?)
                 }
+                Kind::Compare {
+                    option,
+                    comparison,
+                    text,
+                } => compared(option, *comparison, text, view),
                 Kind::Predicate(predicate, arguments) => {
                     // `flag()` and `value()` read their arguments as option spellings, `arg()`
                     // as globs.
@@ -707,37 +727,10 @@ fn answer(
         (Predicate::Flag, View::Run { run, policy, .. }) => known(placed(policy, run, spelled)),
         // Like `flags`, every option of the call, as tmux's `-L` comes before its command.
         (Predicate::Value, View::Run { run, policy, .. }) => {
-            let spelling = spelled.first()?;
-            let value = agreed(&occurrences(policy, run)?, |given| {
-                // Every occurrence of the options the spelling names, however each is written.
-                let options: Vec<(&str, bool)> = given
-                    .iter()
-                    .filter(|occurrence| occurrence.spellings.contains(spelling))
-                    .map(|occurrence| (occurrence.key.as_str(), occurrence.leading))
-                    .collect();
-                let named: Vec<&Occurrence> = given
-                    .iter()
-                    .filter(|occurrence| {
-                        options.contains(&(occurrence.key.as_str(), occurrence.leading))
-                    })
-                    .collect();
-                let mut value: Option<&str> = None;
-                for occurrence in &named {
-                    // Before the command and after it, the spelling names two options.
-                    if occurrence.leading != named.first()?.leading {
-                        return None;
-                    }
-                    let Given::Text(text) = &occurrence.given else {
-                        return None;
-                    };
-                    if value.is_some_and(|value| value != text) {
-                        return None;
-                    }
-                    value = Some(text);
-                }
-                Some(value.unwrap_or_default().to_owned())
-            })?;
-            Some(Value::String(Arc::new(value)))
+            match option_value(policy, run, spelled.first()?)? {
+                OptionValue::Text(value) => Some(Value::String(Arc::new(value))),
+                OptionValue::Starts(_) => None,
+            }
         }
         (
             predicate @ (Predicate::Inside | Predicate::Outside),
@@ -900,6 +893,68 @@ fn occurrences(policy: &Policy, run: &Run) -> Option<Vec<Vec<Occurrence>>> {
             .map(|own| leading.iter().cloned().chain(own).collect())
             .collect(),
     )
+}
+
+/// The value a run gives an option: its text, or only how it starts.
+#[derive(PartialEq)]
+enum OptionValue {
+    Text(String),
+    Starts(String),
+}
+
+/// Returns the value a run gives the option `spelling` names, as `value()` reads it: `""` when
+/// the run does not give it, and `None` where the options' reading or their values disagree.
+fn option_value(policy: &Policy, run: &Run, spelling: &str) -> Option<OptionValue> {
+    agreed(&occurrences(policy, run)?, |given| {
+        // Every occurrence of the options the spelling names, however each is written.
+        let options: Vec<(&str, bool)> = given
+            .iter()
+            .filter(|occurrence| occurrence.spellings.iter().any(|name| name == spelling))
+            .map(|occurrence| (occurrence.key.as_str(), occurrence.leading))
+            .collect();
+        let mut named = given
+            .iter()
+            .filter(|occurrence| options.contains(&(occurrence.key.as_str(), occurrence.leading)));
+        let Some(first) = named.next() else {
+            return Some(OptionValue::Text(String::new()));
+        };
+        let value = match &first.given {
+            Given::Text(text) => OptionValue::Text(text.clone()),
+            Given::Unknown(start) => OptionValue::Starts(start.clone()),
+            Given::Switch => return None,
+        };
+        // A repeat must give the same text on the same side of the command, since two values
+        // that start alike may differ, and the spelling may name two options there.
+        let repeats = named.all(|occurrence| {
+            occurrence.leading == first.leading
+                && matches!(value, OptionValue::Text(_))
+                && occurrence.given == first.given
+        });
+        repeats.then_some(value)
+    })
+}
+
+/// Returns the answer of comparing the value a run gives `option` with `text`: from the value,
+/// or from how it starts where every value that starts so gives the same answer.
+fn compared(option: &str, comparison: Comparison, text: &str, view: &View<'_>) -> Option<Value> {
+    let View::Run { run, policy, .. } = view else {
+        return None;
+    };
+    let truth = match option_value(policy, run, option)? {
+        OptionValue::Text(value) => Truth::from_bool(match comparison {
+            Comparison::Equals => value == text,
+            Comparison::NotEquals => value != text,
+            Comparison::StartsWith => value.starts_with(text),
+        }),
+        OptionValue::Starts(start) => match comparison {
+            Comparison::StartsWith if start.starts_with(text) => Truth::Yes,
+            // No value that starts so is `text`, nor starts with it.
+            Comparison::Equals | Comparison::StartsWith if !text.starts_with(&start) => Truth::No,
+            Comparison::NotEquals if !text.starts_with(&start) => Truth::Yes,
+            Comparison::Equals | Comparison::NotEquals | Comparison::StartsWith => Truth::Unknown,
+        },
+    };
+    known(truth)
 }
 
 /// Returns whether one of a run's arguments, after the words a rule's command names, matches

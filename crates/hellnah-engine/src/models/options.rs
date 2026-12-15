@@ -351,7 +351,8 @@ impl Parsed {
             let given = match (value, option.takes) {
                 _ if *negated => Given::Switch,
                 (Some(Arg::Literal(text)), _) => Given::Text(text.clone()),
-                (Some(_), _) => Given::Unknown,
+                (Some(Arg::Unknown { prefix, .. }), _) => Given::Unknown(prefix.clone()),
+                (Some(Arg::Below { .. } | Arg::Pipe(_)), _) => Given::Unknown(String::new()),
                 // A switch such as pflag's `--watch=true` may have been given a value.
                 (None, Takes::Nothing) => Given::Switch,
                 (None, Takes::Value | Takes::Optional) => Given::Text(String::new()),
@@ -400,8 +401,8 @@ pub(crate) enum Given {
     Switch,
     /// This text, empty for an option whose value is optional and not given.
     Text(String),
-    /// A word whose text is unknown.
-    Unknown,
+    /// A word whose text is unknown, but for how it starts, which may be nothing.
+    Unknown(String),
 }
 
 /// How a model read the options of an invocation, which a rule's `if_option` asks about.

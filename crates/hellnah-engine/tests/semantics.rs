@@ -503,12 +503,19 @@ fn a_listed_option_matches_its_value() -> Result<()> {
         command = "docker compose config"
         when = 'args == ["--file", "other.yml"]'
         then = "ask"
+
+        [[rule]]
+        command = "docker compose up"
+        when = 'value("--file") == "prod.yml"'
+        then = "deny"
     "#})?;
     for (command, expected) in [
         ("docker compose --file compose.yml config", Deny),
         ("docker compose --file=compose.yml config", Deny),
         ("docker compose --file \"$f\" config", Ask),
         ("docker compose --file \"team-$t.yml\" up", Defer),
+        ("docker compose --file \"prod$t.yml\" up", Ask),
+        ("docker compose --file prod.yml up", Deny),
         ("docker compose --file=\"team-$t.yml\" up", Defer),
         ("docker compose --file=\"compose$t\" up", Ask),
         // `args` keeps the option between the words the rule names.
@@ -3914,9 +3921,9 @@ fn tmux_default_server() -> Result<()> {
         ("tmux display-message ready \\; kill-server", Unknown),
         ("tmux \"$x\" kill-server", Unknown),
         ("tmux -L agent-fix kill-server", Defer),
-        // A label attached as unknown text leaves the command to the rule, which cannot read
-        // it, while `-L"$label"` may be `-L` alone, taking `kill-server` as its label.
-        (r#"tmux -L"agent-$task" kill-server"#, Ask),
+        // A label attached as unknown text starts with `agent-`, while `-L"$label"` may be
+        // `-L` alone, taking `kill-server` as its label.
+        (r#"tmux -L"agent-$task" kill-server"#, Defer),
         (r#"tmux -L"$label" kill-server"#, Unknown),
         ("tmux -S /tmp/agent.sock -L default kill-server", Defer),
         ("tmux -L agent-fix ls", Defer),

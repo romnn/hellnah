@@ -387,7 +387,10 @@ lists every name and predicate it may use, with its type and the calls that prov
 - `value()`, the value the call gives one option, such as `value("-L")` for `tmux -L agent-x`,
   and `""` when the call does not give it, or gives it without its optional value. It is unknown
   when any word of the call may give the option, when the call gives it twice with different
-  values, and for a switch, which takes no value, so use `flag()` for that;
+  values, and for a switch, which takes no value, so use `flag()` for that. A value of unknown
+  text, as in `tmux -L"agent-$task"`, is unknown too, but `value(o) == "text"`, `!=` and
+  `value(o).startsWith("text")` are settled by how it starts where every value that starts so
+  gives the same answer, so `value("-L").startsWith("agent-")` holds there;
 - `arg()`, true when one of the call's arguments, its words that are neither options nor their
   values, after the words the rule's `command` names, matches one of the globs it names, such as
   `arg("main", "release/*")`. It takes globs in quotes or `[let]` lists. It is true only for a
