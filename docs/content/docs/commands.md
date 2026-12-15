@@ -116,8 +116,8 @@ hellnah trusts it not to. Each is unknown wherever the command and the repositor
 - `--all`, `--tags`, `--mirror`, `--prune`, `--follow-tags`, wildcards, submodule pushes, a
   push mapping git applies, and a branch named alone with `push.default=upstream`. git applies a
   remote's push mappings to a push that names no refspec and gives no `--all` or `--tags`, and
-  to a branch named alone, without `:`, that a mapping's source matches; never to `--delete`,
-  `tag NAME` or a refspec with `:`;
+  to a local ref named alone, without `:`, through the first mapping whose source matches its
+  full name; never to `--delete`, `tag NAME` or a refspec with `:`;
 - a receiver that is no configured remote, such as a URL, a path or a remote group;
 - a remote reached through `pushurl`, several URLs or a URL rewrite, whose default is unknown.
 

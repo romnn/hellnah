@@ -1863,10 +1863,11 @@ fn git_push_says_what_it_updates() -> Result<()> {
             &format!("git -C /m push --force-with-lease=feat:{oid} origin feat"),
             Decision::AlwaysDeny,
         ),
-        // git maps only a branch named alone that a mapping's source matches, and pushes with
-        // no refspec but for `--all` and `--tags`.
+        // git maps a ref named alone, and a push with no refspec but for `--all` and `--tags`.
         ("git -C /m push origin review", Decision::Allow),
         ("git -C /m push origin tag v1", Decision::AskUser),
+        // git refuses `tag` without a name.
+        ("git -C /m push origin tag", Decision::AlwaysDeny),
         (
             "git -C /m push --delete origin refs/heads/old",
             Decision::AskUser,
