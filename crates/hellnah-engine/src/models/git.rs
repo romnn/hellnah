@@ -2426,14 +2426,16 @@ fn requested(
                 source_ref(state, source)?;
                 pushed.push(full(destination)?);
             }
-            // With `upstream`, git sends a branch named alone to the branch's upstream.
-            None if matches!(
-                state
-                    .value("push.default")
-                    .map(str::to_ascii_lowercase)
-                    .as_deref(),
-                Some("upstream" | "tracking")
-            ) =>
+            // With `upstream`, git sends a word naming one local ref to that branch's upstream,
+            // and any other, such as `HEAD`, as written.
+            None if local_ref(state, text).is_some()
+                && matches!(
+                    state
+                        .value("push.default")
+                        .map(str::to_ascii_lowercase)
+                        .as_deref(),
+                    Some("upstream" | "tracking")
+                ) =>
             {
                 return None;
             }
