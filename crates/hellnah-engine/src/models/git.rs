@@ -5,8 +5,9 @@
 //! Where configuration can decide it, as for a `git push` of a refspec without a colon, it is
 //! unknown.
 //! Every subcommand's operands get the fallback's unknown effects, relative to `-C`, except
-//! for the `git config` forms whose only effect is on the file `--file` names, and `git add` and
-//! `git stash`, which act on the pathspecs their options leave.
+//! for the `git config` forms whose only effect is on the file `--file` names, `git add` and
+//! `git stash`, which act on the pathspecs their options leave, and the subcommands that write
+//! or delete the paths they name in the work tree: `checkout`, `restore`, `clean` and `rm`.
 //! For the subcommands the model reads options of, rules read them as git does.
 //! A rule reads every option of the call, git's before the subcommand, such as `-C`, too.
 
@@ -20,7 +21,7 @@ use crate::repo::PushState;
 use std::sync::LazyLock;
 
 use super::published::{self, Cleanup, Published};
-use super::{Behavior, Child, fallback, join, literal};
+use super::{Behavior, Child, climbs_after_a_name, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
 use crate::truth::Truth;
 
@@ -537,10 +538,11 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "checkout-index" => (read_with(rest, CHECKOUT_INDEX), checkout_index(rest)),
         "push" => (read_with(rest, PUSH), Vec::new()),
         "reset" => (read_with(rest, RESET), reset(rest)),
-        "checkout" => (read_with(rest, CHECKOUT), checkout(rest)),
-        "restore" => (read_with(rest, RESTORE), restore(rest)),
+        "checkout" => checkout(rest),
+        "restore" => restore(rest),
         "switch" => (read_with(rest, SWITCH), switch(rest)),
-        "clean" => (read_with(rest, CLEAN), clean(rest)),
+        "clean" => clean(rest),
+        "rm" => (rm(rest), Vec::new()),
         "add" => (add(rest), Vec::new()),
         "stash" => (stash(rest), Vec::new()),
         "branch" => branch(rest),
@@ -698,8 +700,65 @@ fn reset(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     vec![("hard", Truth::from_bool(hard))]
 }
 
-/// Returns whether pathspecs overwrite working-tree files: paths after `--`, any operand
-/// after the first, or a single operand that can only be a path.
+/// How `git checkout` places its operands, other than those `--pathspec-from-file` lists.
+enum Operands<'a> {
+    /// Its pathspecs, a word it reads as a revision where one has that name and as a path
+    /// otherwise, and whether a word before the paths may name the tree they come from.
+    Placed {
+        either: Option<&'a Arg>,
+        paths: Vec<&'a Arg>,
+        tree: bool,
+    },
+    /// A word of unknown text may be the `--` that ends the revisions.
+    Unplaced,
+}
+
+/// Places `git checkout`'s operands: paths after `--`, a revision before it, and without it
+/// a first operand that may be either and paths after it.
+fn operands(parsed: &Parsed) -> Operands<'_> {
+    let (mut before, mut after) = parsed.split_operands();
+    let mut separated = parsed.ended_options();
+    // After `--end-of-options`, checkout still reads the first `--` as the end of revisions.
+    if !separated && let Some(at) = before.iter().position(|arg| arg.literal() == Some("--")) {
+        after = before.split_off(at + 1);
+        before.pop();
+        separated = true;
+        // A word of unknown text before it may be that first `--`, which makes this one a
+        // path; the words after it are paths either way.
+        if after.is_empty() && before.iter().any(|arg| matches!(arg, Arg::Unknown { .. })) {
+            return Operands::Unplaced;
+        }
+    }
+    match before.split_first() {
+        // Before `--` is only a revision.
+        _ if separated => Operands::Placed {
+            either: None,
+            paths: after,
+            tree: !before.is_empty(),
+        },
+        // No branch name starts with `.`, so `.` and `./x` are paths.
+        Some((&first, [])) if first.literal().is_some_and(|text| text.starts_with('.')) => {
+            Operands::Placed {
+                either: None,
+                paths: vec![first],
+                tree: false,
+            }
+        }
+        Some((&first, rest)) => Operands::Placed {
+            either: Some(first),
+            paths: rest.to_vec(),
+            tree: true,
+        },
+        None => Operands::Placed {
+            either: None,
+            paths: Vec::new(),
+            tree: false,
+        },
+    }
+}
+
+/// Returns whether pathspecs overwrite working-tree files: any path [`operands`] places, a
+/// word that may be a path, or a `--pathspec-from-file` that names a file.
 fn pathspecs(parsed: &Parsed) -> Truth {
     // An empty file name reads no pathspecs.
     match parsed
@@ -711,29 +770,58 @@ fn pathspecs(parsed: &Parsed) -> Truth {
         Some(Some(_)) => return Truth::Yes,
         Some(None) => return Truth::Unknown,
     }
-    let (mut before, mut after) = parsed.split_operands();
-    let mut separated = parsed.ended_options();
-    // After `--end-of-options`, checkout still reads the first `--` as the end of revisions.
-    if !separated && let Some(at) = before.iter().position(|arg| arg.literal() == Some("--")) {
-        after = before.split_off(at + 1);
-        before.pop();
-        separated = true;
-        // A word of unknown text before it may be that first `--`, which makes this one a
-        // path; the words after it are paths either way.
-        if after.is_empty() && before.iter().any(|arg| matches!(arg, Arg::Unknown { .. })) {
-            return Truth::Unknown;
+    match operands(parsed) {
+        Operands::Placed { paths, .. } if !paths.is_empty() => Truth::Yes,
+        Operands::Placed { either: Some(_), .. } | Operands::Unplaced => Truth::Unknown,
+        Operands::Placed { either: None, .. } => Truth::No,
+    }
+}
+
+/// What a subcommand does to the pathspecs it reads: each of `kinds` on each, and a read of the
+/// file the last `--pathspec-from-file` names, whose paths are unknown.
+///
+/// Which paths below a directory git tracks is the repository's to say, so the effect is on
+/// the path a pathspec names alone.
+fn on_paths(parsed: Parsed, paths: &[Arg], kinds: &[EffectKind]) -> Behavior {
+    let mut changed: Vec<Arg> = paths.iter().map(pathspec).collect();
+    let mut lists = Vec::new();
+    match parsed
+        .values("pathspec-from-file")
+        .last()
+        .map(|file| (file, file.literal()))
+    {
+        // An empty file name reads no pathspecs.
+        None | Some((_, Some(""))) => {}
+        Some((_, Some("-"))) => changed.push(Arg::unknown()),
+        Some((file, _)) => {
+            lists.push((*file).clone());
+            changed.push(Arg::unknown());
         }
     }
-    if !after.is_empty() || before.len() > 1 {
-        return Truth::Yes;
+    let mut behavior = Behavior {
+        options: Reading::Known(vec![parsed]),
+        ..Behavior::nothing()
     }
-    match before.first() {
-        None => Truth::No,
-        // Before `--` is only a revision.
-        Some(_) if separated => Truth::No,
-        // No branch name starts with `.`, so `.` and `./x` are paths.
-        Some(Arg::Literal(text)) if text.starts_with('.') => Truth::Yes,
-        Some(_) => Truth::Unknown,
+    .on_each(EffectKind::Read, &lists, Recursion::No);
+    for &kind in kinds {
+        behavior = behavior.on_each_link(kind, &changed, Recursion::No);
+    }
+    behavior
+}
+
+/// Returns the path a pathspec names: the word itself, or an unknown path for a pattern, which
+/// git matches across `/`, for magic such as `:(top)`, and for a word that climbs out of a
+/// name, which git resolves by its text alone.
+fn pathspec(word: &Arg) -> Arg {
+    match word {
+        Arg::Literal(text)
+            if text.starts_with(':')
+                || text.contains(['*', '?', '[', '\\'])
+                || climbs_after_a_name(text) =>
+        {
+            Arg::unknown()
+        }
+        _ => word.clone(),
     }
 }
 
@@ -766,24 +854,67 @@ const CHECKOUT: &[Opt] = &[
     long("pathspec-file-nul", Takes::Nothing),
 ];
 
-/// `git checkout`: a forced checkout or checking out paths throws away local changes.
-fn checkout(args: &[Arg]) -> Vec<(&'static str, Truth)> {
+/// `git checkout`: a forced checkout or checking out paths throws away local changes, and it
+/// writes the paths it names.
+fn checkout(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let Some(parsed) = git_options(args, CHECKOUT) else {
-        return unknown(&["discards_changes"]);
+        return (read_with(args, CHECKOUT), unknown(&["discards_changes"]));
     };
+    // A new branch's operand is where it starts, not a path.
+    let creates = ["b", "B", "orphan"]
+        .iter()
+        .any(|name| !parsed.values(name).is_empty());
     let discards = if parsed.has("force") || parsed.has("ours") || parsed.has("theirs") {
         Truth::Yes
-    } else if ["b", "B", "orphan"]
-        .iter()
-        .any(|name| !parsed.values(name).is_empty())
-    {
+    } else if creates {
         Truth::No
     } else if parsed.has("patch") {
         Truth::Unknown
     } else {
         pathspecs(&parsed)
     };
-    vec![("discards_changes", discards)]
+    let facts = vec![("discards_changes", discards)];
+    // With `--detach` or a list of paths, every operand is a revision, and so a tree.
+    let listed = parsed
+        .values("pathspec-from-file")
+        .last()
+        .is_some_and(|file| file.literal() != Some(""));
+    let revisions = parsed.has("detach") || listed;
+    let (either, paths, from_tree): (Vec<Arg>, Vec<Arg>, bool) = match operands(&parsed) {
+        _ if creates || revisions => (Vec::new(), Vec::new(), !parsed.operands().is_empty()),
+        Operands::Unplaced => return (read_with(args, CHECKOUT), facts),
+        Operands::Placed {
+            either,
+            paths,
+            tree,
+        } => (
+            either.iter().map(|word| pathspec(word)).collect(),
+            paths.into_iter().cloned().collect(),
+            tree,
+        ),
+    };
+    let no_overlay = parsed.gives("--no-overlay") == Truth::Yes && !parsed.has("overlay");
+    let kinds = rewrites(&parsed, no_overlay && from_tree);
+    // A word that may be a revision has an effect of unknown kind, as any operand has.
+    let behavior = on_paths(parsed, &paths, kinds).on_each_link(
+        EffectKind::Unknown,
+        &either,
+        Recursion::Unknown,
+    );
+    (behavior, facts)
+}
+
+/// Returns what a checkout or restore of paths does to them: it writes them from the index, and
+/// from a tree that may lack one, unless it overlays, writes or deletes each; with `--patch` it
+/// shows their changes and does what the user picks.
+fn rewrites(parsed: &Parsed, may_delete: bool) -> &'static [EffectKind] {
+    if parsed.has("patch") {
+        &[EffectKind::Read, EffectKind::Unknown]
+    } else if may_delete {
+        &[EffectKind::Unknown]
+    } else {
+        &[EffectKind::Write]
+    }
 }
 
 /// The options of `git checkout-index`.
@@ -951,21 +1082,31 @@ const RESTORE: &[Opt] = &[
     long("pathspec-file-nul", Takes::Nothing),
 ];
 
-/// `git restore`, which overwrites working-tree files unless it only restores the index.
-fn restore(args: &[Arg]) -> Vec<(&'static str, Truth)> {
+/// `git restore`, which overwrites the working-tree files it names unless it only restores the
+/// index.
+fn restore(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let Some(parsed) = git_options(args, RESTORE) else {
-        return unknown(&["discards_changes"]);
+        return (read_with(args, RESTORE), unknown(&["discards_changes"]));
     };
     let worktree = parsed.has("worktree") || !parsed.has("staged");
-    let paths = !parsed.operands().is_empty() || !parsed.values("pathspec-from-file").is_empty();
-    let discards = if !worktree || !paths {
+    let paths: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
+    let named = !paths.is_empty() || !parsed.values("pathspec-from-file").is_empty();
+    let discards = if !worktree || !named {
         Truth::No
     } else if parsed.has("patch") {
         Truth::Unknown
     } else {
         Truth::Yes
     };
-    vec![("discards_changes", discards)]
+    // `--staged` with `--worktree` restores both from `HEAD`, and without `--overlay` a path the
+    // tree lacks is deleted.
+    let from_tree = !parsed.values("source").is_empty() || parsed.has("staged");
+    let kinds = if worktree {
+        rewrites(&parsed, from_tree && !parsed.has("overlay"))
+    } else {
+        &[]
+    };
+    (on_paths(parsed, &paths, kinds), vec![("discards_changes", discards)])
 }
 
 /// The options of `git switch`.
@@ -1009,10 +1150,10 @@ const CLEAN: &[Opt] = &[
 ];
 
 /// `git clean`, which deletes untracked files with `-f`, or without it when configuration
-/// lets it.
-fn clean(args: &[Arg]) -> Vec<(&'static str, Truth)> {
+/// lets it, below the paths it names.
+fn clean(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let Some(parsed) = git_options(args, CLEAN) else {
-        return unknown(&["clean_deletes"]);
+        return (read_with(args, CLEAN), unknown(&["clean_deletes"]));
     };
     // The interactive prompt decides what `-i` deletes, and `clean.requireForce` what a call
     // without `-f` does.
@@ -1023,7 +1164,38 @@ fn clean(args: &[Arg]) -> Vec<(&'static str, Truth)> {
     } else {
         Truth::Unknown
     };
-    vec![("clean_deletes", deletes)]
+    let paths: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
+    let kinds: &[EffectKind] = match deletes {
+        Truth::Yes => &[EffectKind::Delete],
+        Truth::Unknown => &[EffectKind::Unknown],
+        Truth::No => &[],
+    };
+    (on_paths(parsed, &paths, kinds), vec![("clean_deletes", deletes)])
+}
+
+/// `git rm`, which deletes the paths it names unless `--cached` keeps them in the work tree.
+fn rm(args: &[Arg]) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('f', "force", Takes::Nothing),
+        both('n', "dry-run", Takes::Nothing),
+        short('r', Takes::Nothing),
+        long("cached", Takes::Nothing),
+        long("ignore-unmatch", Takes::Nothing),
+        long("sparse", Takes::Nothing),
+        QUIET,
+        long("pathspec-from-file", Takes::Value),
+        long("pathspec-file-nul", Takes::Nothing),
+    ];
+    let Some(parsed) = git_options(args, OPTIONS) else {
+        return read_with(args, OPTIONS);
+    };
+    let paths: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
+    let kinds: &[EffectKind] = if parsed.has("cached") || parsed.has("dry-run") {
+        &[]
+    } else {
+        &[EffectKind::Delete]
+    };
+    on_paths(parsed, &paths, kinds)
 }
 
 /// `git add`, which acts on its pathspecs; its options are from git 2.56.

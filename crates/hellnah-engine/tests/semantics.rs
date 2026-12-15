@@ -898,6 +898,101 @@ fn words_after_end_of_options_are_paths() -> Result<()> {
     ])
 }
 
+/// A git command that rewrites or deletes the paths it names does so to each, and maybe to the
+/// tree below it, while a form that changes only the index or runs dry changes none.
+#[gtest]
+fn git_changes_the_paths_it_names() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        guarded = ["/w/guarded"]
+        kept = ["/w/kept"]
+        secret = ["/w/secret"]
+        git_dirs = ["**/.git", "**/.git/**"]
+
+        [fixture]
+        paths = ["/w/.git/HEAD", "/w/guarded", "/w/kept", "/w/secret", "/w/build/out.o", "/w/sub/a"]
+        executables = ["/usr/bin/git"]
+
+        [[rule]]
+        command = "git"
+        then = "allow"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "inside(guarded)"
+        then = "deny"
+
+        [[rule]]
+        access = "delete"
+        when = "inside(kept)"
+        then = "deny"
+
+        [[rule]]
+        access = "read"
+        when = "inside(secret)"
+        then = "deny"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "inside(git_dirs)"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        // Rewritten or deleted
+        ("git restore guarded", Deny),
+        ("git -C sub restore ../guarded", Deny),
+        ("git checkout -- guarded", Deny),
+        ("git checkout HEAD~1 -- guarded", Deny),
+        ("git rm guarded", Deny),
+        ("git clean -f -- guarded", Deny),
+        ("git restore build/out.o", Allow),
+        ("git rm -r -- build", Allow),
+        // A restore or checkout from the index writes; one from a tree may delete a path the
+        // tree lacks, unless it overlays.
+        ("git restore kept", Allow),
+        ("git checkout --no-overlay -- kept", Allow),
+        ("git restore --source HEAD~1 kept", Unknown),
+        ("git restore --source HEAD~1 --overlay kept", Allow),
+        ("git checkout --no-overlay HEAD~1 -- kept", Unknown),
+        ("git checkout --no-overlay --end-of-options -- guarded", Deny),
+        ("git checkout --pathspec-from-file= -- guarded", Deny),
+        ("git checkout HEAD~1 -- kept", Allow),
+        // The effect is on the path named alone, since which paths below it git tracks is
+        // the repository's to say.
+        ("git restore .", Allow),
+        ("git clean -f -- build", Allow),
+        // A word that may be a revision has an effect of unknown kind, and is one with
+        // `--detach`.
+        ("git checkout guarded", Unknown),
+        ("git checkout --detach guarded", Allow),
+        ("git checkout main", Allow),
+        // A pattern, magic or a path that climbs out of a name may be any path.
+        ("git restore 'guard*'", Unknown),
+        ("git restore ':(top)guarded'", Unknown),
+        ("git rm -r -- --a/../guarded", Unknown),
+        // `--patch` shows the changes and the user picks, as `-i` does for clean.
+        ("git restore -p guarded", Unknown),
+        ("git restore -p secret", Deny),
+        ("git clean -i -- guarded", Unknown),
+        // Only the index, a dry run or a new branch leaves the files alone.
+        ("git restore --staged guarded", Allow),
+        ("git rm --cached guarded", Allow),
+        ("git rm -n guarded", Allow),
+        ("git clean -n -- guarded", Allow),
+        ("git checkout -b topic main", Allow),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// An open for output leaves what a path names: a written file stays a file, and an absent
 /// one becomes a file at most, while whether it exists afterwards stays unknown.
 #[gtest]
@@ -4136,7 +4231,7 @@ fn models_read_their_own_options() -> Result<()> {
         // An abbreviated negation leaves `git config` unread, so `--patch` may be its file.
         ("git config --no-glo --file --patch --list", Unknown),
         // A dash name after `--` is a path to the fallback too.
-        ("git rm -- --patch", Deny),
+        ("git reset -- --patch", Deny),
         // git's parse knows a repository option's value is a path.
         ("git --git-dir --patch log", Deny),
     ] {
