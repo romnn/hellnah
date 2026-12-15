@@ -388,14 +388,6 @@ impl Outcomes {
         }
     }
 
-    /// Returns outcomes where the step failed in each state.
-    pub(crate) fn fail_only(states: Vec<State>) -> Self {
-        Self {
-            fail: states,
-            ..Self::default()
-        }
-    }
-
     /// Returns the outcome of a step that ended its path with these file changes, with the
     /// status `succeeded` says.
     pub(crate) fn ended(succeeded: Truth, changes: Changes) -> Self {

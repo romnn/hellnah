@@ -28,6 +28,11 @@ examples = [
   { command = "git push --\"force\"", expect = "deny" },
   # Git's own global options before the subcommand
   { command = "git -C repo push --force", expect = "deny" },
+  # A directory an earlier step may make without naming it, which the snapshot lacks
+  { command = "make build && cd dist && git push -f origin main", expect = "deny" },
+  { command = "make build; cd dist || exit 1; git push -f origin main", expect = "deny" },
+  { command = "make build && (cd dist && git push -f origin main)", expect = "deny" },
+  { command = "cd nonexistent && git push --force", expect = "deny" },
   { command = "git -c core.pager=cat push --force", expect = "deny" },
   { command = "git --no-pager push -f", expect = "deny" },
   # Wrappers and leading assignments

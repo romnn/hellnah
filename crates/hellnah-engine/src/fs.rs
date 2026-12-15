@@ -403,7 +403,10 @@ const MAX_ENTRIES_READ: u32 = 4096;
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Changes {
     everything: bool,
-    paths: BTreeSet<AbsPath>,
+    /// The changed paths, each with whether a change resolved to it, which alone may have made
+    /// the directories on its way, as `mkdir -p a/b/c` makes `a/b`; a name as written may lead
+    /// elsewhere.
+    paths: BTreeMap<AbsPath, bool>,
     /// Paths an open for output may have written, whose kind it left as it was.
     written: BTreeSet<AbsPath>,
     /// Symlinks the command made, by path, with their targets as written, which is all that
@@ -434,9 +437,25 @@ impl Changes {
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
         if !self.everything {
-            self.paths.insert(path.clone());
+            self.paths.entry(path.clone()).or_insert(false);
             self.links.retain(|link, _| !link.is_at_or_below(path));
         }
+    }
+
+    /// Records a change at `path`, the place it resolved to.
+    pub(crate) fn record_resolved(&mut self, path: &AbsPath) {
+        self.record(path);
+        if let Some(resolved) = self.paths.get_mut(path) {
+            *resolved = true;
+        }
+    }
+
+    /// Returns the places changes resolved to.
+    fn resolved(&self) -> impl Iterator<Item = &AbsPath> {
+        self.paths
+            .iter()
+            .filter(|&(_, &resolved)| resolved)
+            .map(|(path, _)| path)
     }
 
     /// Records that an open for output may have written `path`.
@@ -473,8 +492,12 @@ impl Changes {
         if other.everything {
             self.record_everything();
         } else {
-            for path in &other.paths {
-                self.record(path);
+            for (path, &resolved) in &other.paths {
+                if resolved {
+                    self.record_resolved(path);
+                } else {
+                    self.record(path);
+                }
             }
             for path in &other.written {
                 self.write(path);
@@ -488,7 +511,7 @@ impl Changes {
         self.everything
             || self
                 .paths
-                .iter()
+                .keys()
                 .any(|changed| path.is_at_or_below(changed))
     }
 
@@ -498,7 +521,7 @@ impl Changes {
         self.everything
             || self
                 .paths
-                .iter()
+                .keys()
                 .any(|changed| changed.parent() == *directory || directory.is_at_or_below(changed))
             || self
                 .written
@@ -571,6 +594,22 @@ impl FsView<'_> {
     ///
     /// A written path names what it did, except that an absent one may now be a file, and that
     /// a file may now hold anything, so whether it runs as a program is unknown.
+    /// Returns whether a directory may list names other than the filesystem shows: those
+    /// [`Changes`] says a change made, and the directory a change below it made on its way,
+    /// as `mkdir -p a/b/c` makes `b` in `a` where the filesystem shows no `b`.
+    fn listing_changed(&self, directory: &AbsPath) -> bool {
+        let depth = directory.components().count();
+        self.changes.listing_changed(directory)
+            || self.changes.resolved().any(|changed| {
+                changed != directory
+                    && changed.is_at_or_below(directory)
+                    && changed.components().nth(depth).is_none_or(|name| {
+                        self.entry_of(&directory.child(name))
+                            .is_none_or(|entry| entry == Entry::Missing)
+                    })
+            })
+    }
+
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
         if let Some(target) = self.changes.links.get(path) {
             return Some(Entry::Symlink(target.clone()));
@@ -579,6 +618,16 @@ impl FsView<'_> {
             return None;
         }
         let entry = self.entry(path)?;
+        // A change below a path the filesystem lacks may have made it on its way, as
+        // `mkdir -p a/b/c` makes `a/b`.
+        if entry == Entry::Missing
+            && self
+                .changes
+                .resolved()
+                .any(|changed| changed != path && changed.is_at_or_below(path))
+        {
+            return None;
+        }
         if !self.changes.written(path) {
             return Some(entry);
         }
@@ -682,7 +731,7 @@ impl FsView<'_> {
     pub(crate) fn is_directory(&self, path: &AbsPath) -> Truth {
         match self.resolve(path.as_str(), true) {
             None => Truth::Unknown,
-            Some(physical) => match self.entry(&physical) {
+            Some(physical) => match self.entry_of(&physical) {
                 Some(Entry::Directory) => Truth::Yes,
                 Some(Entry::Missing | Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => {
                     Truth::No
@@ -760,7 +809,7 @@ impl FsView<'_> {
             let names = if let Some(names) = probed {
                 names
             } else {
-                if self.changes.listing_changed(&directory) {
+                if self.listing_changed(&directory) {
                     result = Truth::Unknown;
                 }
                 let Some(names) = self.list(&directory) else {
@@ -832,7 +881,7 @@ impl FsView<'_> {
                         needs_existence_check = true;
                     }
                     GlobComponent::Pattern(glob) => {
-                        if self.changes.listing_changed(&directory) {
+                        if self.listing_changed(&directory) {
                             return GlobExpansion::Unknown;
                         }
                         let Some(mut names) = self.list(&directory) else {

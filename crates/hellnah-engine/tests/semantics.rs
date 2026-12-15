@@ -147,8 +147,8 @@ fn forks_keep_choices_together() -> Result<()> {
 fn sequencing_follows_success() -> Result<()> {
     assert_decisions(&[
         ("cd .. && rm -rf w2", Ask),
-        // `nowhere` does not exist, so the delete never runs.
-        ("cd nowhere && rm -rf ../x", Defer),
+        // `nowhere` may be made by an earlier step, from where `..` leads anywhere.
+        ("cd nowhere && rm -rf ../x", Unknown),
         ("cd nowhere; rm -rf ../x", Ask),
         ("cd nowhere || rm -rf /", Deny),
         // `cd` into a directory the user may search works, so what runs only where it failed
@@ -896,6 +896,163 @@ fn words_after_end_of_options_are_paths() -> Result<()> {
         ("git -C .git tag --list", Defer),
         ("git -C .git tag -- --list", Unknown),
     ])
+}
+
+/// A `cd` into a directory the snapshot lacks may still work, since an earlier step may make it
+/// without naming it, so the steps after it are decided too.
+#[gtest]
+fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/bin/*", "/usr/bin/*"]
+
+        [fixture]
+        executables = [
+            "/usr/bin/git", "/usr/bin/sudo", "/usr/bin/tar", "/usr/bin/make", "/usr/bin/curl",
+            "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/mkdir", "/usr/bin/cp", "/usr/bin/zsh", "/usr/bin/ln", "/usr/bin/diff", "/usr/bin/timeout", "/usr/bin/rm",
+        ]
+        paths = [
+            "/w/releases/v1/docs/README.md", "/w/releases/v1/docs/manifest.txt",
+            "/w/releases/v1/manifest.txt", "/w/releases/v2/manifest.txt", "/w/manifest.txt",
+            "/w/build/old.log", "/w/secret.txt", "/w/releases/backup/old.txt",
+        ]
+        links = { "/w/current" = "releases/v1" }
+
+        [[rule]]
+        command = "git push"
+        when = "git.force && !git.pinned_lease"
+        then = "deny"
+
+        [[rule]]
+        command = "sudo"
+        then = "deny"
+
+        [[rule]]
+        command = ["cd", "tar", "curl", "make", "git clone", "cat", "mv", "mkdir", "cp", "zsh", "ln", "diff", "timeout", "rm"]
+        then = "allow"
+
+        [let]
+        guarded = ["**/.env", "/w/dist/assets/manifest.txt", "/w/current/manifest.txt"]
+        written = [
+            "/w/releases/backup/manifest.txt", "/w/current/dist/manifest.txt",
+            "/w/backup/manifest.txt",
+        ]
+        denied = [
+            "/w/releases/v1/docs/manifest.txt", "/w/releases/v2/manifest.txt", "/w/secret.txt",
+        ]
+
+        [[rule]]
+        access = "read"
+        when = "inside(guarded)"
+        then = "ask"
+
+        [[rule]]
+        access = "write"
+        when = "inside(written)"
+        then = "ask"
+
+        [[rule]]
+        access = "read"
+        when = "inside(denied)"
+        then = "deny"
+    "#})?;
+    for command in [
+        "git clone https://github.com/a/b && cd b && git push --force",
+        "make build && cd dist && git push -f origin main",
+        "curl -sLO https://example.com/x.tgz && tar xzf x.tgz && cd x-1.0 && sudo ./install.sh",
+        "make build && (cd dist && git push -f origin main)",
+        "make build && if cd dist; then git push -f origin main; fi",
+        "make build; cd dist || exit 1; git push -f origin main",
+        "cd nonexistent && git push --force",
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(Deny),
+            "for {command:?}"
+        );
+    }
+    // What a directory the snapshot lacks holds is unknown, so a glob in it may match any
+    // file, `.env` among them, and zsh, which drops a command whose glob matches nothing,
+    // still reads it.
+    expect_that!(
+        policy.decide_example("make && cd ./dist && cat *.txt").decision,
+        not(eq(Decision::Allow))
+    );
+    // A `cd` from there keeps the name it was given, so a rule on the path still applies.
+    expect_that!(
+        outcome(&policy.decide_example(
+            "make && cd ./dist && cd ./assets && cat manifest.txt"
+        )),
+        eq(Ask)
+    );
+    // Where an earlier step moved the name, `cd ..` may fall back to the physical parent, so
+    // the name it keeps is unknown.
+    expect_that!(
+        policy
+            .decide_example(
+                "cd ./current/docs && mv /w/current /w/previous && cd .. && cat manifest.txt"
+            )
+            .decision,
+        eq(Decision::LetHarnessDecide)
+    );
+    // A `..` into a directory the snapshot lacks may follow the name or fall back to the
+    // directory itself, so the name is unknown.
+    expect_that!(
+        policy
+            .decide_example(
+                r#"cd ./current && mkdir -p /w/releases/backup && cd ../backup && cp "$OLDPWD/manifest.txt" "$PWD/manifest.txt""#
+            )
+            .decision,
+        not(eq(Decision::Allow))
+    );
+    // `mkdir -p` may make the name's directory on its way, so bash may enter it rather than
+    // fall back to `/w/releases/backup`, and where it writes is unknown.
+    expect_that!(
+        policy
+            .decide_example(
+                r#"cd ./current && mkdir -p /w/backup/assets && cd ../backup && cp /w/manifest.txt "$PWD/manifest.txt""#
+            )
+            .decision,
+        eq(Decision::LetHarnessDecide)
+    );
+    // A descent keeps the name as written, through a link too.
+    expect_that!(
+        outcome(&policy.decide_example(
+            r#"mkdir -p ./current/dist/assets && cd ./current/dist && cp "$OLDPWD/manifest.txt" "$PWD/manifest.txt""#
+        )),
+        eq(Ask)
+    );
+    // `mkdir -p` makes every directory on the way, so a glob over one of them is unknown, run
+    // through a wrapper too.
+    for command in [
+        r#"zsh -c 'mkdir -p /w/services/api/logs /w/services/web/logs && cd /w/services && sudo chown www-data "$PWD"/*/logs'"#,
+        "zsh -c 'timeout 10s mkdir -p /w/services/api/logs /w/services/web/logs && sudo chown www-data /w/services/*/logs'",
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(Deny),
+            "for {command:?}"
+        );
+    }
+    // Where the name leads to no directory and the text from the directory itself does, bash
+    // falls back to it.
+    for command in [
+        r#"cd ./current && ln -sfn /w/releases/v2 /w/current && cd ./docs && cat "$PWD/manifest.txt""#,
+        "cd ./current && cat manifest.txt && cd ../v2 && cat manifest.txt",
+        // A copy's name as written makes no directory, only the place it resolves to.
+        "cd ./current && cp manifest.txt ../v2/previous.txt && cd ../v2 && diff previous.txt manifest.txt",
+        // A directory made in one that exists leaves the listing of its parent alone.
+        "mkdir -p build/reports && cp *.txt build/reports/",
+        // A deletion makes no directory on its way.
+        "timeout 30s rm -rf dist/cache && cat *.txt",
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(Deny),
+            "for {command:?}"
+        );
+    }
+    Ok(())
 }
 
 /// A git command that rewrites or deletes the paths it names does so to each, and maybe to the
@@ -2911,7 +3068,7 @@ fn dialects_are_read_separately() -> Result<()> {
 fn unreported_state_is_unknown() -> Result<()> {
     let bash = |command| shell(command, &[Dialect::Bash]);
     expect_that!(decide(bash("cd sub && rm -f x"))?, eq(Unknown));
-    expect_that!(decide(bash("cd ./sub && rm -f x"))?, eq(Defer));
+    expect_that!(decide(bash("cd ./. && rm -f x"))?, eq(Defer));
     expect_that!(decide(bash("echo hi > /dev/null"))?, eq(Ask));
     Ok(())
 }

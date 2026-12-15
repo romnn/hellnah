@@ -271,8 +271,11 @@ impl Walker<'_, '_> {
         Ok(true)
     }
 
-    /// `cd`, which fails into a path that is no directory, surely works into a plain name, and
-    /// otherwise forks into a path where it worked and one where it did not.
+    /// `cd`, which surely works into a plain name, and otherwise forks into a path where it
+    /// worked and one where it did not.
+    ///
+    /// A directory the snapshot lacks may be one an earlier step makes without naming it, as
+    /// `git clone URL` or an archive's top directory, so a `cd` into it may still work.
     ///
     /// A plain name is written without `..` or `-P`, from a directory whose name holds no link,
     /// and leads through directories alone into one the user may search, as [`FsView::enters`]
@@ -316,17 +319,11 @@ impl Walker<'_, '_> {
             Some(CdTarget::Dir { text, physical: false })
                 if !text.split('/').any(|part| part == "..")
         ) && cwd.logical == cwd.physical;
-        let enters = match &cwd.physical {
-            Place::Exact(path) => {
-                let view = self.view(&state);
-                match view.is_directory(path) {
-                    Truth::No => Truth::No,
-                    Truth::Yes if plain && view.enters(path) => Truth::Yes,
-                    Truth::Yes | Truth::Unknown => Truth::Unknown,
-                }
-            }
-            Place::Below(_) | Place::Unknown => Truth::Unknown,
-        };
+        let surely = plain
+            && match &cwd.physical {
+                Place::Exact(path) => self.view(&state).enters(path),
+                Place::Below(_) | Place::Unknown => false,
+            };
         let mut moved = state.clone();
         match state.cwd.logical.exact() {
             Some(old) => moved.set_var("OLDPWD", Value::Literal(old.as_str().to_owned())),
@@ -334,14 +331,14 @@ impl Walker<'_, '_> {
         }
         moved.cwd = cwd;
         moved.forget_var("PWD");
-        match enters {
-            Truth::No => Outcomes::fail_only(vec![state]),
-            Truth::Yes => Outcomes::ok_only(vec![moved]),
-            Truth::Unknown => Outcomes {
+        if surely {
+            Outcomes::ok_only(vec![moved])
+        } else {
+            Outcomes {
                 ok: vec![moved],
                 fail: vec![state],
                 ..Outcomes::default()
-            },
+            }
         }
     }
 
@@ -350,12 +347,24 @@ impl Walker<'_, '_> {
     /// With `-P` the kernel resolves the text from the directory itself.
     /// Otherwise bash enters the name it keeps, with `..` applied to it, and where that name
     /// leads to no directory it falls back to the text from the directory itself.
+    ///
+    /// Where it works into a directory the snapshot does not show, an earlier step made it, so
+    /// where it leads is unknown. A name without `..` and the text from the directory itself
+    /// lead to the same directory, so the shell keeps the name; with `..` the two may part,
+    /// and the name is known only where they agree.
     fn entered(&self, state: &State, text: &str, physical: bool) -> Cwd {
         let view = self.view(state);
         let direct = physical_place(&view, &state.cwd, text, true);
+        let shown = |place: &Place| {
+            matches!(place, Place::Exact(path) if view.is_directory(path) == Truth::Yes)
+        };
         let fallback = Cwd {
             logical: direct.clone(),
-            physical: direct.clone(),
+            physical: if shown(&direct) {
+                direct.clone()
+            } else {
+                Place::Unknown
+            },
         };
         if physical {
             return fallback;
@@ -372,12 +381,19 @@ impl Walker<'_, '_> {
                 logical,
                 physical: Place::Exact(through_name),
             },
-            Truth::No => fallback,
             Truth::Unknown if direct == Place::Exact(through_name.clone()) => Cwd {
                 logical,
                 physical: direct,
             },
-            Truth::Unknown => Cwd::unknown(),
+            // Bash falls back to the text from the directory itself where that is a directory.
+            Truth::No if shown(&direct) => fallback,
+            // Otherwise an earlier step made one of them, which are the same place unless `..`
+            // parts them.
+            Truth::No if !text.split('/').any(|part| part == "..") || direct == logical => Cwd {
+                logical,
+                physical: Place::Unknown,
+            },
+            Truth::Unknown | Truth::No => Cwd::unknown(),
         }
     }
 
