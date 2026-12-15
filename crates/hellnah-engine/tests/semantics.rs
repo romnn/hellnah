@@ -909,7 +909,7 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         [fixture]
         executables = [
             "/usr/bin/git", "/usr/bin/sudo", "/usr/bin/tar", "/usr/bin/make", "/usr/bin/curl",
-            "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/mkdir", "/usr/bin/cp", "/usr/bin/zsh", "/usr/bin/ln", "/usr/bin/diff",
+            "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/mkdir", "/usr/bin/cp", "/usr/bin/zsh", "/usr/bin/ln", "/usr/bin/diff", "/usr/bin/timeout",
         ]
         paths = [
             "/w/releases/v1/docs/README.md", "/w/releases/v1/docs/manifest.txt",
@@ -1022,13 +1022,18 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         )),
         eq(Ask)
     );
-    // `mkdir -p` makes every directory on the way, so a glob over one of them is unknown.
-    expect_that!(
-        outcome(&policy.decide_example(
-            r#"zsh -c 'mkdir -p /w/services/api/logs /w/services/web/logs && cd /w/services && sudo chown www-data "$PWD"/*/logs'"#
-        )),
-        eq(Deny)
-    );
+    // `mkdir -p` makes every directory on the way, so a glob over one of them is unknown, run
+    // through a wrapper too.
+    for command in [
+        r#"zsh -c 'mkdir -p /w/services/api/logs /w/services/web/logs && cd /w/services && sudo chown www-data "$PWD"/*/logs'"#,
+        "zsh -c 'timeout 10s mkdir -p /w/services/api/logs /w/services/web/logs && sudo chown www-data /w/services/*/logs'",
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(Deny),
+            "for {command:?}"
+        );
+    }
     // Where the name leads to no directory and the text from the directory itself does, bash
     // falls back to it.
     for command in [
