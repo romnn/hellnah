@@ -334,12 +334,14 @@ impl Walker<'_, '_> {
                 Place::Below(_) | Place::Unknown => false,
             };
         let mut moved = state.clone();
-        // `popd +1` drops a stack entry without moving, which leaves `OLDPWD` as it was.
-        let left = state
-            .cwd
-            .logical
-            .exact()
-            .filter(|_| name != "popd" && name != "pushd");
+        // `popd +1` and `pushd -n DIR` may edit the stack without moving, which leaves `OLDPWD`
+        // as it was.
+        let stack_only = matches!(name, "pushd" | "popd")
+            && args.iter().any(|arg| {
+                arg.literal()
+                    .is_none_or(|text| text.starts_with(['+', '-']))
+            });
+        let left = state.cwd.logical.exact().filter(|_| !stack_only);
         match left {
             Some(old) => moved.set_var("OLDPWD", Value::Literal(old.as_str().to_owned())),
             None => moved.set_var("OLDPWD", Value::Unknown),

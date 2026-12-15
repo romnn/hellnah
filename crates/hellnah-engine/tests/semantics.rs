@@ -171,8 +171,8 @@ fn cd_keeps_the_name_and_the_directory() -> Result<()> {
     Ok(())
 }
 
-/// `cd -` enters `$OLDPWD`, which a `cd` before it sets and every shell hands to the shells it
-/// starts, while `popd +1` may leave it as it was.
+/// `cd -` enters `$OLDPWD`, which a `cd` or `pushd` before it sets and the shell hands to the
+/// shells it starts, while `popd +1` may leave it as it was.
 #[gtest]
 fn cd_dash_enters_the_previous_directory() -> Result<()> {
     assert_decisions(&[
@@ -187,7 +187,59 @@ fn cd_dash_enters_the_previous_directory() -> Result<()> {
             Defer,
         ),
         ("cd / && popd +1 && cd - && rm -rf build", Unknown),
+        ("cd /w/config && pushd / && cd - && rm -rf build", Defer),
+        // `cd` after `unset` sets `OLDPWD` in the shell alone.
+        (
+            "unset OLDPWD; cd /w/config && cd / && sh -c 'cd - && rm -rf build'",
+            Unknown,
+        ),
     ])?;
+    Ok(())
+}
+
+/// A program gets the `OLDPWD` the harness reported unchanged, which is no text the command
+/// made, and the one a `cd` set, which is known.
+#[gtest]
+fn a_child_gets_oldpwd_as_no_made_text() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [[rule]]
+        command = ["cd", "ls", "timeout"]
+        then = "allow"
+
+        [[rule]]
+        command = "*"
+        when = "dynamic_code"
+        then = "ask"
+    "#})?;
+    let corpus = CorpusFile::parse(
+        "oldpwd.toml",
+        indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            workspace = "/w"
+            path = "/usr/bin"
+            exported = ["OLDPWD"]
+            fixture.paths = ["/w/src/"]
+            fixture.executables = ["/usr/bin/timeout", "/usr/bin/ls"]
+            examples = [
+              { command = "timeout 5 ls", expect = "allow" },
+              { command = "cd /w/src && timeout 5 ls", expect = "allow" },
+            ]
+        "#},
+    )?;
+    for case in corpus.cases() {
+        let verdict = case.decide(&policy, &case.action);
+        expect_that!(
+            verdict.decision,
+            eq(case.expect),
+            "line {}: {:?}",
+            case.line,
+            verdict.reasons
+        );
+    }
     Ok(())
 }
 
