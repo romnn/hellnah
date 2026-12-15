@@ -4226,10 +4226,10 @@ fn git_runs_what_exec_and_strategies_name() -> Result<()> {
         irreplaceable = ["~"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/rm", "/bin/sh"]
+        executables = ["/usr/bin/git", "/usr/bin/rm", "/usr/bin/check-commit"]
 
         [[rule]]
-        command = ["git rebase", "git merge", "git cherry-pick", "git revert"]
+        command = ["git rebase", "git merge", "git cherry-pick", "git revert", "check-commit"]
         then = "allow"
 
         [[rule]]
@@ -4255,9 +4255,19 @@ fn git_runs_what_exec_and_strategies_name() -> Result<()> {
         ("git merge -s ours feat", Allow),
         ("git merge -s custom feat", Unknown),
         ("git cherry-pick --strategy=custom abc", Unknown),
-        ("git revert --strategy=custom abc", Unknown),
+        // A cherry-pick takes the last strategy, and a revert none.
+        (
+            "git cherry-pick --strategy=custom --strategy=ort abc",
+            Allow,
+        ),
+        ("git revert --strategy=custom abc", Allow),
         // `-s` is `--signoff` to `git revert`.
         ("git revert -s custom abc", Allow),
+        // git runs a word without shell syntax as a program, which no step before it changed.
+        ("git rebase --exec /usr/bin/check-commit origin/main", Allow),
+        ("git rebase -x check-commit origin/main", Allow),
+        // An option the table does not hold leaves what git runs unread.
+        ("git rebase -x check-commit --frob origin/main", Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),

@@ -61,7 +61,6 @@ cwd = "/w"
 workspace = "/w"
 home = "/h"
 path = "/usr/bin:/bin"
-fixture.paths = ["/w/src/main.rs"]
 fixture.executables = ["/usr/bin/git", "/usr/bin/rm"]
 examples = [
   { command = "git rebase --exec 'git push -f origin main' origin/main", expect = "deny" },
