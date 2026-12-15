@@ -18,7 +18,7 @@ pub fn explain(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> Strin
     let deadline = std::time::Instant::now() + crate::CHECK_BUDGET;
     let outcome = decide_outcome(policy, None, true, request, fs, deadline);
     let verdict = &outcome.verdict;
-    let mut text = format!("{}\n", verdict.decision.policy_name());
+    let mut text = format!("{}\n", verdict.decision.name());
     for reason in &verdict.reasons {
         let _ = writeln!(text, "  {reason}");
     }

@@ -8,10 +8,10 @@ weight: 2
 
 `hellnah` answers every call with one of four decisions:
 
-- `always_deny`: the call does not run, and the agent reads why.
-- `ask_user`: you decide before it runs.
+- `deny`: the call does not run, and the agent reads why.
+- `ask`: you decide before it runs.
 - `allow`: it runs without asking.
-- `let_harness_decide`: `hellnah` says nothing, and the harness decides as if `hellnah` were not there.
+- `harness`: `hellnah` says nothing, and the harness decides as if `hellnah` were not there.
 
 ## How they combine
 

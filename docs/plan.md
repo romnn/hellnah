@@ -308,7 +308,7 @@ What each harness can deliver decides the adapter.
 Each entry was probed live
 ([research/harness-contracts.md](../research/harness-contracts.md) has the probes):
 
-| Harness | `always_deny` | `ask_user` | `allow` | Hook failure |
+| Harness | `deny` | `ask` | `allow` | Hook failure |
 | --- | --- | --- | --- | --- |
 | Claude Code | PreToolUse `deny` | PreToolUse `ask`; a deny headless | PreToolUse `allow`; loses to native ask and deny rules and protected paths | `onFailure: "block"` blocks, except on exit 0 with unparseable output |
 | Codex | PreToolUse `deny`, for the first command text only | deny with "a human must run this" | none headless; PermissionRequest `allow` only approves a prompt already raised | fails open |

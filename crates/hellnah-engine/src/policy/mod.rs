@@ -670,7 +670,7 @@ fn answer(label: &str, field: &str, name: &str) -> Result<Decision, Problem> {
             format!("`{field} = {name:?}` is `{field} = {new:?}` now"),
         ));
     }
-    match Decision::from_policy_name(name) {
+    match Decision::from_name(name) {
         Some(Decision::LetHarnessDecide) | None if name.contains("harness") => Err(invalid(
             label.to_owned(),
             format!(

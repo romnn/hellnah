@@ -28,7 +28,7 @@ force push:
 
 ## When hellnah fails
 
-- **A policy that does not load** answers every call `hellnah` decides with `always_deny`, the error
+- **A policy that does not load** answers every call `hellnah` decides with `deny`, the error
   and how to fix it, so a mistake in the policy never lets calls through. Run `hellnah test` after every change;
   it reports the same error before any session sees it.
 - **A decision that fails** is denied with the reason: an internal error, a crash, a payload over

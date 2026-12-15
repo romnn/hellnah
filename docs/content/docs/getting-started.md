@@ -131,13 +131,16 @@ hook added above it makes you trust it again. Then start Codex and trust the hoo
 Codex skips a hook until you trust it.
 {{< /tab >}}
 {{< tab name="opencode" label="OpenCode" >}}
-Copy the plugin into OpenCode's plugin directory:
+Copy the plugin into OpenCode's plugin directory, from the release of the `hellnah` you
+installed, since the two exchange answers by name:
 
 ```bash
 mkdir -p ~/.config/opencode/plugins
 curl -fsSL -o ~/.config/opencode/plugins/hellnah.ts \
-  https://raw.githubusercontent.com/romnn/hellnah/main/integrations/opencode/hellnah.ts
+  "https://raw.githubusercontent.com/romnn/hellnah/v$(hellnah --version | cut -d' ' -f2)/integrations/opencode/hellnah.ts"
 ```
+
+A `hellnah` built from a checkout takes the plugin from that checkout instead, `integrations/opencode/hellnah.ts`.
 {{< /tab >}}
 {{< tab name="agy" label="agy" >}}
 ```json {title="~/.gemini/config/hooks.json"}
@@ -162,13 +165,16 @@ Use this global file, not a workspace's `.agents/hooks.json`, which agy skips un
 workspace.
 {{< /tab >}}
 {{< tab name="pi" label="pi" >}}
-Copy the extension into pi's extension directory, which pi loads at start:
+Copy the extension into pi's extension directory, which pi loads at start, from the release of
+the `hellnah` you installed:
 
 ```bash
 mkdir -p ~/.pi/agent/extensions
 curl -fsSL -o ~/.pi/agent/extensions/hellnah.ts \
-  https://raw.githubusercontent.com/romnn/hellnah/main/integrations/pi/hellnah.ts
+  "https://raw.githubusercontent.com/romnn/hellnah/v$(hellnah --version | cut -d' ' -f2)/integrations/pi/hellnah.ts"
 ```
+
+A `hellnah` built from a checkout takes the plugin from that checkout instead, `integrations/pi/hellnah.ts`.
 {{< /tab >}}
 {{< /tabs >}}
 

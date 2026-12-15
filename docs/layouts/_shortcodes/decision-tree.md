@@ -7,6 +7,6 @@
 
    {{ index $harness.outcomes .decision | strings.TrimSpace | replaceRE "\n" "\n   " }}
 {{ end }}
-1. Otherwise: `let_harness_decide`.
+1. Otherwise: `harness`.
 
-   {{ $harness.outcomes.let_harness_decide | strings.TrimSpace | replaceRE "\n" "\n   " }}
+   {{ $harness.outcomes.harness | strings.TrimSpace | replaceRE "\n" "\n   " }}

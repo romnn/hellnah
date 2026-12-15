@@ -88,11 +88,11 @@
 }
 
 /* One color per decision, by strength. */
-.tree__step--always_deny {
+.tree__step--deny {
   --verdict: light-dark(#c93c3c, #f08585);
 }
 
-.tree__step--ask_user {
+.tree__step--ask {
   --verdict: light-dark(#b86e0f, #f5b462);
 }
 
@@ -100,7 +100,7 @@
   --verdict: light-dark(#2e8f2e, #7fd07f);
 }
 
-.tree__step--let_harness_decide {
+.tree__step--harness {
   --verdict: light-dark(#5c6370, #b8bec8);
 }
 

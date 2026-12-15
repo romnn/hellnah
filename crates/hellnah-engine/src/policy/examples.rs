@@ -83,8 +83,8 @@ impl Policy {
                         describe(example),
                         format!(
                             "expected {}, got {}{reasons}",
-                            example.expect.policy_name(),
-                            decision.policy_name()
+                            example.expect.name(),
+                            decision.name()
                         ),
                     ));
                 }

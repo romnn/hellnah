@@ -21,7 +21,7 @@ const TIMEOUT_MS = 10_000
 // How long a confirmation waits for a human; an RPC client may never answer one.
 const CONFIRM_TIMEOUT_MS = 60_000
 
-type Decision = "always_deny" | "ask_user" | "allow" | "let_harness_decide" | "defer"
+type Decision = "deny" | "ask" | "allow" | "harness" | "defer"
 
 interface Answer {
   decision: Decision
@@ -46,7 +46,7 @@ interface Pi {
   ): void
 }
 
-const DECISIONS: readonly string[] = ["always_deny", "ask_user", "allow", "let_harness_decide", "defer"]
+const DECISIONS: readonly string[] = ["deny", "ask", "allow", "harness", "defer"]
 
 // Runs hellnah on one payload.
 // Anything but exit status 0 with one known answer rejects.
@@ -123,10 +123,10 @@ export default function (pi: Pi) {
     } catch (error) {
       return { block: true, reason: `hellnah blocked this call: ${(error as Error).message}` }
     }
-    if (answer.decision === "always_deny") {
+    if (answer.decision === "deny") {
       return { block: true, reason: answer.reason }
     }
-    if (answer.decision === "ask_user") {
+    if (answer.decision === "ask") {
       // Without a UI, confirm answers false at once; a timeout answers false too.
       const approved = await ctx.ui.confirm("hellnah", answer.reason, { timeout: CONFIRM_TIMEOUT_MS })
       if (approved !== true) {

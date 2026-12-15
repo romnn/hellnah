@@ -24,7 +24,6 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 
 HARNESS = "claude-code"
-QUESTIONS_ORDER = ("always_deny", "ask_user", "allow")
 
 
 @dataclass(frozen=True)
@@ -52,10 +51,10 @@ LIGHT = Scheme(
     chip="#f3f5f8",
     question="#0055bb",
     verdicts={
-        "always_deny": "#c93c3c",
-        "ask_user": "#b86e0f",
+        "deny": "#c93c3c",
+        "ask": "#b86e0f",
         "allow": "#2e8f2e",
-        "let_harness_decide": "#5c6370",
+        "harness": "#5c6370",
     },
 )
 DARK = Scheme(
@@ -67,10 +66,10 @@ DARK = Scheme(
     chip="#22262d",
     question="#8ab4f8",
     verdicts={
-        "always_deny": "#f08585",
-        "ask_user": "#f5b462",
+        "deny": "#f08585",
+        "ask": "#f5b462",
         "allow": "#7fd07f",
-        "let_harness_decide": "#b8bec8",
+        "harness": "#b8bec8",
     },
 )
 
@@ -502,7 +501,7 @@ def main() -> None:
     data = yaml.safe_load(Path("data/harnesses.yaml").read_text())
     harness = next(h for h in data["harnesses"] if h["id"] == HARNESS)
     steps = [Step(q["question"], q["decision"], harness["outcomes"][q["decision"]]) for q in data["questions"]]
-    steps.append(Step("Otherwise", "let_harness_decide", harness["outcomes"]["let_harness_decide"]))
+    steps.append(Step("Otherwise", "harness", harness["outcomes"]["harness"]))
     # The two boxes every call passes through before the questions.
     entry = (data["start"], data["read"])
     fonts = Fonts(theme_fonts())

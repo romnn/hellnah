@@ -42,11 +42,11 @@ harness's to handle:
 One JSON object per call of a tool `hellnah` reads:
 
 ```json
-{"actions":[{"command":"git push --force origin main","shells":["bash","zsh"]}],"context":{"aliases":[],"cwd":"/home/me/dev/app","environment":{"CDPATH":null,"HOME":"/home/me","PATH":"/usr/bin:/bin"},"exported":["HOME","PATH","TERM"],"functions":[],"tmp":["/tmp"],"workspace":["/home/me/dev/app"]},"decision":"always_deny","reasons":["[git push] Force pushes rewrite shared history."],"session_id":"0b1c…","time":1796070190,"tool":"Bash","tool_use_id":"toolu_01…"}
+{"actions":[{"command":"git push --force origin main","shells":["bash","zsh"]}],"context":{"aliases":[],"cwd":"/home/me/dev/app","environment":{"CDPATH":null,"HOME":"/home/me","PATH":"/usr/bin:/bin"},"exported":["HOME","PATH","TERM"],"functions":[],"tmp":["/tmp"],"workspace":["/home/me/dev/app"]},"decision":"deny","reasons":["[git push] Force pushes rewrite shared history."],"session_id":"0b1c…","time":1796070190,"tool":"Bash","tool_use_id":"toolu_01…"}
 ```
 
 - `decision` and `reasons`: what `hellnah` would have answered, and why: every deciding rule's
-  reason after what it matched in brackets, as `[git push] …`, and for `let_harness_decide` what
+  reason after what it matched in brackets, as `[git push] …`, and for `harness` what
   kept the call from being allowed, such as
   `` no rule allows `tail -3` ``, `could not rule out: …` or `part of the command cannot be analyzed: …`.
 - `actions`: what the call does, each a shell `command` with the `shells` that may run it, or a
@@ -81,11 +81,14 @@ jq -Rr 'fromjson? | .decision' ~/.local/state/hellnah/decisions.jsonl | sort | u
 List the calls `hellnah` would have stopped:
 
 ```bash
-jq -Rr 'fromjson? | select(.decision == "always_deny" or .decision == "ask_user")
-  | .decision as $decision | (.actions // [.action])[]
+jq -Rr 'fromjson? | select(.decision == "deny" or .decision == "ask")
+  | .decision as $decision | .actions[]
   | "\($decision)\t\(.command // "\(.access) \(.path)")"' \
   ~/.local/state/hellnah/decisions.jsonl
 ```
+
+A log written by `hellnah` 0.3 or older names the decisions `always_deny` and `ask_user` and has
+no `actions`, so this leaves its lines out: start a new log after upgrading.
 
 For each one, decide whether `hellnah` is right. A call it would deny that you want to run means a
 rule is too broad; a call it would let through that you want stopped means one is missing. Add
@@ -100,7 +103,7 @@ changed, with the line it is on:
 
 ```console
 $ hellnah replay ~/.local/state/hellnah/decisions.jsonl
-line 812: let_harness_decide -> ask_user: "kubectl delete pod web-0"
+line 812: harness -> ask: "kubectl delete pod web-0"
 1 changed, 4021 unchanged, 3 not replayable
 ```
 

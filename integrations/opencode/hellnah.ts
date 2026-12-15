@@ -26,7 +26,7 @@ const TIMEOUT_MS = 10_000
 // any other, denies it instead.
 const ASKED_BY_ID = new Set(["read", "write", "edit", "patch", "glob", "grep", "webfetch", "websearch"])
 
-type Decision = "always_deny" | "ask_user" | "allow" | "let_harness_decide" | "defer"
+type Decision = "deny" | "ask" | "allow" | "harness" | "defer"
 
 interface Answer {
   decision: Decision
@@ -61,7 +61,7 @@ interface PluginContext {
   mcp: { list(): Promise<{ data?: { name: string }[] }> }
 }
 
-const DECISIONS: readonly string[] = ["always_deny", "ask_user", "allow", "let_harness_decide", "defer"]
+const DECISIONS: readonly string[] = ["deny", "ask", "allow", "harness", "defer"]
 
 // Runs hellnah on one payload.
 // Anything but exit status 0 with one known answer rejects.
@@ -178,16 +178,16 @@ export default {
       } catch (error) {
         throw new Error(`hellnah blocked this call: ${(error as Error).message}`)
       }
-      if (answer.decision === "always_deny") {
+      if (answer.decision === "deny") {
         throw new Error(answer.reason)
       }
       // Code mode runs calls under another call's id, so only a direct call's checks match.
       const direct = event.codemode === false
       const askable = direct && (ASKED_BY_ID.has(event.tool) || mcp !== undefined)
-      if (answer.decision === "ask_user" && !askable) {
+      if (answer.decision === "ask" && !askable) {
         throw new Error(`${answer.reason} OpenCode cannot ask about this call, so a human must run it.`)
       }
-      if (direct && (answer.decision === "ask_user" || answer.decision === "allow")) {
+      if (direct && (answer.decision === "ask" || answer.decision === "allow")) {
         verdicts.set(key(event.sessionID, event.messageID, event.id), answer)
       }
     })
@@ -203,7 +203,7 @@ export default {
         return
       }
       const answer = verdicts.get(key(event.sessionID, source.messageID, source.id))
-      if (answer?.decision === "ask_user") {
+      if (answer?.decision === "ask") {
         event.effect = "ask"
         event.message = answer.reason
       } else if (answer?.decision === "allow") {

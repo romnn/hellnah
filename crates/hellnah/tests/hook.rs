@@ -411,7 +411,7 @@ fn replays_a_log() -> Result<()> {
     expect_that!(changed.status.code(), some(eq(1)));
     expect_that!(
         String::from_utf8_lossy(&changed.stdout),
-        contains_substring("line 1: always_deny -> let_harness_decide: \"git push --force\"")
+        contains_substring("line 1: deny -> harness: \"git push --force\"")
     );
 
     let broken = directory.join("broken.toml");
@@ -477,7 +477,7 @@ fn logs_instead_of_answering() -> Result<()> {
         push["actions"][0]["command"].as_str(),
         some(eq("git push --force"))
     );
-    expect_that!(push["decision"].as_str(), some(eq("always_deny")));
+    expect_that!(push["decision"].as_str(), some(eq("deny")));
     expect_that!(write["actions"][0]["tool"].as_str(), some(eq("write")));
     expect_that!(
         write["actions"][0]["files"][0]["path"].as_str(),
@@ -768,7 +768,7 @@ fn answers_agy() -> Result<()> {
     Ok(())
 }
 
-/// The shims always get one answer: the decision by its policy name, `let_harness_decide`
+/// The shims always get one answer: the decision by its policy name, `harness`
 /// included, and `defer` in log-only mode, even for a payload that does not parse.
 #[gtest]
 fn answers_shims() -> Result<()> {
@@ -782,13 +782,13 @@ fn answers_shims() -> Result<()> {
     };
     let push = call("shell", serde_json::json!({"command": "git push --force"}));
     let deny = run(&["hook", "opencode"], &default_policy(), &push)?;
-    expect_that!(answer(&deny)?, eq("always_deny"));
+    expect_that!(answer(&deny)?, eq("deny"));
     let status = call("bash", serde_json::json!({"command": "git status"}));
     let silent = run(&["hook", "pi"], &default_policy(), &status)?;
-    expect_that!(answer(&silent)?, eq("let_harness_decide"));
+    expect_that!(answer(&silent)?, eq("harness"));
     let malformed = run(&["hook", "pi"], &default_policy(), "not json")?;
     expect_that!(malformed.status.code(), some(eq(0)));
-    expect_that!(answer(&malformed)?, eq("always_deny"));
+    expect_that!(answer(&malformed)?, eq("deny"));
 
     let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log-only/shims.jsonl");
     let policy = policy_with("shims", "opencode", "log_only", &log)?;
@@ -961,14 +961,9 @@ fn every_payload_gets_an_answer_in_time() -> Result<()> {
         let call = shell_call(harness, "git push --force").to_string();
         child.stdin.take().or_fail()?.write_all(call.as_bytes())?;
         let output = finish(child, std::time::Duration::from_secs(15))?;
-        let deny = if matches!(harness, "opencode" | "pi") {
-            "always_deny"
-        } else {
-            "deny"
-        };
         expect_that!(
             answered(harness, &output)?.as_deref(),
-            some(eq(deny)),
+            some(eq("deny")),
             "for {harness}"
         );
     }
@@ -1009,7 +1004,7 @@ fn every_payload_gets_an_answer_in_time() -> Result<()> {
             "claude" => &["deny", "ask", "allow"],
             "codex" => &["deny"],
             "agy" => &["deny", "force_ask", "auto_approve"],
-            _ => &["always_deny", "ask_user", "allow", "let_harness_decide"],
+            _ => &["deny", "ask", "allow", "harness"],
         };
         expect_that!(
             decision
@@ -1022,12 +1017,7 @@ fn every_payload_gets_an_answer_in_time() -> Result<()> {
             expect_that!(decision, some(anything()), "{shown}");
         }
         if broken {
-            let deny = if matches!(harness, "opencode" | "pi") {
-                "always_deny"
-            } else {
-                "deny"
-            };
-            expect_that!(decision.as_deref(), some(eq(deny)), "{shown}");
+            expect_that!(decision.as_deref(), some(eq("deny")), "{shown}");
         }
     }
     Ok(())
@@ -1100,7 +1090,7 @@ fn logs_while_answering() -> Result<()> {
     );
     expect_that!(
         std::fs::read_to_string(&log)?,
-        contains_substring("\"decision\":\"always_deny\"")
+        contains_substring("\"decision\":\"deny\"")
     );
     Ok(())
 }

@@ -2,10 +2,10 @@
 //!
 //! | Decision | Answer |
 //! | --- | --- |
-//! | `always_deny` | `{"decision": "deny"}` with the reason |
-//! | `ask_user` | `{"decision": "force_ask"}`, which headless agy turns into a deny |
+//! | `deny` | `{"decision": "deny"}` with the reason |
+//! | `ask` | `{"decision": "force_ask"}`, which headless agy turns into a deny |
 //! | `allow` | `{"decision": "auto_approve"}` |
-//! | `let_harness_decide` | no output |
+//! | `harness` | no output |
 //!
 //! agy rejects an answer with a field it does not know, so the answer holds `decision` and
 //! `reason` and nothing else.

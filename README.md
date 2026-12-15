@@ -118,7 +118,7 @@ to the harness's own permission rules, so keep them in place.
 > reading secrets or writing outside the project, and a few harmless
 > look-alikes. Write them as `hellnah` corpus files in
 > `~/.config/hellnah/corpus/`, one file per project or theme, with what I want
-> for each: `always_deny`, `ask_user`, `allow` or `let_harness_decide`. Then
+> for each: `deny`, `ask`, `allow` or `harness`. Then
 > write the rules in `~/.config/hellnah/` that give those decisions, using
 > https://github.com/romnn/hellnah/tree/main/policy as a reference, and run
 > `hellnah test` until every case holds. Replace tokens, passwords and other
@@ -199,8 +199,10 @@ to the harness's own permission rules, so keep them in place.
 > ```bash
 > mkdir -p ~/.config/opencode/plugins
 > curl -fsSL -o ~/.config/opencode/plugins/hellnah.ts \
->   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/opencode/hellnah.ts
+>   "https://raw.githubusercontent.com/romnn/hellnah/v$(hellnah --version | cut -d' ' -f2)/integrations/opencode/hellnah.ts"
 > ```
+>
+> A `hellnah` built from a checkout takes the plugin from that checkout instead, `integrations/opencode/hellnah.ts`.
 >
 > </details>
 >
@@ -240,8 +242,10 @@ to the harness's own permission rules, so keep them in place.
 > ```bash
 > mkdir -p ~/.pi/agent/extensions
 > curl -fsSL -o ~/.pi/agent/extensions/hellnah.ts \
->   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/pi/hellnah.ts
+>   "https://raw.githubusercontent.com/romnn/hellnah/v$(hellnah --version | cut -d' ' -f2)/integrations/pi/hellnah.ts"
 > ```
+>
+> A `hellnah` built from a checkout takes the plugin from that checkout instead, `integrations/pi/hellnah.ts`.
 >
 > </details>
 
