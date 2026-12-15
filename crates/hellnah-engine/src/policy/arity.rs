@@ -91,7 +91,7 @@ impl Arities {
     ///
     /// A listed option the reading met gives it and a value an option took never does. In the
     /// unread rest, a word that may give one makes it unknown, since an unlisted option before it
-    /// may take it as a value, and so does a `--`, which may be such a value too.
+    /// may take it as a value.
     pub(crate) fn option<S: AsRef<str>>(
         &self,
         program: &str,
@@ -119,10 +119,10 @@ impl Arities {
                 }
             })
         }));
-        let unread = reading.rest.iter().any(|arg| {
-            arg.literal() == Some("--")
-                || options::given(std::slice::from_ref(arg), spellings) != Truth::No
-        });
+        let unread = reading
+            .rest
+            .iter()
+            .any(|arg| options::given(std::slice::from_ref(arg), spellings) != Truth::No);
         Some(if unread { met.or(Truth::Unknown) } else { met })
     }
 
@@ -218,13 +218,21 @@ impl Arities {
                     reading.given.push((text, text, None));
                     index += 1;
                 }
-                // A value whose text is unknown may be no word or several, unless it is one.
+                // A value whose text is unknown may be no word or several, unless it is one, so
+                // the option is given, but what follows is unread.
                 Some(_) => match args.get(index + 1) {
                     Some(value) if value.is_one_word() => {
                         reading.given.push((text, text, Some(value.clone())));
                         index += 2;
                     }
-                    _ => return stop(reading),
+                    Some(_) => {
+                        reading.given.push((text, text, Some(Arg::unknown())));
+                        return Reading {
+                            rest: args.get(index + 1..).unwrap_or_default(),
+                            ..reading
+                        };
+                    }
+                    None => return stop(reading),
                 },
                 None => return stop(reading),
             }
@@ -344,7 +352,30 @@ mod tests {
         );
         assert_eq!(
             given("docker compose down -- x", "--dry-run"),
+            Some(Truth::No)
+        );
+        // A value that may be several words leaves the option given and what follows unread.
+        assert_eq!(
+            given("docker compose --file $x config", "--file"),
+            Some(Truth::Yes)
+        );
+        assert_eq!(
+            given("docker compose --file $x config", "--file=prod.yml"),
             Some(Truth::Unknown)
+        );
+        assert_eq!(
+            given(
+                "docker compose --file team.yml config -- web",
+                "--file=prod.yml"
+            ),
+            Some(Truth::No)
+        );
+        assert_eq!(
+            given(
+                "docker compose --env-file dev.env --file=staging.yml config",
+                "--file=prod.yml"
+            ),
+            Some(Truth::No)
         );
         assert_eq!(given("docker compose down x", "--dry-run"), Some(Truth::No));
         assert_eq!(

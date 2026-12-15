@@ -436,7 +436,8 @@ pub(crate) struct Leading {
 /// prefix of a listed long option, which GNU and git programs accept, or a word whose text is
 /// unknown.
 /// So is every word after one whose text is unknown, which may be `--` and end the options,
-/// unless that word is a path known to start with a name, such as one `find` passes on.
+/// unless that word is a path known to start with a name, such as one `find` passes on, or one
+/// word known to start with no `-`.
 pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
     let mut result = Truth::No;
     for arg in args {
@@ -446,6 +447,10 @@ pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
             // A process substitution is a path, never an option.
             Arg::Pipe(_) => continue,
             Arg::Below { root } if !root.is_empty() && !root.starts_with('-') => continue,
+            Arg::Unknown {
+                prefix,
+                one_word: true,
+            } if !prefix.is_empty() && !prefix.starts_with('-') => continue,
             Arg::Unknown { .. } | Arg::Below { .. } => return Truth::Unknown,
         };
         for option in options {
@@ -479,6 +484,12 @@ fn gives(word: &str, option: &str) -> Truth {
     let (name, value) = word
         .split_once('=')
         .map_or((word, None), |(name, value)| (name, Some(value)));
+    // A word with another value attached, as `--file=dev.yml` for `--file=prod.yml`, gives no
+    // option with this one, whichever option it is.
+    let wanted = option.split_once('=').map(|(_, wanted)| wanted);
+    if wanted.is_some_and(|wanted| value.is_some_and(|value| value != wanted)) {
+        return Truth::No;
+    }
     if name == option && value.is_some() {
         Truth::Yes
     } else if name.len() > 2 && name.starts_with("--") && option.starts_with(name) {
@@ -796,6 +807,30 @@ mod tests {
         assert_eq!(given(&["--in"]), Truth::Unknown);
         assert_eq!(given(&["-n", "--", "-i"]), Truth::No);
         assert_eq!(given(&["--include", "x"]), Truth::No);
+        let file = |args: &[&str]| {
+            let args: Vec<Arg> = args
+                .iter()
+                .map(|arg| Arg::Literal((*arg).to_owned()))
+                .collect();
+            super::given(&args, &["--file=prod.yml"])
+        };
+        assert_eq!(file(&["--file=dev.yml"]), Truth::No);
+        assert_eq!(file(&["--fi=dev.yml"]), Truth::No);
+        assert_eq!(file(&["--fi=prod.yml"]), Truth::Unknown);
+        assert_eq!(file(&["--file", "prod.yml"]), Truth::Unknown);
+        let word = |prefix: &str, one_word| Arg::Unknown {
+            prefix: prefix.to_owned(),
+            one_word,
+        };
+        assert_eq!(super::given(&[word("web-", true)], &["--file"]), Truth::No);
+        assert_eq!(
+            super::given(&[word("web-", false)], &["--file"]),
+            Truth::Unknown
+        );
+        assert_eq!(
+            super::given(&[word("-", true)], &["--file"]),
+            Truth::Unknown
+        );
     }
 
     /// A word whose text is unknown may be `--`, so an option after it is given at most as
