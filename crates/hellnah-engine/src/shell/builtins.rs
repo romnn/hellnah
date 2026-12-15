@@ -322,10 +322,8 @@ impl Walker<'_, '_> {
         let (surely, missing) = match &cwd.physical {
             Place::Exact(path) => {
                 let view = self.view(&state);
-                (
-                    plain && view.enters(path),
-                    view.is_directory(path) == Truth::No,
-                )
+                let surely = plain && view.enters(path);
+                (surely, !surely && view.is_directory(path) == Truth::No)
             }
             Place::Below(_) | Place::Unknown => (false, false),
         };
@@ -371,20 +369,27 @@ impl Walker<'_, '_> {
         let Place::Exact(name) = &logical else {
             return Cwd::unknown();
         };
+        // Where the directory cannot be found, the name the shell keeps is still the one its
+        // words give.
+        let named = Cwd {
+            logical: logical.clone(),
+            physical: Place::Unknown,
+        };
         let Some(through_name) = view.resolve(name.as_str(), true) else {
-            return Cwd::unknown();
+            return named;
         };
         match view.is_directory(&through_name) {
             Truth::Yes => Cwd {
                 logical,
                 physical: Place::Exact(through_name),
             },
+            Truth::No if fallback.physical == Place::Unknown => named,
             Truth::No => fallback,
             Truth::Unknown if direct == Place::Exact(through_name.clone()) => Cwd {
                 logical,
                 physical: direct,
             },
-            Truth::Unknown => Cwd::unknown(),
+            Truth::Unknown => named,
         }
     }
 

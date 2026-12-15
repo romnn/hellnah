@@ -922,8 +922,16 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        command = ["cd", "tar", "curl", "make", "git clone"]
+        command = ["cd", "tar", "curl", "make", "git clone", "cat"]
         then = "allow"
+
+        [let]
+        guarded = ["**/.env", "/w/dist/assets/manifest.txt"]
+
+        [[rule]]
+        access = "read"
+        when = "inside(guarded)"
+        then = "ask"
     "#})?;
     for command in [
         "git clone https://github.com/a/b && cd b && git push --force",
@@ -940,11 +948,19 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
             "for {command:?}"
         );
     }
-    // What a directory the snapshot lacks holds is unknown, so a glob in it may match, and a
-    // command after the `cd` that no rule allows keeps the call from being allowed.
+    // What a directory the snapshot lacks holds is unknown, so a glob in it may match any
+    // file, `.env` among them, and zsh, which drops a command whose glob matches nothing,
+    // still reads it.
     expect_that!(
         policy.decide_example("make && cd ./dist && cat *.txt").decision,
         not(eq(Decision::Allow))
+    );
+    // A `cd` from there keeps the name it was given, so a rule on the path still applies.
+    expect_that!(
+        outcome(&policy.decide_example(
+            "make && cd ./dist && cd ./assets && cat manifest.txt"
+        )),
+        eq(Ask)
     );
     Ok(())
 }
