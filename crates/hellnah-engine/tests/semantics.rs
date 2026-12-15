@@ -194,6 +194,10 @@ fn cd_dash_enters_the_previous_directory() -> Result<()> {
             "cd / && pushd -n /w/config && cd - && rm -rf build",
             Unknown,
         ),
+        (
+            "cd / && pushd -q /w/config && cd - && rm -rf build",
+            Unknown,
+        ),
     ])?;
     Ok(())
 }
@@ -207,7 +211,7 @@ fn a_child_gets_oldpwd_as_no_made_text() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [[rule]]
-        command = ["cd", "ls", "timeout"]
+        command = ["cd", "ls", "timeout", "unset"]
         then = "allow"
 
         [[rule]]
@@ -228,6 +232,7 @@ fn a_child_gets_oldpwd_as_no_made_text() -> Result<()> {
             examples = [
               { command = "timeout 5 ls", expect = "allow" },
               { command = "cd /w/src && timeout 5 ls", expect = "allow" },
+              { command = "unset OLDPWD && timeout 5 ls", expect = "allow" },
             ]
         "#},
     )?;

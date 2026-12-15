@@ -86,14 +86,21 @@ fn cd_target(args: &[Arg], dialect: &Dialect, oldpwd: Option<String>) -> Option<
 }
 
 /// Returns whether `pushd` or `popd` with these words surely changes directory, and so sets
-/// `OLDPWD`: not with `-n`, nor `popd` of an entry other than the top, which edit the stack
-/// alone and leave `OLDPWD` as it was.
+/// `OLDPWD`: with directories, `--`, a `pushd` rotation such as `+1`, or `popd +0`, which pops
+/// the top. An option such as `-n` may edit the stack alone, or be one the shell rejects, and
+/// `popd` of another entry edits the stack alone.
 fn stack_moves(name: &str, args: &[Arg]) -> bool {
     args.iter().all(|arg| match arg.literal() {
-        None | Some("-n") => false,
-        Some(text) => {
-            name == "pushd" || matches!(text, "+0" | "--") || !text.starts_with(['+', '-'])
-        }
+        None => false,
+        Some("--" | "+0") => true,
+        Some(text) => match text.strip_prefix(['+', '-']) {
+            None => true,
+            Some(digits) => {
+                name == "pushd"
+                    && !digits.is_empty()
+                    && digits.bytes().all(|byte| byte.is_ascii_digit())
+            }
+        },
     })
 }
 

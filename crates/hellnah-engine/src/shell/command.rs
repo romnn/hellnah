@@ -1520,13 +1520,14 @@ impl ProgramRun {
 }
 
 /// Returns the `OLDPWD` a shell hands its children in place of the one it started with: the
-/// one its `cd` set, or an unknown one once `unset` stopped exporting it, which a later `cd`
-/// may set in the shell alone.
+/// one its `cd` set, or none after `unset`; a `cd` after that sets it in bash alone, but in
+/// zsh and dash exports it too, so it is unknown.
 fn exported_oldpwd(state: &State) -> Option<Value> {
-    if state.unexported("OLDPWD") {
+    let value = state.assigned("OLDPWD");
+    if state.unexported("OLDPWD") && value != Some(Value::Unset) {
         return Some(Value::Unknown);
     }
-    state.assigned("OLDPWD")
+    value
 }
 
 /// Records the paths effects may have changed.
