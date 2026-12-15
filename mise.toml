@@ -6,7 +6,7 @@ lockfile_platforms = ["linux-x64", "macos-arm64", "windows-x64"]
 # Developer tools
 task = "latest"
 typos = "latest"
-# actionlint and cooldown run locally only, so CI never installs them.
+# actionlint runs locally only, so CI never installs it.
 actionlint = "latest"
 # romnn's tools opt out of the global 24-hour release delay, which guards third-party releases.
 "github:romnn/cooldown" = { version = "latest", minimum_release_age = "0" }
