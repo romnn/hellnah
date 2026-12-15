@@ -188,12 +188,14 @@ impl Location {
     }
 
     /// Returns whether the filesystem has a path strictly below `path` in this location,
-    /// ignoring case, through symlinks when `follow_links` is set.
-    fn holds_below(&self, path: &AbsPath, view: &FsView<'_>, follow_links: bool) -> Truth {
+    /// ignoring case, that `recursion` reaches: through symlinks when it may follow them, and
+    /// outside every `.git` for the paths git tracks.
+    fn holds_below(&self, path: &AbsPath, view: &FsView<'_>, recursion: Recursion) -> Truth {
+        let (follow_links, tracked) = (recursion.may_follow_links(), recursion == Recursion::Tracked);
         let found = Truth::any(
             self.patterns
                 .iter()
-                .map(|pattern| view.subtree_matches(path, pattern, true, follow_links)),
+                .map(|pattern| view.subtree_matches(path, pattern, true, follow_links, tracked)),
         );
         if self.unresolved {
             found.or(Truth::Unknown)
@@ -224,7 +226,7 @@ impl Location {
                 if direct == Truth::Yes || recursion == Recursion::No {
                     return direct;
                 }
-                let below = self.holds_below(path, view, recursion.may_follow_links());
+                let below = self.holds_below(path, view, recursion);
                 direct.or(below.and(recursion.reaches_below()))
             }
             Place::Below(path) => {

@@ -913,7 +913,7 @@ fn git_changes_the_paths_it_names() -> Result<()> {
         git_dirs = ["**/.git", "**/.git/**"]
 
         [fixture]
-        paths = ["/w/.git/HEAD", "/w/guarded", "/w/kept", "/w/secret", "/w/build/out.o", "/w/sub/a"]
+        paths = ["/w/.git/HEAD", "/w/guarded", "/w/kept", "/w/secret", "/w/build/out.o", "/w/sub/a", "/w/sub/.git/HEAD"]
         executables = ["/usr/bin/git"]
 
         [[rule]]
@@ -960,9 +960,10 @@ fn git_changes_the_paths_it_names() -> Result<()> {
         ("git checkout --no-overlay --end-of-options -- guarded", Deny),
         ("git checkout --pathspec-from-file= -- guarded", Deny),
         ("git checkout HEAD~1 -- kept", Allow),
-        // The effect is on the path named alone, since which paths below it git tracks is
-        // the repository's to say.
-        ("git restore .", Allow),
+        // Which paths below a directory git tracks is the repository's to say, and none is in
+        // a `.git`, the repository's own or a nested one.
+        ("git restore .", Unknown),
+        ("git restore sub", Allow),
         ("git clean -f -- build", Allow),
         // A word that may be a revision has an effect of unknown kind, and is one with
         // `--detach`.
