@@ -2076,18 +2076,19 @@ fn forced_by_argv(parsed: &Parsed) -> Option<bool> {
         return Some(true);
     }
     let operands = parsed.operands();
-    let refspecs = operands.get(1..).unwrap_or_default();
+    // A `+` refspec forces, unless a word before it may be `tag`, which takes it as a tag's name;
     // `--delete` reads a `+` as part of the name it deletes.
-    let plus = refspecs
-        .iter()
-        .any(|refspec| refspec.literal().is_some_and(|text| text.starts_with('+')));
-    if plus {
-        return Some(!parsed.has("delete"));
+    let mut words = operands.get(1..).unwrap_or_default().iter();
+    while let Some(word) = words.next() {
+        match word.literal()? {
+            "tag" => {
+                words.next();
+            }
+            text if text.starts_with('+') => return Some(!parsed.has("delete")),
+            _ => {}
+        }
     }
-    refspecs
-        .iter()
-        .all(|refspec| refspec.literal().is_some())
-        .then_some(false)
+    Some(false)
 }
 
 /// Returns whether every refspec a push gives has a `:`, which git pushes as written, bypassing
@@ -2171,10 +2172,9 @@ fn mappings<'a>(parsed: &Parsed, state: &'a PushState, remote: &str) -> Vec<&'a 
 fn selected_mapping<'a>(all: &[&'a str], name: &str) -> Option<&'a str> {
     all.iter().copied().find(|mapping| {
         let mapping = mapping.strip_prefix('+').unwrap_or(mapping);
-        !mapping.starts_with('^')
-            && mapping
-                .rsplit_once(':')
-                .is_some_and(|(source, _)| matches_ref(source, name))
+        mapping
+            .rsplit_once(':')
+            .is_some_and(|(source, _)| matches_ref(source, name))
     })
 }
 
@@ -2201,9 +2201,10 @@ fn forced_by_config(parsed: &Parsed, state: &PushState, remote: &str) -> bool {
             .is_some_and(|value| !is_false(value))
 }
 
-/// Returns whether a setting's value is false as git reads a boolean, without regard to case.
+/// Returns whether a setting's value is false as git reads a boolean, without regard to case. An
+/// empty value, which git reads as false, may be a key without `=`, which it reads as true.
 fn is_false(value: &str) -> bool {
-    ["false", "no", "off", "0", ""]
+    ["false", "no", "off", "0"]
         .iter()
         .any(|word| value.eq_ignore_ascii_case(word))
 }
@@ -2476,7 +2477,7 @@ enum Source {
 /// with the ref it points to when it is symbolic: the source as a full name, or under `refs/`,
 /// `refs/tags/`, `refs/heads/`, `refs/remotes/` or as `refs/remotes/NAME/HEAD`. A match outside
 /// `refs/heads/` and `refs/tags/` that spells less than the name is weak, and counts only when
-/// there is no other.
+/// there is no other. A ref one level below `refs/`, such as `refs/stash`, is no local ref.
 fn local_ref<'a>(state: &'a PushState, source: &str) -> Option<(&'a str, Option<&'a str>)> {
     let names = [
         source.to_owned(),
@@ -2489,7 +2490,12 @@ fn local_ref<'a>(state: &'a PushState, source: &str) -> Option<(&'a str, Option<
     let (strong, weak): (Vec<_>, Vec<_>) = state
         .refs
         .iter()
-        .filter(|(name, _)| names.contains(name))
+        .filter(|(name, _)| {
+            names.contains(name)
+                && name
+                    .strip_prefix("refs/")
+                    .is_some_and(|rest| rest.contains('/'))
+        })
         .partition(|(name, _)| {
             name.len() == source.len()
                 || name.len() == source.len() + "refs/".len()

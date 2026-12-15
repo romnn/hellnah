@@ -1853,7 +1853,7 @@ fn git_push_says_what_it_updates() -> Result<()> {
           { worktree = "/s", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "submodule.recurse" = "true" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
           { worktree = "/t", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "push.followTags" = "true" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
           { worktree = "/p", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+feat:refs/heads/main" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
-          { worktree = "/q", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+refs/heads/*:refs/heads/main" }, refs = ["refs/heads/feat", "refs/remotes/feat", "refs/heads/both", "refs/tags/both", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/q", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+refs/heads/*:refs/heads/*" }, refs = ["refs/heads/feat", "refs/remotes/feat", "refs/heads/both", "refs/tags/both", "refs/heads/stash", "refs/stash", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
           { worktree = "/x", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.mirror" = "FALSE" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
         ]
 
@@ -1942,6 +1942,13 @@ fn git_push_says_what_it_updates() -> Result<()> {
         ("git -C /q push origin both", Decision::AskUser),
         // A branch outweighs a remote-tracking ref of the same name.
         ("git -C /q push origin feat", Decision::AlwaysDeny),
+        // `refs/stash` is no local ref, so `stash` names the branch.
+        ("git -C /q push origin stash", Decision::AlwaysDeny),
+        // A word of unknown text before it may be `tag`, which takes the `+` word as its name.
+        (
+            r#"git -C /n push origin -- "$ref" +feat"#,
+            Decision::AskUser,
+        ),
         // A mapping's source is compared as written with the full name.
         ("git -C /p push origin feat", Decision::Allow),
         // A `+` refspec forces whatever the other words are.
