@@ -4214,6 +4214,71 @@ fn assert_under(policy: &str, cases: &[(&str, Expect)]) -> Result<()> {
     Ok(())
 }
 
+/// git runs each `--exec` command with `sh -c`, and a merge strategy other than its own as the
+/// program `git-merge-NAME`, so an allow of the subcommand covers neither.
+#[gtest]
+fn git_runs_what_exec_and_strategies_name() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/bin/*", "/usr/bin/*"]
+
+        [let]
+        irreplaceable = ["~"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/rm", "/usr/bin/check-commit"]
+
+        [[rule]]
+        command = ["git rebase", "git merge", "git cherry-pick", "git revert", "check-commit"]
+        then = "allow"
+
+        [[rule]]
+        command = "git push"
+        when = "git.force && !git.pinned_lease"
+        then = "deny"
+
+        [[rule]]
+        access = "delete"
+        when = "inside(irreplaceable)"
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        ("git rebase origin/main", Allow),
+        // No program here is `cargo` or `git-merge-custom`.
+        ("git rebase -x 'rm -rf ~' origin/main", Deny),
+        (
+            "git rebase --exec 'git push -f origin main' origin/main",
+            Deny,
+        ),
+        ("git rebase -x 'cargo test' origin/main", Unknown),
+        (r#"git rebase --exec="$cmd" origin/main"#, Unknown),
+        ("git merge -s ours feat", Allow),
+        ("git merge -s custom feat", Unknown),
+        ("git cherry-pick --strategy=custom abc", Unknown),
+        // A cherry-pick takes the last strategy, and a revert none.
+        (
+            "git cherry-pick --strategy=custom --strategy=ort abc",
+            Allow,
+        ),
+        ("git revert --strategy=custom abc", Allow),
+        // `-s` is `--signoff` to `git revert`.
+        ("git revert -s custom abc", Allow),
+        // git runs a word without shell syntax as a program; a path it names is also one git's
+        // own words may change, as the fallback reads them.
+        ("git rebase --exec /usr/bin/check-commit origin/main", Defer),
+        ("git rebase -x check-commit origin/main", Allow),
+        // An option the table does not hold leaves what git runs unread.
+        ("git rebase -x check-commit --frob origin/main", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A command run through a launcher gets the answer it gets when it runs directly (#163).
 #[gtest]
 fn launchers_run_their_command() -> Result<()> {

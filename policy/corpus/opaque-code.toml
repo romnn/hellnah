@@ -54,3 +54,18 @@ examples = [
   # A precommand modifier with an unknown command name runs an unknown program.
   { command = "exec -- \"$x\"", expect = "harness" },
 ]
+
+# git runs an `--exec` command with `sh -c`, and a merge strategy other than its own as a program.
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.executables = ["/usr/bin/git", "/usr/bin/rm"]
+examples = [
+  { command = "git rebase --exec 'git push -f origin main' origin/main", expect = "deny" },
+  { command = "git rebase -x 'rm -rf ~' origin/main", expect = "deny" },
+  { command = "git rebase -x 'cargo test' origin/main", expect = "harness" },
+  { command = "git merge -s ours feat", expect = "harness" },
+  { command = "git merge -s custom feat", expect = "harness" },
+]

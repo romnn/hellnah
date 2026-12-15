@@ -75,6 +75,12 @@ then = "ask"
 
 `git commit --author` sets it too, which `flag("--author")` reads.
 
+What git runs for a call is read like any other command: each `--exec` of `git rebase` as shell
+code `sh -c` runs at the top of the worktree, and a merge strategy other than git's own, as in
+`git merge -s custom`, as the program `git-merge-custom`. An allow of `git rebase` therefore needs
+a rule for every program its `--exec` runs, and `git rebase -x 'git push -f'` meets the force-push
+deny.
+
 Where a question is about an option, a rule reads the option itself with `flag()`, as
 `flag("--abort")` for `git rebase`, `merge`, `cherry-pick`, `revert` and `am`,
 `flag("--interactive", "--patch")` for the git commands that prompt, and `flag("--delete-branch")`

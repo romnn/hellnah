@@ -21,8 +21,12 @@ use crate::repo::PushState;
 use std::sync::LazyLock;
 
 use super::published::{self, Cleanup, Published};
-use super::{Behavior, Child, RepositoryChange, climbs_after_a_name, fallback, join, literal};
+use super::{
+    Behavior, Child, ChildCwd, RepositoryChange, Shell, Spawn, climbs_after_a_name, code, fallback,
+    join, literal,
+};
 use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
+use crate::request::Dialect;
 use crate::truth::Truth;
 
 /// Returns the facts a git subcommand defines.
@@ -583,13 +587,14 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "branch" => branch(rest),
         "commit" => (commit(rest), Vec::new()),
         "tag" => (read_with(rest, TAG), Vec::new()),
-        "rebase" => (read_naming_programs(rest, REBASE), Vec::new()),
-        "merge" => (read_naming_programs(rest, MERGE), Vec::new()),
+        "rebase" => (read_naming_programs(rest, REBASE, false), Vec::new()),
+        "merge" => (read_naming_programs(rest, MERGE, true), Vec::new()),
         "cherry-pick" => (
-            read_naming_programs(rest, CHERRY_PICK.as_slice()),
+            read_naming_programs(rest, CHERRY_PICK.as_slice(), false),
             Vec::new(),
         ),
-        "revert" => (read_naming_programs(rest, REVERT.as_slice()), Vec::new()),
+        // A revert merges without the strategy it is given.
+        "revert" => (read_with(rest, REVERT.as_slice()), Vec::new()),
         "am" => (read_with(rest, AM), Vec::new()),
         // These run a program or command their words may name, as `bisect run`, `submodule
         // foreach`, `grep -O` and the `--upload-pack` of a fetch do, which the model does not
@@ -619,17 +624,84 @@ fn read_with(args: &[Arg], options: &'static [Opt]) -> Behavior {
     }
 }
 
-/// [`read_with`]'s behavior for a subcommand whose `--exec` or `--strategy` names a program git
-/// runs, which is unread when the call may give one.
-fn read_naming_programs(args: &[Arg], options: &'static [Opt]) -> Behavior {
+/// [`read_with`]'s behavior for a subcommand that runs the command each `--exec` names and the
+/// program `git-merge-NAME` a `--strategy` other than git's own names, both at the top of the
+/// worktree, which the walk does not know. git runs a merge with each strategy it gives, and a
+/// rebase or cherry-pick with the last.
+fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: bool) -> Behavior {
     let parsed = git_parse(args, options);
-    let names = parsed.uncertain()
-        || !parsed.values("exec").is_empty()
-        || !parsed.values("strategy").is_empty();
+    if parsed.uncertain() {
+        let mut behavior = read_with(args, options);
+        behavior.children.push(Child::Opaque(
+            "git options the model cannot read may name a command it runs",
+        ));
+        return behavior;
+    }
+    let top = Spawn {
+        cwd: ChildCwd::Dir(Arg::unknown()),
+        ..Spawn::INHERIT
+    };
+    let commands = parsed.values("exec");
+    let mut children: Vec<Child> = commands
+        .iter()
+        .map(|command| exec_child(command, &top))
+        .collect();
+    let strategies = parsed.values("strategy");
+    let chosen = if every_strategy {
+        strategies.as_slice()
+    } else {
+        strategies
+            .last()
+            .map(std::slice::from_ref)
+            .unwrap_or_default()
+    };
+    for strategy in chosen {
+        match strategy.literal() {
+            Some("ort" | "recursive" | "resolve" | "octopus" | "ours" | "subtree") => {}
+            Some(name) => {
+                // git passes each `-X` option on before the arguments it makes itself.
+                let mut words = vec![literal(&format!("git-merge-{name}"))];
+                for option in parsed.values("strategy-option") {
+                    words.push(match option {
+                        Arg::Literal(text) => literal(&format!("--{text}")),
+                        Arg::Unknown { prefix, one_word } => Arg::Unknown {
+                            prefix: format!("--{prefix}"),
+                            one_word: *one_word,
+                        },
+                        Arg::Below { .. } | Arg::Pipe(_) => Arg::unknown(),
+                    });
+                }
+                words.push(Arg::unknown());
+                children.push(Child::Command {
+                    argv: words,
+                    stdin: Stream::Unknown,
+                    spawn: top.clone(),
+                });
+            }
+            None => children.push(Child::Opaque("a merge strategy of unknown name")),
+        }
+    }
     Behavior {
-        unread: names,
+        children,
         options: Reading::Known(vec![parsed]),
         ..fallback(args)
+    }
+}
+
+/// Returns the child an `--exec` value runs: git runs a word without shell syntax as a program
+/// it looks up itself, and any other as `sh -c` code.
+fn exec_child(command: &Arg, spawn: &Spawn) -> Child {
+    // The characters git's `prepare_shell_cmd` hands to a shell.
+    const SHELL_SYNTAX: &str = "|&;<>()$`\\\"' \t\n*?[#~=%";
+    match command.literal() {
+        Some(word) if !word.contains(|character| SHELL_SYNTAX.contains(character)) => {
+            Child::Command {
+                argv: vec![command.clone()],
+                stdin: Stream::Unknown,
+                spawn: spawn.clone(),
+            }
+        }
+        Some(_) | None => code(command, Shell::Named(Dialect::Sh), spawn.clone()),
     }
 }
 
