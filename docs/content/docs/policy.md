@@ -108,7 +108,8 @@ writable_roots = ["~/.cache/**"]
 ```
 
 `**` matches any number of path components, so `~/.cache/**` holds that directory and everything in
-it, while `/` holds only the root. A program matches by the file a symlink to it leads to, which is
+it, while `/` holds only the root. A pattern is matched against paths without `.` or `..` parts, so
+one that holds them does not load. A program matches by the file a symlink to it leads to, which is
 why Homebrew's programs are listed by their cellar. So does a script an interpreter runs, for an
 `execute` rule whose `outside()` names `programs`, such as a skill reached through a link.
 

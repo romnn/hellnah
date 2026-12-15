@@ -539,6 +539,25 @@ pub(crate) fn check_pattern(pattern: &str) -> Result<(), String> {
             "pattern {pattern:?} holds a bracket expression other than characters and ranges"
         ));
     }
+    // The paths a pattern matches are normalized, so a `.` or `..` component matches none. The
+    // load does not normalize `..` itself, which is wrong where the component before it is a
+    // link, but offers the spelling that drops it.
+    if let Some(dots) = pattern.split('/').find(|part| matches!(*part, "." | "..")) {
+        let mut parts: Vec<&str> = Vec::new();
+        for part in pattern.split('/') {
+            match part {
+                "." => {}
+                ".." if parts.last().is_some_and(|last| !matches!(*last, "" | "~" | "**" | "..")) => {
+                    parts.pop();
+                }
+                _ => parts.push(part),
+            }
+        }
+        return Err(format!(
+            "pattern {pattern:?} holds a `{dots}` component, which no path matches; write {:?}",
+            parts.join("/")
+        ));
+    }
     Ok(())
 }
 
@@ -993,6 +1012,31 @@ mod tests {
                 ),
                 "must start with `/`, `~` or `**`",
             ),
+            (
+                format!(
+                    "[let]\nbad = [\"~/./release/**\"]\n{}",
+                    rule("access = \"write\"\nwhen = \"inside(bad)\"\nthen = \"ask\"")
+                ),
+                "pattern \"~/./release/**\" holds a `.` component, which no path matches; write \
+                 \"~/release/**\"",
+            ),
+            (
+                format!(
+                    "[let]\nbad = [\"~/a/../b/**\"]\n{}",
+                    rule("access = \"write\"\nwhen = \"inside(bad)\"\nthen = \"ask\"")
+                ),
+                "pattern \"~/a/../b/**\" holds a `..` component, which no path matches; write \
+                 \"~/b/**\"",
+            ),
+            (
+                "[settings]\nprograms = [\"/usr/./bin/*\"]".to_owned(),
+                "write \"/usr/bin/*\"",
+            ),
+            // A doubled slash matches as one.
+            (format!(
+                    "[let]\nfine = [\"~/c//d/**\"]\n{}",
+                    rule("access = \"write\"\nwhen = \"inside(fine)\"\nthen = \"ask\"")
+                ), "loaded"),
             (
                 rule("then = \"deny\""),
                 "exactly one of `command`, `access`, `tool` and `call`",
