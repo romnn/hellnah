@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`--no-follow-tags` overrides `push.followTags` (#255).** With `push.followTags = true`, `git push --no-follow-tags origin feat` pushes only `feat` and is a plain branch push, where it asked as a push that may send tags too.
 - **A comparison of `value()` is settled by how a value of unknown text starts (#260).** `value(o) == "text"`, `!=` and `value(o).startsWith("text")` now answer where every value that starts as the call's does gives the same answer: under the default policy, `tmux -L"agent-$task" kill-server` is an agent's own server and goes to the harness, where it asked, and `value("--namespace") == "prod"` does not hold for `--namespace="team-${team}"`. Any other use of such a value stays unknown.
 - **`flag()` compares the known start of a value an `[options]` table places (#259).** With `"docker compose" = { "--file" = 1 }`, a rule on `flag("--file=prod.yaml")` no longer applies to `docker compose --file "team-$t.yaml" up` or `--file="team-$t.yaml"`, where it asked; the table now reads an attached value of unknown text too.
 - **A remote's push mappings count only where git applies them (#254).** With `+refs/heads/feat:refs/heads/main` configured, `git push origin review` is a plain branch push, and `git push origin tag v1`, `git push --delete origin refs/heads/old`, `git push --all origin` and `git push --tags origin` ask, where each was denied as forced. git maps a push that names no refspec, and a local ref named alone that a mapping's source matches.

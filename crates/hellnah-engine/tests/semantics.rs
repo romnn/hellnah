@@ -1809,6 +1809,7 @@ fn git_push_says_what_it_updates() -> Result<()> {
           { worktree = "/c", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.backup.url" = "b", "branch.feat.remote" = "origin", "branch.Feat.pushRemote" = "backup", "push.default" = "current" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/feat", "refs/remotes/backup/HEAD -> refs/remotes/backup/main"] },
           { worktree = "/l", head = "refs/heads/feat", config = { "remote.backup.url" = "b", "remote.origin.push" = "+refs/heads/feat:refs/heads/main", "push.default" = "current" }, refs = ["refs/heads/feat", "refs/remotes/backup/HEAD -> refs/remotes/backup/main"] },
           { worktree = "/s", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "submodule.recurse" = "true" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/t", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "push.followTags" = "true" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
         ]
 
         [[rule]]
@@ -1914,6 +1915,16 @@ fn git_push_says_what_it_updates() -> Result<()> {
         ("git push origin @", Decision::AskUser),
         (
             "git push --delete origin +refs/heads/old",
+            Decision::AskUser,
+        ),
+        // `push.followTags` pushes tags too, unless the last `--[no-]follow-tags` turns it off.
+        ("git -C /t push origin feat", Decision::AskUser),
+        (
+            "git -C /t push --no-follow-tags origin feat",
+            Decision::Allow,
+        ),
+        (
+            "git -C /t push --no-follow-tags --follow-tags origin feat",
             Decision::AskUser,
         ),
         // A receiver hellnah does not know may have settings it cannot read.
