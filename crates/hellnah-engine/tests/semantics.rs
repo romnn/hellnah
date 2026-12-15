@@ -1090,6 +1090,12 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
         when = 'flag("--namespace=prod")'
         then = "deny"
 
+        # Asking for the ambient namespace with an empty value.
+        [[rule]]
+        command = "kubectl get"
+        when = 'flag("--namespace=")'
+        then = "deny"
+
         [[rule]]
         access = "write"
         when = "inside(protected)"
@@ -1124,6 +1130,7 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
         // profile of unknown name may be `none`, which writes nothing.
         (r#"kubectl --namespace="prod${suffix}" get pods"#, Ask),
         (r#"kubectl --namespace="$ns" get pods"#, Ask),
+        (r#"kubectl --namespace="team-${team}" get pods"#, Ask),
         (
             r#"kubectl get pods --profile="$profile" --profile-output=/w/protected.pprof"#,
             Unknown,
@@ -1701,6 +1708,15 @@ fn git_push_says_what_it_updates() -> Result<()> {
         // A remote whose default is unknown, and a push mapping that forces the default.
         ("git -C /n push origin feat", Decision::AskUser),
         ("git -C /m push origin feat", Decision::AlwaysDeny),
+        // A lease of unknown text may name the full id, unless the mapping forces anyway.
+        (
+            r#"git push --force-with-lease="feat:$expected" origin feat"#,
+            Decision::AskUser,
+        ),
+        (
+            r#"git -C /m push --force-with-lease="refs/heads/feat:$expected" origin"#,
+            Decision::AlwaysDeny,
+        ),
         // `upstream` sends a branch named alone to its upstream.
         ("git -C /u push origin feat", Decision::AskUser),
         // git looks a name up as a group first.

@@ -484,10 +484,9 @@ fn option_word(arg: &Arg) -> Option<(&str, &str, Option<Arg>)> {
             one_word: true,
         } if prefix.starts_with("--") => {
             let (name, value) = prefix.split_once('=')?;
-            // The word as far as its name, since the rest of its value is unknown.
-            let word = prefix.get(..=name.len())?;
+            // The option's name alone, since its value is unknown, even whether it is empty.
             Some((
-                word,
+                name,
                 name,
                 Some(Arg::Unknown {
                     prefix: value.to_owned(),
@@ -2426,15 +2425,15 @@ fn pinned_lease(parsed: &Parsed, state: Option<&PushState>, remote: Option<&str>
     if leases.is_empty() || parsed.has("force") || parsed.has("mirror") || plus {
         return Some(false);
     }
-    if unknown {
-        return None;
-    }
     let state = state?;
     let remote = remote?;
-    if recurses(parsed, state) {
+    if forced_by_config(state, remote) {
+        return Some(false);
+    }
+    if unknown || recurses(parsed, state) {
         return None;
     }
-    Some(!forced_by_config(state, remote) && ids.iter().all(|length| *length == state.id_length))
+    Some(ids.iter().all(|length| *length == state.id_length))
 }
 
 #[cfg(test)]

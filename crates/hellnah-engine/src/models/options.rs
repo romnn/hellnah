@@ -529,8 +529,8 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
                     prefix: value.to_owned(),
                     one_word: true,
                 };
-                // The word as far as its name, since the rest of its value is unknown.
-                let word = format!("--{name}=");
+                // The option's name alone, since its value is unknown, even whether it is empty.
+                let word = format!("--{name}");
                 index += long_option(
                     syntax,
                     &word,
