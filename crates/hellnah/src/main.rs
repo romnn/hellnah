@@ -1581,7 +1581,6 @@ mod tests {
             read(r#"{"decision":"ask","triggers":["git push"],"reason":"why"}"#),
             Some(Decision::AskUser)
         );
-        // A name from before the decisions had one name is not one.
         assert_eq!(
             read(r#"{"decision":"ask_user","triggers":[],"reason":""}"#),
             None

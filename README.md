@@ -199,7 +199,7 @@ to the harness's own permission rules, so keep them in place.
 > ```bash
 > mkdir -p ~/.config/opencode/plugins
 > curl -fsSL -o ~/.config/opencode/plugins/hellnah.ts \
->   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/opencode/hellnah.ts
+>   "https://raw.githubusercontent.com/romnn/hellnah/v$(hellnah --version | cut -d' ' -f2)/integrations/opencode/hellnah.ts"
 > ```
 >
 > </details>
@@ -240,7 +240,7 @@ to the harness's own permission rules, so keep them in place.
 > ```bash
 > mkdir -p ~/.pi/agent/extensions
 > curl -fsSL -o ~/.pi/agent/extensions/hellnah.ts \
->   https://raw.githubusercontent.com/romnn/hellnah/main/integrations/pi/hellnah.ts
+>   "https://raw.githubusercontent.com/romnn/hellnah/v$(hellnah --version | cut -d' ' -f2)/integrations/pi/hellnah.ts"
 > ```
 >
 > </details>

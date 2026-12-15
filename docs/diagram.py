@@ -24,7 +24,6 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 
 HARNESS = "claude-code"
-QUESTIONS_ORDER = ("deny", "ask", "allow")
 
 
 @dataclass(frozen=True)

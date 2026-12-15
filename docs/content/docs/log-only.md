@@ -82,10 +82,13 @@ List the calls `hellnah` would have stopped:
 
 ```bash
 jq -Rr 'fromjson? | select(.decision == "deny" or .decision == "ask")
-  | .decision as $decision | (.actions // [.action])[]
+  | .decision as $decision | .actions[]
   | "\($decision)\t\(.command // "\(.access) \(.path)")"' \
   ~/.local/state/hellnah/decisions.jsonl
 ```
+
+A log written by `hellnah` 0.3 or older names the decisions `always_deny` and `ask_user` and has
+no `actions`, so this leaves its lines out: start a new log after upgrading.
 
 For each one, decide whether `hellnah` is right. A call it would deny that you want to run means a
 rule is too broad; a call it would let through that you want stopped means one is missing. Add
