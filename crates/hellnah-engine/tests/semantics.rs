@@ -1949,6 +1949,15 @@ fn git_push_says_what_it_updates() -> Result<()> {
             r#"git -C /n push origin -- "$ref" +feat"#,
             Decision::AskUser,
         ),
+        (
+            r#"git -C /n push origin -- "refs/heads/$branch" +feat"#,
+            Decision::AlwaysDeny,
+        ),
+        // git skips `refs/stash` as a local ref, and pushes it as the commit it names.
+        (
+            "git -C /q push origin refs/stash:refs/heads/stash-backup",
+            Decision::Allow,
+        ),
         // A mapping's source is compared as written with the full name.
         ("git -C /p push origin feat", Decision::Allow),
         // A `+` refspec forces whatever the other words are.

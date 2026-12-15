@@ -2080,12 +2080,21 @@ fn forced_by_argv(parsed: &Parsed) -> Option<bool> {
     // `--delete` reads a `+` as part of the name it deletes.
     let mut words = operands.get(1..).unwrap_or_default().iter();
     while let Some(word) = words.next() {
-        match word.literal()? {
-            "tag" => {
+        let text = match word {
+            Arg::Literal(text) if text == "tag" => {
                 words.next();
+                continue;
             }
-            text if text.starts_with('+') => return Some(!parsed.has("delete")),
-            _ => {}
+            Arg::Literal(text) => text,
+            // One word whose known start no `tag` has.
+            Arg::Unknown {
+                prefix,
+                one_word: true,
+            } if !"tag".starts_with(prefix.as_str()) => prefix,
+            Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => return None,
+        };
+        if text.starts_with('+') {
+            return Some(!parsed.has("delete"));
         }
     }
     Some(false)
@@ -2514,6 +2523,8 @@ fn source_ref(state: &PushState, source: &str) -> Option<Source> {
     match local_ref(state, source) {
         Some((name, None)) => Some(Source::Ref(name.to_owned())),
         None if source == "HEAD" => Some(state.head.clone().map_or(Source::Object, Source::Ref)),
+        // A ref no local ref lookup finds, as `refs/stash`, names its commit.
+        None if state.refs.iter().any(|(name, _)| name == source) => Some(Source::Object),
         // A symbolic ref, or a source that names no ref or several.
         Some((_, Some(_))) | None => None,
     }
