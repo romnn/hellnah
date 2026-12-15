@@ -1708,6 +1708,20 @@ fn git_push_says_what_it_updates() -> Result<()> {
         // A remote whose default is unknown, and a push mapping that forces the default.
         ("git -C /n push origin feat", Decision::AskUser),
         ("git -C /m push origin feat", Decision::AlwaysDeny),
+        // A refspec that names its destination bypasses the mapping, so a pinned lease pins the
+        // push.
+        (
+            "git -C /m push origin feat:refs/heads/feat",
+            Decision::Allow,
+        ),
+        (
+            &format!("git -C /m push --force-with-lease=feat:{oid} origin feat:feat"),
+            Decision::AskUser,
+        ),
+        (
+            &format!("git -C /m push --force-with-lease=feat:{oid} origin feat"),
+            Decision::AlwaysDeny,
+        ),
         // A lease of unknown text may name the full id, unless the mapping forces anyway.
         (
             r#"git push --force-with-lease="feat:$expected" origin feat"#,

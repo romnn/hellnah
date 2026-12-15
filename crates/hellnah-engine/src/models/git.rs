@@ -2019,11 +2019,7 @@ pub(crate) fn resolve_push(parsed: &Parsed, state: Option<&PushState>) -> Push {
     let argv = forced_by_argv(parsed);
     // An explicit `src:dst` bypasses the push mappings, and git refuses a mirror with one.
     let operands = parsed.operands();
-    let refspecs = operands.get(1..).unwrap_or_default();
-    let explicit = !refspecs.is_empty()
-        && refspecs
-            .iter()
-            .all(|refspec| refspec.literal().is_some_and(|text| text.contains(':')))
+    let explicit = names_destinations(parsed)
         && parsed
             .values("recurse-submodules")
             .last()
@@ -2065,7 +2061,7 @@ pub(crate) fn resolve_push(parsed: &Parsed, state: Option<&PushState>) -> Push {
         force: match (argv, remote.as_deref()) {
             (Some(true), _) => Some(true),
             (Some(false), _) if explicit => Some(false),
-            (Some(false), Some(remote)) if forced_by_config(state, remote) => Some(true),
+            (Some(false), Some(remote)) if forced_by_config(parsed, state, remote) => Some(true),
             (Some(false), Some(_)) if !recurses(parsed, state) => Some(false),
             (Some(false) | None, _) => None,
         },
@@ -2088,10 +2084,29 @@ fn forced_by_argv(parsed: &Parsed) -> Option<bool> {
     Some(plus && !parsed.has("delete"))
 }
 
-/// Returns whether a remote's settings force a push to it: a mirror, or a push mapping with `+`.
-fn forced_by_config(state: &PushState, remote: &str) -> bool {
-    state
-        .values(&format!("remote.{remote}.push"))
+/// Returns whether every refspec a push gives names its destination, as `src:dst` does.
+fn names_destinations(parsed: &Parsed) -> bool {
+    let operands = parsed.operands();
+    let refspecs = operands.get(1..).unwrap_or_default();
+    !refspecs.is_empty()
+        && refspecs
+            .iter()
+            .all(|refspec| refspec.literal().is_some_and(|text| text.contains(':')))
+}
+
+/// Returns the remote's push mappings that apply to a push: none when every refspec it gives
+/// names its destination.
+fn mappings<'a>(parsed: &Parsed, state: &'a PushState, remote: &str) -> Vec<&'a str> {
+    if names_destinations(parsed) {
+        return Vec::new();
+    }
+    state.values(&format!("remote.{remote}.push"))
+}
+
+/// Returns whether a remote's settings force a push to it: a mirror, or a push mapping with `+`
+/// that applies to it.
+fn forced_by_config(parsed: &Parsed, state: &PushState, remote: &str) -> bool {
+    mappings(parsed, state, remote)
         .iter()
         .any(|mapping| mapping.starts_with('+'))
         || state
@@ -2271,7 +2286,7 @@ fn requested(
         .any(|name| parsed.has(name));
     let configured = enabled(state.value(&format!("remote.{remote}.mirror")))
         || enabled(state.value("push.followTags"))
-        || !state.values(&format!("remote.{remote}.push")).is_empty();
+        || !mappings(parsed, state, remote).is_empty();
     if enumerates || configured || recurses(parsed, state) {
         return None;
     }
@@ -2427,7 +2442,7 @@ fn pinned_lease(parsed: &Parsed, state: Option<&PushState>, remote: Option<&str>
     }
     let state = state?;
     let remote = remote?;
-    if forced_by_config(state, remote) {
+    if forced_by_config(parsed, state, remote) {
         return Some(false);
     }
     if unknown || recurses(parsed, state) {
