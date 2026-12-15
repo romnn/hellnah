@@ -509,20 +509,35 @@ fn a_listed_option_matches_its_value() -> Result<()> {
         when = 'value("--file") == "prod.yml"'
         then = "deny"
     "#})?;
-    // An option the table places is given, whatever its value turns out to be.
+    // An option the table places is given, whatever its value turns out to be, unless the
+    // value may be no word at all; and a word that starts with a letter is no option.
     let given = Policy::parse(indoc! {r#"
         [options]
         "docker compose" = { "--file" = 1 }
+        vim = { "-c" = 1 }
 
         [[rule]]
         command = "docker compose"
         when = 'flag("--file")'
         then = "deny"
+
+        [[rule]]
+        command = "vim"
+        when = 'flag("-c")'
+        then = "ask"
     "#})?;
-    expect_that!(
-        outcome(&given.decide_example("docker compose --file $COMPOSE_FILE config")),
-        eq(Deny)
-    );
+    for (command, expected) in [
+        ("docker compose --file $COMPOSE_FILE config", Deny),
+        ("docker compose config --file $COMPOSE_FILE", Ask),
+        ("vim \"notes-$day.md\"", Defer),
+        ("vim \"+$VIM_COMMAND\" README.md", Ask),
+    ] {
+        expect_that!(
+            outcome(&given.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
     for (command, expected) in [
         ("docker compose --file compose.yml config", Deny),
         ("docker compose --file=compose.yml config", Deny),

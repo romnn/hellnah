@@ -87,7 +87,7 @@ impl Arities {
     }
 
     /// Returns whether `args` of `program` give one of `spellings`, or `None` when the table
-    /// lists no option of the program, so the raw scan of [`options::given`] applies.
+    /// lists no option of the program.
     ///
     /// A listed option the reading met gives it and a value an option took never does. In the
     /// unread rest, a word that may give one makes it unknown, since an unlisted option before it
@@ -122,7 +122,7 @@ impl Arities {
         let unread = reading
             .rest
             .iter()
-            .any(|arg| options::given(std::slice::from_ref(arg), spellings) != Truth::No);
+            .any(|arg| options::word_gives(arg, spellings) != Truth::No);
         Some(if unread { met.or(Truth::Unknown) } else { met })
     }
 
@@ -173,8 +173,8 @@ impl Arities {
         };
         let mut index = 0;
         while let Some(arg) = args.get(index) {
-            let stop = |reading: Reading<'a>| Reading {
-                rest: args.get(index..).unwrap_or_default(),
+            let stop = |reading: Reading<'a>, at: usize| Reading {
+                rest: args.get(at..).unwrap_or_default(),
                 ..reading
             };
             let (text, known) = match arg {
@@ -183,10 +183,12 @@ impl Arities {
                     prefix,
                     one_word: true,
                 } if prefix.starts_with("--") && prefix.contains('=') => (prefix.as_str(), false),
-                Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => return stop(reading),
+                Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => {
+                    return stop(reading, index);
+                }
             };
             if text == "--" || text == "-" {
-                return stop(reading);
+                return stop(reading, index);
             }
             if !text.starts_with('-') {
                 reading.words.push(text);
@@ -218,23 +220,21 @@ impl Arities {
                     reading.given.push((text, text, None));
                     index += 1;
                 }
-                // A value whose text is unknown may be no word or several, unless it is one, so
-                // the option is given, but what follows is unread.
+                // A value whose text is unknown may be no word or several, unless it is one. With
+                // a word surely after it, the option has a value, but where the next word starts
+                // is unread.
                 Some(_) => match args.get(index + 1) {
                     Some(value) if value.is_one_word() => {
                         reading.given.push((text, text, Some(value.clone())));
                         index += 2;
                     }
-                    Some(_) => {
+                    _ if args.iter().skip(index + 2).any(Arg::is_one_word) => {
                         reading.given.push((text, text, Some(Arg::unknown())));
-                        return Reading {
-                            rest: args.get(index + 1..).unwrap_or_default(),
-                            ..reading
-                        };
+                        return stop(reading, index + 1);
                     }
-                    None => return stop(reading),
+                    _ => return stop(reading, index),
                 },
-                None => return stop(reading),
+                None => return stop(reading, index),
             }
         }
         reading
@@ -354,10 +354,15 @@ mod tests {
             given("docker compose down -- x", "--dry-run"),
             Some(Truth::No)
         );
-        // A value that may be several words leaves the option given and what follows unread.
+        // A value that may be several words leaves the option given and what follows unread,
+        // if a word surely follows, and none may leave it without a value.
         assert_eq!(
             given("docker compose --file $x config", "--file"),
             Some(Truth::Yes)
+        );
+        assert_eq!(
+            given("docker compose config --file $x", "--file"),
+            Some(Truth::Unknown)
         );
         assert_eq!(
             given("docker compose --file $x config", "--file=prod.yml"),

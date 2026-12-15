@@ -428,43 +428,31 @@ pub(crate) struct Leading {
     pub(crate) words: usize,
 }
 
-/// Returns whether an argv gives one of `options`, read as raw words up to `--`, without a
-/// table of the program's options.
+/// Returns whether one word gives one of `options`, without a table of the program's options.
 ///
 /// A word that equals an option, or is `--long=value` for one, gives it.
 /// A word that may give one is unknown: a bundle of short options that holds a listed letter, a
 /// prefix of a listed long option, which GNU and git programs accept, or a word whose text is
-/// unknown.
-/// So is every word after one whose text is unknown, which may be `--` and end the options,
-/// unless that word is a path known to start with a name, such as one `find` passes on, or one
-/// word known to start with no `-`.
-pub(crate) fn given<S: AsRef<str>>(args: &[Arg], options: &[S]) -> Truth {
-    let mut result = Truth::No;
-    for arg in args {
-        let word = match arg {
-            Arg::Literal(word) if word == "--" => break,
-            Arg::Literal(word) => word.as_str(),
-            // A process substitution is a path, never an option.
-            Arg::Pipe(_) => continue,
-            Arg::Below { root } if !root.is_empty() && !root.starts_with('-') => continue,
-            Arg::Unknown {
-                prefix,
-                one_word: true,
-            } if !prefix.is_empty() && !prefix.starts_with('-') => continue,
-            Arg::Unknown { .. } | Arg::Below { .. } => return Truth::Unknown,
-        };
-        for option in options {
-            match gives(word, option.as_ref()) {
-                Truth::Yes => return Truth::Yes,
-                Truth::Unknown => result = Truth::Unknown,
-                Truth::No => {}
-            }
+/// unknown, unless that word is a path known to start with a name, such as one `find` passes on,
+/// or one word known to start with a letter or digit.
+pub(crate) fn word_gives<S: AsRef<str>>(arg: &Arg, options: &[S]) -> Truth {
+    let word = match arg {
+        Arg::Literal(word) => word,
+        // A process substitution is a path, never an option.
+        Arg::Pipe(_) => return Truth::No,
+        Arg::Below { root } if !root.is_empty() && !root.starts_with('-') => return Truth::No,
+        Arg::Unknown {
+            prefix,
+            one_word: true,
+        } if prefix.starts_with(|first: char| first.is_ascii_alphanumeric()) => {
+            return Truth::No;
         }
-    }
-    result
+        Arg::Unknown { .. } | Arg::Below { .. } => return Truth::Unknown,
+    };
+    Truth::any(options.iter().map(|option| gives(word, option.as_ref())))
 }
 
-/// Returns whether one literal word gives an option, as [`given`] reads it.
+/// Returns whether one literal word gives an option, as [`word_gives`] reads it.
 fn gives(word: &str, option: &str) -> Truth {
     if word == option {
         return Truth::Yes;
@@ -786,73 +774,46 @@ fn short_options(
 
 #[cfg(test)]
 mod tests {
-    use super::{Style, Syntax, Takes, both, given, long, parse};
+    use super::{Style, Syntax, Takes, both, long, parse, word_gives};
     use crate::execution::Arg;
     use crate::truth::Truth;
 
-    /// A listed option is given by its word or `--long=value`, may be given by a bundle, an
-    /// abbreviation or an unknown word, and is not given after `--`.
+    /// A listed option is given by its word or `--long=value`, and may be given by a bundle, an
+    /// abbreviation or a word of unknown text.
     #[test]
     fn raw_options() {
-        let given = |words: &[&str]| {
-            let args: Vec<Arg> = words
-                .iter()
-                .map(|word| Arg::Literal((*word).to_owned()))
-                .collect();
-            given(&args, &["-i", "--in-place"])
-        };
-        assert_eq!(given(&["-i", "f"]), Truth::Yes);
-        assert_eq!(given(&["--in-place=.bak"]), Truth::Yes);
-        assert_eq!(given(&["-ni"]), Truth::Unknown);
-        assert_eq!(given(&["--in"]), Truth::Unknown);
-        assert_eq!(given(&["-n", "--", "-i"]), Truth::No);
-        assert_eq!(given(&["--include", "x"]), Truth::No);
-        let file = |args: &[&str]| {
-            let args: Vec<Arg> = args
-                .iter()
-                .map(|arg| Arg::Literal((*arg).to_owned()))
-                .collect();
-            super::given(&args, &["--file=prod.yml"])
-        };
-        assert_eq!(file(&["--file=dev.yml"]), Truth::No);
-        assert_eq!(file(&["--fi=dev.yml"]), Truth::No);
-        assert_eq!(file(&["--fi=prod.yml"]), Truth::Unknown);
-        assert_eq!(file(&["--file", "prod.yml"]), Truth::Unknown);
+        let literal =
+            |word: &str, options: &[&str]| word_gives(&Arg::Literal(word.to_owned()), options);
+        let in_place = ["-i", "--in-place"];
+        assert_eq!(literal("-i", &in_place), Truth::Yes);
+        assert_eq!(literal("--in-place=.bak", &in_place), Truth::Yes);
+        assert_eq!(literal("-ni", &in_place), Truth::Unknown);
+        assert_eq!(literal("--in", &in_place), Truth::Unknown);
+        assert_eq!(literal("--", &in_place), Truth::No);
+        assert_eq!(literal("--include", &in_place), Truth::No);
+        // Another value attached rules a value out.
+        let file = ["--file=prod.yml"];
+        assert_eq!(literal("--file=dev.yml", &file), Truth::No);
+        assert_eq!(literal("--fi=dev.yml", &file), Truth::No);
+        assert_eq!(literal("--fi=prod.yml", &file), Truth::Unknown);
+        assert_eq!(literal("--file", &file), Truth::Unknown);
         let word = |prefix: &str, one_word| Arg::Unknown {
             prefix: prefix.to_owned(),
             one_word,
         };
-        assert_eq!(super::given(&[word("web-", true)], &["--file"]), Truth::No);
+        assert_eq!(word_gives(&word("web-", true), &["--file"]), Truth::No);
         assert_eq!(
-            super::given(&[word("web-", false)], &["--file"]),
+            word_gives(&word("web-", false), &["--file"]),
             Truth::Unknown
         );
-        assert_eq!(
-            super::given(&[word("-", true)], &["--file"]),
-            Truth::Unknown
-        );
-    }
-
-    /// A word whose text is unknown may be `--`, so an option after it is given at most as
-    /// unknown, while one before it still counts.
-    #[test]
-    fn options_after_an_unknown_word() {
-        let word = |text: &str| Arg::Literal(text.to_owned());
-        let options = ["-i", "--in-place"];
-        assert_eq!(
-            given(&[Arg::unknown(), word("-i"), word("f")], &options),
-            Truth::Unknown
-        );
-        assert_eq!(given(&[word("-i"), Arg::unknown()], &options), Truth::Yes);
-        assert_eq!(
-            given(&[Arg::unknown(), word("-n"), word("f")], &options),
-            Truth::Unknown
-        );
-        // A path known to start with `.` is neither an option nor `--`.
+        assert_eq!(word_gives(&word("+", true), &["-c"]), Truth::Unknown);
+        assert_eq!(word_gives(&word("-", true), &["--file"]), Truth::Unknown);
+        assert_eq!(word_gives(&Arg::unknown(), &in_place), Truth::Unknown);
+        // A path known to start with `.` is no option.
         let below = Arg::Below {
             root: ".".to_owned(),
         };
-        assert_eq!(given(&[below, word("-i")], &options), Truth::Yes);
+        assert_eq!(word_gives(&below, &in_place), Truth::No);
     }
 
     const PUSH: Syntax = Syntax {
