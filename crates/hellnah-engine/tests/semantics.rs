@@ -1137,6 +1137,7 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
         (r#"kubectl --namespace="prod${suffix}" get pods"#, Ask),
         (r#"kubectl --namespace="$ns" get pods"#, Ask),
         (r#"kubectl --namespace="team-${team}" get pods"#, Unknown),
+        (r#"kubectl get pods -n"team-${team}""#, Unknown),
         // A profile of unknown name may be `none`, which writes nothing.
         (
             r#"kubectl get pods --profile="$profile" --profile-output=/w/protected.pprof"#,
