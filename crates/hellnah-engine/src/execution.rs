@@ -45,7 +45,7 @@ impl Arg {
     /// known text.
     pub(crate) fn surely_a_word(&self) -> bool {
         match self {
-            Self::Unknown { prefix, .. } => !prefix.is_empty(),
+            Self::Unknown { prefix, one_word } => *one_word || !prefix.is_empty(),
             Self::Literal(_) | Self::Below { .. } | Self::Pipe(_) => true,
         }
     }

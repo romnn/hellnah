@@ -530,6 +530,7 @@ fn a_listed_option_matches_its_value() -> Result<()> {
         ("docker compose --file $COMPOSE_FILE config", Deny),
         ("docker compose --file $COMPOSE_FILE", Ask),
         ("docker compose --file team-$TEAM.yml", Deny),
+        ("docker compose --file $COMPOSE_FILE \"$SERVICE\"", Deny),
         ("vim \"notes-$day.md\"", Defer),
         ("vim \"+$VIM_COMMAND\" README.md", Ask),
     ] {
