@@ -380,21 +380,18 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
             return Behavior::nothing();
         };
         index += 1;
-        let Arg::Literal(text) = arg else {
+        let Some((word, name, attached)) = option_word(arg) else {
             return unread();
         };
-        let (name, attached) = match text.split_once('=') {
-            Some((name, value)) if name.starts_with("--") => (name, Some(value)),
-            _ => (text.as_str(), None),
-        };
-        // A word whose text is unknown may be several, so the subcommand may come later.
+        // A value of unknown text is one word when quoted, as `-C "$repo"` is, but an unquoted
+        // one may be several, so the subcommand may come later.
         let mut value = || -> Option<Arg> {
-            let value = attached.map(literal).or_else(|| {
+            let value = attached.clone().or_else(|| {
                 let next = args.get(index).cloned();
                 index += 1;
                 next
             });
-            value.filter(|value| !matches!(value, Arg::Unknown { .. }))
+            value.filter(Arg::is_one_word)
         };
         // These print something and end git, leaving the words after them unread.
         let terminal = matches!(name, "-v" | "--version" | "-h" | "--help")
@@ -406,7 +403,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
             };
         }
         if !name.starts_with('-') {
-            break text.clone();
+            break word.to_owned();
         }
         let Some(option) = GLOBAL.iter().find(|option| option.spelled(name)) else {
             return unread();
@@ -430,14 +427,20 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
             ("-c" | "--config-env" | "--exec-path", Some(_)) => {
                 opaque = Some("git runs with configuration or programs from its command line");
             }
-            ("--git-dir" | "--work-tree", Some(path)) => repository_paths.push(path.clone()),
+            ("--git-dir" | "--work-tree", Some(path)) => {
+                // git places the paths a subcommand names in a work tree of unknown name too.
+                if name == "--work-tree" && path.literal().is_none() {
+                    cwd = Some(Arg::unknown());
+                }
+                repository_paths.push(path.clone());
+            }
             _ => {}
         }
         globals.push(Item::Flag {
             option,
             value,
             negated: false,
-            word: Rc::from(text.as_str()),
+            word: Rc::from(word),
         });
     };
     let rest = args.get(index..).unwrap_or_default();
@@ -465,6 +468,34 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     behavior.subcommand = subcommand;
     behavior.facts = facts;
     behavior
+}
+
+/// Returns a word before git's subcommand as the word, its name and the value attached to a
+/// long option, which may be of unknown text when the word is one, as `--work-tree="$w"` is;
+/// `None` for a word that may be several, or whose name is unknown.
+fn option_word(arg: &Arg) -> Option<(&str, &str, Option<Arg>)> {
+    match arg {
+        Arg::Literal(text) => Some(match text.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (text, name, Some(literal(value))),
+            _ => (text, text, None),
+        }),
+        Arg::Unknown {
+            prefix,
+            one_word: true,
+        } if prefix.starts_with("--") => {
+            let (name, value) = prefix.split_once('=')?;
+            // The option's name alone, since its value is unknown, even whether it is empty.
+            Some((
+                name,
+                name,
+                Some(Arg::Unknown {
+                    prefix: value.to_owned(),
+                    one_word: true,
+                }),
+            ))
+        }
+        Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => None,
+    }
 }
 
 /// Returns the message a `git commit` or `git tag` publishes, from its options and git's own
@@ -772,7 +803,10 @@ fn pathspecs(parsed: &Parsed) -> Truth {
     }
     match operands(parsed) {
         Operands::Placed { paths, .. } if !paths.is_empty() => Truth::Yes,
-        Operands::Placed { either: Some(_), .. } | Operands::Unplaced => Truth::Unknown,
+        Operands::Placed {
+            either: Some(_), ..
+        }
+        | Operands::Unplaced => Truth::Unknown,
         Operands::Placed { either: None, .. } => Truth::No,
     }
 }
@@ -1106,7 +1140,10 @@ fn restore(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     } else {
         &[]
     };
-    (on_paths(parsed, &paths, kinds), vec![("discards_changes", discards)])
+    (
+        on_paths(parsed, &paths, kinds),
+        vec![("discards_changes", discards)],
+    )
 }
 
 /// The options of `git switch`.
@@ -1170,7 +1207,10 @@ fn clean(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         Truth::Unknown => &[EffectKind::Unknown],
         Truth::No => &[],
     };
-    (on_paths(parsed, &paths, kinds), vec![("clean_deletes", deletes)])
+    (
+        on_paths(parsed, &paths, kinds),
+        vec![("clean_deletes", deletes)],
+    )
 }
 
 /// `git rm`, which deletes the paths it names unless `--cached` keeps them in the work tree.
@@ -2359,28 +2399,41 @@ fn pinned_lease(parsed: &Parsed, state: Option<&PushState>, remote: Option<&str>
         .any(|refspec| refspec.literal().is_none_or(|text| text.starts_with('+')));
     // The id each lease expects, if it is one of a full length, which one of the repository's
     // object format is; any other lease follows what a ref resolves to when the push runs.
-    let ids: Option<Vec<usize>> = leases
-        .iter()
-        .map(|lease| {
-            let (_, expected) = (*lease)?.literal()?.split_once(':')?;
-            let id = matches!(expected.len(), 40 | 64)
-                && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
-                && expected.bytes().any(|byte| byte != b'0');
-            id.then_some(expected.len())
-        })
-        .collect();
-    let Some(ids) = ids else {
-        return Some(false);
-    };
+    // A lease of unknown text, as `--force-with-lease="main:$(git rev-parse origin/main)"`
+    // writes it, may name a full id.
+    let mut unknown = false;
+    let mut ids = Vec::new();
+    for lease in &leases {
+        let Some(text) = lease.map(Arg::literal) else {
+            return Some(false);
+        };
+        let Some(text) = text else {
+            unknown = true;
+            continue;
+        };
+        let Some((_, expected)) = text.split_once(':') else {
+            return Some(false);
+        };
+        let id = matches!(expected.len(), 40 | 64)
+            && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && expected.bytes().any(|byte| byte != b'0');
+        if !id {
+            return Some(false);
+        }
+        ids.push(expected.len());
+    }
     if leases.is_empty() || parsed.has("force") || parsed.has("mirror") || plus {
         return Some(false);
     }
     let state = state?;
     let remote = remote?;
-    if recurses(parsed, state) {
+    if forced_by_config(state, remote) {
+        return Some(false);
+    }
+    if unknown || recurses(parsed, state) {
         return None;
     }
-    Some(!forced_by_config(state, remote) && ids.iter().all(|length| *length == state.id_length))
+    Some(ids.iter().all(|length| *length == state.id_length))
 }
 
 #[cfg(test)]

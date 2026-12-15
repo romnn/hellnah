@@ -132,8 +132,14 @@ pub(super) fn behavior(args: &[Arg], stdin: &Stream) -> Behavior {
 }
 
 /// Returns what a gh call does apart from the git it runs.
+///
+/// gh reads its repository option before its command too, as `gh -R owner/repo pr merge 1`
+/// writes it, so the command's words start after it, while its options, that one included,
+/// are read from every word in order, as gh reads them.
 fn command(args: &[Arg], stdin: &Stream) -> Behavior {
-    let Some((first, rest)) = args.split_first() else {
+    let skipped = repository_words(args);
+    let named = args.get(skipped..).unwrap_or_default();
+    let Some((first, rest)) = named.split_first() else {
         return Behavior::nothing();
     };
     // A command gh may not read as its own may be an alias or an extension.
@@ -147,15 +153,19 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
     };
     // gh reads no options before its command but help and the version.
     if command.starts_with('-') {
-        return match args {
+        return match named {
             [Arg::Literal(flag)] if matches!(flag.as_str(), "--help" | "-h" | "--version") => {
                 Behavior::nothing()
             }
             _ => unread(),
         };
     }
-    let subcommand = leading_words(args);
+    let subcommand = leading_words(named);
     if command == "api" {
+        // `gh api` takes no repository option, so gh refuses the call.
+        if skipped > 0 {
+            return unread();
+        }
         return Behavior {
             subcommand,
             ..api(rest)
@@ -201,12 +211,49 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
         behavior.other_changes = Truth::Yes;
     }
     let partial = matches!(subcommand, Subcommand::Partial(_));
-    let dispatches = dispatches(args, &words, partial);
+    let dispatches = dispatches(named, &words, partial);
     behavior.subcommand = subcommand;
     if dispatches {
         behavior.children.push(Child::Opaque(DISPATCH));
     }
     behavior
+}
+
+/// Returns how many words the repository options before gh's command take: two for `-R` or
+/// `--repo` and a value that is one word, even of unknown text when quoted, and one for a
+/// value attached to it, as in `-Rowner/repo` or `--repo="$repo"`.
+///
+/// A word that is `-R` and unknown text may be `-R` alone, which takes the next word as its
+/// value, so it takes none.
+fn repository_words(args: &[Arg]) -> usize {
+    match repository_option(args) {
+        0 => 0,
+        taken => taken + repository_words(args.get(taken..).unwrap_or_default()),
+    }
+}
+
+/// Returns how many words one repository option at the start of `args` takes.
+fn repository_option(args: &[Arg]) -> usize {
+    match args {
+        [Arg::Literal(flag), value, ..]
+            if (flag == "-R" || flag == "--repo") && value.is_one_word() =>
+        {
+            2
+        }
+        [Arg::Literal(flag), ..]
+            if flag.starts_with("--repo=") || (flag.starts_with("-R") && flag.len() > 2) =>
+        {
+            1
+        }
+        [
+            Arg::Unknown {
+                prefix,
+                one_word: true,
+            },
+            ..,
+        ] if prefix.starts_with("--repo=") || (prefix.starts_with("-R") && prefix.len() > 2) => 1,
+        _ => 0,
+    }
 }
 
 /// The options of `gh pr merge`, and those every `gh pr` command takes.

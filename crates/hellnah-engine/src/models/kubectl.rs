@@ -432,15 +432,8 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
                 effect.kind = EffectKind::Read;
             }
         }
-        // `--profile` writes the profile, to `profile.pprof` unless `--profile-output` names
-        // another file.
-        let profile = parsed.values("profile").last().copied();
-        if profile.is_some_and(|profile| profile.literal() != Some("none")) {
-            let output = parsed
-                .values("profile-output")
-                .last()
-                .map_or_else(|| literal("profile.pprof"), |output| (*output).clone());
-            behavior = behavior.on_each(EffectKind::Write, [&output], Recursion::No);
+        if let Some((kind, output)) = profile(parsed) {
+            behavior = behavior.on_each(kind, [&output], Recursion::No);
         }
         // The discovery cache is bookkeeping, unless the call puts it elsewhere.
         behavior = behavior.on_each(
@@ -502,6 +495,26 @@ fn ended(parsed: &Parsed) -> bool {
 /// Returns whether `cluster-info dump` writes files: unless the last `--output-directory` is
 /// empty or `-`, which print them instead, or none is given.
 ///
+/// Returns what `--profile` does: write the profile, to `profile.pprof` unless
+/// `--profile-output` names another file, or maybe nothing, for a profile of unknown name that
+/// may be `none`.
+fn profile(parsed: &Parsed) -> Option<(EffectKind, Arg)> {
+    let profile = parsed.values("profile").last().copied()?;
+    if profile.literal() == Some("none") {
+        return None;
+    }
+    let output = parsed
+        .values("profile-output")
+        .last()
+        .map_or_else(|| literal("profile.pprof"), |output| (*output).clone());
+    let kind = if profile.literal().is_some() {
+        EffectKind::Write
+    } else {
+        EffectKind::Unknown
+    };
+    Some((kind, output))
+}
+
 /// An uncertain parse may hide one.
 fn dumps_files(certain: Option<&Parsed>) -> bool {
     certain.is_none_or(|parsed| {

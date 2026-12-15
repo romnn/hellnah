@@ -517,6 +517,38 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
             Arg::Literal(text) if text.len() > 1 && text.starts_with('-') => {
                 index += short_options(syntax, text, args.get(index), &mut parsed);
             }
+            // A long option's value of unknown text, attached to a known name, as in
+            // `--namespace="$ns"`.
+            Arg::Unknown {
+                prefix,
+                one_word: true,
+            } if prefix.starts_with("--") && prefix.contains('=') => {
+                let body = prefix.get(2..).unwrap_or_default();
+                let (name, value) = body.split_once('=').unwrap_or((body, ""));
+                let attached = Arg::Unknown {
+                    prefix: value.to_owned(),
+                    one_word: true,
+                };
+                // The option's name alone, since its value is unknown, even whether it is empty.
+                let word = format!("--{name}");
+                index += long_option(
+                    syntax,
+                    &word,
+                    name,
+                    Some(attached),
+                    args.get(index),
+                    &mut parsed,
+                );
+            }
+            // A word whose known start cannot start an option, as `"/tmp/$lock"` or
+            // `"30${unit}"`, is an operand.
+            Arg::Unknown {
+                prefix,
+                one_word: true,
+            } if !prefix.is_empty() && !prefix.starts_with('-') => {
+                parsed.operand(arg, at);
+                options_ended = syntax.stop_at_operand;
+            }
             Arg::Unknown { .. } => {
                 parsed.mark_uncertain();
                 parsed.operand(arg, at);

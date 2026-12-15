@@ -1055,6 +1055,104 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
     Ok(())
 }
 
+/// An option before the subcommand whose value is one word of unknown text, quoted or
+/// attached, leaves the subcommand known, while an unquoted one may be several words.
+#[gtest]
+fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = [
+            "/usr/bin/git", "/usr/bin/gh", "/usr/bin/timeout", "/usr/bin/sudo", "/usr/bin/kubectl",
+        ]
+
+        [let]
+        protected = ["/w/protected.pprof"]
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "deny"
+
+        [[rule]]
+        command = ["git stash", "git clean", "sudo"]
+        then = "deny"
+
+        [[rule]]
+        command = "gh pr merge"
+        when = 'flag("--delete-branch")'
+        then = "deny"
+
+        [[rule]]
+        command = "kubectl get"
+        when = 'flag("--namespace=prod")'
+        then = "deny"
+
+        # Asking for the ambient namespace with an empty value.
+        [[rule]]
+        command = "kubectl get"
+        when = 'flag("--namespace=")'
+        then = "deny"
+
+        [[rule]]
+        access = "write"
+        when = "inside(protected)"
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        (r#"git -C "$REPO" push --force"#, Deny),
+        (
+            r#"git -C "$(git rev-parse --show-toplevel)" push --force"#,
+            Deny,
+        ),
+        (r#"git -C "$REPO" stash"#, Deny),
+        (r#"git -C "${ROOT}/sub" push --force"#, Deny),
+        (r#"git -c "$cfg" push --force"#, Deny),
+        (r#"git --git-dir "$g" clean -fd"#, Deny),
+        (r#"git --work-tree="$w" clean -fd"#, Deny),
+        (r#"gh -R "$repo" pr merge 1 -d"#, Deny),
+        ("gh -R owner/repo pr merge 1 -d", Deny),
+        (r#"gh --repo="$repo" pr merge 1 -d"#, Deny),
+        (r#"timeout "$t" git push --force"#, Deny),
+        (r#"timeout "$t" sudo ls"#, Deny),
+        (r#"git --git-dir="/srv/${project}/.git" push --force"#, Deny),
+        // gh reads its options from every word in order, the last repository winning and a
+        // value of `--` being a value.
+        (
+            "gh -R o/r pr merge 1 --squash --body -- --delete-branch",
+            Deny,
+        ),
+        ("gh -R o/a pr merge 1 -d -R o/b", Deny),
+        ("gh -R o/a -R o/b pr merge 1 -d", Deny),
+        // An attached value of unknown text may be any value that starts as it does, and a
+        // profile of unknown name may be `none`, which writes nothing.
+        (r#"kubectl --namespace="prod${suffix}" get pods"#, Ask),
+        (r#"kubectl --namespace="$ns" get pods"#, Ask),
+        (r#"kubectl --namespace="team-${team}" get pods"#, Ask),
+        (
+            r#"kubectl get pods --profile="$profile" --profile-output=/w/protected.pprof"#,
+            Unknown,
+        ),
+        ("gh -R o/r", Defer),
+        // `gh api` takes no repository option, so gh refuses the call.
+        (r#"gh -R "$repo" api repos/o/r"#, Unknown),
+        // An unquoted word may be no word or several, and `-R"$repo"` may be `-R` alone,
+        // which takes the next word, so the subcommand is unknown.
+        ("git -C $REPO stash", Unknown),
+        ("gh -R $repo pr merge 1 -d", Unknown),
+        (r#"gh -R"$repo" pr merge 1 -d"#, Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A git command that rewrites or deletes the paths it names does so to each, and maybe to the
 /// tree below it, while a form that changes only the index or runs dry changes none.
 #[gtest]
@@ -1610,6 +1708,15 @@ fn git_push_says_what_it_updates() -> Result<()> {
         // A remote whose default is unknown, and a push mapping that forces the default.
         ("git -C /n push origin feat", Decision::AskUser),
         ("git -C /m push origin feat", Decision::AlwaysDeny),
+        // A lease of unknown text may name the full id, unless the mapping forces anyway.
+        (
+            r#"git push --force-with-lease="feat:$expected" origin feat"#,
+            Decision::AskUser,
+        ),
+        (
+            r#"git -C /m push --force-with-lease="refs/heads/feat:$expected" origin"#,
+            Decision::AlwaysDeny,
+        ),
         // `upstream` sends a branch named alone to its upstream.
         ("git -C /u push origin feat", Decision::AskUser),
         // git looks a name up as a group first.
