@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.4.0
+
 - **`push.default=upstream` maps only a word that names one local ref.** git pushes `HEAD` as written, so `git push -u origin HEAD` from `feat` is a plain push of `feat`, where it asked.
 - **Push mappings apply where git selects them (#266).** git maps only a word that names one local ref, through the first mapping with a destination whose source matches its full name, so with `+refs/heads/feat:refs/heads/main` configured, `git push -u origin HEAD` is a plain branch push and `git push origin release` with no local `release` asks, where both counted as forced. A `+` refspec forces beside a later word of unknown text, and a remote's `mirror = FALSE` is false.
 - **`flag()` is settled past what an `[options]` table cannot read where the words settle it (#267).** With `"docker compose" = { "--file" = 1 }`, `docker compose --file $COMPOSE_FILE config` gives `--file`, whatever the expansion holds; and `flag("--file=prod.yml")` no longer holds back `docker compose logs "web-$service"`, `docker compose --file team.yml config -- web` or `docker compose --env-file dev.env --file=staging.yml logs`, whose words cannot give it.
