@@ -1931,6 +1931,8 @@ fn git_push_says_what_it_updates() -> Result<()> {
         ("git -C /m push --all origin", Decision::AskUser),
         ("git -C /m push --tags origin", Decision::AskUser),
         ("git -C /m push", Decision::AlwaysDeny),
+        // `upstream` maps only a word that names one local ref.
+        ("git -C /u push -u origin HEAD", Decision::Allow),
         // git maps only a word that names one local ref, and pushes any other as written.
         ("git -C /m push -u origin HEAD", Decision::Allow),
         ("git -C /m push origin @", Decision::AskUser),
