@@ -2960,6 +2960,13 @@ fn a_failed_special_builtin_redirection_ends_sh() -> Result<()> {
         // Where the redirection cannot fail, `:` goes on, and `command` takes the builtin's
         // special properties away.
         (Dialect::Sh, ": > /dev/null; git push --force", Deny),
+        // A pipeline's last stage may run in a child, where ending it ends only the child.
+        (Dialect::Sh, "ls | { ls; : > missing/x; }; ls", Defer),
+        (
+            Dialect::Sh,
+            "ls | { ls; : > missing/x; }; git push --force",
+            Deny,
+        ),
         (
             Dialect::Sh,
             "command exec ls < missing.txt; git push --force",
@@ -3113,11 +3120,11 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
     });
     // bash runs the last stage of a pipeline in a subshell, unless `lastpipe`, which it may
     // inherit, runs it in the shell itself, and `sh` may be bash, so the walk stops after a last
-    // stage that would leave the shell otherwise there.
+    // stage that would leave the shell otherwise there, and goes on after one that may end it.
     let last_stage = [
         (": | ls; git push --force", Deny),
         (": | cd /; ls > marker", Unknown),
-        ("ls | exec ls; git push --force", Unknown),
+        ("ls | exec ls; git push --force", Deny),
         ("x=ls; : | x=rm; $x foo", Unknown),
         (
             "demo=before; : | demo=after; printf '%s\\n' \"$demo\"",
