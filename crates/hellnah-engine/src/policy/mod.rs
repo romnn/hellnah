@@ -275,11 +275,13 @@ const REPLACED_FIELDS: &[(&str, &str)] = &[
     ),
     (
         "match",
-        "`match` and `not_match` are `examples = [{ command = \"…\", expect = \"deny\" }]` now",
+        "`match` and `not_match` are `examples` now: write each `match` entry as `{ command = \"…\", \
+         expect = \"…\" }` with the rule's own answer",
     ),
     (
         "not_match",
-        "`match` and `not_match` are `examples = [{ command = \"…\", expect = \"harness\" }]` now",
+        "`match` and `not_match` are `examples` now: write each `not_match` entry as `{ command = \
+         \"…\", expect = \"harness\" }`",
     ),
 ];
 
@@ -1095,7 +1097,7 @@ mod tests {
             ),
             (
                 rule("command = \"rm\"\nthen = \"deny\"\nmatch = [\"rm x\"]"),
-                "examples = [",
+                "write each `match` entry as `{ command = \"…\", expect = \"…\" }` with the rule's own answer",
             ),
             (
                 rule("access = \"read\"\ninside = \"secrets\"\nthen = \"ask\""),

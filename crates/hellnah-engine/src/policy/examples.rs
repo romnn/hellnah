@@ -20,19 +20,19 @@ pub struct ExampleFailure {
     pub file: String,
     /// The rule the example belongs to.
     pub rule: String,
-    /// The example's call, or empty for a branch no example reaches.
-    pub command: String,
+    /// The example's call, or `None` for a branch no example reaches.
+    pub command: Option<String>,
     /// What came out instead.
     pub problem: String,
 }
 
 impl fmt::Display for ExampleFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "{}: {}: {:?}: {}",
-            self.file, self.rule, self.command, self.problem
-        )
+        write!(formatter, "{}: {}: ", self.file, self.rule)?;
+        if let Some(command) = &self.command {
+            write!(formatter, "{command:?}: ")?;
+        }
+        formatter.write_str(&self.problem)
     }
 }
 
@@ -53,7 +53,7 @@ impl Policy {
     pub fn check_examples(&self) -> Vec<ExampleFailure> {
         let mut failures = Vec::new();
         for (index, rule) in self.rules().iter().enumerate() {
-            let failure = |command: String, problem: String| ExampleFailure {
+            let failure = |command: Option<String>, problem: String| ExampleFailure {
                 file: rule.file.clone(),
                 rule: rule.label.clone(),
                 command,
@@ -80,7 +80,7 @@ impl Policy {
                         }
                     };
                     failures.push(failure(
-                        describe(example),
+                        Some(describe(example)),
                         format!(
                             "expected {}, got {}{reasons}",
                             example.expect.name(),
@@ -90,7 +90,7 @@ impl Policy {
                 }
             }
             for problem in uncovered(rule, then, otherwise) {
-                failures.push(failure(String::new(), problem.to_owned()));
+                failures.push(failure(None, problem.to_owned()));
             }
         }
         failures

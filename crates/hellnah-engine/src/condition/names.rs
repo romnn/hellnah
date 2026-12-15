@@ -481,6 +481,30 @@ pub struct Reference {
     pub providers: String,
 }
 
+/// Names the kinds of rule whose subject `available` holds for, as "a command or call rule".
+fn rules(available: impl Fn(&Subject) -> bool) -> String {
+    let kinds: Vec<&str> = [
+        (Subject::Commands(Vec::new()), "command"),
+        (Subject::Access(Vec::new()), "access"),
+        (Subject::Tools(Vec::new()), "tool"),
+        (Subject::Call, "call"),
+    ]
+    .iter()
+    .filter(|(subject, _)| available(subject))
+    .map(|&(_, kind)| kind)
+    .collect();
+    let article = if kinds.first() == Some(&"access") {
+        "an"
+    } else {
+        "a"
+    };
+    match kinds.split_last() {
+        Some((last, [])) => format!("{article} {last} rule"),
+        Some((last, rest)) => format!("{article} {} or {last} rule", rest.join(", ")),
+        None => "no rule".to_owned(),
+    }
+}
+
 /// Returns every name, predicate and location a condition may use, with its type and what
 /// provides it: only those every call has and `program`'s, when one is given.
 ///
@@ -505,31 +529,25 @@ pub fn reference(program: Option<&str>) -> Vec<Reference> {
             line(name, kind.describe(), providers)
         })
         .collect();
-    lines.extend([
-        line("flag(option, …)", Type::Bool.describe(), "a command rule"),
-        line("value(option)", Type::String.describe(), "a command rule"),
-        line("arg(glob, …)", Type::Bool.describe(), "a command rule"),
-        line(
-            "inside(location, …)",
-            Type::Bool.describe(),
-            "an access rule",
-        ),
-        line(
-            "outside(location, …)",
-            Type::Bool.describe(),
-            "an access rule",
-        ),
-        line(
-            "check(name)",
-            Type::Bool.describe(),
-            "a command, access or call rule",
-        ),
-        line(
-            "check(program, argument, …)",
-            Type::Bool.describe(),
-            "a command, access or call rule",
-        ),
-    ]);
+    for (written, predicate) in [
+        ("flag(option, …)", Predicate::Flag),
+        ("value(option)", Predicate::Value),
+        ("arg(glob, …)", Predicate::Arg),
+        ("inside(location, …)", Predicate::Inside),
+        ("outside(location, …)", Predicate::Outside),
+    ] {
+        let kind = if predicate == Predicate::Value {
+            Type::String
+        } else {
+            Type::Bool
+        };
+        let providers = rules(|subject| predicate.unavailable(subject).is_none());
+        lines.push(line(written, kind.describe(), &providers));
+    }
+    // The load takes `check()` in a rule of any kind.
+    for written in ["check(name)", "check(program, argument, …)"] {
+        lines.push(line(written, Type::Bool.describe(), &rules(|_| true)));
+    }
     for &location in crate::policy::BUILT_IN_LOCATIONS
         .iter()
         .chain([&crate::policy::PROGRAMS])
