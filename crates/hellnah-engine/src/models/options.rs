@@ -894,9 +894,9 @@ mod tests {
                 one_word: true,
             }]
         };
-        let parsed = parse(&tail("-fopush-"), &PUSH);
+        let parsed = parse(&tail("-uopush-"), &PUSH);
         assert!(!parsed.uncertain());
-        assert!(parsed.has("force"));
+        assert!(parsed.has("set-upstream"));
         assert_eq!(
             parsed.values("push-option"),
             vec![&Arg::Unknown {
@@ -905,7 +905,7 @@ mod tests {
             }]
         );
         assert_eq!(parsed.gives("-o"), Truth::Yes);
-        assert_eq!(parsed.gives("-fo"), Truth::No);
+        assert_eq!(parsed.gives("-uo"), Truth::No);
         // The text may be empty, leaving `-o` the next word, or may hold more options.
         assert!(parse(&tail("-o"), &PUSH).uncertain());
         assert!(parse(&tail("-f"), &PUSH).uncertain());
