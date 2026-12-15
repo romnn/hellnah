@@ -296,11 +296,26 @@ fn conditions_outside_the_subset_do_not_load() {
 fn negated_locations_do_not_load() {
     let access = Subject::Access(vec![EffectKind::Write]);
     for (source, advice) in [
-        ("!inside(workspace)", "write `outside()`"),
-        ("!outside(workspace, tmp)", "write `inside()`"),
-        ("!(inside(workspace))", "write `outside()`"),
-        ("!(!inside(workspace))", "write `outside()`"),
-        ("!(outside(tmp) || inside(workspace))", "write `inside()`"),
+        (
+            "!inside(workspace)",
+            "write `outside()` with the same locations",
+        ),
+        (
+            "!outside(workspace, tmp)",
+            "write `inside()` with the same locations",
+        ),
+        (
+            "!(inside(workspace))",
+            "write `outside()` with the same locations",
+        ),
+        (
+            "!(!inside(workspace))",
+            "write `outside()` with the same locations",
+        ),
+        (
+            "!(outside(tmp) || inside(workspace))",
+            "write `inside()` with the same locations",
+        ),
     ] {
         expect_that!(
             refused(source, &access).message,

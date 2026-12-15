@@ -496,10 +496,10 @@ fn check_spelling(spelling: &str) -> Result<(), String> {
 fn negated(predicate: Predicate) -> &'static str {
     if predicate == Predicate::Inside {
         "`!inside()` holds only when nothing an effect touches is in the locations; to match a \
-         path outside them, write `outside()`"
+         path outside them, write `outside()` with the same locations"
     } else {
         "`!outside()` holds only when everything an effect touches is in the locations; to match \
-         a path inside them, write `inside()`"
+         a path inside them, write `inside()` with the same locations"
     }
 }
 
