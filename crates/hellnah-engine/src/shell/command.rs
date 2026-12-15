@@ -1185,8 +1185,10 @@ impl Walker<'_, '_> {
                 if spawn.environment_unknown {
                     child_state.clobber_vars();
                 } else {
-                    // The program hands the `PWD` it received to the shells it starts.
+                    // The program hands the `PWD` it received to the shells it starts, and the
+                    // `OLDPWD` its shell's `cd` left, which every shell exports.
                     child_state.set_var("PWD", self.exported_pwd(state));
+                    child_state.set_var("OLDPWD", self.var(state, "OLDPWD"));
                 }
                 self.depth += 1;
                 let path_unknown = self.path_unknown;
@@ -1244,6 +1246,8 @@ impl Walker<'_, '_> {
             }
             if spawn.environment_unknown {
                 child_state.clobber_vars();
+            } else {
+                child_state.set_var("OLDPWD", self.var(state, "OLDPWD"));
             }
             let path_unknown = self.path_unknown;
             self.path_unknown |= spawn.own_path;

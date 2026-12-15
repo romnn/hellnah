@@ -171,13 +171,22 @@ fn cd_keeps_the_name_and_the_directory() -> Result<()> {
     Ok(())
 }
 
-/// `cd -` enters `$OLDPWD`, which a `cd` before it sets.
+/// `cd -` enters `$OLDPWD`, which a `cd` before it sets and every shell hands to the shells it
+/// starts, while `popd +1` may leave it as it was.
 #[gtest]
 fn cd_dash_enters_the_previous_directory() -> Result<()> {
     assert_decisions(&[
         ("cd /w/config && cd / && cd - && rm -rf build", Defer),
         ("cd / && cd /w/config && cd -- - && rm -rf build", Ask),
-        ("cd - && rm -rf build", Unknown),
+        (
+            "cd /w/config && cd / && sh -c 'cd - && rm -rf build'",
+            Defer,
+        ),
+        (
+            "cd /w/config && cd / && timeout 1 sh -c 'cd - && rm -rf build'",
+            Defer,
+        ),
+        ("cd / && popd +1 && cd - && rm -rf build", Unknown),
     ])?;
     Ok(())
 }
@@ -2073,7 +2082,8 @@ fn nesting_within_the_bounds_fits_the_stack() -> Result<()> {
 #[gtest]
 fn unread_forms_are_unknown() -> Result<()> {
     assert_decisions(&[
-        // `cd` with an option it does not read, or to `$OLDPWD`, enters an unknown directory.
+        // `cd` with an option it does not read, or with no known previous directory, enters an
+        // unknown directory.
         ("cd -e build && rm -rf x", Unknown),
         ("cd - && rm -rf x", Unknown),
         ("cd -- build && rm -rf x", Defer),
