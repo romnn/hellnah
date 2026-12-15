@@ -259,6 +259,16 @@ fn conditions_outside_the_subset_do_not_load() {
             &push,
             "`read_only` is a name a condition reads; give the variable another",
         ),
+        (
+            "args.exists(near, near.matches(\"^release/\"))",
+            &push,
+            "`near` is a name a condition reads; give the variable another",
+        ),
+        (
+            "args.exists(a, args.all(a, a != \"x\"))",
+            &push,
+            "`a` is a name a condition reads; give the variable another",
+        ),
         ("args.exists(a, flag(a))", &push, "changes with the list"),
         (
             "git.config == []",
