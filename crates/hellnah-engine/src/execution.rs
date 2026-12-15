@@ -204,6 +204,9 @@ pub(crate) enum Recursion {
     Following,
     /// Maybe the tree below it, maybe through symlinks, as a program without a model may.
     Unknown,
+    /// Maybe any path in the tree below it, without following the symlinks inside and never in
+    /// a `.git`, as a git pathspec selects the paths the repository tracks.
+    Tracked,
 }
 
 impl Recursion {
@@ -212,7 +215,7 @@ impl Recursion {
         match self {
             Self::No => Truth::No,
             Self::Physical | Self::Following => Truth::Yes,
-            Self::Unknown => Truth::Unknown,
+            Self::Unknown | Self::Tracked => Truth::Unknown,
         }
     }
 

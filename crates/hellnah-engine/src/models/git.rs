@@ -777,11 +777,9 @@ fn pathspecs(parsed: &Parsed) -> Truth {
     }
 }
 
-/// What a subcommand does to the pathspecs it reads: each of `kinds` on each, and a read of the
-/// file the last `--pathspec-from-file` names, whose paths are unknown.
-///
-/// Which paths below a directory git tracks is the repository's to say, so the effect is on
-/// the path a pathspec names alone.
+/// What a subcommand does to the pathspecs it reads: each of `kinds` on each, and maybe on the
+/// paths below it outside every `.git`, since which of them git tracks is the repository's to
+/// say; and a read of the file the last `--pathspec-from-file` names, whose paths are unknown.
 fn on_paths(parsed: Parsed, paths: &[Arg], kinds: &[EffectKind]) -> Behavior {
     let mut changed: Vec<Arg> = paths.iter().map(pathspec).collect();
     let mut lists = Vec::new();
@@ -804,7 +802,7 @@ fn on_paths(parsed: Parsed, paths: &[Arg], kinds: &[EffectKind]) -> Behavior {
     }
     .on_each(EffectKind::Read, &lists, Recursion::No);
     for &kind in kinds {
-        behavior = behavior.on_each_link(kind, &changed, Recursion::No);
+        behavior = behavior.on_each_link(kind, &changed, Recursion::Tracked);
     }
     behavior
 }

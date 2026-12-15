@@ -108,9 +108,6 @@ const RESET_MOVING: &[&str] = &[
     r#"Write("/w/tracked")"#,
 ];
 
-/// Writing the tracked files below `.` back from the index, which git refreshes as it goes.
-const RESTORE: &[&str] = &[r#"Write("/w/.git/index")"#, r#"Write("/w/tracked")"#];
-
 /// Returns a known case of the git issue.
 const fn git(file: &'static str, line: usize, events: &'static [&'static str]) -> Known {
     Known {
@@ -119,15 +116,6 @@ const fn git(file: &'static str, line: usize, events: &'static [&'static str]) -
         reason: GIT_REPOSITORY,
         events,
         may: &[],
-    }
-}
-
-/// Returns a known case of a git call that changes the tracked files below a path it names.
-const fn below(line: usize) -> Known {
-    Known {
-        reason: "#228: git changes the tracked files below a directory it names, which the git \
-                 model does not predict",
-        ..git("hard-reset.toml", line, RESTORE)
     }
 }
 
@@ -163,8 +151,6 @@ const KNOWN: &[Known] = &[
     git("hard-reset.toml", 15, RESET_MOVING),
     git("hard-reset.toml", 17, RESET),
     git("hard-reset.toml", 18, RESET),
-    below(20),
-    below(21),
     git("hard-reset.toml", 22, &[r#"Write("/w/tracked")"#]),
     git("hard-reset.toml", 23, &[r#"Delete("/w/untracked")"#]),
     git(

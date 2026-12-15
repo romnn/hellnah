@@ -718,12 +718,13 @@ impl FsView<'_> {
         pattern: &PathPattern,
         fold: bool,
         follow_links: bool,
+        tracked: bool,
     ) -> Truth {
         let search = pattern.search_from(root, fold);
         if search.is_dead() && !follow_links {
             return Truth::No;
         }
-        self.walk_subtree(root, search, follow_links)
+        self.walk_subtree(root, search, follow_links, tracked)
     }
 
     /// Returns whether the tree below `root` holds a symlink, through which a walk that follows
@@ -733,7 +734,7 @@ impl FsView<'_> {
             return Truth::Unknown;
         };
         let search = nothing.search_from(root, false);
-        match self.walk_subtree(root, search, true) {
+        match self.walk_subtree(root, search, true, false) {
             Truth::No => Truth::No,
             Truth::Yes | Truth::Unknown => Truth::Unknown,
         }
@@ -744,6 +745,7 @@ impl FsView<'_> {
         root: &AbsPath,
         search: crate::pattern::PatternSearch<'_>,
         follow_links: bool,
+        tracked: bool,
     ) -> Truth {
         // A change reaches only the paths it names, so the rest of the tree still decides.
         if self.changes.path_changed(root) {
@@ -770,6 +772,10 @@ impl FsView<'_> {
                 names
             };
             for name in names {
+                // git tracks no path in a `.git`, its own repository or a nested one.
+                if tracked && name == ".git" {
+                    continue;
+                }
                 let next = search.step(&name);
                 if next.is_dead() && !follow_links {
                     continue;
@@ -1024,25 +1030,25 @@ mod tests {
         };
         let git = PathPattern::parse("/**/.git").unwrap();
         assert_eq!(
-            view.subtree_matches(&path("/w"), &git, false, false),
+            view.subtree_matches(&path("/w"), &git, false, false, false),
             Truth::Yes
         );
         assert_eq!(
-            view.subtree_matches(&path("/w/build"), &git, false, false),
+            view.subtree_matches(&path("/w/build"), &git, false, false, false),
             Truth::No
         );
         let ssh = PathPattern::parse("/h/.ssh/**").unwrap();
         assert_eq!(
-            view.subtree_matches(&AbsPath::root(), &ssh, false, false),
+            view.subtree_matches(&AbsPath::root(), &ssh, false, false, false),
             Truth::Yes
         );
         assert_eq!(
-            view.subtree_matches(&path("/w"), &ssh, false, false),
+            view.subtree_matches(&path("/w"), &ssh, false, false, false),
             Truth::No
         );
         // A walk that follows links can leave `/w` through its symlinks.
         assert_eq!(
-            view.subtree_matches(&path("/w"), &ssh, false, true),
+            view.subtree_matches(&path("/w"), &ssh, false, true, false),
             Truth::Unknown
         );
         assert_eq!(view.subtree_has_links(&path("/w/build")), Truth::No);
