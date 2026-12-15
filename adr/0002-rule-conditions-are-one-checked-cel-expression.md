@@ -113,7 +113,8 @@ An undecided rule asks if the call surely runs its subject, a `command` other th
 `tool`, only its `when` is unknown, and a branch it may take is `ask` or `deny` (#89): the program
 or tool the rule is about runs, and hellnah cannot tell which way the rule goes, so a person
 decides. A rule whose subject the call may not run, such as `git push` for `git "$subcommand"`,
-gives no answer. Every other undecided rule gives no answer: a `"*"` or `access`
+gives no answer, though a check its condition runs still denies when it fails, as every failure
+does. Every other undecided rule gives no answer: a `"*"` or `access`
 rule asking from unknown would prompt for every `cat "$f"`, and 42% of logged calls had an
 unknown path.
 
