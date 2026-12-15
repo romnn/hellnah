@@ -49,29 +49,36 @@ fn is_python(name: &str) -> bool {
     })
 }
 
-/// A shell: `-c` runs its first operand, a script operand runs a file, and otherwise the
-/// shell runs what reaches its stdin.
-///
-/// Only options that trace, stop early, restrict or select the mode are followed, with `-o`
-/// and `-O` values from [`is_plain_option`] and [`is_plain_shopt_option`]; any other option is
-/// opaque.
-fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
-    let mut command_mode = false;
-    let mut read_stdin = false;
-    // A login or interactive shell runs its startup files, which may hold anything.
-    let mut startup = false;
-    let mut startup_files = Vec::new();
+/// What a shell reads from its options: its mode, its startup files, and whether it runs the
+/// code at all.
+#[derive(Default)]
+struct ShellOptions {
+    command_mode: bool,
+    read_stdin: bool,
+    /// A login or interactive shell runs its startup files, which may hold anything.
+    startup: bool,
+    interactive: bool,
+    noexec: bool,
+    startup_files: Vec<Arg>,
+    /// Where the operands start.
+    index: usize,
+}
+
+/// Reads a shell's options, or returns why the walk cannot follow them, with whether the shell
+/// then runs code the command makes.
+fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'static str, Truth)> {
+    let mut options = ShellOptions::default();
     let mut index = 0;
     while let Some(arg) = args.get(index) {
         let Arg::Literal(text) = arg else {
             if may_be_option(arg) {
                 // After `-c` the word is the code, or more options before it.
-                let dynamic = if command_mode {
+                let dynamic = if options.command_mode {
                     Truth::Yes
                 } else {
                     Truth::Unknown
                 };
-                return opaque("a shell option is not literal", dynamic);
+                return Err(("a shell option is not literal", dynamic));
             }
             break;
         };
@@ -81,40 +88,52 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
                 break;
             }
             "--rcfile" | "--init-file" => {
-                startup_files.extend(args.get(index + 1).cloned());
+                options.startup_files.extend(args.get(index + 1).cloned());
                 index += 2;
                 continue;
             }
-            "--login" => startup = true,
+            "--login" => options.startup = true,
             "--noprofile" | "--norc" | "--verbose" | "--version" | "--help" | "--noediting" => {}
+            text if *dialect == Dialect::Zsh && is_noexec(text.trim_start_matches('-')) => {
+                options.noexec = true;
+            }
             text if text.starts_with("--") => {
-                return opaque("a shell option is not modeled", Truth::Unknown);
+                return Err(("a shell option is not modeled", Truth::Unknown));
             }
             text if text.starts_with(['-', '+']) && text.len() > 1 => {
                 let enable = text.starts_with('-');
                 for option in text.chars().skip(1) {
                     match option {
                         // With `+` these turn a mode off, which dash reads and bash may not.
-                        'c' if enable => command_mode = true,
-                        's' if enable => read_stdin = true,
-                        'i' if enable => (read_stdin, startup) = (true, true),
-                        'l' if enable => startup = true,
+                        'c' if enable => options.command_mode = true,
+                        's' if enable => options.read_stdin = true,
+                        'i' if enable => {
+                            options.read_stdin = true;
+                            options.startup = true;
+                            options.interactive = true;
+                        }
+                        'n' if !matches!(dialect, Dialect::Unmodeled(_)) => options.noexec = enable,
+                        'l' if enable => options.startup = true,
                         'o' | 'O' => {
                             index += 1;
                             let plain = match args.get(index).and_then(Arg::literal) {
+                                Some(name) if option == 'o' && is_noexec(name) => {
+                                    options.noexec = enable;
+                                    true
+                                }
                                 Some(name) if option == 'o' => is_plain_option(name),
                                 Some(name) => is_plain_shopt_option(name),
                                 None => false,
                             };
                             if !plain {
-                                return opaque(
+                                return Err((
                                     "a shell option changes how its code runs",
                                     Truth::Unknown,
-                                );
+                                ));
                             }
                         }
                         option if is_plain_letter(option, dialect, enable) => {}
-                        _ => return opaque("a shell option is not modeled", Truth::Unknown),
+                        _ => return Err(("a shell option is not modeled", Truth::Unknown)),
                     }
                 }
             }
@@ -122,7 +141,34 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
         }
         index += 1;
     }
+    options.index = index;
+    Ok(options)
+}
+
+/// A shell: `-c` runs its first operand, a script operand runs a file, and otherwise the
+/// shell runs what reaches its stdin. With `-n`, `-o noexec` or zsh's `--no_exec`, a shell that
+/// is not interactive reads that code and runs none of it.
+///
+/// Only options that trace, stop early, restrict or select the mode are followed, with `-o`
+/// and `-O` values from [`is_plain_option`] and [`is_plain_shopt_option`]; any other option is
+/// opaque.
+fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
+    let options = match shell_options(args, dialect) {
+        Ok(options) => options,
+        Err((reason, dynamic)) => return opaque(reason, dynamic),
+    };
+    let ShellOptions {
+        command_mode,
+        read_stdin,
+        startup,
+        interactive,
+        noexec,
+        startup_files,
+        index,
+    } = options;
     let operands = args.get(index..).unwrap_or_default();
+    // bash ignores `-n` in an interactive shell.
+    let noexec = noexec && !interactive;
     let mut behavior =
         Behavior::nothing().on_each(EffectKind::Execute, &startup_files, Recursion::No);
     let code = if command_mode {
@@ -139,14 +185,22 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
             Some((Arg::Pipe(content), _)) => Some(content.clone()),
             Some((Arg::Literal(path), _)) if super::is_stdin(path) => Some(stdin.clone()),
             Some((script, arguments)) => {
-                behavior = behavior.on_each(EffectKind::Execute, [script], Recursion::No);
+                let kind = if noexec {
+                    EffectKind::Read
+                } else {
+                    EffectKind::Execute
+                };
+                behavior = behavior.on_each(kind, [script], Recursion::No);
                 behavior.effects.extend(fallback(arguments).effects);
                 None
             }
             None => Some(stdin.clone()),
         }
     };
-    if let Some(code) = code {
+    if noexec {
+        behavior.facts.push((DYNAMIC_CODE, Truth::No));
+        behavior.other_changes = Truth::No;
+    } else if let Some(code) = code {
         behavior.facts.push((DYNAMIC_CODE, dynamic(&code)));
         behavior.children.push(code_child(code, dialect));
     }
@@ -176,6 +230,12 @@ fn may_be_option(arg: &Arg) -> bool {
         Arg::Unknown { prefix, .. } => prefix.is_empty() || prefix.starts_with(['-', '+']),
         Arg::Literal(_) | Arg::Below { .. } | Arg::Pipe(_) => false,
     }
+}
+
+/// Returns whether a `-o` option or zsh's long option is `noexec`, which zsh spells in any case
+/// and with underscores, as `NO_EXEC`.
+fn is_noexec(name: &str) -> bool {
+    name.to_lowercase().replace('_', "") == "noexec"
 }
 
 /// Returns whether a single-letter shell option, for the shell or for `set`, only traces, stops

@@ -4279,6 +4279,51 @@ fn git_runs_what_exec_and_strategies_name() -> Result<()> {
     Ok(())
 }
 
+/// A shell that is not interactive, started with `-n`, `-o noexec` or zsh's `--no_exec`, reads
+/// its script and runs none of it.
+#[gtest]
+fn a_shell_with_noexec_runs_nothing() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/bin/*", "/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/bash", "/usr/bin/sh", "/usr/bin/zsh"]
+        paths = ["/w/script.sh"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        command = "*"
+        when = "dynamic_code"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("git show HEAD~1:scripts/build.sh | bash -n", Allow),
+        ("bash -n <(git show HEAD:install.sh)", Allow),
+        ("git show HEAD:install.sh | bash -n -c 'rm -rf ~'", Allow),
+        ("bash -n script.sh", Allow),
+        ("sh -o noexec script.sh", Allow),
+        ("zsh -n script.sh", Allow),
+        ("zsh --no_exec script.sh", Allow),
+        ("git show HEAD:install.sh | bash", Ask),
+        // bash ignores `-n` in an interactive shell, and `+n` turns it off.
+        ("bash -i -n script.sh", Unknown),
+        ("bash -n +n script.sh", Defer),
+        ("bash -n -o noexec +o noexec script.sh", Defer),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A command run through a launcher gets the answer it gets when it runs directly (#163).
 #[gtest]
 fn launchers_run_their_command() -> Result<()> {
