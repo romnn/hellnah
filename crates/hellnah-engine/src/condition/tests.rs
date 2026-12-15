@@ -1590,17 +1590,47 @@ fn values_and_flags_are_read_from_the_parse() {
 #[gtest]
 fn flag_reads_the_options_a_model_places() {
     let force = lets(&[("forcing", &["--force"])]);
-    for (source, shell, expected) in [
+    for (source, subject, shell, expected) in [
         (
             "flag(\"--force\", \"-f\")",
+            "git push",
             "git push -f origin main",
             Truth::Yes,
         ),
-        ("flag(forcing)", "git push --force origin main", Truth::Yes),
-        ("flag(forcing)", "git push --dry-run origin main", Truth::No),
+        (
+            "flag(forcing)",
+            "git push",
+            "git push --force origin main",
+            Truth::Yes,
+        ),
+        (
+            "flag(forcing)",
+            "git push",
+            "git push --dry-run origin main",
+            Truth::No,
+        ),
+        // An attached value of unknown text is any value that starts as it does, and no other.
+        (
+            "flag(\"--namespace=prod\")",
+            "kubectl get",
+            r#"kubectl --namespace="team-${team}" get pods"#,
+            Truth::No,
+        ),
+        (
+            "flag(\"--namespace=\")",
+            "kubectl get",
+            r#"kubectl --namespace="team-${team}" get pods"#,
+            Truth::No,
+        ),
+        (
+            "flag(\"--namespace=prod\")",
+            "kubectl get",
+            r#"kubectl --namespace="prod${suffix}" get pods"#,
+            Truth::Unknown,
+        ),
     ] {
         expect_that!(
-            truth(source, "git push", &force, shell),
+            truth(source, subject, &force, shell),
             ok(eq(&expected)),
             "{source} on {shell}"
         );

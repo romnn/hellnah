@@ -1126,11 +1126,11 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
         ),
         ("gh -R o/a pr merge 1 -d -R o/b", Deny),
         ("gh -R o/a -R o/b pr merge 1 -d", Deny),
-        // An attached value of unknown text may be any value that starts as it does, and a
-        // profile of unknown name may be `none`, which writes nothing.
+        // An attached value of unknown text may be any value that starts as it does, and only
+        // such a value, and a profile of unknown name may be `none`, which writes nothing.
         (r#"kubectl --namespace="prod${suffix}" get pods"#, Ask),
         (r#"kubectl --namespace="$ns" get pods"#, Ask),
-        (r#"kubectl --namespace="team-${team}" get pods"#, Ask),
+        (r#"kubectl --namespace="team-${team}" get pods"#, Unknown),
         (
             r#"kubectl get pods --profile="$profile" --profile-output=/w/protected.pprof"#,
             Unknown,
