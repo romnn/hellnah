@@ -71,12 +71,6 @@ const SKIPPED: &[(&str, usize, &str)] = &[
     ),
     ("opaque-code.toml", 25, "the image has no node"),
     ("opaque-code.toml", 49, "the image has no node"),
-    (
-        "tmux-server.toml",
-        29,
-        "with `$label` unset, tmux takes `kill-server` as the label and starts a server on that \
-         socket, which the replay cannot snapshot",
-    ),
 ];
 
 /// A corpus case whose effects the engine is known to leave unpredicted.

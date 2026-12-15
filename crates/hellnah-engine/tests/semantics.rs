@@ -804,6 +804,10 @@ fn names_and_objects_both_match() -> Result<()> {
         ("gh api user --cache=0s -H 'X-GH-CACHE-TTL: 1h'", Unknown),
         ("gh api user", Defer),
         ("cp -b --backup=none settings copy", Defer),
+        // `-u` takes no value, so `-ut` gives `-t` its directory, whose unknown rest may climb
+        // out of `.git`.
+        ("cp -ut/w/.git settings", Ask),
+        (r#"cp -ut"/w/.git/$d" settings"#, Unknown),
     ])?;
     Ok(())
 }
@@ -3763,6 +3767,10 @@ fn tmux_default_server() -> Result<()> {
         ("tmux display-message ready \\; kill-server", Unknown),
         ("tmux \"$x\" kill-server", Unknown),
         ("tmux -L agent-fix kill-server", Defer),
+        // A label attached as unknown text leaves the command to the rule, which cannot read
+        // it, while `-L"$label"` may be `-L` alone, taking `kill-server` as its label.
+        (r#"tmux -L"agent-$task" kill-server"#, Ask),
+        (r#"tmux -L"$label" kill-server"#, Unknown),
         ("tmux -S /tmp/agent.sock -L default kill-server", Defer),
         ("tmux -L agent-fix ls", Defer),
         ("tmux ls", Defer),
