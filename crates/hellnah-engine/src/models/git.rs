@@ -2125,7 +2125,7 @@ fn named_refspecs(refspecs: &[&Arg]) -> Option<Vec<Refspec>> {
 
 /// Returns the remote's push mappings that git applies to a push: all of them to one that names
 /// no refspec and gives no `--all` or `--tags`, and for a refspec without `:` whose source is
-/// one local ref, the mapping git selects for it; none for `--delete`, `tag NAME` or a refspec
+/// one local ref, those that may match it; none for `--delete`, `tag NAME` or a refspec
 /// with `:`. A source the repository does not settle may meet any of them.
 fn mappings<'a>(parsed: &Parsed, state: &'a PushState, remote: &str) -> Vec<&'a str> {
     let all = state.values(&format!("remote.{remote}.push"));
@@ -2152,7 +2152,11 @@ fn mappings<'a>(parsed: &Parsed, state: &'a PushState, remote: &str) -> Vec<&'a 
         }
         match source_ref(state, text) {
             Some(Source::Ref(name)) if !matches!(text, "HEAD" | "@") => {
-                applied.extend(selected_mapping(&all, &name));
+                applied.extend(
+                    all.iter()
+                        .copied()
+                        .filter(|mapping| may_map(mapping, &name)),
+                );
             }
             Some(_) | None => return all,
         }
@@ -2160,24 +2164,17 @@ fn mappings<'a>(parsed: &Parsed, state: &'a PushState, remote: &str) -> Vec<&'a 
     applied
 }
 
-/// Returns the push mapping git applies to a local ref, as `query_refspecs` selects it: the
-/// first, in order, that has a destination and whose source is the ref's full name or a
-/// pattern that matches it, unless a negative mapping, `^SOURCE`, matches the ref.
-fn selected_mapping<'a>(mappings: &[&'a str], name: &str) -> Option<&'a str> {
-    let negated = mappings
-        .iter()
-        .filter_map(|mapping| mapping.strip_prefix('^'))
-        .any(|source| matches_ref(source, name));
-    if negated {
-        return None;
-    }
-    mappings.iter().copied().find(|mapping| {
-        !mapping.starts_with('^')
-            && mapping
-                .trim_start_matches('+')
-                .split_once(':')
-                .is_some_and(|(source, _)| matches_ref(source, name))
-    })
+/// Returns whether a push mapping, such as `+refs/heads/feat:refs/heads/main` or
+/// `refs/heads/*:refs/for/*`, may apply to a local ref. git splits a mapping at its last colon
+/// and takes the first that matches, unless a negative mapping rules the ref out; a source that
+/// is no full name, and a negative mapping, count as matching, so that no mapping git may take
+/// is missed.
+fn may_map(mapping: &str, name: &str) -> bool {
+    let mapping = mapping.trim_start_matches('+');
+    let source = mapping
+        .rsplit_once(':')
+        .map_or(mapping, |(source, _)| source);
+    !source.starts_with("refs/") || matches_ref(source, name)
 }
 
 /// Returns whether a refspec source, a full name or a pattern with one `*`, matches a ref.
@@ -2544,7 +2541,7 @@ fn pinned_lease(parsed: &Parsed, state: Option<&PushState>, remote: Option<&str>
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{CONFIG, behavior, selected_mapping};
+    use super::{CONFIG, behavior, may_map};
     use crate::execution::{Arg, Stream};
 
     /// Returns the keys a git argv sets, as `git.config` lists them.
@@ -2588,25 +2585,16 @@ mod tests {
         assert_eq!(config(&["status"], &["GIT_CONFIG_KEY_0"]), None);
     }
 
-    /// git maps a ref through the first mapping with a destination whose source is its full name
-    /// or a pattern that matches it, and through none when a negative mapping matches it.
+    /// A mapping may apply to a ref when its source, read up to the last colon, is the ref's full
+    /// name or a pattern that matches it, or is no full name.
     #[test]
-    fn a_ref_takes_the_first_mapping_that_matches() {
+    fn a_mapping_may_map_a_ref() {
         let feat = "refs/heads/feat";
-        let first = [
-            "refs/heads/feat:refs/heads/review",
-            "+refs/heads/*:refs/heads/*",
-        ];
-        assert_eq!(selected_mapping(&first, feat), Some(first[0]));
-        let pattern = ["+refs/heads/*:refs/heads/*"];
-        assert_eq!(selected_mapping(&pattern, feat), Some(pattern[0]));
-        assert_eq!(selected_mapping(&["+feat:refs/heads/main"], feat), None);
-        assert_eq!(selected_mapping(&["+refs/heads/feat"], feat), None);
-        let negated = ["+refs/heads/*:refs/heads/*", "^refs/heads/feat"];
-        assert_eq!(selected_mapping(&negated, feat), None);
-        assert_eq!(
-            selected_mapping(&negated, "refs/heads/review"),
-            Some(negated[0])
-        );
+        assert!(may_map("+refs/heads/feat:refs/heads/main", feat));
+        assert!(may_map("refs/heads/*:refs/for/*", feat));
+        assert!(may_map("+feat:refs/heads/main", feat));
+        assert!(may_map("^refs/heads/feat", feat));
+        assert!(!may_map("+refs/heads/review:refs/heads/main", feat));
+        assert!(!may_map("refs/heads/feat:docs:refs/artifacts/docs", feat));
     }
 }
