@@ -4289,12 +4289,20 @@ fn a_shell_with_noexec_runs_nothing() -> Result<()> {
 
         [fixture]
         executables = ["/usr/bin/git", "/usr/bin/bash", "/usr/bin/sh", "/usr/bin/zsh"]
-        paths = ["/w/script.sh"]
+        paths = ["/w/script.sh", "/w/noexec", "/w/guarded.sh"]
+
+        [let]
+        guarded = ["/w/guarded.sh"]
 
         [[rule]]
         command = "*"
         when = "read_only"
         then = "allow"
+
+        [[rule]]
+        access = "read"
+        when = "inside(guarded)"
+        then = "deny"
 
         [[rule]]
         command = "*"
@@ -4304,11 +4312,21 @@ fn a_shell_with_noexec_runs_nothing() -> Result<()> {
     for (command, expected) in [
         ("git show HEAD~1:scripts/build.sh | bash -n", Allow),
         ("bash -n <(git show HEAD:install.sh)", Allow),
-        ("git show HEAD:install.sh | bash -n -c 'rm -rf ~'", Allow),
+        ("bash -n -c 'rm -rf ~'", Allow),
+        ("bash -c -n 'rm -rf ~'", Allow),
+        // The script is read, not left out.
+        ("bash -n guarded.sh", Deny),
         ("bash -n script.sh", Allow),
         ("sh -o noexec script.sh", Allow),
         ("zsh -n script.sh", Allow),
         ("zsh --no_exec script.sh", Allow),
+        ("zsh --no-exec script.sh", Allow),
+        ("zsh -o NO_EXEC script.sh", Allow),
+        // `-noexec` is `-n` and then `-o exec`, and `noexec` alone is a script.
+        ("zsh -noexec script.sh", Unknown),
+        ("zsh noexec", Defer),
+        // bash and sh spell the option only as `noexec`.
+        ("bash -o NO_EXEC script.sh", Unknown),
         ("git show HEAD:install.sh | bash", Ask),
         // bash ignores `-n` in an interactive shell, and `+n` turns it off.
         ("bash -i -n script.sh", Unknown),

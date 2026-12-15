@@ -68,8 +68,7 @@ struct ShellOptions {
 /// then runs code the command makes.
 fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'static str, Truth)> {
     let mut options = ShellOptions::default();
-    let mut index = 0;
-    while let Some(arg) = args.get(index) {
+    while let Some(arg) = args.get(options.index) {
         let Arg::Literal(text) = arg else {
             if may_be_option(arg) {
                 // After `-c` the word is the code, or more options before it.
@@ -84,17 +83,22 @@ fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'sta
         };
         match text.as_str() {
             "-" | "--" => {
-                index += 1;
+                options.index += 1;
                 break;
             }
             "--rcfile" | "--init-file" => {
-                options.startup_files.extend(args.get(index + 1).cloned());
-                index += 2;
+                options
+                    .startup_files
+                    .extend(args.get(options.index + 1).cloned());
+                options.index += 2;
                 continue;
             }
             "--login" => options.startup = true,
             "--noprofile" | "--norc" | "--verbose" | "--version" | "--help" | "--noediting" => {}
-            text if *dialect == Dialect::Zsh && is_noexec(text.trim_start_matches('-')) => {
+            text if text
+                .strip_prefix("--")
+                .is_some_and(|name| *dialect == Dialect::Zsh && is_noexec(name, dialect)) =>
+            {
                 options.noexec = true;
             }
             text if text.starts_with("--") => {
@@ -115,9 +119,9 @@ fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'sta
                         'n' if !matches!(dialect, Dialect::Unmodeled(_)) => options.noexec = enable,
                         'l' if enable => options.startup = true,
                         'o' | 'O' => {
-                            index += 1;
-                            let plain = match args.get(index).and_then(Arg::literal) {
-                                Some(name) if option == 'o' && is_noexec(name) => {
+                            options.index += 1;
+                            let plain = match args.get(options.index).and_then(Arg::literal) {
+                                Some(name) if option == 'o' && is_noexec(name, dialect) => {
                                     options.noexec = enable;
                                     true
                                 }
@@ -139,9 +143,8 @@ fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'sta
             }
             _ => break,
         }
-        index += 1;
+        options.index += 1;
     }
-    options.index = index;
     Ok(options)
 }
 
@@ -167,7 +170,7 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
         index,
     } = options;
     let operands = args.get(index..).unwrap_or_default();
-    // bash ignores `-n` in an interactive shell.
+    // An interactive shell runs its startup files, and may ignore `-n`.
     let noexec = noexec && !interactive;
     let mut behavior =
         Behavior::nothing().on_each(EffectKind::Execute, &startup_files, Recursion::No);
@@ -232,10 +235,14 @@ fn may_be_option(arg: &Arg) -> bool {
     }
 }
 
-/// Returns whether a `-o` option or zsh's long option is `noexec`, which zsh spells in any case
-/// and with underscores, as `NO_EXEC`.
-fn is_noexec(name: &str) -> bool {
-    name.to_lowercase().replace('_', "") == "noexec"
+/// Returns whether a `-o` option or zsh's long option is `noexec`: as bash and sh spell it, or
+/// in zsh in any case and with any underscores or dashes, as `NO_EXEC` and `--no-exec`.
+fn is_noexec(name: &str, dialect: &Dialect) -> bool {
+    match dialect {
+        Dialect::Zsh => name.to_lowercase().replace(['_', '-'], "") == "noexec",
+        Dialect::Bash | Dialect::Sh => name == "noexec",
+        Dialect::Unmodeled(_) => false,
+    }
 }
 
 /// Returns whether a single-letter shell option, for the shell or for `set`, only traces, stops
