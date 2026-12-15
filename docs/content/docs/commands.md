@@ -113,7 +113,8 @@ hellnah trusts it not to. Each is unknown wherever the command and the repositor
   own refs;
 - a source that is no single local ref, which may be an object id, the all-zero one included,
   which deletes;
-- `--all`, `--tags`, `--mirror`, `--prune`, `--follow-tags`, wildcards, submodule pushes, a
+- `--all`, `--tags`, `--mirror`, `--prune`, `--follow-tags` or `push.followTags` unless the
+  last of `--follow-tags` and `--no-follow-tags` turns it off, wildcards, submodule pushes, a
   push mapping git applies, and a branch named alone with `push.default=upstream`. git applies a
   remote's push mappings to a push that names no refspec and gives no `--all` or `--tags`, and
   to a local ref named alone, without `:`, that a mapping's source matches; never to

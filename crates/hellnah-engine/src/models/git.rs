@@ -2367,11 +2367,14 @@ fn requested(
         value.is_some_and(|value| !matches!(value, "false" | "no" | "off" | "0"))
     };
     // These push refs the command does not name, or map the ones it does.
-    let enumerates = ["all", "mirror", "tags", "prune", "follow-tags"]
+    let enumerates = ["all", "mirror", "tags", "prune"]
         .iter()
         .any(|name| parsed.has(name));
+    let follows_tags = parsed
+        .switch("follow-tags")
+        .unwrap_or_else(|| enabled(state.value("push.followTags")));
     let configured = enabled(state.value(&format!("remote.{remote}.mirror")))
-        || enabled(state.value("push.followTags"))
+        || follows_tags
         || !mappings(parsed, state, remote).is_empty();
     if enumerates || configured || recurses(parsed, state) {
         return None;

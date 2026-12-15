@@ -185,16 +185,18 @@ impl Parsed {
 
     /// Returns whether the last spelling of the option `name` turns it on.
     pub(crate) fn has(&self, name: &str) -> bool {
-        self.items
-            .iter()
-            .rev()
-            .find_map(|item| match item {
-                Item::Flag {
-                    option, negated, ..
-                } if option.is(name) => Some(!negated),
-                Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => None,
-            })
-            .unwrap_or(false)
+        self.switch(name).unwrap_or(false)
+    }
+
+    /// Returns whether the last spelling of the option `name` turns it on or, as `--no-name`
+    /// does, off, or `None` when the argv does not spell it.
+    pub(crate) fn switch(&self, name: &str) -> Option<bool> {
+        self.items.iter().rev().find_map(|item| match item {
+            Item::Flag {
+                option, negated, ..
+            } if option.is(name) => Some(!negated),
+            Item::Flag { .. } | Item::Operand(_) | Item::EndOfOptions => None,
+        })
     }
 
     /// Returns how many times the option `name` is turned on, as `-uu` gives `u` twice.
