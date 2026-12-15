@@ -484,3 +484,28 @@ pub(crate) fn dedup(states: &mut Vec<State>) {
     states.sort();
     states.dedup();
 }
+
+/// Merges states that differ only in the files their paths changed, keeping a state that
+/// changed none apart, so that a point holds fewer paths at the cost of knowing which path
+/// changed which file.
+pub(crate) fn merge_changes(states: Vec<State>) -> Vec<State> {
+    let mut merged: Vec<(State, Changes)> = Vec::new();
+    for mut state in states {
+        let changes = std::mem::take(&mut state.changes);
+        let unchanged = changes == Changes::default();
+        let same = merged
+            .iter_mut()
+            .find(|(shell, kept)| *shell == state && (*kept == Changes::default()) == unchanged);
+        match same {
+            Some((_, kept)) => kept.merge(&changes),
+            None => merged.push((state, changes)),
+        }
+    }
+    merged
+        .into_iter()
+        .map(|(mut state, changes)| {
+            state.changes = changes;
+            state
+        })
+        .collect()
+}
