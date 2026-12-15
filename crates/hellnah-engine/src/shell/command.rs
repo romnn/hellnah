@@ -1187,6 +1187,9 @@ impl Walker<'_, '_> {
                 } else {
                     // The program hands the `PWD` it received to the shells it starts.
                     child_state.set_var("PWD", self.exported_pwd(state));
+                    if let Some(oldpwd) = exported_oldpwd(state) {
+                        child_state.set_var("OLDPWD", oldpwd);
+                    }
                 }
                 self.depth += 1;
                 let path_unknown = self.path_unknown;
@@ -1244,6 +1247,8 @@ impl Walker<'_, '_> {
             }
             if spawn.environment_unknown {
                 child_state.clobber_vars();
+            } else if let Some(oldpwd) = exported_oldpwd(state) {
+                child_state.set_var("OLDPWD", oldpwd);
             }
             let path_unknown = self.path_unknown;
             self.path_unknown |= spawn.own_path;
@@ -1512,6 +1517,17 @@ impl ProgramRun {
         };
         (outcomes, self.stdout)
     }
+}
+
+/// Returns the `OLDPWD` a shell hands its children in place of the one it started with: the
+/// one its `cd` set, or none after `unset`; a `cd` after that sets it in bash alone, but in
+/// zsh and dash exports it too, so it is unknown.
+fn exported_oldpwd(state: &State) -> Option<Value> {
+    let value = state.assigned("OLDPWD");
+    if state.unexported("OLDPWD") && value != Some(Value::Unset) {
+        return Some(Value::Unknown);
+    }
+    value
 }
 
 /// Records the paths effects may have changed.
