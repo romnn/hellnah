@@ -20,7 +20,7 @@ use std::sync::{Arc, LazyLock};
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse};
 use super::published::{self, Cleanup, Published};
-use super::{Behavior, Child, fallback, git, literal};
+use super::{Behavior, Child, RepositoryChange, fallback, git, literal};
 use crate::execution::{Arg, EffectKind, GhEnvironment, Recursion, Stream, Subcommand};
 use crate::repo::PushState;
 use crate::truth::Truth;
@@ -126,7 +126,7 @@ fn dispatches(args: &[Arg], words: &[&str], partial: bool) -> bool {
 pub(super) fn behavior(args: &[Arg], stdin: &Stream) -> Behavior {
     Behavior {
         path_git: true,
-        changes_repositories: true,
+        repository_change: Some(RepositoryChange::Any),
         ..command(args, stdin)
     }
 }

@@ -34,7 +34,7 @@ pub struct PushState {
     /// The settings that bear on a push, in the order git reads them, repeated keys included.
     pub(crate) config: Vec<(String, String)>,
     /// Local refs, each with the ref it points to when it is symbolic: at least those a source
-    /// of the push may name and every remote's `HEAD`.
+    /// of the push may name, `HEAD`'s branch and every remote's `HEAD`.
     pub(crate) refs: Vec<(String, Option<String>)>,
     /// How many hex digits a full object id has in the repository's storage format.
     pub(crate) id_length: usize,
@@ -194,11 +194,13 @@ pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option
         (1, _) => Vec::new(),
         _ => return None,
     };
+    // `HEAD`'s own branch too, so that its absence shows an unborn `HEAD`.
     let mut args = vec![
         "for-each-ref".to_owned(),
         "--format=%(refname)%00%(symref)".to_owned(),
         "refs/remotes/*/HEAD".to_owned(),
     ];
+    args.extend(head.clone());
     for name in names {
         for prefix in ["refs/", "refs/tags/", "refs/heads/", "refs/remotes/"] {
             args.push(format!("{prefix}{name}"));

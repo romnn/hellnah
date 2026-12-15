@@ -143,3 +143,21 @@ examples = [
   # A lease of unknown text may name the full id the branch had, as after a rebase.
   { command = "git push --force-with-lease=\"refs/heads/topic:$(git rev-parse origin/topic)\" origin topic:topic", expect = "ask" },
 ]
+
+# A commit changes nothing a push reads, so the push keeps the repository's facts.
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.paths = ["/w/src/main.rs"]
+fixture.executables = ["/usr/bin/git"]
+fixture.repositories = [
+  { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+]
+examples = [
+  { command = "git add -A && git commit -qm 'fix: x' && git push -u origin feat", expect = "harness" },
+  { command = "git commit -am 'fix: x' && git push --force-with-lease=feat:0123456789abcdef0123456789abcdef01234567 origin feat", expect = "harness" },
+  { command = "git add -A && git commit -qm 'fix: x' && git push --force origin feat", expect = "deny" },
+  { command = "git checkout main && git push --force-with-lease=main:0123456789abcdef0123456789abcdef01234567 origin main", expect = "ask" },
+]

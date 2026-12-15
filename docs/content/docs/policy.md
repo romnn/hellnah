@@ -354,8 +354,9 @@ lists every name and predicate it may use, with its type and the calls that prov
   subcommand but `init`, `clone`, `version` and `help`, which act on no repository they find. git
   itself reports them, read-only, and only a git that `programs` covers is asked. They are unknown
   after a change an earlier step's words name, or a git or gh call earlier in the command that
-  does more than read, as in `git checkout main && git push`, and when an option or a `GIT_*`
-  variable points git elsewhere;
+  does more than read, as in `git checkout main && git push`, but not after `git add` or
+  `git commit`, which change none of it, and when an option or a `GIT_*` variable points git
+  elsewhere;
 - `git.config`, the config keys a git call sets, and `git.env`, the variables the command line sets
   for it, both lists of strings, which [Commands]({{< ref "commands.md#facts" >}}) describes;
 - `gh.repo` for `gh pr merge` and `git.repo` for `git push`, the github.com repository the call

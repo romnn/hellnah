@@ -72,9 +72,9 @@ pub(crate) struct Behavior {
     /// The directory, relative to the working directory, whose repository a git call acts on,
     /// or `None` when the call names its repository otherwise or is no git call.
     pub(crate) repository: Option<Arg>,
-    /// Whether the call is a git or gh call, which may change a repository's state beyond the
-    /// paths it names unless it only reads.
-    pub(crate) changes_repositories: bool,
+    /// What a git or gh call may change of a repository's state beyond the paths it names,
+    /// unless it only reads, or `None` for any other program.
+    pub(crate) repository_change: Option<RepositoryChange>,
     /// Whether the call changes state that neither its effects nor its children show, such as a
     /// commit or a merged pull request.
     ///
@@ -126,7 +126,7 @@ impl Behavior {
                 words: 0,
             },
             repository: None,
-            changes_repositories: false,
+            repository_change: None,
             other_changes: Truth::Unknown,
             path_git: false,
             published: Vec::new(),
@@ -482,6 +482,17 @@ pub(crate) fn unread(args: &[Arg]) -> Behavior {
     }
 }
 
+/// What a git or gh call may change of the repository state a later step reads: the name
+/// `HEAD` gives, the config, the names of refs, rebase state and checkouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RepositoryChange {
+    /// None of it, as `git add` changes only the index.
+    Nothing,
+    /// The branch an unborn `HEAD` names, which a commit makes.
+    HeadBranch,
+    /// Anything.
+    Any,
+}
 /// The effects of a program the model cannot read: an unknown effect on every path its words
 /// may name, and on that path alone, since only a model knows that a program walks a tree.
 ///

@@ -21,7 +21,7 @@ use crate::repo::PushState;
 use std::sync::LazyLock;
 
 use super::published::{self, Cleanup, Published};
-use super::{Behavior, Child, climbs_after_a_name, fallback, join, literal};
+use super::{Behavior, Child, RepositoryChange, climbs_after_a_name, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
 use crate::truth::Truth;
 
@@ -135,22 +135,26 @@ fn stash(args: &[Arg]) -> Behavior {
     if paths.first().and_then(Arg::literal) == Some("--") {
         paths.remove(0);
     }
-    on_pathspecs(parsed, paths)
+    on_pathspecs(parsed, paths, EffectKind::Unknown)
 }
 
-/// What a command that acts on its pathspecs does with options it read: an unknown effect on
-/// each of `paths`, and with `--pathspec-from-file` on the file it names, unless `-` names
-/// stdin, and on the unknown paths that file lists.
-fn on_pathspecs(parsed: Parsed, mut paths: Vec<Arg>) -> Behavior {
+/// What a command that acts on its pathspecs does with options it read: an effect of `kind` on
+/// each of `paths`, a symlink itself rather than its target, as git stages a link, and with
+/// `--pathspec-from-file` on the file it names, unless `-` names stdin, and on the unknown paths
+/// that file lists.
+fn on_pathspecs(parsed: Parsed, mut paths: Vec<Arg>, kind: EffectKind) -> Behavior {
+    let mut lists = Vec::new();
     for file in parsed.values("pathspec-from-file") {
         if file.literal() != Some("-") {
-            paths.push(file.clone());
+            lists.push(file.clone());
         }
         paths.push(Arg::unknown());
     }
     Behavior {
         options: Reading::Known(vec![parsed]),
-        ..Behavior::nothing().on_each(EffectKind::Unknown, &paths, Recursion::No)
+        ..Behavior::nothing()
+            .on_each_link(kind, &paths, Recursion::No)
+            .on_each(kind, &lists, Recursion::No)
     }
 }
 
@@ -261,7 +265,7 @@ pub(super) fn behavior(
     }
     let config = keys_set(&behavior, args, assigned, exported);
     behavior.lists = vec![(CONFIG, config), (ENV, Some(assigned.to_vec()))];
-    behavior.changes_repositories = true;
+    behavior.repository_change = Some(behavior.repository_change.unwrap_or(RepositoryChange::Any));
     behavior
 }
 
@@ -446,6 +450,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     let rest = args.get(index..).unwrap_or_default();
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, facts) = run_subcommand(&command, rest);
+    behavior.repository_change = Some(repository_change(&command, &behavior.options));
     behavior.published = message_field(&command, &behavior.options, &globals, stdin);
     behavior.leading = Leading {
         options: Parsed {
@@ -468,6 +473,23 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     behavior.subcommand = subcommand;
     behavior.facts = facts;
     behavior
+}
+
+/// Returns what a subcommand may change of the repository state a later step reads, from its
+/// reading of its options: `git add` none of it, unless `--edit` hands the patch to an editor,
+/// and `git commit` the branch an unborn `HEAD` names.
+fn repository_change(command: &str, options: &Reading) -> RepositoryChange {
+    let Reading::Known(readings) = options else {
+        return RepositoryChange::Any;
+    };
+    if readings.iter().any(Parsed::uncertain) {
+        return RepositoryChange::Any;
+    }
+    match command {
+        "add" if !readings.iter().any(|parsed| parsed.has("edit")) => RepositoryChange::Nothing,
+        "commit" => RepositoryChange::HeadBranch,
+        _ => RepositoryChange::Any,
+    }
 }
 
 /// Returns a word before git's subcommand as the word, its name and the value attached to a
@@ -577,7 +599,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "add" => (add(rest), Vec::new()),
         "stash" => (stash(rest), Vec::new()),
         "branch" => branch(rest),
-        "commit" => (read_with(rest, COMMIT), Vec::new()),
+        "commit" => (commit(rest), Vec::new()),
         "tag" => (read_with(rest, TAG), Vec::new()),
         "rebase" => (read_naming_programs(rest, REBASE), Vec::new()),
         "merge" => (read_naming_programs(rest, MERGE), Vec::new()),
@@ -1270,7 +1292,32 @@ fn add(args: &[Arg]) -> Behavior {
         return unread(parsed);
     }
     let paths = parsed.operands().into_iter().cloned().collect();
-    on_pathspecs(parsed, paths)
+    // `--intent-to-add` records a path without reading what it holds.
+    let kind = if parsed.has("intent-to-add") {
+        EffectKind::Unknown
+    } else {
+        EffectKind::Read
+    };
+    on_pathspecs(parsed, paths, kind)
+}
+
+/// What `git commit` does with paths: it reads its pathspecs and the message and template files
+/// it names, all but stdin.
+fn commit(args: &[Arg]) -> Behavior {
+    let parsed = git_parse(args, COMMIT);
+    if parsed.uncertain() {
+        return unread(parsed);
+    }
+    let paths = parsed.operands().into_iter().cloned().collect();
+    // `-F -` reads the message from stdin, while `-t -` names a file.
+    let files: Vec<Arg> = parsed
+        .values("file")
+        .into_iter()
+        .filter(|file| file.literal() != Some("-"))
+        .chain(parsed.values("template"))
+        .cloned()
+        .collect();
+    on_pathspecs(parsed, paths, EffectKind::Read).on_each(EffectKind::Read, &files, Recursion::No)
 }
 
 /// The options of `git branch`, from git 2.56, its hidden one included.
@@ -2587,6 +2634,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::{CONFIG, behavior, selected_mapping};
+    use crate::execution::EffectKind;
     use crate::execution::{Arg, Stream};
 
     /// Returns the keys a git argv sets, as `git.config` lists them.
@@ -2647,5 +2695,36 @@ mod tests {
         );
         assert_eq!(select(&["^refs/heads/feat", wildcard]), Some(wildcard));
         assert_eq!(select(&["+refs/heads/review:refs/heads/main"]), None);
+    }
+
+    /// `git add` and `git commit` read the paths their pathspecs name, a symlink itself, and
+    /// commit's message and template files; `--intent-to-add` reads no content, and `-F -` is
+    /// stdin while `-t -` is a file.
+    #[test]
+    fn add_and_commit_read_their_paths() {
+        let effects = |words: &[&str]| {
+            let args: Vec<Arg> = words
+                .iter()
+                .map(|word| Arg::Literal((*word).to_owned()))
+                .collect();
+            behavior(&args, &Stream::Unknown, &[], &BTreeSet::new())
+                .effects
+                .iter()
+                .map(|effect| {
+                    let path = effect.path.literal().unwrap_or("?").to_owned();
+                    (effect.kind, path, effect.follow)
+                })
+                .collect::<Vec<_>>()
+        };
+        let read = |path: &str, follow| (EffectKind::Read, path.to_owned(), follow);
+        assert_eq!(effects(&["add", "a"]), vec![read("a", false)]);
+        assert_eq!(
+            effects(&["add", "-N", "a"]),
+            vec![(EffectKind::Unknown, "a".to_owned(), false)]
+        );
+        assert_eq!(
+            effects(&["commit", "-m", "x", "-F", "-", "-t", "-", "--", "a"]),
+            vec![read("a", false), read("-", true)]
+        );
     }
 }

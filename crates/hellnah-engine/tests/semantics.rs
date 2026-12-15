@@ -1674,12 +1674,9 @@ fn git_calls_know_their_repository() -> Result<()> {
         ),
         ("git checkout main && git push", Decision::LetHarnessDecide),
         ("git switch main && git push", Decision::LetHarnessDecide),
-        ("git commit -m x && git push", Decision::LetHarnessDecide),
+        ("git commit -m x && git push", Decision::Allow),
         ("git stash && git push", Decision::LetHarnessDecide),
-        (
-            "git commit --amend --no-edit && git push",
-            Decision::LetHarnessDecide,
-        ),
+        ("git commit --amend --no-edit && git push", Decision::Allow),
         ("cargo build && git push", Decision::LetHarnessDecide),
         ("echo x > notes.txt; git push", Decision::LetHarnessDecide),
         // Steps that run at once are read in the order they are written (ADR 20, X3).
@@ -1854,6 +1851,7 @@ fn git_push_says_what_it_updates() -> Result<()> {
           { worktree = "/t", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "push.followTags" = "true" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
           { worktree = "/p", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+feat:refs/heads/main" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
           { worktree = "/q", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+refs/heads/*:refs/heads/*" }, refs = ["refs/heads/feat", "refs/remotes/feat", "refs/heads/both", "refs/tags/both", "refs/heads/stash", "refs/stash", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/b", head = "refs/heads/new", config = { "remote.origin.url" = "o" }, refs = ["refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
           { worktree = "/x", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.mirror" = "FALSE" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
         ]
 
@@ -1933,6 +1931,21 @@ fn git_push_says_what_it_updates() -> Result<()> {
         ("git -C /m push", Decision::AlwaysDeny),
         // `upstream` maps only a word that names one local ref.
         ("git -C /u push -u origin HEAD", Decision::Allow),
+        // A commit changes nothing a push reads, but on an unborn `HEAD` it may make the branch
+        // or fail; no rule here covers the commit itself, which leaves it to the harness.
+        (
+            "git add -A && git commit -qm x && git push -u origin feat",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "git add -A && git commit -qm x && git push origin main",
+            Decision::AskUser,
+        ),
+        ("git -C /b push -u origin new", Decision::AskUser),
+        (
+            "git -C /b commit -m init && git -C /b push -u origin new",
+            Decision::AskUser,
+        ),
         // git maps only a word that names one local ref, and pushes any other as written.
         ("git -C /m push -u origin HEAD", Decision::Allow),
         ("git -C /m push origin @", Decision::AskUser),
@@ -4795,12 +4808,12 @@ fn models_read_their_own_options() -> Result<()> {
         then = "allow"
 
         [[rule]]
-        access = "unknown"
+        access = ["read", "unknown"]
         when = "inside(dashed)"
         then = "deny"
 
         [[rule]]
-        access = "unknown"
+        access = ["read", "unknown"]
         when = "inside(stashed)"
         then = "ask"
     "#})?;

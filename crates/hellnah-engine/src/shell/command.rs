@@ -15,7 +15,9 @@ use crate::execution::{
 use crate::fs::{Entry, FsView};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
-use crate::models::{self, Child, ChildCwd, EffectSpec, Invocation, Link, Shell, Spawn, fallback};
+use crate::models::{
+    self, Child, ChildCwd, EffectSpec, Invocation, Link, RepositoryChange, Shell, Spawn, fallback,
+};
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -891,9 +893,13 @@ impl Walker<'_, '_> {
         let read_only = behavior.read_only().and(unset);
         facts.push((models::READ_ONLY, read_only));
         // Only the git or gh a model describes, called as it reads, is known to leave a
-        // repository as it was when it only reads.
-        let changes_repositories =
-            behavior.changes_repositories && !(vouched && read_only == Truth::Yes);
+        // repository as it was when it only reads, or to change only what the model says.
+        let repository_change = match behavior.repository_change {
+            Some(_) if vouched && read_only == Truth::Yes => None,
+            Some(change) if vouched => Some(change),
+            Some(_) => Some(RepositoryChange::Any),
+            None => None,
+        };
         let effects = self.resolve_all(&state, &specs);
         let program = Program {
             name: name.to_owned(),
@@ -929,8 +935,10 @@ impl Walker<'_, '_> {
         record_changes(&mut state, &effects, vouched);
         // A git or gh call that may do more than read may change a repository's state beyond
         // the paths it names, as `git checkout` rewrites the worktree.
-        if changes_repositories {
-            state.changes.change_repositories();
+        match repository_change {
+            Some(RepositoryChange::Any) => state.changes.change_repositories(),
+            Some(RepositoryChange::HeadBranch) => state.changes.commit(),
+            Some(RepositoryChange::Nothing) | None => {}
         }
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
