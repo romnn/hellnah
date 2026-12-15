@@ -3105,6 +3105,7 @@ fn upper_case_variables_stay_in_the_shell() -> Result<()> {
         (Dialect::Bash, "BASH_ENV"),
         (Dialect::Sh, "ENV"),
         (Dialect::Zsh, "STTY"),
+        (Dialect::Zsh, "MATCH"),
     ] {
         for (command, expected) in [
             ("S=/tmp/x; ls".to_owned(), Allow),
