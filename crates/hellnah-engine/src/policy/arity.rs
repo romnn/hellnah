@@ -12,7 +12,9 @@
 //! An argv is read once, front to back: an option is looked up at the prefix of command words
 //! read so far, and any other literal word is the next command word. The reading stops at an
 //! option the table does not list at that prefix, at `-` and `--`, which many programs read as
-//! the end of options, and at a word whose text is unknown; what follows is unread.
+//! the end of options, and at a word whose text is unknown; what follows is unread. A listed long
+//! option whose attached value is unknown text, as in `--file="$f"`, is one word, so the reading
+//! goes past it.
 
 use std::collections::BTreeMap;
 
@@ -32,8 +34,8 @@ struct Reading<'a> {
     /// The command words, in order.
     words: Vec<&'a str>,
     /// Each listed option it gives: its name in the table, the word that gave it, which holds
-    /// an attached value, and the value.
-    given: Vec<(&'a str, &'a str, Given)>,
+    /// an attached value of known text, and the value, if it takes one.
+    given: Vec<(&'a str, &'a str, Option<Arg>)>,
     /// The arguments from the first one the table could not read, empty when it read them all.
     rest: &'a [Arg],
 }
@@ -101,22 +103,17 @@ impl Arities {
         }
         let reading = self.read(program, args);
         // A spelling `--name=value` gives the option with that value, however it was written.
-        let met = Truth::any(reading.given.iter().flat_map(|(name, word, given)| {
+        let met = Truth::any(reading.given.iter().flat_map(|(name, word, value)| {
             spellings.iter().map(move |spelling| {
                 let spelling = spelling.as_ref();
                 if [*name, *word].contains(&spelling) {
                     return Truth::Yes;
                 }
-                match (spelling.split_once('='), given) {
-                    (Some((option, wanted)), Given::Text(value))
+                match (spelling.split_once('='), value) {
+                    (Some((option, wanted)), Some(value))
                         if option.starts_with("--") && option == *name =>
                     {
-                        Truth::from_bool(value == wanted)
-                    }
-                    (Some((option, _)), Given::Unknown)
-                        if option.starts_with("--") && option == *name =>
-                    {
-                        Truth::Unknown
+                        options::is_value(value, wanted)
                     }
                     _ => Truth::No,
                 }
@@ -139,11 +136,15 @@ impl Arities {
         let occurrences = reading
             .given
             .into_iter()
-            .map(|(name, word, given)| Occurrence {
+            .map(|(name, word, value)| Occurrence {
                 name: name.to_owned(),
                 key: name.to_owned(),
                 spellings: vec![name.to_owned(), word.to_owned()],
-                given,
+                given: match value {
+                    None => Given::Switch,
+                    Some(Arg::Literal(text)) => Given::Text(text),
+                    Some(_) => Given::Unknown,
+                },
                 leading: false,
             })
             .collect();
@@ -175,8 +176,13 @@ impl Arities {
                 rest: args.get(index..).unwrap_or_default(),
                 ..reading
             };
-            let Arg::Literal(text) = arg else {
-                return stop(reading);
+            let (text, known) = match arg {
+                Arg::Literal(text) => (text.as_str(), true),
+                Arg::Unknown {
+                    prefix,
+                    one_word: true,
+                } if prefix.starts_with("--") && prefix.contains('=') => (prefix.as_str(), false),
+                Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => return stop(reading),
             };
             if text == "--" || text == "-" {
                 return stop(reading);
@@ -190,30 +196,36 @@ impl Arities {
                 .chain(reading.words.iter().copied())
                 .map(str::to_owned)
                 .collect();
+            if let Some((name, value)) = text.split_once('=')
+                && self.arity(&prefix, name) == Some(1)
+            {
+                let (word, value) = if known {
+                    (text, Arg::Literal(value.to_owned()))
+                } else {
+                    let value = Arg::Unknown {
+                        prefix: value.to_owned(),
+                        one_word: true,
+                    };
+                    (name, value)
+                };
+                reading.given.push((name, word, Some(value)));
+                index += 1;
+                continue;
+            }
             match self.arity(&prefix, text) {
                 Some(0) => {
-                    reading.given.push((text, text, Given::Switch));
+                    reading.given.push((text, text, None));
                     index += 1;
                 }
                 // A value whose text is unknown may be no word or several, unless it is one.
-                Some(_) if args.get(index + 1).is_some_and(Arg::is_one_word) => {
-                    let value = match args.get(index + 1) {
-                        Some(Arg::Literal(value)) => Given::Text(value.clone()),
-                        _ => Given::Unknown,
-                    };
-                    reading.given.push((text, text, value));
-                    index += 2;
-                }
-                Some(_) => return stop(reading),
-                None => match text.split_once('=') {
-                    Some((name, value)) if self.arity(&prefix, name) == Some(1) => {
-                        reading
-                            .given
-                            .push((name, text, Given::Text(value.to_owned())));
-                        index += 1;
+                Some(_) => match args.get(index + 1) {
+                    Some(value) if value.is_one_word() => {
+                        reading.given.push((text, text, Some(value.clone())));
+                        index += 2;
                     }
                     _ => return stop(reading),
                 },
+                None => return stop(reading),
             }
         }
         reading
@@ -338,6 +350,25 @@ mod tests {
             given("docker compose --file=p.yaml ps", "--file=p.yaml"),
             Some(Truth::Yes)
         );
+        let word = |text: &str| Arg::Literal(text.to_owned());
+        let unknown = |prefix: &str| Arg::Unknown {
+            prefix: prefix.to_owned(),
+            one_word: true,
+        };
+        for args in [
+            vec![
+                word("compose"),
+                word("--file"),
+                unknown("team-"),
+                word("config"),
+            ],
+            vec![word("compose"), unknown("--file=team-"), word("config")],
+        ] {
+            let given = |option: &str| arities().option("docker", &args, &[option]);
+            assert_eq!(given("--file=prod.yaml"), Some(Truth::No));
+            assert_eq!(given("--file=team-a.yaml"), Some(Truth::Unknown));
+            assert_eq!(given("--file"), Some(Truth::Yes));
+        }
         assert_eq!(given("kubectl get x --raw", "--raw"), None);
     }
 }
