@@ -109,9 +109,11 @@ A value hellnah cannot work out is unknown, as is a check that answers `unknown`
 `||` absorb it on either side as CEL specifies, so `false && unknown` is false. The load checks
 make sure only these unknowns reach this point, never a typo.
 
-An undecided rule asks if its subject is a `command` other than `"*"`, or a `tool`, and its `then`
-or `else` is `ask` or `deny` (#89): the program or tool the rule is about runs, and hellnah cannot
-tell which way the rule goes, so a person decides. Every other undecided rule gives no answer: a `"*"` or `access`
+An undecided rule asks if the call surely runs its subject, a `command` other than `"*"` or a
+`tool`, only its `when` is unknown, and a branch it may take is `ask` or `deny` (#89): the program
+or tool the rule is about runs, and hellnah cannot tell which way the rule goes, so a person
+decides. A rule whose subject the call may not run, such as `git push` for `git "$subcommand"`,
+gives no answer. Every other undecided rule gives no answer: a `"*"` or `access`
 rule asking from unknown would prompt for every `cat "$f"`, and 42% of logged calls had an
 unknown path.
 

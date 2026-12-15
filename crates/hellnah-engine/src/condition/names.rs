@@ -546,7 +546,7 @@ pub fn reference(program: Option<&str>) -> Vec<Reference> {
     }
     // The load takes `check()` in a rule of any kind.
     for written in ["check(name)", "check(program, argument, …)"] {
-        lines.push(line(written, Type::Bool.describe(), &rules(|_| true)));
+        lines.push(line(written, Type::Bool.describe(), "every rule"));
     }
     for &location in crate::policy::BUILT_IN_LOCATIONS
         .iter()

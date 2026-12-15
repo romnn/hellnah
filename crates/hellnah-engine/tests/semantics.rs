@@ -4904,25 +4904,19 @@ fn every_branch_needs_an_example() -> Result<()> {
         examples = [{ command = "gh api \"$endpoint\"", expect = "ask" }]
         "#,
     )?;
-    let problems: Vec<String> = policy
-        .check_examples()
-        .into_iter()
-        .map(|failure| failure.problem)
-        .collect();
+    let failures = policy.check_examples();
     expect_that!(
-        problems,
+        failures.iter().map(|failure| failure.problem.clone()).collect::<Vec<_>>(),
         elements_are![
             eq("no example surely reaches `then`"),
             eq("no example surely reaches `else`")
         ]
     );
     // A branch no example reaches names no call.
-    let shown: Vec<String> = policy
-        .check_examples()
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    expect_that!(shown, each(not(contains_substring("\"\""))));
+    expect_that!(
+        failures.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        each(not(contains_substring("\"\"")))
+    );
     Ok(())
 }
 

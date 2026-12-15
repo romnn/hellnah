@@ -276,7 +276,8 @@ const REPLACED_FIELDS: &[(&str, &str)] = &[
     (
         "match",
         "`match` and `not_match` are `examples` now: write each `match` entry as `{ command = \"…\", \
-         expect = \"…\" }` with the rule's own answer",
+         expect = \"…\" }` with the rule's own answer, or with the answer `hellnah test` gives for \
+         one that expected `unknown`",
     ),
     (
         "not_match",

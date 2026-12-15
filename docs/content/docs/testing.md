@@ -84,11 +84,13 @@ is one to add.
 ## Reading a failure
 
 A failing corpus case names its file and line, the call, what you expected, what the policy gave,
-and the reasons of the rules that decided it:
+and the reasons of the rules that decided it. The `app.toml` above, against a policy that holds
+only a rule on force pushes, prints:
 
 ```text
-corpus/app.toml:9: "git push -f origin main": expected deny, got ask ([git push] Force pushes rewrite history.)
-1 failures in the policy's examples and 3 corpus cases in 2 files
+corpus/app.toml:9: "cat .env": expected ask, got harness (no rule allows `cat .env` `cat` may run a file outside `programs`)
+corpus/app.toml:11: the read tool "/home/me/.ssh/id_ed25519": expected ask, got harness (no rule allows the `read` tool)
+2 failures in the policy's examples and 4 corpus cases in 1 files
 ```
 
 A rule's failing example names the file and the rule instead, and so does a branch of a rule that
