@@ -380,9 +380,11 @@ impl<'a> Walk<'a> {
             )
         })?;
         self.expect(&comprehension.iter_range, Type::Strings)?;
-        // A variable never hides a name or a namespace, so a name means the same everywhere in
-        // a condition. A predicate's name is free, since a call resolves it apart.
-        if names::is_name(&comprehension.iter_var) {
+        // A variable never hides a name, a namespace, a `[let]` list or an enclosing macro's
+        // variable, so a name means the same everywhere in a condition. A predicate's name is
+        // free, since a call resolves it apart.
+        let var = &comprehension.iter_var;
+        if names::is_name(var) || self.lets.contains_key(var) || self.locals.contains(var) {
             return Err(reject(
                 node,
                 format!(
