@@ -203,9 +203,7 @@ either does not load. An effect touches several paths: the name as written, the 
 and what is below it for a recursive effect. `inside()` holds when any of them is in a location,
 and `outside()` when any of them is in none, so both err toward the rule. A link in the workspace
 to `/etc` is both inside and outside it: `rm etc-link/hosts` deletes `/etc/hosts`, which
-`outside(workspace)` catches and `!inside(workspace)` would miss. Write `outside(workspace)` for a
-path outside the workspace, and `inside(secrets) && outside(fixtures)` for secrets other than the
-fixtures.
+`outside(workspace)` catches and `!inside(workspace)` would miss.
 
 Access rules cover the files a tool names too: Claude Code's `Read` reads its file, `Write`, `Edit`,
 `MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory,

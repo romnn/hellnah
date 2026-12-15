@@ -295,30 +295,26 @@ fn conditions_outside_the_subset_do_not_load() {
 #[gtest]
 fn negated_locations_do_not_load() {
     let access = Subject::Access(vec![EffectKind::Write]);
-    for (source, message) in [
-        (
-            "!inside(workspace)",
-            "`!inside(workspace)` holds only when nothing the call touches is in `workspace`; to \
-             match a path outside it, write `outside(workspace)`",
-        ),
-        (
-            "!outside(workspace, tmp)",
-            "`!outside(workspace, tmp)` holds only when everything the call touches is in \
-             `workspace` or `tmp`; to match a path inside it, write `inside(workspace, tmp)`",
-        ),
-        ("!(inside(workspace))", "`!inside(workspace)`"),
-        ("!(!inside(workspace))", "`!inside(workspace)`"),
-        ("!(outside(tmp) || inside(workspace))", "`!outside(tmp)`"),
+    for (source, advice) in [
+        ("!inside(workspace)", "write `outside()`"),
+        ("!outside(workspace, tmp)", "write `inside()`"),
+        ("!(inside(workspace))", "write `outside()`"),
+        ("!(!inside(workspace))", "write `outside()`"),
+        ("!(outside(tmp) || inside(workspace))", "write `inside()`"),
     ] {
         expect_that!(
             refused(source, &access).message,
-            starts_with(message),
+            ends_with(advice),
             "for {source:?}"
         );
     }
     // Written without the negation, both load; CEL reads `!!x` as `x`.
     for source in ["inside(workspace) && outside(tmp)", "!!inside(workspace)"] {
-        expect_that!(refused(source, &access).message, ends_with("loaded"), "for {source:?}");
+        expect_that!(
+            refused(source, &access).message,
+            ends_with("loaded"),
+            "for {source:?}"
+        );
     }
 }
 

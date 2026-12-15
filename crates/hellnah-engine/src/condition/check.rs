@@ -247,7 +247,7 @@ impl<'a> Walk<'a> {
             ));
         }
         if self.negations > 0 && predicate.takes_locations() {
-            return Err(reject(node, negated(predicate, arguments)));
+            return Err(reject(node, negated(predicate)));
         }
         let mut written = Vec::new();
         for argument in arguments {
@@ -491,34 +491,15 @@ fn check_spelling(spelling: &str) -> Result<(), String> {
     }
 }
 
-/// Explains why `inside()` or `outside()` may not stand under a `!`: an effect touches several
-/// paths, the name as written, where it leads and what is below, so `inside(l)` holds when any is
-/// in `l` and `outside(l)` when any is in none, and the negation of either errs away from the
-/// restriction, as for a link in the workspace that leads out.
-fn negated(predicate: Predicate, arguments: &[IdedExpr]) -> String {
-    let names: Vec<&str> = arguments
-        .iter()
-        .map(|argument| match &argument.expr {
-            Expr::Ident(name) => name.as_str(),
-            _ => "…",
-        })
-        .collect();
-    let written = names.join(", ");
-    let any = names
-        .iter()
-        .map(|name| format!("`{name}`"))
-        .collect::<Vec<_>>()
-        .join(" or ");
+/// Explains why `inside()` or `outside()` may not stand under a `!`: each holds when any path
+/// an effect touches matches, so its negation errs away from the rule.
+fn negated(predicate: Predicate) -> &'static str {
     if predicate == Predicate::Inside {
-        format!(
-            "`!inside({written})` holds only when nothing the call touches is in {any}; to \
-             match a path outside it, write `outside({written})`"
-        )
+        "`!inside()` holds only when nothing an effect touches is in the locations; to match a \
+         path outside them, write `outside()`"
     } else {
-        format!(
-            "`!outside({written})` holds only when everything the call touches is in {any}; to \
-             match a path inside it, write `inside({written})`"
-        )
+        "`!outside()` holds only when everything an effect touches is in the locations; to match \
+         a path inside them, write `inside()`"
     }
 }
 
