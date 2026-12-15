@@ -40,6 +40,8 @@ pub(super) struct Walk<'a> {
     dir: &'a Path,
     pub(super) found: Found,
     locals: Vec<String>,
+    /// How many `!` the walk is under, where `inside()` and `outside()` may not stand.
+    negations: usize,
 }
 
 impl<'a> Walk<'a> {
@@ -56,6 +58,7 @@ impl<'a> Walk<'a> {
             dir,
             found: Found::default(),
             locals: Vec::new(),
+            negations: 0,
         }
     }
 
@@ -165,8 +168,10 @@ impl<'a> Walk<'a> {
                 Ok(Type::Bool)
             }
             (operators::LOGICAL_NOT, None, [operand]) => {
-                self.expect(operand, Type::Bool)?;
-                Ok(Type::Bool)
+                self.negations += 1;
+                let checked = self.expect(operand, Type::Bool);
+                self.negations -= 1;
+                checked.map(|()| Type::Bool)
             }
             (operators::EQUALS | operators::NOT_EQUALS, None, [left, right]) => {
                 let ty = self.expr(left)?;
@@ -240,6 +245,9 @@ impl<'a> Walk<'a> {
                 node,
                 format!("`{}()` needs at least one argument", predicate.name()),
             ));
+        }
+        if self.negations > 0 && predicate.takes_locations() {
+            return Err(reject(node, negated(predicate, arguments)));
         }
         let mut written = Vec::new();
         for argument in arguments {
@@ -480,6 +488,37 @@ fn check_spelling(spelling: &str) -> Result<(), String> {
         Err(format!(
             "{spelling:?} is not an option spelling such as \"-f\" or \"--force\""
         ))
+    }
+}
+
+/// Explains why `inside()` or `outside()` may not stand under a `!`: an effect touches several
+/// paths, the name as written, where it leads and what is below, so `inside(l)` holds when any is
+/// in `l` and `outside(l)` when any is in none, and the negation of either errs away from the
+/// restriction, as for a link in the workspace that leads out.
+fn negated(predicate: Predicate, arguments: &[IdedExpr]) -> String {
+    let names: Vec<&str> = arguments
+        .iter()
+        .map(|argument| match &argument.expr {
+            Expr::Ident(name) => name.as_str(),
+            _ => "…",
+        })
+        .collect();
+    let written = names.join(", ");
+    let any = names
+        .iter()
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    if predicate == Predicate::Inside {
+        format!(
+            "`!inside({written})` holds only when nothing the call touches is in {any}; to \
+             match a path outside it, write `outside({written})`"
+        )
+    } else {
+        format!(
+            "`!outside({written})` holds only when everything the call touches is in {any}; to \
+             match a path inside it, write `inside({written})`"
+        )
     }
 }
 
