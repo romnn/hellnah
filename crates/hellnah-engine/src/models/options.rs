@@ -304,15 +304,7 @@ impl Parsed {
             };
             match (named, wanted, value) {
                 (true, None, _) => Truth::Yes,
-                (true, Some(wanted), Some(Arg::Literal(value))) => {
-                    Truth::from_bool(wanted == value)
-                }
-                (true, Some(wanted), Some(Arg::Unknown { prefix, .. }))
-                    if !wanted.starts_with(prefix.as_str()) =>
-                {
-                    Truth::No
-                }
-                (true, Some(_), Some(_)) => Truth::Unknown,
+                (true, Some(wanted), Some(value)) => is_value(value, wanted),
                 _ => Truth::No,
             }
         })))
@@ -373,6 +365,16 @@ impl Parsed {
             });
         }
         Some(occurrences)
+    }
+}
+
+/// Returns whether an option's value is `wanted`: one of unknown text may be any value that
+/// starts as it does, and no other.
+pub(crate) fn is_value(value: &Arg, wanted: &str) -> Truth {
+    match value {
+        Arg::Literal(text) => Truth::from_bool(text == wanted),
+        Arg::Unknown { prefix, .. } if !wanted.starts_with(prefix.as_str()) => Truth::No,
+        Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => Truth::Unknown,
     }
 }
 

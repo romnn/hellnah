@@ -508,6 +508,10 @@ fn a_listed_option_matches_its_value() -> Result<()> {
         ("docker compose --file compose.yml config", Deny),
         ("docker compose --file=compose.yml config", Deny),
         ("docker compose --file \"$f\" config", Ask),
+        // A value of unknown text is no value that starts otherwise.
+        ("docker compose --file \"team-$t.yml\" up", Defer),
+        ("docker compose --file=\"team-$t.yml\" up", Defer),
+        ("docker compose --file=\"compose$t\" up", Ask),
         // `args` keeps the option between the words the rule names.
         ("docker compose --file other.yml config", Ask),
         ("docker compose --file other.yml config --quiet", Defer),
