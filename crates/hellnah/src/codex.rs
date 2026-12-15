@@ -60,10 +60,7 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked
             shells: vec![Dialect::Bash, Dialect::Zsh],
         }],
         "apply_patch" => vec![patch(command?)?],
-        "webrun" => match web_run(&payload.tool_input) {
-            Some(actions) => actions,
-            None => return Ok(None),
-        },
+        "webrun" => web_run(&payload.tool_input)?,
         name => match crate::mcp_named(name, &payload.tool_input) {
             Some(action) => vec![action],
             None => return Ok(None),
@@ -84,13 +81,21 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked
 /// `https` URL rather than the id of an earlier result; a `click` follows a link the call does
 /// not name.
 /// An operation that is `null` or an empty list is absent, as Codex reads it.
-/// It is `None` for a field Codex 0.177 does not declare, or one that is no list.
-fn web_run(input: &serde_json::Value) -> Option<Vec<Action>> {
+///
+/// # Errors
+///
+/// Names a field Codex 0.177 does not declare, which may be an operation hellnah cannot read,
+/// and an operation that is no list of objects, so that the call is denied.
+fn web_run(input: &serde_json::Value) -> Result<Vec<Action>, String> {
     fn text<'a>(operation: &'a serde_json::Value, key: &str) -> Option<&'a str> {
         operation.get(key)?.as_str()
     }
+    let unread = |what: String| format!("hellnah: the webrun payload has {what}");
+    let fields = input
+        .as_object()
+        .ok_or_else(|| unread("no object as its input".to_owned()))?;
     let mut actions = Vec::new();
-    for (field, value) in input.as_object()? {
+    for (field, value) in fields {
         let searches = match field.as_str() {
             "search_query"
             | "literature_search_query"
@@ -101,15 +106,18 @@ fn web_run(input: &serde_json::Value) -> Option<Vec<Action>> {
             | "time" => true,
             "open" | "click" | "find" | "screenshot" => false,
             "response_length" => continue,
-            _ => return None,
+            _ => return Err(unread(format!("a field `{field}` it does not know"))),
         };
         let operations = match value {
             serde_json::Value::Null => continue,
             serde_json::Value::Array(operations) => operations,
-            _ => return None,
+            _ => return Err(unread(format!("a `{field}` that is no list"))),
         };
         for operation in operations {
-            let mut arguments = operation.as_object().cloned().unwrap_or_default();
+            let mut arguments = operation
+                .as_object()
+                .cloned()
+                .ok_or_else(|| unread(format!("a `{field}` operation that is no object")))?;
             arguments.insert("operation".to_owned(), serde_json::json!(field));
             let arguments = serde_json::Value::Object(arguments);
             actions.push(if searches {
@@ -125,7 +133,7 @@ fn web_run(input: &serde_json::Value) -> Option<Vec<Action>> {
             });
         }
     }
-    Some(actions)
+    Ok(actions)
 }
 
 /// Returns the `edit` tool's call for a patch in the format of Codex's `apply_patch`, which
@@ -419,9 +427,18 @@ mod tests {
             Some(1)
         );
 
-        // A field Codex does not declare leaves the whole call to Codex.
-        let unknown = serde_json::json!({"search_query": [{"q": "x"}], "maps": [{"q": "y"}]});
-        assert_eq!(named("webrun", unknown), None);
+        // A field Codex does not declare, and an operation in another shape, fail the call.
+        for input in [
+            serde_json::json!({"search_query": [{"q": "x"}], "maps": [{"q": "y"}]}),
+            serde_json::json!({"search_query": [{"q": "x"}], "max_results": 3}),
+            serde_json::json!({"open": {"ref_id": "https://docs.rs/serde"}}),
+            serde_json::json!({"open": ["https://docs.rs/serde"]}),
+        ] {
+            assert!(
+                requests(&payload("webrun", input.clone()), &Environment::default()).is_err(),
+                "{input}"
+            );
+        }
     }
 
     /// A patch asks about every file it adds, updates, moves or deletes, each in the call's

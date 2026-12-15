@@ -720,6 +720,21 @@ fn answers_codex() -> Result<()> {
         &payload("apply_patch", &serde_json::json!({})),
     )?;
     expect_that!(refused(&malformed).0, some(eq(2)));
+    // A webrun field hellnah does not know, and an operation in another shape, are denied by
+    // name, whatever the policy says of the web tools.
+    for (input, named) in [
+        (
+            serde_json::json!({"search_query": [{"q": "Rust release notes"}], "max_results": 3}),
+            "`max_results`",
+        ),
+        (
+            serde_json::json!({"open": {"ref_id": "https://docs.rs/serde"}}),
+            "`open`",
+        ),
+    ] {
+        let output = run(&hook, &policy, &payload("webrun", &input))?;
+        expect_that!(refused(&output), (some(eq(&2)), contains_substring(named)));
+    }
     Ok(())
 }
 
