@@ -2,10 +2,10 @@
 //!
 //! | Decision | Answer |
 //! | --- | --- |
-//! | `always_deny` | the reason on stderr, with status 2 |
-//! | `ask_user` | the same, saying that a human must run it, since Codex cannot ask |
+//! | `deny` | the reason on stderr, with status 2 |
+//! | `ask` | the same, saying that a human must run it, since Codex cannot ask |
 //! | `allow` | an escalation's approval with `approve_escalations`, and otherwise no output |
-//! | `let_harness_decide` | no output |
+//! | `harness` | no output |
 //!
 //! Codex lets a call run when its hook times out or crashes, and `write_stdin` reaches no
 //! hook, so here hellnah adds denies to Codex's own rules and sandbox and replaces neither.

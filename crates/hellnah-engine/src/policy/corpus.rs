@@ -397,7 +397,7 @@ pub(super) fn example(table: toml::Table) -> Result<(Action, Decision, Option<St
             );
         }
     };
-    let expect = Decision::from_policy_name(&written.expect).ok_or_else(|| {
+    let expect = Decision::from_name(&written.expect).ok_or_else(|| {
         format!(
             "expect {:?} must be deny, ask, allow or harness",
             written.expect

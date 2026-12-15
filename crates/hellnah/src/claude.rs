@@ -2,10 +2,10 @@
 //!
 //! | Decision | Answer |
 //! | --- | --- |
-//! | `always_deny` | `permissionDecision: "deny"` with the reason |
-//! | `ask_user` | `permissionDecision: "ask"`, which headless Claude Code turns into a deny |
+//! | `deny` | `permissionDecision: "deny"` with the reason |
+//! | `ask` | `permissionDecision: "ask"`, which headless Claude Code turns into a deny |
 //! | `allow` | `permissionDecision: "allow"` |
-//! | `let_harness_decide` | no output |
+//! | `harness` | no output |
 //!
 //! In log-only mode it answers nothing and records each decision as one JSON line instead.
 //!

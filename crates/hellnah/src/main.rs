@@ -13,7 +13,7 @@
 //! error, a panic, a crash, a payload longer than 16 MiB, a verdict the hook cannot read, and
 //! no verdict within 5 seconds are each a deny in the harness's own terms, or once the mode is
 //! log-only, the answer that lets the call go on. A policy that fails to load is answered as
-//! `always_deny` with the error and how to repair it, except for a tool hellnah has no opinion
+//! `deny` with the error and how to repair it, except for a tool hellnah has no opinion
 //! on.
 //! The answer is at most 512 bytes, POSIX's smallest `PIPE_BUF`, and goes to stdout in one
 //! `write`, which to a pipe writes all of it or fails, so the harness reads all of the answer
@@ -532,8 +532,8 @@ fn test(path: Result<&Path, &str>) -> ExitCode {
                     file.name(),
                     case.line,
                     describe(&case.action),
-                    case.expect.policy_name(),
-                    verdict.decision.policy_name()
+                    case.expect.name(),
+                    verdict.decision.name()
                 ));
             }
         }
@@ -1574,15 +1574,16 @@ mod tests {
         let read = |printed: &str| printed_told(printed.as_bytes()).map(|told| told.decision);
         assert_eq!(read(""), None);
         assert_eq!(
-            read(r#"{"decision":"let_harness_decide","triggers":[],"reason":"why"}"#),
+            read(r#"{"decision":"harness","triggers":[],"reason":"why"}"#),
             Some(Decision::LetHarnessDecide)
         );
         assert_eq!(
-            read(r#"{"decision":"ask_user","triggers":["git push"],"reason":"why"}"#),
+            read(r#"{"decision":"ask","triggers":["git push"],"reason":"why"}"#),
             Some(Decision::AskUser)
         );
+        // A name from before the decisions had one name is not one.
         assert_eq!(
-            read(r#"{"decision":"ask","triggers":[],"reason":""}"#),
+            read(r#"{"decision":"ask_user","triggers":[],"reason":""}"#),
             None
         );
         assert_eq!(
@@ -1596,7 +1597,7 @@ mod tests {
         assert_eq!(read(r#"{"decision":"allow""#), None);
         assert_eq!(read(r#"["allow", [], ""]"#), None);
         assert_eq!(
-            read(r#"{"decision":"always_deny","decision":"allow","triggers":[],"reason":""}"#),
+            read(r#"{"decision":"deny","decision":"allow","triggers":[],"reason":""}"#),
             None
         );
         assert_eq!(read(&" ".repeat(MAX_VERDICT_BYTES + 1)), None);

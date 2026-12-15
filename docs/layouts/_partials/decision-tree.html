@@ -16,10 +16,10 @@
       <span class="tree__no">no</span>
     </li>
     {{- end }}
-    <li class="tree__step tree__step--let_harness_decide">
+    <li class="tree__step tree__step--harness">
       <span class="tree__question tree__question--otherwise">Otherwise</span>
       <span class="tree__yes"></span>
-      <div class="tree__outcome"><code>let_harness_decide</code>{{ $page.RenderString $block $harness.outcomes.let_harness_decide }}</div>
+      <div class="tree__outcome"><code>harness</code>{{ $page.RenderString $block $harness.outcomes.harness }}</div>
     </li>
   </ol>
   {{- if .note }}
