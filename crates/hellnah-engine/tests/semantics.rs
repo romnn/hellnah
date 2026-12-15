@@ -1852,6 +1852,9 @@ fn git_push_says_what_it_updates() -> Result<()> {
           { worktree = "/l", head = "refs/heads/feat", config = { "remote.backup.url" = "b", "remote.origin.push" = "+refs/heads/feat:refs/heads/main", "push.default" = "current" }, refs = ["refs/heads/feat", "refs/remotes/backup/HEAD -> refs/remotes/backup/main"] },
           { worktree = "/s", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "submodule.recurse" = "true" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
           { worktree = "/t", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "push.followTags" = "true" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/p", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+feat:refs/heads/main" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/q", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+refs/heads/*:refs/heads/main" }, refs = ["refs/heads/feat", "refs/remotes/feat", "refs/heads/both", "refs/tags/both", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/x", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.mirror" = "FALSE" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
         ]
 
         [[rule]]
@@ -1928,6 +1931,26 @@ fn git_push_says_what_it_updates() -> Result<()> {
         ("git -C /m push --all origin", Decision::AskUser),
         ("git -C /m push --tags origin", Decision::AskUser),
         ("git -C /m push", Decision::AlwaysDeny),
+        // git maps only a word that names one local ref, and pushes any other as written.
+        ("git -C /m push -u origin HEAD", Decision::Allow),
+        ("git -C /m push origin @", Decision::AskUser),
+        ("git -C /m push origin release", Decision::AskUser),
+        (
+            "git -C /m push --tags origin '^refs/tags/internal'",
+            Decision::AskUser,
+        ),
+        ("git -C /q push origin both", Decision::AskUser),
+        // A branch outweighs a remote-tracking ref of the same name.
+        ("git -C /q push origin feat", Decision::AlwaysDeny),
+        // A mapping's source is compared as written with the full name.
+        ("git -C /p push origin feat", Decision::Allow),
+        // A `+` refspec forces whatever the other words are.
+        (
+            r#"git -C /m push origin -- +feat "refs/heads/$branch""#,
+            Decision::AlwaysDeny,
+        ),
+        // git reads a boolean without regard to case.
+        ("git -C /x push origin feat", Decision::Allow),
         // A lease of unknown text may name the full id, unless the mapping forces anyway.
         (
             r#"git push --force-with-lease="feat:$expected" origin feat"#,
