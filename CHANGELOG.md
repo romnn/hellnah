@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A path pattern with a `.` or `..` component does not load (#236).** The paths a pattern is matched against are normalized, so `~/./release/**` or `~/a/../b/**` in a `[let]` list or in `programs` matched no path, with nothing to show it. The load now rejects such a pattern and names the spelling without the component.
 - **A macro variable named like a `[let]` list or an enclosing macro's variable does not load (#235).** In `args.exists(branches, branches.matches("^release/"))` with a `[let]` list `branches`, the name stood for each argument and the list was never read. Such a variable now fails the load as one named like a built-in name does.
 - **A policy that negates `inside()` or `outside()` does not load (#233).** The two are not each other's negation: an effect touches the name as written, the file it leads to and what is below it, and each holds when any of them matches, so `!inside(workspace)` missed a link in the workspace that leads out, which `outside(workspace)` catches. The load now rejects either under a `!`, with a message naming the other predicate.
 - **A Codex `webrun` call hellnah cannot account for is denied (#234).** A field hellnah does not know, such as a `max_results` the model added, or an operation in another shape, such as an `open` that is no list, left the call to Codex unanswered, so a rule on `web:search` or `web:fetch` was skipped. Such a call is now denied, naming the field.

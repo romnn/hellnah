@@ -534,12 +534,23 @@ pub(crate) fn check_pattern(pattern: &str) -> Result<(), String> {
             "pattern {pattern:?} must start with `/`, `~` or `**`"
         ));
     }
-    if PathPattern::parse(pattern.trim_start_matches('~')).is_none() {
+    let Some(parsed) = PathPattern::parse(pattern.trim_start_matches('~')) else {
         return Err(format!(
             "pattern {pattern:?} holds a bracket expression other than characters and ranges"
         ));
+    };
+    // The paths a pattern matches are normalized, so a `.` or `..` component matches none. The
+    // load does not normalize `..` itself, which leads elsewhere after a link.
+    match parsed.dots().as_deref() {
+        Some(".") => Err(format!(
+            "pattern {pattern:?} holds a `.` component, which no path matches; leave it out"
+        )),
+        Some(_) => Err(format!(
+            "pattern {pattern:?} holds a `..` component, which no path matches; write the \
+             directory it means without it"
+        )),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Checks an `[options]` entry and returns its prefix with single spaces.
@@ -992,6 +1003,34 @@ mod tests {
                     rule("access = \"write\"\nwhen = \"outside(bad)\"\nthen = \"ask\"")
                 ),
                 "must start with `/`, `~` or `**`",
+            ),
+            (
+                format!(
+                    "[let]\nbad = [\"~/./release/**\"]\n{}",
+                    rule("access = \"write\"\nwhen = \"inside(bad)\"\nthen = \"ask\"")
+                ),
+                "pattern \"~/./release/**\" holds a `.` component, which no path matches; leave \
+                 it out",
+            ),
+            (
+                format!(
+                    "[let]\nbad = [\"~/a/../b/**\"]\n{}",
+                    rule("access = \"write\"\nwhen = \"inside(bad)\"\nthen = \"ask\"")
+                ),
+                "pattern \"~/a/../b/**\" holds a `..` component, which no path matches; write \
+                 the directory it means without it",
+            ),
+            (
+                "[settings]\nprograms = [\"/usr/./bin/*\"]".to_owned(),
+                "holds a `.` component",
+            ),
+            // A doubled slash matches as one, as the pattern tests show.
+            (
+                format!(
+                    "[let]\nfine = [\"~/c//d/**\"]\n{}",
+                    rule("access = \"write\"\nwhen = \"inside(fine)\"\nthen = \"ask\"")
+                ),
+                "loaded",
             ),
             (
                 rule("then = \"deny\""),

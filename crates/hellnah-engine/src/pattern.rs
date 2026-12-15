@@ -250,6 +250,16 @@ impl PathPattern {
         Some(Self { segments })
     }
 
+    /// Returns a `.` or `..` component the pattern holds, which no normalized path has.
+    pub(crate) fn dots(&self) -> Option<String> {
+        self.segments.iter().find_map(|segment| match segment {
+            Segment::Name(glob) => glob
+                .literal()
+                .filter(|name| matches!(name.as_str(), "." | "..")),
+            Segment::AnyDepth => None,
+        })
+    }
+
     /// Returns a pattern for `root` and everything below it, with `root` taken literally.
     pub(crate) fn tree(root: &AbsPath) -> Self {
         let mut segments: Vec<Segment> = root
@@ -473,6 +483,24 @@ mod tests {
         let home = PathPattern::parse("/h").unwrap();
         assert!(home.could_match_at_or_below(&AbsPath::root(), false));
         assert!(!home.could_match_at_or_below(&path("/h/old"), false));
+        // A doubled slash separates two components as one slash does.
+        let doubled = PathPattern::parse("/c//d/**").unwrap();
+        assert!(doubled.matches(&path("/c/d/x"), false));
+    }
+
+    /// A `.` or `..` component, escaped or not, is one no normalized path has.
+    #[test]
+    fn dot_components() {
+        for (text, dots) in [
+            ("/./release/**", Some(".")),
+            ("/a/../b/**", Some("..")),
+            ("/srv/\\./shared/**", Some(".")),
+            ("/a/.env/**", None),
+            ("/a/..b", None),
+        ] {
+            let parsed = PathPattern::parse(text).unwrap();
+            assert_eq!(parsed.dots().as_deref(), dots, "{text}");
+        }
     }
 
     /// Folding case lets `.ENV` match `.env`, and a literal root keeps its brackets.
