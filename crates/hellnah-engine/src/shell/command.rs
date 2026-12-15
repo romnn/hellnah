@@ -15,7 +15,9 @@ use crate::execution::{
 use crate::fs::{Entry, FsView};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
-use crate::models::{self, Child, ChildCwd, EffectSpec, Invocation, Link, Shell, Spawn, fallback};
+use crate::models::{
+    self, Child, ChildCwd, EffectSpec, Invocation, Link, RepositoryChange, Shell, Spawn, fallback,
+};
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -890,10 +892,7 @@ impl Walker<'_, '_> {
         // A call that only reads, as `git status` does, leaves every repository as it was.
         let read_only = behavior.read_only().and(unset);
         facts.push((models::READ_ONLY, read_only));
-        // Only the git or gh a model describes, called as it reads, is known to leave a
-        // repository as it was when it only reads.
-        let changes_repositories =
-            behavior.changes_repositories && !(vouched && read_only == Truth::Yes);
+        let repository_change = behavior.repository_change;
         let effects = self.resolve_all(&state, &specs);
         let program = Program {
             name: name.to_owned(),
@@ -909,9 +908,17 @@ impl Walker<'_, '_> {
         let path_git = behavior.path_git.then(|| self.path_program(&state, "git"));
         let lookup = path_git.as_ref().unwrap_or(&program.identity);
         let published = self.place_published(&state, &behavior.published, unplain.is_empty());
+        let probe = self.repository_lookup(&state, repository, lookup);
+        let changes_repositories = self.changes_repositories(
+            &state,
+            repository_change,
+            vouched,
+            read_only,
+            probe.as_ref(),
+        );
         let run = Run {
             tool: None,
-            repository: self.repository_lookup(&state, repository, lookup),
+            repository: probe,
             gh: self.gh_environment(&state, name, &unplain),
             program: Some(program),
             facts,
@@ -948,6 +955,39 @@ impl Walker<'_, '_> {
         }
         self.run_children(&mut state, behavior.children, &unplain);
         ProgramRun::new(state, behavior.stdout, &made)
+    }
+
+    /// Returns whether a git or gh call may change repository state a later step reads, beyond
+    /// the paths it names. Only the git or gh a model describes is known to change no more than
+    /// the model says: nothing when it only reads, and for a commit nothing where the branch its
+    /// `HEAD` names is there or `HEAD` is detached; on an unborn `HEAD` a commit may make the
+    /// branch, which every worktree of the repository sees.
+    fn changes_repositories(
+        &self,
+        state: &State,
+        change: Option<RepositoryChange>,
+        vouched: bool,
+        read_only: Truth,
+        probe: Option<&Probe>,
+    ) -> bool {
+        let Some(change) = change else {
+            return false;
+        };
+        if !vouched {
+            return true;
+        }
+        match change {
+            _ if read_only == Truth::Yes => false,
+            RepositoryChange::Nothing => false,
+            RepositoryChange::Any => true,
+            RepositoryChange::HeadBranch => !probe
+                .and_then(|probe| self.view(state).push(probe, &[]))
+                .is_some_and(|push| {
+                    push.head
+                        .as_ref()
+                        .is_none_or(|head| push.refs.iter().any(|(name, _)| name == head))
+                }),
+        }
     }
 
     /// Returns the fields a program publishes, each file resolved as opening it resolves the

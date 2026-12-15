@@ -76,7 +76,8 @@ what a program will do.
   words do not settle it. ADRs 17 to 19 say where the user's configuration is trusted.
 - **G7. Repository state is git's own answer in the snapshot** (ADR 16). hellnah runs only a git
   in `programs` to read it. It is unknown after an earlier step whose words change a path, and
-  after a git or gh call not shown to only read.
+  after a git or gh call not shown to only read, but for what ADR 21 lets `git add` and
+  `git commit` keep.
 - **G8. Rules decide as documented.** Answers combine by strength, an unknown never allows, and
   a policy that does not load, or any failure hellnah can catch, is a deny (ADRs 2 to 5 and 13
   to 15).

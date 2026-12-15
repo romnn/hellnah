@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A push after `git add` or `git commit` keeps its repository facts (#278).** `git add -A && git commit -qm x && git push` reads `git.pushed`, `git.force`, `git.pinned_lease`, `git.checkout` and `git.rebasing` from the repository, where it asked as unknown. On an unborn `HEAD`, where the commit may make the branch or fail, the push still asks. `git add` and `git commit` read the paths their pathspecs and message files name. Every other git call that may do more than read still leaves the repository unknown (ADR 21).
 ## v0.4.0
 
 - **`push.default=upstream` maps only a word that names one local ref.** git pushes `HEAD` as written, so `git push -u origin HEAD` from `feat` is a plain push of `feat`, where it asked.

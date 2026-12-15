@@ -22,3 +22,4 @@
 | [18](0018-a-repository-is-the-github-name-a-call-requests.md) | A repository is the github.com name a call requests, and unknown on any doubt |
 | [19](0019-read-only-comes-from-a-complete-account.md) | `read_only` comes from a complete account, and defaults to unknown |
 | [20](0020-hellnah-decides-the-command-as-written.md) | hellnah decides the command as written, and the sandbox bounds what runs |
+| [21](0021-git-add-and-commit-keep-a-pushs-facts.md) | `git add` and `git commit` keep the repository facts a later step reads |
