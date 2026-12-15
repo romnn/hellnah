@@ -1520,11 +1520,11 @@ impl ProgramRun {
 }
 
 /// Returns the `OLDPWD` a shell hands its children in place of the one it started with: the
-/// one its `cd` set, or none once `unset` stopped exporting it, since `cd` then sets it in the
-/// shell alone.
+/// one its `cd` set, or an unknown one once `unset` stopped exporting it, which a later `cd`
+/// may set in the shell alone.
 fn exported_oldpwd(state: &State) -> Option<Value> {
     if state.unexported("OLDPWD") {
-        return Some(Value::Unset);
+        return Some(Value::Unknown);
     }
     state.assigned("OLDPWD")
 }

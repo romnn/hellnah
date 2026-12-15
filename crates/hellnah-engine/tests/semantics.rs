@@ -171,8 +171,8 @@ fn cd_keeps_the_name_and_the_directory() -> Result<()> {
     Ok(())
 }
 
-/// `cd -` enters `$OLDPWD`, which a `cd` or `pushd` before it sets and the shell hands to the
-/// shells it starts, while `popd +1` may leave it as it was.
+/// `cd -` enters `$OLDPWD`, which a `cd`, `pushd` or `popd` before it sets and the shell hands
+/// to the shells it starts, while `popd +1` and `pushd -n` leave it as it was.
 #[gtest]
 fn cd_dash_enters_the_previous_directory() -> Result<()> {
     assert_decisions(&[
@@ -188,9 +188,10 @@ fn cd_dash_enters_the_previous_directory() -> Result<()> {
         ),
         ("cd / && popd +1 && cd - && rm -rf build", Unknown),
         ("cd /w/config && pushd / && cd - && rm -rf build", Defer),
-        // `cd` after `unset` sets `OLDPWD` in the shell alone.
+        ("cd /w/config && pushd -- / && cd - && rm -rf build", Defer),
+        ("cd /w/config && popd +0 && cd - && rm -rf build", Defer),
         (
-            "unset OLDPWD; cd /w/config && cd / && sh -c 'cd - && rm -rf build'",
+            "cd / && pushd -n /w/config && cd - && rm -rf build",
             Unknown,
         ),
     ])?;

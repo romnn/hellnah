@@ -85,6 +85,18 @@ fn cd_target(args: &[Arg], dialect: &Dialect, oldpwd: Option<String>) -> Option<
     })
 }
 
+/// Returns whether `pushd` or `popd` with these words surely changes directory, and so sets
+/// `OLDPWD`: not with `-n`, nor `popd` of an entry other than the top, which edit the stack
+/// alone and leave `OLDPWD` as it was.
+fn stack_moves(name: &str, args: &[Arg]) -> bool {
+    args.iter().all(|arg| match arg.literal() {
+        None | Some("-n") => false,
+        Some(text) => {
+            name == "pushd" || matches!(text, "+0" | "--") || !text.starts_with(['+', '-'])
+        }
+    })
+}
+
 /// Returns whether `CDPATH` is skipped for a `cd` target, as for a name that starts with `/`,
 /// `./` or `../`, or is `.` or `..`.
 fn skips_cdpath(text: &str) -> bool {
@@ -334,14 +346,8 @@ impl Walker<'_, '_> {
                 Place::Below(_) | Place::Unknown => false,
             };
         let mut moved = state.clone();
-        // `popd +1` and `pushd -n DIR` may edit the stack without moving, which leaves `OLDPWD`
-        // as it was.
-        let stack_only = matches!(name, "pushd" | "popd")
-            && args.iter().any(|arg| {
-                arg.literal()
-                    .is_none_or(|text| text.starts_with(['+', '-']))
-            });
-        let left = state.cwd.logical.exact().filter(|_| !stack_only);
+        let sets_oldpwd = !matches!(name, "pushd" | "popd") || stack_moves(name, args);
+        let left = state.cwd.logical.exact().filter(|_| sets_oldpwd);
         match left {
             Some(old) => moved.set_var("OLDPWD", Value::Literal(old.as_str().to_owned())),
             None => moved.set_var("OLDPWD", Value::Unknown),
