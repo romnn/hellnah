@@ -2095,12 +2095,98 @@ fn bypasses_mappings(parsed: &Parsed) -> bool {
             .all(|refspec| refspec.literal().is_some_and(|text| text.contains(':')))
 }
 
-/// Returns the remote's push mappings, unless the push's refspecs bypass them.
+/// A refspec a push names, as git's `set_refspecs` reads its words.
+struct Refspec {
+    /// The refspec: as written, or `refs/tags/NAME` for `tag NAME`.
+    text: String,
+    /// Whether it came from `tag NAME`, which git never maps.
+    tag: bool,
+}
+
+/// Returns the refspecs a push names, or `None` when a word's text is unknown or a `tag` lacks
+/// its name, which git refuses.
+fn named_refspecs(refspecs: &[&Arg]) -> Option<Vec<Refspec>> {
+    let mut named = Vec::new();
+    let mut words = refspecs.iter();
+    while let Some(word) = words.next() {
+        named.push(match word.literal()? {
+            "tag" => Refspec {
+                text: format!("refs/tags/{}", words.next()?.literal()?),
+                tag: true,
+            },
+            text => Refspec {
+                text: text.to_owned(),
+                tag: false,
+            },
+        });
+    }
+    Some(named)
+}
+
+/// Returns the remote's push mappings that git applies to a push: all of them to one that names
+/// no refspec and gives no `--all` or `--tags`, and for a refspec without `:` whose source is
+/// one local ref, those that may match it; none for `--delete`, `tag NAME` or a refspec
+/// with `:`. A source the repository does not settle may meet any of them.
 fn mappings<'a>(parsed: &Parsed, state: &'a PushState, remote: &str) -> Vec<&'a str> {
-    if bypasses_mappings(parsed) {
+    let all = state.values(&format!("remote.{remote}.push"));
+    if parsed.has("delete") {
         return Vec::new();
     }
-    state.values(&format!("remote.{remote}.push"))
+    let operands = parsed.operands();
+    let refspecs = operands.get(1..).unwrap_or_default();
+    if refspecs.is_empty() {
+        return if parsed.has("all") || parsed.has("tags") {
+            Vec::new()
+        } else {
+            all
+        };
+    }
+    let Some(named) = named_refspecs(refspecs) else {
+        return all;
+    };
+    let mut applied = Vec::new();
+    for refspec in named {
+        let text = refspec.text.as_str();
+        if refspec.tag || text.contains(':') {
+            continue;
+        }
+        match source_ref(state, text) {
+            Some(Source::Ref(name)) if !matches!(text, "HEAD" | "@") => {
+                applied.extend(
+                    all.iter()
+                        .copied()
+                        .filter(|mapping| may_map(mapping, &name)),
+                );
+            }
+            Some(_) | None => return all,
+        }
+    }
+    applied
+}
+
+/// Returns whether a push mapping, such as `+refs/heads/feat:refs/heads/main` or
+/// `refs/heads/*:refs/for/*`, may apply to a local ref. git splits a mapping at its last colon
+/// and takes the first that matches, unless a negative mapping rules the ref out; a source that
+/// is no full name, and a negative mapping, count as matching, so that no mapping git may take
+/// is missed.
+fn may_map(mapping: &str, name: &str) -> bool {
+    let mapping = mapping.trim_start_matches('+');
+    let source = mapping
+        .rsplit_once(':')
+        .map_or(mapping, |(source, _)| source);
+    !source.starts_with("refs/") || matches_ref(source, name)
+}
+
+/// Returns whether a refspec source, a full name or a pattern with one `*`, matches a ref.
+fn matches_ref(source: &str, name: &str) -> bool {
+    match source.split_once('*') {
+        Some((before, after)) => {
+            name.len() >= before.len() + after.len()
+                && name.starts_with(before)
+                && name.ends_with(after)
+        }
+        None => source == name,
+    }
 }
 
 /// Returns whether a remote's settings force a push to it: a mirror, or a push mapping with `+`
@@ -2295,8 +2381,8 @@ fn requested(
     }
     let mut pushed = Vec::new();
     let mut deleted = Vec::new();
-    for refspec in refspecs {
-        let written = refspec.literal()?;
+    for refspec in named_refspecs(refspecs)? {
+        let written = refspec.text.as_str();
         // `--delete` takes a `+` as part of the name, and git reads a source `@` as `HEAD`.
         if parsed.has("delete") && written.starts_with('+') {
             return None;
@@ -2455,7 +2541,7 @@ fn pinned_lease(parsed: &Parsed, state: Option<&PushState>, remote: Option<&str>
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{CONFIG, behavior};
+    use super::{CONFIG, behavior, may_map};
     use crate::execution::{Arg, Stream};
 
     /// Returns the keys a git argv sets, as `git.config` lists them.
@@ -2497,5 +2583,18 @@ mod tests {
             Some(Vec::new())
         );
         assert_eq!(config(&["status"], &["GIT_CONFIG_KEY_0"]), None);
+    }
+
+    /// A mapping may apply to a ref when its source, read up to the last colon, is the ref's full
+    /// name or a pattern that matches it, or is no full name.
+    #[test]
+    fn a_mapping_may_map_a_ref() {
+        let feat = "refs/heads/feat";
+        assert!(may_map("+refs/heads/feat:refs/heads/main", feat));
+        assert!(may_map("refs/heads/*:refs/for/*", feat));
+        assert!(may_map("+feat:refs/heads/main", feat));
+        assert!(may_map("^refs/heads/feat", feat));
+        assert!(!may_map("+refs/heads/review:refs/heads/main", feat));
+        assert!(!may_map("refs/heads/feat:docs:refs/artifacts/docs", feat));
     }
 }
