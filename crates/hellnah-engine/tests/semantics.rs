@@ -909,9 +909,9 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         [fixture]
         executables = [
             "/usr/bin/git", "/usr/bin/sudo", "/usr/bin/tar", "/usr/bin/make", "/usr/bin/curl",
-            "/usr/bin/cat", "/usr/bin/mv",
+            "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/mkdir", "/usr/bin/cp", "/usr/bin/zsh",
         ]
-        paths = ["/w/releases/v1/docs/README.md", "/w/releases/v1/manifest.txt"]
+        paths = ["/w/releases/v1/docs/README.md", "/w/releases/v1/manifest.txt", "/w/manifest.txt"]
         links = { "/w/current" = "releases/v1" }
 
         [[rule]]
@@ -924,15 +924,21 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        command = ["cd", "tar", "curl", "make", "git clone", "cat", "mv"]
+        command = ["cd", "tar", "curl", "make", "git clone", "cat", "mv", "mkdir", "cp", "zsh"]
         then = "allow"
 
         [let]
         guarded = ["**/.env", "/w/dist/assets/manifest.txt", "/w/current/manifest.txt"]
+        written = ["/w/releases/backup/manifest.txt", "/w/current/dist/manifest.txt"]
 
         [[rule]]
         access = "read"
         when = "inside(guarded)"
+        then = "ask"
+
+        [[rule]]
+        access = "write"
+        when = "inside(written)"
         then = "ask"
     "#})?;
     for command in [
@@ -973,6 +979,30 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
             )
             .decision,
         eq(Decision::LetHarnessDecide)
+    );
+    // A `..` into a directory the snapshot lacks may follow the name or fall back to the
+    // directory itself, so the name is unknown.
+    expect_that!(
+        policy
+            .decide_example(
+                r#"cd ./current && mkdir -p /w/releases/backup && cd ../backup && cp "$OLDPWD/manifest.txt" "$PWD/manifest.txt""#
+            )
+            .decision,
+        not(eq(Decision::Allow))
+    );
+    // A descent keeps the name as written, through a link too.
+    expect_that!(
+        outcome(&policy.decide_example(
+            r#"mkdir -p ./current/dist/assets && cd ./current/dist && cp "$OLDPWD/manifest.txt" "$PWD/manifest.txt""#
+        )),
+        eq(Ask)
+    );
+    // `mkdir -p` makes every directory on the way, so a glob over one of them is unknown.
+    expect_that!(
+        outcome(&policy.decide_example(
+            r#"zsh -c 'mkdir -p /w/services/api/logs /w/services/web/logs && cd /w/services && sudo chown www-data "$PWD"/*/logs'"#
+        )),
+        eq(Deny)
     );
     Ok(())
 }

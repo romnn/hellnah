@@ -493,13 +493,13 @@ impl Changes {
     }
 
     /// Returns whether a directory may list names other than the filesystem shows: names a
-    /// change created or removed in it, or a write may have created.
+    /// change created or removed in it, or below it, as `mkdir -p a/b/c` makes `b` in `a`, or
+    /// a write may have created.
     fn listing_changed(&self, directory: &AbsPath) -> bool {
         self.everything
-            || self
-                .paths
-                .iter()
-                .any(|changed| changed.parent() == *directory || directory.is_at_or_below(changed))
+            || self.paths.iter().any(|changed| {
+                changed.is_at_or_below(directory) || directory.is_at_or_below(changed)
+            })
             || self
                 .written
                 .iter()
