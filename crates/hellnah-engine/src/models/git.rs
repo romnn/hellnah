@@ -21,8 +21,12 @@ use crate::repo::PushState;
 use std::sync::LazyLock;
 
 use super::published::{self, Cleanup, Published};
-use super::{Behavior, Child, RepositoryChange, climbs_after_a_name, fallback, join, literal};
+use super::{
+    Behavior, Child, ChildCwd, RepositoryChange, Shell, Spawn, climbs_after_a_name, code, fallback,
+    join, literal,
+};
 use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
+use crate::request::Dialect;
 use crate::truth::Truth;
 
 /// Returns the facts a git subcommand defines.
@@ -619,15 +623,37 @@ fn read_with(args: &[Arg], options: &'static [Opt]) -> Behavior {
     }
 }
 
-/// [`read_with`]'s behavior for a subcommand whose `--exec` or `--strategy` names a program git
-/// runs, which is unread when the call may give one.
+/// [`read_with`]'s behavior for a subcommand that runs the shell command each `--exec` names,
+/// with `sh -c`, and the program `git-merge-NAME` a `--strategy` other than git's own names,
+/// both at the top of the worktree, which the walk does not know.
 fn read_naming_programs(args: &[Arg], options: &'static [Opt]) -> Behavior {
     let parsed = git_parse(args, options);
-    let names = parsed.uncertain()
-        || !parsed.values("exec").is_empty()
-        || !parsed.values("strategy").is_empty();
+    let top = Spawn {
+        cwd: ChildCwd::Dir(Arg::unknown()),
+        ..Spawn::INHERIT
+    };
+    let mut children = Vec::new();
+    if parsed.uncertain() {
+        children.push(Child::Opaque(
+            "git options the model cannot read may name a command it runs",
+        ));
+    }
+    for command in parsed.values("exec") {
+        children.push(code(command, Shell::Named(Dialect::Sh), top.clone()));
+    }
+    for strategy in parsed.values("strategy") {
+        match strategy.literal() {
+            Some("ort" | "recursive" | "resolve" | "octopus" | "ours" | "subtree") => {}
+            Some(name) => children.push(Child::Command {
+                argv: vec![literal(&format!("git-merge-{name}")), Arg::unknown()],
+                stdin: Stream::Unknown,
+                spawn: top.clone(),
+            }),
+            None => children.push(Child::Opaque("a merge strategy of unknown name")),
+        }
+    }
     Behavior {
-        unread: names,
+        children,
         options: Reading::Known(vec![parsed]),
         ..fallback(args)
     }

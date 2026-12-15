@@ -4214,6 +4214,60 @@ fn assert_under(policy: &str, cases: &[(&str, Expect)]) -> Result<()> {
     Ok(())
 }
 
+/// git runs each `--exec` command with `sh -c`, and a merge strategy other than its own as the
+/// program `git-merge-NAME`, so an allow of the subcommand covers neither.
+#[gtest]
+fn git_runs_what_exec_and_strategies_name() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/bin/*", "/usr/bin/*"]
+
+        [let]
+        irreplaceable = ["~"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/rm", "/bin/sh"]
+
+        [[rule]]
+        command = ["git rebase", "git merge", "git cherry-pick", "git revert"]
+        then = "allow"
+
+        [[rule]]
+        command = "git push"
+        when = "git.force && !git.pinned_lease"
+        then = "deny"
+
+        [[rule]]
+        access = "delete"
+        when = "inside(irreplaceable)"
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        ("git rebase origin/main", Allow),
+        // No program here is `cargo` or `git-merge-custom`.
+        ("git rebase -x 'rm -rf ~' origin/main", Deny),
+        (
+            "git rebase --exec 'git push -f origin main' origin/main",
+            Deny,
+        ),
+        ("git rebase -x 'cargo test' origin/main", Unknown),
+        (r#"git rebase --exec="$cmd" origin/main"#, Unknown),
+        ("git merge -s ours feat", Allow),
+        ("git merge -s custom feat", Unknown),
+        ("git cherry-pick --strategy=custom abc", Unknown),
+        ("git revert --strategy=custom abc", Unknown),
+        // `-s` is `--signoff` to `git revert`.
+        ("git revert -s custom abc", Allow),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A command run through a launcher gets the answer it gets when it runs directly (#163).
 #[gtest]
 fn launchers_run_their_command() -> Result<()> {
