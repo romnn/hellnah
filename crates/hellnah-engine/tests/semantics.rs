@@ -2957,9 +2957,9 @@ fn a_failed_special_builtin_redirection_ends_sh() -> Result<()> {
             "exec ls < missing.txt; git push --force",
             Deny,
         ),
-        // Where the redirection works, `:` goes on, and `command` takes the builtin's special
-        // properties away.
-        (Dialect::Sh, ": < settings; git push --force", Deny),
+        // Where the redirection cannot fail, `:` goes on, and `command` takes the builtin's
+        // special properties away.
+        (Dialect::Sh, ": > /dev/null; git push --force", Deny),
         (
             Dialect::Sh,
             "command exec ls < missing.txt; git push --force",
