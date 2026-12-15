@@ -12,8 +12,9 @@
 //! An argv is read once, front to back: an option is looked up at the prefix of command words
 //! read so far, and any other literal word is the next command word. The reading stops at an
 //! option the table does not list at that prefix, at `-` and `--`, which many programs read as
-//! the end of options, and at a word whose text is unknown but for a long option's attached
-//! value, as `--file="$f"`; what follows is unread.
+//! the end of options, and at a word whose text is unknown; what follows is unread. A listed long
+//! option whose attached value is unknown text, as in `--file="$f"`, is one word, so the reading
+//! goes past it.
 
 use std::collections::BTreeMap;
 
@@ -175,13 +176,12 @@ impl Arities {
                 rest: args.get(index..).unwrap_or_default(),
                 ..reading
             };
-            let text = match arg {
-                Arg::Literal(text) => text.as_str(),
-                // A long option's value of unknown text, attached to a known name.
+            let (text, known) = match arg {
+                Arg::Literal(text) => (text.as_str(), true),
                 Arg::Unknown {
                     prefix,
                     one_word: true,
-                } if prefix.starts_with("--") && prefix.contains('=') => prefix.as_str(),
+                } if prefix.starts_with("--") && prefix.contains('=') => (prefix.as_str(), false),
                 Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => return stop(reading),
             };
             if text == "--" || text == "-" {
@@ -196,6 +196,22 @@ impl Arities {
                 .chain(reading.words.iter().copied())
                 .map(str::to_owned)
                 .collect();
+            if let Some((name, value)) = text.split_once('=')
+                && self.arity(&prefix, name) == Some(1)
+            {
+                let (word, value) = if known {
+                    (text, Arg::Literal(value.to_owned()))
+                } else {
+                    let value = Arg::Unknown {
+                        prefix: value.to_owned(),
+                        one_word: true,
+                    };
+                    (name, value)
+                };
+                reading.given.push((name, word, Some(value)));
+                index += 1;
+                continue;
+            }
             match self.arity(&prefix, text) {
                 Some(0) => {
                     reading.given.push((text, text, None));
@@ -209,24 +225,7 @@ impl Arities {
                     }
                     _ => return stop(reading),
                 },
-                None => match text.split_once('=') {
-                    Some((name, value)) if self.arity(&prefix, name) == Some(1) => {
-                        // Of a word whose value is unknown, only the option's name is known.
-                        let (word, value) = match arg {
-                            Arg::Literal(_) => (text, Arg::Literal(value.to_owned())),
-                            _ => (
-                                name,
-                                Arg::Unknown {
-                                    prefix: value.to_owned(),
-                                    one_word: true,
-                                },
-                            ),
-                        };
-                        reading.given.push((name, word, Some(value)));
-                        index += 1;
-                    }
-                    _ => return stop(reading),
-                },
+                None => return stop(reading),
             }
         }
         reading
@@ -266,12 +265,9 @@ mod tests {
             .map(|word| {
                 if word == "$x" {
                     Arg::unknown()
-                } else if let Some((known, _)) = word.split_once('$')
-                    && word.contains('"')
-                {
-                    // A quoted word with an expansion, such as `--file="team-$t"`.
+                } else if word == "\"$y\"" {
                     Arg::Unknown {
-                        prefix: known.replace('"', ""),
+                        prefix: String::new(),
                         one_word: true,
                     }
                 } else {
@@ -354,14 +350,24 @@ mod tests {
             given("docker compose --file=p.yaml ps", "--file=p.yaml"),
             Some(Truth::Yes)
         );
-        // A value of unknown text, separate or attached, is no value that starts otherwise.
-        for command in [
-            "docker compose --file \"team-$t\" config",
-            "docker compose --file=\"team-$t\" config",
+        let word = |text: &str| Arg::Literal(text.to_owned());
+        let unknown = |prefix: &str| Arg::Unknown {
+            prefix: prefix.to_owned(),
+            one_word: true,
+        };
+        for args in [
+            vec![
+                word("compose"),
+                word("--file"),
+                unknown("team-"),
+                word("config"),
+            ],
+            vec![word("compose"), unknown("--file=team-"), word("config")],
         ] {
-            assert_eq!(given(command, "--file=prod.yaml"), Some(Truth::No));
-            assert_eq!(given(command, "--file=team-a.yaml"), Some(Truth::Unknown));
-            assert_eq!(given(command, "--file"), Some(Truth::Yes));
+            let given = |option: &str| arities().option("docker", &args, &[option]);
+            assert_eq!(given("--file=prod.yaml"), Some(Truth::No));
+            assert_eq!(given("--file=team-a.yaml"), Some(Truth::Unknown));
+            assert_eq!(given("--file"), Some(Truth::Yes));
         }
         assert_eq!(given("kubectl get x --raw", "--raw"), None);
     }
