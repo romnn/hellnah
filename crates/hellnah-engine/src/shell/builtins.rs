@@ -319,20 +319,27 @@ impl Walker<'_, '_> {
             Some(CdTarget::Dir { text, physical: false })
                 if !text.split('/').any(|part| part == "..")
         ) && cwd.logical == cwd.physical;
-        let surely = plain
-            && match &cwd.physical {
-                Place::Exact(path) => {
-                    let view = self.view(&state);
-                    view.is_directory(path) == Truth::Yes && view.enters(path)
-                }
-                Place::Below(_) | Place::Unknown => false,
-            };
+        let (surely, missing) = match &cwd.physical {
+            Place::Exact(path) => {
+                let view = self.view(&state);
+                (
+                    plain && view.enters(path),
+                    view.is_directory(path) == Truth::No,
+                )
+            }
+            Place::Below(_) | Place::Unknown => (false, false),
+        };
         let mut moved = state.clone();
         match state.cwd.logical.exact() {
             Some(old) => moved.set_var("OLDPWD", Value::Literal(old.as_str().to_owned())),
             None => moved.set_var("OLDPWD", Value::Unknown),
         }
         moved.cwd = cwd;
+        // Where the `cd` works into a directory the snapshot lacks, an earlier step made it,
+        // and what it holds and where it leads are unknown.
+        if missing {
+            moved.cwd.physical = Place::Unknown;
+        }
         moved.forget_var("PWD");
         if surely {
             Outcomes::ok_only(vec![moved])

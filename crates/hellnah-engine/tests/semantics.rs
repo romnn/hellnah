@@ -147,8 +147,8 @@ fn forks_keep_choices_together() -> Result<()> {
 fn sequencing_follows_success() -> Result<()> {
     assert_decisions(&[
         ("cd .. && rm -rf w2", Ask),
-        // `nowhere` does not exist, so the delete never runs.
-        ("cd nowhere && rm -rf ../x", Defer),
+        // `nowhere` may be made by an earlier step, from where `..` leads anywhere.
+        ("cd nowhere && rm -rf ../x", Unknown),
         ("cd nowhere; rm -rf ../x", Ask),
         ("cd nowhere || rm -rf /", Deny),
         // `cd` into a directory the user may search works, so what runs only where it failed
@@ -907,7 +907,10 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         programs = ["/bin/*", "/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/sudo", "/usr/bin/tar"]
+        executables = [
+            "/usr/bin/git", "/usr/bin/sudo", "/usr/bin/tar", "/usr/bin/make", "/usr/bin/curl",
+            "/usr/bin/cat",
+        ]
 
         [[rule]]
         command = "git push"
@@ -937,6 +940,12 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
             "for {command:?}"
         );
     }
+    // What a directory the snapshot lacks holds is unknown, so a glob in it may match, and a
+    // command after the `cd` that no rule allows keeps the call from being allowed.
+    expect_that!(
+        policy.decide_example("make && cd ./dist && cat *.txt").decision,
+        not(eq(Decision::Allow))
+    );
     Ok(())
 }
 
@@ -2953,7 +2962,7 @@ fn dialects_are_read_separately() -> Result<()> {
 fn unreported_state_is_unknown() -> Result<()> {
     let bash = |command| shell(command, &[Dialect::Bash]);
     expect_that!(decide(bash("cd sub && rm -f x"))?, eq(Unknown));
-    expect_that!(decide(bash("cd ./sub && rm -f x"))?, eq(Defer));
+    expect_that!(decide(bash("cd ./. && rm -f x"))?, eq(Defer));
     expect_that!(decide(bash("echo hi > /dev/null"))?, eq(Ask));
     Ok(())
 }
