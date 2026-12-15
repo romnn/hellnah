@@ -1,6 +1,6 @@
 //! The plan's semantics, case by case: the walk, paths, dialects, file tools and allow.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use googletest::prelude::*;
 use hellnah_engine::{
@@ -4850,12 +4850,12 @@ fn examples_see_the_trust_in_programs() -> Result<()> {
         ]
         "#,
     )?;
-    let failures: Vec<String> = policy
+    let failures: Vec<Option<String>> = policy
         .check_examples()
         .into_iter()
         .map(|failure| failure.command)
         .collect();
-    expect_that!(failures, elements_are![eq(&"./ls")]);
+    expect_that!(failures, elements_are![some(eq("./ls"))]);
     Ok(())
 }
 
@@ -4875,14 +4875,14 @@ fn broken_examples_are_reported() -> Result<()> {
         ]
         "#,
     )?;
-    let failures: BTreeMap<String, String> = policy
+    let failures: Vec<Option<String>> = policy
         .check_examples()
         .into_iter()
-        .map(|failure| (failure.command, failure.problem))
+        .map(|failure| failure.command)
         .collect();
     expect_that!(
-        failures.keys().collect::<Vec<_>>(),
-        unordered_elements_are![eq(&"git push origin main"), eq(&"git push -f")]
+        failures,
+        unordered_elements_are![some(eq("git push origin main")), some(eq("git push -f"))]
     );
     Ok(())
 }
@@ -4904,17 +4904,18 @@ fn every_branch_needs_an_example() -> Result<()> {
         examples = [{ command = "gh api \"$endpoint\"", expect = "ask" }]
         "#,
     )?;
-    let problems: Vec<String> = policy
-        .check_examples()
-        .into_iter()
-        .map(|failure| failure.problem)
-        .collect();
+    let failures = policy.check_examples();
     expect_that!(
-        problems,
+        failures.iter().map(|failure| failure.problem.clone()).collect::<Vec<_>>(),
         elements_are![
             eq("no example surely reaches `then`"),
             eq("no example surely reaches `else`")
         ]
+    );
+    // A branch no example reaches names no call.
+    expect_that!(
+        failures.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        each(not(contains_substring("\"\"")))
     );
     Ok(())
 }
@@ -5486,7 +5487,7 @@ fn tool_examples_name_each_access() -> Result<()> {
           { tool = "edit", access = "write", path = "/h/.netrc", expect = "harness" },
         ]
     "#})?;
-    let failures: Vec<String> = policy
+    let failures: Vec<Option<String>> = policy
         .check_examples()
         .into_iter()
         .map(|failure| failure.command)

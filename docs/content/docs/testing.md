@@ -13,10 +13,10 @@ weight: 5
 
 {{< command "hellnah test" >}}
 
-On the [example policy](https://github.com/romnn/hellnah/tree/main/policy) it prints:
+For a policy with three corpus cases in two files, it prints:
 
 ```text
-the policy's examples and 270 corpus cases in 11 files hold
+the policy's examples and 3 corpus cases in 2 files hold
 ```
 
 It exits with status 1 when a check fails, so it can guard a deployment or run in CI.
@@ -83,18 +83,22 @@ is one to add.
 
 ## Reading a failure
 
-A failing example names its file and line, the call, what you expected, what the policy gave, and the
-reasons of the rules that decided it:
+A failing corpus case names its file and line, the call, what you expected, what the policy gave,
+and the reasons of the rules that decided it. The `app.toml` above, against a policy that holds
+only a rule on force pushes, prints:
 
 ```text
-corpus/app.toml:13: "rm -rf ../..": expected allow, got deny (Deleting the root or home directory deletes everything under it. This changes files outside the workspace.)
-1 failures in the policy's examples and 270 corpus cases in 11 files
+corpus/app.toml:9: "cat .env": expected ask, got harness (no rule allows `cat .env` `cat` may run a file outside `programs`)
+corpus/app.toml:11: the read tool "/home/me/.ssh/id_ed25519": expected ask, got harness (no rule allows the `read` tool)
+2 failures in the policy's examples and 4 corpus cases in 1 files
 ```
 
-A failing example names the file, the rule and the example instead:
+A rule's failing example names the file and the rule instead, and so does a branch of a rule that
+no example reaches:
 
 ```text
-k8s.toml: rule "kubectl": "kubectl apply -f deploy.yaml": expected this rule not to match it, but it matched it as unknown
+policy.toml: rule at line 1 (git push): "git push --force origin main": expected ask, got deny ([git push] Force pushes rewrite history.)
+policy.toml: rule at line 10 (git reset): no example surely reaches `then`
 ```
 
 [Troubleshooting]({{< ref "troubleshooting.md" >}}) goes through the usual causes.

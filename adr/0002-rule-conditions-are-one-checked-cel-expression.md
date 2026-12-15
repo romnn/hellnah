@@ -27,8 +27,8 @@ A policy is a set of `[[rule]]` tables. Each rule has exactly one subject:
 - `access`: `read`, `write`, `delete`, `execute`, `list` or `unknown` access to a path, by any
   command or tool;
 - `tool`: a harness's tool by its name, the same in every harness, such as `edit` or
-  `mcp:github/search` (#94). A tool rule takes no `when` or `else` until hellnah reads a tool's
-  input;
+  `mcp:github/search` (#94). A tool rule's `when` reads the tool's input only through `check()`
+  (#225);
 - `call = "shell"`: a shell command as a whole, once for each shell that may run it, even where
   the walk cannot follow it, such as a `while` loop (#105). Its condition reads the command only
   through `check()`.
@@ -109,9 +109,12 @@ A value hellnah cannot work out is unknown, as is a check that answers `unknown`
 `||` absorb it on either side as CEL specifies, so `false && unknown` is false. The load checks
 make sure only these unknowns reach this point, never a typo.
 
-An undecided rule asks if its subject is a `command` other than `"*"` and its `then` or `else` is
-`ask` or `deny` (#89): the program the rule is about runs, and hellnah cannot tell which way the
-rule goes, so a person decides. Every other undecided rule gives no answer: a `"*"` or `access`
+An undecided rule asks if the call surely runs its subject, a `command` other than `"*"` or a
+`tool`, only its `when` is unknown, and a branch it may take is `ask` or `deny` (#89): the program
+or tool the rule is about runs, and hellnah cannot tell which way the rule goes, so a person
+decides. A rule whose subject the call may not run, such as `git push` for `git "$subcommand"`,
+gives no answer, though a check its condition runs still denies when it fails, as every failure
+does. Every other undecided rule gives no answer: a `"*"` or `access`
 rule asking from unknown would prompt for every `cat "$f"`, and 42% of logged calls had an
 unknown path.
 
