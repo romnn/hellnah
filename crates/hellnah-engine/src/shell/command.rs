@@ -26,7 +26,8 @@ const MAX_ARGVS: usize = 16;
 /// The effects and streams a command's redirections give it.
 #[derive(Default)]
 pub(super) struct Redirected {
-    pub(super) effects: Vec<EffectSpec>,
+    /// What each redirection opens, in the order the shell performs them.
+    pub(super) opens: Vec<Vec<EffectSpec>>,
     /// The stdin a here-document, here-string or input file supplies.
     pub(super) stdin: Option<Stream>,
     /// Whether stdout no longer reaches a pipe as the command wrote it.
@@ -187,7 +188,7 @@ impl Walker<'_, '_> {
         // The shell performs redirections itself, before and whatever the command does.
         let redirected = self.redirects(&mut state, &redirects);
         let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
-        let state = self.apply_redirects(state, &redirected);
+        let (state, failed) = self.apply_redirects(state, &redirected);
         let (Some(readings), Some(argvs)) = (product(assignments), product(words)) else {
             return self.stop(state, "a command with too many possible readings");
         };
@@ -205,13 +206,14 @@ impl Walker<'_, '_> {
             outcomes.fail.clear();
         }
         if !redirects.is_empty() {
-            outcomes = self.after_redirects(outcomes, state);
+            outcomes = self.after_redirects(outcomes, failed);
         }
         // A redirection that fails keeps the command from running, so that it writes nothing;
         // only a duplicated descriptor, which opens no file, and `/dev/null` never fail.
         let may_fail = redirected
-            .effects
+            .opens
             .iter()
+            .flatten()
             .any(|effect| effect.path.literal() != Some("/dev/null"));
         let stdout = if redirected.stdout_moved || may_fail {
             Stream::Unknown
@@ -321,7 +323,7 @@ impl Walker<'_, '_> {
     ) -> Redirected {
         let mut redirected = Redirected::default();
         for redirect in redirects.iter().copied() {
-            match redirect {
+            let opened = match redirect {
                 ast::IoRedirect::File(fd, kind, target) => {
                     let reads = matches!(
                         kind,
@@ -378,21 +380,12 @@ impl Walker<'_, '_> {
                         | ast::IoFileRedirectKind::DuplicateInput
                         | ast::IoFileRedirectKind::DuplicateOutput => &[EffectKind::Write],
                     };
-                    for path in paths {
-                        for &kind in kinds {
-                            redirected.effects.push(EffectSpec {
-                                kind,
-                                path: path.clone(),
-                                recursion: Recursion::No,
-                                follow: true,
-                                operation: Operation::Open,
-                            });
-                        }
-                    }
+                    opens(paths, kinds)
                 }
                 ast::IoRedirect::HereDocument(fd, document) => {
                     let content = self.here_document(state, document);
                     redirected.holds(state, fd.unwrap_or(0), content, true);
+                    Vec::new()
                 }
                 ast::IoRedirect::HereString(fd, word) => {
                     let content = match self.single_arg(state, &word.value) {
@@ -400,30 +393,53 @@ impl Walker<'_, '_> {
                         Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => Stream::Produced,
                     };
                     redirected.holds(state, fd.unwrap_or(0), content, true);
+                    Vec::new()
                 }
                 ast::IoRedirect::OutputAndError(word, _) => {
                     redirected.stdout_moved = true;
-                    for path in self.redirect_targets(state, &word.value) {
-                        redirected.effects.push(EffectSpec {
-                            kind: EffectKind::Write,
-                            path,
-                            recursion: Recursion::No,
-                            follow: true,
-                            operation: Operation::Open,
-                        });
-                    }
+                    opens(
+                        self.redirect_targets(state, &word.value),
+                        &[EffectKind::Write],
+                    )
                 }
-            }
+            };
+            redirected.opens.push(opened);
         }
         redirected
     }
 
-    /// Emits and records the effects of redirections, which the shell performs itself.
-    pub(super) fn apply_redirects(&mut self, mut state: State, redirected: &Redirected) -> State {
-        if redirected.effects.is_empty() {
-            return state;
+    /// Emits the effects of redirections, which the shell performs itself, and returns the
+    /// state where they all worked and, for each redirection, the state where it failed.
+    ///
+    /// The shell performs them in order and stops at one that fails, so that state holds the
+    /// changes of those before it alone.
+    pub(super) fn apply_redirects(
+        &mut self,
+        state: State,
+        redirected: &Redirected,
+    ) -> (State, Vec<State>) {
+        let opened: Vec<Vec<Effect>> = redirected
+            .opens
+            .iter()
+            .map(|opens| self.resolve_all(&state, opens))
+            .collect();
+        let effects = opened.concat();
+        if !effects.is_empty() {
+            self.emit_redirects(&state, effects);
         }
-        let effects = self.resolve_all(&state, &redirected.effects);
+        let mut failed = Vec::new();
+        let mut worked = state;
+        for effects in &opened {
+            if !failed.contains(&worked) {
+                failed.push(worked.clone());
+            }
+            record_changes(&mut worked, effects, true);
+        }
+        (worked, failed)
+    }
+
+    /// Emits the files redirections open, as a run of no program.
+    fn emit_redirects(&mut self, state: &State, effects: Vec<Effect>) {
         let run = Run {
             tool: None,
             program: None,
@@ -435,26 +451,29 @@ impl Walker<'_, '_> {
             gh: None,
             published: Vec::new(),
         };
-        self.emit(&state, &Execution::Run(Box::new(run.clone())));
-        record_changes(&mut state, &run.effects, true);
-        state
+        self.emit(state, &Execution::Run(Box::new(run)));
     }
 
-    /// Returns the outcomes of a command that ran after its redirections left `redirected`: a
-    /// redirection that fails keeps the command from running and fails it, so the command gets
-    /// a failed path in `redirected`, and one that ended gets a stopped path besides, since
-    /// bash goes on even after `exec` or `exit`, while dash exits.
+    /// Returns the outcomes of a command that ran after its redirections: a redirection that
+    /// fails keeps the command from running and fails it, so the command gets a failed path in
+    /// each state of `failed`, and one that ended gets a stopped path besides, since bash goes
+    /// on even after `exec` or `exit`, while dash exits.
     pub(super) fn after_redirects(
         &mut self,
         mut outcomes: Outcomes,
-        redirected: State,
+        failed: Vec<State>,
     ) -> Outcomes {
-        if !outcomes.fail.contains(&redirected) {
-            outcomes.fail.push(redirected.clone());
+        let last = failed.last().cloned();
+        for state in failed {
+            if !outcomes.fail.contains(&state) {
+                outcomes.fail.push(state);
+            }
         }
-        if outcomes.ended.any() {
+        if let Some(last) = last
+            && outcomes.ended.any()
+        {
             let reason = "a redirection that may fail and leave the shell running";
-            outcomes.add(self.stop(redirected, reason).outcomes);
+            outcomes.add(self.stop(last, reason).outcomes);
         }
         outcomes
     }
@@ -747,9 +766,9 @@ impl Walker<'_, '_> {
                 let redirected =
                     self.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
                 let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
-                let entry = self.apply_redirects(state, &redirected);
-                let outcomes = self.compound(body, vec![entry.clone()], &input);
-                self.after_redirects(outcomes, entry)
+                let (entry, failed) = self.apply_redirects(state, &redirected);
+                let outcomes = self.compound(body, vec![entry], &input);
+                self.after_redirects(outcomes, failed)
             }
             None => self.compound(body, vec![state], stdin),
         };
@@ -1528,6 +1547,22 @@ fn exported_oldpwd(state: &State) -> Option<Value> {
         return Some(Value::Unknown);
     }
     value
+}
+
+/// Returns what a redirection opens: each path, for each kind of access.
+fn opens(paths: Vec<Arg>, kinds: &[EffectKind]) -> Vec<EffectSpec> {
+    paths
+        .into_iter()
+        .flat_map(|path| {
+            kinds.iter().map(move |&kind| EffectSpec {
+                kind,
+                path: path.clone(),
+                recursion: Recursion::No,
+                follow: true,
+                operation: Operation::Open,
+            })
+        })
+        .collect()
 }
 
 /// Records the paths effects may have changed.

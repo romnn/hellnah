@@ -1504,6 +1504,37 @@ fn a_variable_set_for_a_reading_git_call_reaches_the_repository() -> Result<()> 
     Ok(())
 }
 
+/// The shell performs a command's redirections in order and stops at one that fails, so the
+/// path where it failed writes none of those after it.
+#[gtest]
+fn a_failed_redirection_opens_none_after_it() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/sort"]
+        repositories = [{ worktree = "/w" }]
+
+        [[rule]]
+        command = "git push"
+        when = 'git.checkout == "/w"'
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        ("sort < unsorted.txt > manifest.txt || git push", Deny),
+        ("sort < unsorted.txt > manifest.txt && git push", Ask),
+        ("{ sort; } < unsorted.txt > manifest.txt || git push", Deny),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A git call the policy trusts knows the repository it acts on, a linked worktree's main
 /// checkout and whether a rebase is in progress, unless a step before it may have changed what
 /// git would report.
