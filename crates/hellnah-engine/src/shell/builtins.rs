@@ -369,27 +369,26 @@ impl Walker<'_, '_> {
         let Place::Exact(name) = &logical else {
             return Cwd::unknown();
         };
-        // Where the directory cannot be found, the name the shell keeps is still the one its
-        // words give.
-        let named = Cwd {
-            logical: logical.clone(),
-            physical: Place::Unknown,
-        };
         let Some(through_name) = view.resolve(name.as_str(), true) else {
-            return named;
+            return Cwd::unknown();
         };
         match view.is_directory(&through_name) {
             Truth::Yes => Cwd {
                 logical,
                 physical: Place::Exact(through_name),
             },
-            Truth::No if fallback.physical == Place::Unknown => named,
+            // From a directory an earlier step made, which the snapshot lacks, as is the one
+            // the name leads to, the name the shell keeps is the one its words give.
+            Truth::No if fallback.physical == Place::Unknown => Cwd {
+                logical,
+                physical: Place::Unknown,
+            },
             Truth::No => fallback,
             Truth::Unknown if direct == Place::Exact(through_name.clone()) => Cwd {
                 logical,
                 physical: direct,
             },
-            Truth::Unknown => named,
+            Truth::Unknown => Cwd::unknown(),
         }
     }
 

@@ -909,8 +909,10 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         [fixture]
         executables = [
             "/usr/bin/git", "/usr/bin/sudo", "/usr/bin/tar", "/usr/bin/make", "/usr/bin/curl",
-            "/usr/bin/cat",
+            "/usr/bin/cat", "/usr/bin/mv",
         ]
+        paths = ["/w/releases/v1/docs/README.md", "/w/releases/v1/manifest.txt"]
+        links = { "/w/current" = "releases/v1" }
 
         [[rule]]
         command = "git push"
@@ -922,11 +924,11 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        command = ["cd", "tar", "curl", "make", "git clone", "cat"]
+        command = ["cd", "tar", "curl", "make", "git clone", "cat", "mv"]
         then = "allow"
 
         [let]
-        guarded = ["**/.env", "/w/dist/assets/manifest.txt"]
+        guarded = ["**/.env", "/w/dist/assets/manifest.txt", "/w/current/manifest.txt"]
 
         [[rule]]
         access = "read"
@@ -961,6 +963,16 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
             "make && cd ./dist && cd ./assets && cat manifest.txt"
         )),
         eq(Ask)
+    );
+    // Where an earlier step moved the name, `cd ..` may fall back to the physical parent, so
+    // the name it keeps is unknown.
+    expect_that!(
+        policy
+            .decide_example(
+                "cd ./current/docs && mv /w/current /w/previous && cd .. && cat manifest.txt"
+            )
+            .decision,
+        eq(Decision::LetHarnessDecide)
     );
     Ok(())
 }
