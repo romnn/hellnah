@@ -2366,8 +2366,7 @@ fn requested(
     let enabled = |value: Option<&str>| {
         value.is_some_and(|value| !matches!(value, "false" | "no" | "off" | "0"))
     };
-    // These push refs the command does not name, or map the ones it does; `--no-follow-tags`
-    // turns `push.followTags` off.
+    // These push refs the command does not name, or map the ones it does.
     let enumerates = ["all", "mirror", "tags", "prune"]
         .iter()
         .any(|name| parsed.has(name));
