@@ -84,8 +84,9 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked
 ///
 /// # Errors
 ///
-/// Names a field Codex 0.177 does not declare, which may be an operation hellnah cannot read,
-/// and an operation that is no list of objects, so that the call is denied.
+/// Fails, so that the call is denied, for an input that is no object, a top-level field Codex
+/// 0.177 does not declare, which may be an operation hellnah cannot read, and an operation that
+/// is neither `null` nor a list of objects.
 fn web_run(input: &serde_json::Value) -> Result<Vec<Action>, String> {
     fn text<'a>(operation: &'a serde_json::Value, key: &str) -> Option<&'a str> {
         operation.get(key)?.as_str()
@@ -427,18 +428,10 @@ mod tests {
             Some(1)
         );
 
-        // A field Codex does not declare, and an operation in another shape, fail the call.
-        for input in [
-            serde_json::json!({"search_query": [{"q": "x"}], "maps": [{"q": "y"}]}),
-            serde_json::json!({"search_query": [{"q": "x"}], "max_results": 3}),
-            serde_json::json!({"open": {"ref_id": "https://docs.rs/serde"}}),
-            serde_json::json!({"open": ["https://docs.rs/serde"]}),
-        ] {
-            assert!(
-                requests(&payload("webrun", input.clone()), &Environment::default()).is_err(),
-                "{input}"
-            );
-        }
+        // An operation whose entries are no objects fails the call, as the hook tests show for
+        // an unknown field and an operation that is no list.
+        let entries = serde_json::json!({"open": ["https://docs.rs/serde"]});
+        assert!(requests(&payload("webrun", entries), &Environment::default()).is_err());
     }
 
     /// A patch asks about every file it adds, updates, moves or deletes, each in the call's

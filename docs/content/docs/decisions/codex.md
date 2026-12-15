@@ -11,10 +11,10 @@ and `webrun`, Codex's web search and page opener.
 [Getting started]({{< ref "/docs/getting-started.md#4-register-it-in-log-only-mode" >}}) shows how to
 register it.
 
-A `webrun` call is decided as one web tool call for each search or page it batches. One with a
-field hellnah does not know, such as a `max_results` the model added, or an operation in another
-shape, is denied with the field's name, since it may hide a search or a page the policy never
-sees.
+A `webrun` call is decided as one web tool call for each search or page it batches. In answer
+mode, one with a top-level field hellnah does not know, such as a `max_results` the model added,
+or an operation in another shape, is denied with the field's name, since it may hide a search or a
+page the policy never sees.
 
 Codex's `PreToolUse` hook can deny a call, but can neither ask nor allow. So in Codex, `hellnah`
 adds denies and their reasons, and Codex's sandbox and its approval prompt or reviewer judge the
