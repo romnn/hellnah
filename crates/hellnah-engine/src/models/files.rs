@@ -230,7 +230,9 @@ fn cp(args: &[Arg]) -> Behavior {
         both('S', "suffix", Takes::Value),
         both('t', "target-directory", Takes::Value),
         both('T', "no-target-directory", Takes::Nothing),
-        both('u', "update", Takes::Optional),
+        // `-u` takes no value; only `--update` takes one, attached.
+        short('u', Takes::Nothing),
+        long("update", Takes::Optional),
         both('v', "verbose", Takes::Nothing),
         both('x', "one-file-system", Takes::Nothing),
         HELP,
@@ -301,7 +303,9 @@ fn mv(args: &[Arg]) -> Behavior {
         both('S', "suffix", Takes::Value),
         both('t', "target-directory", Takes::Value),
         both('T', "no-target-directory", Takes::Nothing),
-        both('u', "update", Takes::Optional),
+        // `-u` takes no value; only `--update` takes one, attached.
+        short('u', Takes::Nothing),
+        long("update", Takes::Optional),
         both('v', "verbose", Takes::Nothing),
         HELP,
         VERSION,

@@ -520,7 +520,14 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
                 index += long_option(syntax, text, name, attached, args.get(index), &mut parsed);
             }
             Arg::Literal(text) if text.len() > 1 && text.starts_with('-') => {
-                index += short_options(syntax, text, args.get(index), &mut parsed);
+                index += short_options(syntax, text, false, args.get(index), &mut parsed);
+            }
+            // Short options whose word goes on with unknown text, as `-L"agent-$task"` does.
+            Arg::Unknown {
+                prefix,
+                one_word: true,
+            } if prefix.len() > 1 && prefix.starts_with('-') && !prefix.starts_with("--") => {
+                index += short_options(syntax, prefix, true, args.get(index), &mut parsed);
             }
             // A long option's value of unknown text, attached to a known name, as in
             // `--namespace="$ns"`.
@@ -669,9 +676,27 @@ fn find_long(syntax: &Syntax, name: &str) -> Option<&'static Opt> {
 
 /// Reads a bundle of short options such as `-rf` or `-n10`, returning how many following words
 /// it took as a value.
-fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut Parsed) -> usize {
+///
+/// With `tail`, the word goes on with text of unknown content, which only a value attached to
+/// known text, as in `-L"agent-$task"`, is known to hold; anywhere else it may be more options,
+/// or nothing, leaving an option's value to the next word. Each option then gives its own
+/// letter as its word, since the word itself is unknown.
+fn short_options(
+    syntax: &Syntax,
+    word: &str,
+    tail: bool,
+    next: Option<&Arg>,
+    parsed: &mut Parsed,
+) -> usize {
     let cluster = word.get(1..).unwrap_or_default();
-    let word: Rc<str> = Rc::from(word);
+    let whole: Rc<str> = Rc::from(word);
+    let given = |letter: char| {
+        if tail {
+            Rc::from(format!("-{letter}"))
+        } else {
+            Rc::clone(&whole)
+        }
+    };
     for (offset, character) in cluster.char_indices() {
         let Some(option) = syntax
             .options
@@ -686,15 +711,25 @@ fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut P
             .unwrap_or_default();
         match option.takes {
             Takes::Value | Takes::Optional if !rest.is_empty() => {
-                let value = match syntax.style {
-                    Style::Pflag => rest.strip_prefix('=').unwrap_or(rest),
-                    Style::Gnu | Style::Git => rest,
+                // pflag drops the `=` of `-R=value` only when something follows it.
+                let text = match (syntax.style, rest.strip_prefix('=')) {
+                    (Style::Pflag, Some(value)) if tail || !value.is_empty() => value,
+                    _ => rest,
+                }
+                .to_owned();
+                let value = if tail {
+                    Arg::Unknown {
+                        prefix: text,
+                        one_word: true,
+                    }
+                } else {
+                    Arg::Literal(text)
                 };
                 parsed.items.push(Item::Flag {
                     option,
-                    value: Some(Arg::Literal(value.to_owned())),
+                    value: Some(value),
                     negated: false,
-                    word: Rc::clone(&word),
+                    word: given(character),
                 });
                 return 0;
             }
@@ -702,8 +737,13 @@ fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut P
                 option,
                 value: None,
                 negated: false,
-                word: Rc::clone(&word),
+                word: given(character),
             }),
+            // The unknown text may be the value, or nothing, leaving it to the next word.
+            Takes::Value if tail => {
+                parsed.mark_uncertain();
+                return 0;
+            }
             Takes::Value => {
                 let Some(next) = next else {
                     parsed.mark_uncertain();
@@ -716,11 +756,14 @@ fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut P
                     option,
                     value: Some(next.clone()),
                     negated: false,
-                    word: Rc::clone(&word),
+                    word: given(character),
                 });
                 return 1;
             }
         }
+    }
+    if tail {
+        parsed.mark_uncertain();
     }
     0
 }
@@ -838,6 +881,46 @@ mod tests {
         assert!(!parse(&operand, &PUSH).uncertain());
         // `-o` takes the next word, so `--force` here is a push option.
         assert!(!parse(&words("-o --force"), &PUSH).has("force"));
+    }
+
+    /// A short option's value attached as unknown text keeps its known start, each option in
+    /// the word gives only its own letter, and pflag keeps the `=` of `-o=` with nothing after
+    /// it as the value.
+    #[test]
+    fn attached_short_values() {
+        let tail = |prefix: &str| {
+            vec![Arg::Unknown {
+                prefix: prefix.to_owned(),
+                one_word: true,
+            }]
+        };
+        let parsed = parse(&tail("-uopush-"), &PUSH);
+        assert!(!parsed.uncertain());
+        assert!(parsed.has("set-upstream"));
+        assert_eq!(
+            parsed.values("push-option"),
+            vec![&Arg::Unknown {
+                prefix: "push-".to_owned(),
+                one_word: true,
+            }]
+        );
+        assert_eq!(parsed.gives("-o"), Truth::Yes);
+        assert_eq!(parsed.gives("-uo"), Truth::No);
+        // The text may be empty, leaving `-o` the next word, or may hold more options.
+        assert!(parse(&tail("-o"), &PUSH).uncertain());
+        assert!(parse(&tail("-f"), &PUSH).uncertain());
+        let pflag = Syntax {
+            style: Style::Pflag,
+            ..PUSH
+        };
+        assert_eq!(
+            parse(&words("-o="), &pflag).values("push-option"),
+            vec![&Arg::Literal("=".to_owned())]
+        );
+        assert_eq!(
+            parse(&words("-o=x"), &pflag).values("push-option"),
+            vec![&Arg::Literal("x".to_owned())]
+        );
     }
 
     /// `--end-of-options` ends git's options and leaves every later word, `--` included, an

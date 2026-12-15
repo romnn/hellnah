@@ -20,7 +20,7 @@ use std::sync::{Arc, LazyLock};
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse};
 use super::published::{self, Cleanup, Published};
-use super::{Behavior, Child, fallback, git, leading_words, literal};
+use super::{Behavior, Child, fallback, git, literal};
 use crate::execution::{Arg, EffectKind, GhEnvironment, Recursion, Stream, Subcommand};
 use crate::repo::PushState;
 use crate::truth::Truth;
@@ -160,7 +160,7 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
             _ => unread(),
         };
     }
-    let subcommand = leading_words(named);
+    let subcommand = command_words(named);
     if command == "api" {
         // `gh api` takes no repository option, so gh refuses the call.
         if skipped > 0 {
@@ -219,7 +219,27 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
     behavior
 }
 
-/// Returns how many words the repository options before gh's command take: two for `-R` or
+/// Returns the words a call starts with, as [`leading_words`](super::leading_words) does, past
+/// the repository options between a group and its subcommand, as in
+/// `gh pr -R owner/repo merge 1`, where gh looks for the subcommand too.
+fn command_words(named: &[Arg]) -> Subcommand {
+    let mut words: Vec<String> = Vec::new();
+    let mut index = 0;
+    loop {
+        let path = words.join(" ");
+        if GROUPS.iter().any(|(group, _)| *group == path) {
+            index += repository_words(named.get(index..).unwrap_or_default());
+        }
+        match named.get(index).map(Arg::literal) {
+            Some(Some(word)) if !word.starts_with('-') => words.push(word.to_owned()),
+            Some(_) => return Subcommand::Partial(words),
+            None => return Subcommand::Known(words),
+        }
+        index += 1;
+    }
+}
+
+/// Returns how many words the repository options at the start of `args` take: two for `-R` or
 /// `--repo` and a value that is one word, even of unknown text when quoted, and one for a
 /// value attached to it, as in `-Rowner/repo` or `--repo="$repo"`.
 ///
