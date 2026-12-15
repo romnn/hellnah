@@ -975,14 +975,14 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
     // file, `.env` among them, and zsh, which drops a command whose glob matches nothing,
     // still reads it.
     expect_that!(
-        policy.decide_example("make && cd ./dist && cat *.txt").decision,
+        policy
+            .decide_example("make && cd ./dist && cat *.txt")
+            .decision,
         not(eq(Decision::Allow))
     );
     // A `cd` from there keeps the name it was given, so a rule on the path still applies.
     expect_that!(
-        outcome(&policy.decide_example(
-            "make && cd ./dist && cd ./assets && cat manifest.txt"
-        )),
+        outcome(&policy.decide_example("make && cd ./dist && cd ./assets && cat manifest.txt")),
         eq(Ask)
     );
     // Where an earlier step moved the name, `cd ..` may fall back to the physical parent, so
@@ -1212,7 +1212,10 @@ fn git_changes_the_paths_it_names() -> Result<()> {
         ("git restore --source HEAD~1 kept", Unknown),
         ("git restore --source HEAD~1 --overlay kept", Allow),
         ("git checkout --no-overlay HEAD~1 -- kept", Unknown),
-        ("git checkout --no-overlay --end-of-options -- guarded", Deny),
+        (
+            "git checkout --no-overlay --end-of-options -- guarded",
+            Deny,
+        ),
         ("git checkout --pathspec-from-file= -- guarded", Deny),
         ("git checkout HEAD~1 -- kept", Allow),
         // The effect is on the path named alone, since which paths below it git tracks is
@@ -4906,7 +4909,10 @@ fn every_branch_needs_an_example() -> Result<()> {
     )?;
     let failures = policy.check_examples();
     expect_that!(
-        failures.iter().map(|failure| failure.problem.clone()).collect::<Vec<_>>(),
+        failures
+            .iter()
+            .map(|failure| failure.problem.clone())
+            .collect::<Vec<_>>(),
         elements_are![
             eq("no example surely reaches `then`"),
             eq("no example surely reaches `else`")

@@ -355,9 +355,7 @@ impl Walker<'_, '_> {
     fn entered(&self, state: &State, text: &str, physical: bool) -> Cwd {
         let view = self.view(state);
         let direct = physical_place(&view, &state.cwd, text, true);
-        let shown = |place: &Place| {
-            matches!(place, Place::Exact(path) if view.is_directory(path) == Truth::Yes)
-        };
+        let shown = |place: &Place| matches!(place, Place::Exact(path) if view.is_directory(path) == Truth::Yes);
         let fallback = Cwd {
             logical: direct.clone(),
             physical: if shown(&direct) {
