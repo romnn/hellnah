@@ -488,7 +488,8 @@ pub(crate) fn unread(args: &[Arg]) -> Behavior {
 pub(crate) enum RepositoryChange {
     /// None of it, as `git add` changes only the index.
     Nothing,
-    /// The branch an unborn `HEAD` names, which a commit makes.
+    /// The branch an unborn `HEAD` names, which a commit makes, and nothing where that branch
+    /// is there.
     HeadBranch,
     /// Anything.
     Any,

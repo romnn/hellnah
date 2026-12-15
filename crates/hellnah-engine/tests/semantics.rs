@@ -1943,7 +1943,12 @@ fn git_push_says_what_it_updates() -> Result<()> {
         ),
         ("git -C /b push -u origin new", Decision::AskUser),
         (
-            "git -C /b commit -m init && git -C /b push -u origin new",
+            "git -C /b commit -m init && git -C /b push -u origin HEAD",
+            Decision::AskUser,
+        ),
+        // A repository's other worktrees see the branch it makes.
+        (
+            "git -C /b commit -m init && git push origin feat",
             Decision::AskUser,
         ),
         // git maps only a word that names one local ref, and pushes any other as written.

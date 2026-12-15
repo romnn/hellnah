@@ -194,7 +194,7 @@ pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option
         (1, _) => Vec::new(),
         _ => return None,
     };
-    // `HEAD`'s own branch too, so that its absence shows an unborn `HEAD`.
+    // `HEAD`'s own branch too, whose absence shows an unborn `HEAD`, on which a commit makes it.
     let mut args = vec![
         "for-each-ref".to_owned(),
         "--format=%(refname)%00%(symref)".to_owned(),

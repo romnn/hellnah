@@ -415,19 +415,12 @@ pub(crate) struct Changes {
     /// Whether a git or gh call ran that may have changed a repository's state beyond the paths
     /// recorded, as a `git checkout` may.
     repositories: bool,
-    /// Whether a `git commit` ran, which may have made the branch an unborn `HEAD` names.
-    committed: bool,
 }
 
 impl Changes {
     /// Records that a git or gh call may have changed a repository's state.
     pub(crate) fn change_repositories(&mut self) {
         self.repositories = true;
-    }
-
-    /// Records that a `git commit` ran.
-    pub(crate) fn commit(&mut self) {
-        self.committed = true;
     }
 
     /// Returns whether the command may have changed what git reports of any repository: it
@@ -496,7 +489,6 @@ impl Changes {
             .map(|(path, target)| (path.clone(), target.clone()))
             .collect();
         self.repositories |= other.repositories;
-        self.committed |= other.committed;
         if other.everything {
             self.record_everything();
         } else {
@@ -595,13 +587,7 @@ impl FsView<'_> {
         if self.changes.reach_repositories() {
             return None;
         }
-        let push = self.lookups.push(self.fs, probe, names)?;
-        // A commit on an unborn `HEAD` may have made the branch it names, or failed.
-        let unborn = push
-            .head
-            .as_ref()
-            .is_some_and(|head| !push.refs.iter().any(|(name, _)| name == head));
-        (!(unborn && self.changes.committed)).then_some(push)
+        self.lookups.push(self.fs, probe, names)
     }
 
     /// Returns what a resolved path names, or `None` when that is unknown or changed.

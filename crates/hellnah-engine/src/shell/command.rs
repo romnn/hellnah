@@ -892,14 +892,7 @@ impl Walker<'_, '_> {
         // A call that only reads, as `git status` does, leaves every repository as it was.
         let read_only = behavior.read_only().and(unset);
         facts.push((models::READ_ONLY, read_only));
-        // Only the git or gh a model describes, called as it reads, is known to leave a
-        // repository as it was when it only reads, or to change only what the model says.
-        let repository_change = match behavior.repository_change {
-            Some(_) if vouched && read_only == Truth::Yes => None,
-            Some(change) if vouched => Some(change),
-            Some(_) => Some(RepositoryChange::Any),
-            None => None,
-        };
+        let repository_change = behavior.repository_change;
         let effects = self.resolve_all(&state, &specs);
         let program = Program {
             name: name.to_owned(),
@@ -915,9 +908,17 @@ impl Walker<'_, '_> {
         let path_git = behavior.path_git.then(|| self.path_program(&state, "git"));
         let lookup = path_git.as_ref().unwrap_or(&program.identity);
         let published = self.place_published(&state, &behavior.published, unplain.is_empty());
+        let probe = self.repository_lookup(&state, repository, lookup);
+        let changes_repositories = self.changes_repositories(
+            &state,
+            repository_change,
+            vouched,
+            read_only,
+            probe.as_ref(),
+        );
         let run = Run {
             tool: None,
-            repository: self.repository_lookup(&state, repository, lookup),
+            repository: probe,
             gh: self.gh_environment(&state, name, &unplain),
             program: Some(program),
             facts,
@@ -935,10 +936,8 @@ impl Walker<'_, '_> {
         record_changes(&mut state, &effects, vouched);
         // A git or gh call that may do more than read may change a repository's state beyond
         // the paths it names, as `git checkout` rewrites the worktree.
-        match repository_change {
-            Some(RepositoryChange::Any) => state.changes.change_repositories(),
-            Some(RepositoryChange::HeadBranch) => state.changes.commit(),
-            Some(RepositoryChange::Nothing) | None => {}
+        if changes_repositories {
+            state.changes.change_repositories();
         }
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
@@ -956,6 +955,39 @@ impl Walker<'_, '_> {
         }
         self.run_children(&mut state, behavior.children, &unplain);
         ProgramRun::new(state, behavior.stdout, &made)
+    }
+
+    /// Returns whether a git or gh call may change repository state a later step reads, beyond
+    /// the paths it names. Only the git or gh a model describes is known to change no more than
+    /// the model says: nothing when it only reads, and for a commit nothing where the branch its
+    /// `HEAD` names is there or `HEAD` is detached; on an unborn `HEAD` a commit may make the
+    /// branch, which every worktree of the repository sees.
+    fn changes_repositories(
+        &self,
+        state: &State,
+        change: Option<RepositoryChange>,
+        vouched: bool,
+        read_only: Truth,
+        probe: Option<&Probe>,
+    ) -> bool {
+        let Some(change) = change else {
+            return false;
+        };
+        if !vouched {
+            return true;
+        }
+        match change {
+            _ if read_only == Truth::Yes => false,
+            RepositoryChange::Nothing => false,
+            RepositoryChange::Any => true,
+            RepositoryChange::HeadBranch => !probe
+                .and_then(|probe| self.view(state).push(probe, &[]))
+                .is_some_and(|push| {
+                    push.head
+                        .as_ref()
+                        .is_none_or(|head| push.refs.iter().any(|(name, _)| name == head))
+                }),
+        }
     }
 
     /// Returns the fields a program publishes, each file resolved as opening it resolves the

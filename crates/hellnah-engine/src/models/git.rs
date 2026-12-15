@@ -450,7 +450,6 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     let rest = args.get(index..).unwrap_or_default();
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, facts) = run_subcommand(&command, rest);
-    behavior.repository_change = Some(repository_change(&command, &behavior.options));
     behavior.published = message_field(&command, &behavior.options, &globals, stdin);
     behavior.leading = Leading {
         options: Parsed {
@@ -473,23 +472,6 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     behavior.subcommand = subcommand;
     behavior.facts = facts;
     behavior
-}
-
-/// Returns what a subcommand may change of the repository state a later step reads, from its
-/// reading of its options: `git add` none of it, unless `--edit` hands the patch to an editor,
-/// and `git commit` the branch an unborn `HEAD` names.
-fn repository_change(command: &str, options: &Reading) -> RepositoryChange {
-    let Reading::Known(readings) = options else {
-        return RepositoryChange::Any;
-    };
-    if readings.iter().any(Parsed::uncertain) {
-        return RepositoryChange::Any;
-    }
-    match command {
-        "add" if !readings.iter().any(|parsed| parsed.has("edit")) => RepositoryChange::Nothing,
-        "commit" => RepositoryChange::HeadBranch,
-        _ => RepositoryChange::Any,
-    }
 }
 
 /// Returns a word before git's subcommand as the word, its name and the value attached to a
@@ -1298,26 +1280,48 @@ fn add(args: &[Arg]) -> Behavior {
     } else {
         EffectKind::Read
     };
-    on_pathspecs(parsed, paths, kind)
+    // The index is no state a later step reads, but an editor `--edit` starts may change any.
+    let change = (!parsed.has("edit")).then_some(RepositoryChange::Nothing);
+    Behavior {
+        repository_change: change,
+        ..on_pathspecs(parsed, paths, kind)
+    }
 }
 
-/// What `git commit` does with paths: it reads its pathspecs and the message and template files
-/// it names, all but stdin.
+/// What `git commit` does with paths: it reads its pathspecs and the file its message comes
+/// from, `-F` but for stdin, or a template where no `-m` or `-F` gives the message; a form that
+/// only reports, as `--dry-run`, reads no message.
 fn commit(args: &[Arg]) -> Behavior {
     let parsed = git_parse(args, COMMIT);
     if parsed.uncertain() {
         return unread(parsed);
     }
     let paths = parsed.operands().into_iter().cloned().collect();
+    let reports = ["dry-run", "short", "porcelain", "long"]
+        .iter()
+        .any(|name| parsed.has(name));
+    let given = !parsed.values("file").is_empty() || !parsed.values("message").is_empty();
     // `-F -` reads the message from stdin, while `-t -` names a file.
-    let files: Vec<Arg> = parsed
-        .values("file")
-        .into_iter()
-        .filter(|file| file.literal() != Some("-"))
-        .chain(parsed.values("template"))
-        .cloned()
-        .collect();
-    on_pathspecs(parsed, paths, EffectKind::Read).on_each(EffectKind::Read, &files, Recursion::No)
+    let files: Vec<Arg> = if reports {
+        Vec::new()
+    } else if given {
+        parsed
+            .values("file")
+            .into_iter()
+            .filter(|file| file.literal() != Some("-"))
+            .cloned()
+            .collect()
+    } else {
+        parsed.values("template").into_iter().cloned().collect()
+    };
+    Behavior {
+        repository_change: Some(RepositoryChange::HeadBranch),
+        ..on_pathspecs(parsed, paths, EffectKind::Read).on_each(
+            EffectKind::Read,
+            &files,
+            Recursion::No,
+        )
+    }
 }
 
 /// The options of `git branch`, from git 2.56, its hidden one included.
@@ -2723,8 +2727,12 @@ mod tests {
             vec![(EffectKind::Unknown, "a".to_owned(), false)]
         );
         assert_eq!(
-            effects(&["commit", "-m", "x", "-F", "-", "-t", "-", "--", "a"]),
-            vec![read("a", false), read("-", true)]
+            effects(&["commit", "-F", "-", "--", "a"]),
+            vec![read("a", false)]
         );
+        assert_eq!(effects(&["commit", "-t", "-"]), vec![read("-", true)]);
+        // A message given otherwise, or a form that only reports, reads no message file.
+        assert_eq!(effects(&["commit", "-m", "x", "-t", "t"]), Vec::new());
+        assert_eq!(effects(&["commit", "--dry-run", "-F", "m"]), Vec::new());
     }
 }

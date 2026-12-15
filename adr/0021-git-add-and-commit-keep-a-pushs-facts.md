@@ -22,10 +22,11 @@ the user's configuration, trusted as ADR 19 trusts it.
   `HEAD` names, or anything. `git add` changes nothing of it, unless `--edit` hands its patch to
   an editor; `git commit` may make `HEAD`'s branch; every other call that may do more than read,
   and every call whose options the model cannot all place, may change anything.
-- A later step keeps every fact that reads none of what was changed. Whether a commit made the
-  branch an unborn `HEAD` names depends on whether it succeeded, which the command does not
-  settle, so after a commit a push from an unborn `HEAD` reads an unknown repository. The snapshot
-  reads `HEAD`'s branch, so that it tells an unborn `HEAD` apart.
+- A later step keeps every fact that reads none of what was changed. A commit whose `HEAD` names
+  a branch that is there, or is detached, changes none of it. On an unborn `HEAD`, whether it
+  makes the branch, which every worktree of the repository then sees, depends on whether it
+  succeeds, which the command does not settle, so it may change anything. The snapshot reads
+  `HEAD`'s branch, so that it tells an unborn `HEAD` apart.
 - `git add` and `git commit` read the paths their pathspecs and message files name, a symlink
   itself as git stages it, and write none, so no path they name hides the repository either.
   `git add --intent-to-add` reads no content, and its paths stay unknown.
