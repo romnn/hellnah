@@ -101,7 +101,7 @@ read as `git.checkout` is:
 - `git.remote_default`, the default branch of the remote it pushes to, as a full name, from that
   remote's `HEAD` as git last fetched it;
 - `git.force`, whether it may overwrite a ref without a fast-forward: `-f`, `--mirror`, a `+`
-  refspec, a lease, or a mirror or a forcing push mapping the push does not bypass in the
+  refspec, a lease, or a mirror or a forcing push mapping git applies to the push in the
   settings;
 - `git.pinned_lease`, whether it forces only through leases that name a full commit id, at the
   repository's hash width.
@@ -114,8 +114,10 @@ hellnah trusts it not to. Each is unknown wherever the command and the repositor
 - a source that is no single local ref, which may be an object id, the all-zero one included,
   which deletes;
 - `--all`, `--tags`, `--mirror`, `--prune`, `--follow-tags`, wildcards, submodule pushes, a
-  remote with a push mapping unless every refspec has a `:`, which git pushes as written, and a
-  branch named alone with `push.default=upstream`;
+  push mapping git applies, and a branch named alone with `push.default=upstream`. git applies a
+  remote's push mappings to a push that names no refspec and gives no `--all` or `--tags`, and
+  to a branch named alone, without `:`, that a mapping's source matches; never to `--delete`,
+  `tag NAME` or a refspec with `:`;
 - a receiver that is no configured remote, such as a URL, a path or a remote group;
 - a remote reached through `pushurl`, several URLs or a URL rewrite, whose default is unknown.
 

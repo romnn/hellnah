@@ -2095,12 +2095,65 @@ fn bypasses_mappings(parsed: &Parsed) -> bool {
             .all(|refspec| refspec.literal().is_some_and(|text| text.contains(':')))
 }
 
-/// Returns the remote's push mappings, unless the push's refspecs bypass them.
+/// Returns the remote's push mappings that git applies to a push: all of them to one that names
+/// no refspec and gives no `--all` or `--tags`, and for a refspec without `:` whose source is
+/// one local ref, those whose source matches it; none for `--delete`, `tag NAME` or a refspec
+/// with `:`. A source the repository does not settle may meet any of them.
 fn mappings<'a>(parsed: &Parsed, state: &'a PushState, remote: &str) -> Vec<&'a str> {
-    if bypasses_mappings(parsed) {
+    let all = state.values(&format!("remote.{remote}.push"));
+    if parsed.has("delete") {
         return Vec::new();
     }
-    state.values(&format!("remote.{remote}.push"))
+    let operands = parsed.operands();
+    let refspecs = operands.get(1..).unwrap_or_default();
+    if refspecs.is_empty() {
+        return if parsed.has("all") || parsed.has("tags") {
+            Vec::new()
+        } else {
+            all
+        };
+    }
+    let mut applied = Vec::new();
+    let mut words = refspecs.iter();
+    while let Some(refspec) = words.next() {
+        match refspec.literal() {
+            Some("tag") => {
+                words.next();
+            }
+            Some(text) if text.contains(':') => {}
+            Some(text) if !matches!(text, "HEAD" | "@") => match source_ref(state, text) {
+                Some(Source::Ref(name)) => applied.extend(
+                    all.iter()
+                        .copied()
+                        .filter(|mapping| maps_source(mapping, &name)),
+                ),
+                Some(Source::Object) | None => return all,
+            },
+            Some(_) | None => return all,
+        }
+    }
+    applied
+}
+
+/// Returns whether a push mapping, such as `+refs/heads/feat:refs/heads/main` or
+/// `refs/heads/*:refs/for/*`, may apply to a local ref; a source that is no full name, or a
+/// negative mapping, may.
+fn maps_source(mapping: &str, name: &str) -> bool {
+    let mapping = mapping.trim_start_matches('+');
+    let source = mapping
+        .split_once(':')
+        .map_or(mapping, |(source, _)| source);
+    if !source.starts_with("refs/") {
+        return true;
+    }
+    match source.split_once('*') {
+        Some((before, after)) => {
+            name.len() >= before.len() + after.len()
+                && name.starts_with(before)
+                && name.ends_with(after)
+        }
+        None => source == name,
+    }
 }
 
 /// Returns whether a remote's settings force a push to it: a mirror, or a push mapping with `+`

@@ -1793,7 +1793,7 @@ fn git_push_says_what_it_updates() -> Result<()> {
         repositories = [
           { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.fork.url" = "f", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/heads/main", "refs/tags/v1", "refs/remotes/origin/HEAD -> refs/remotes/origin/main", "refs/remotes/fork/HEAD -> refs/remotes/fork/feat"] },
           { worktree = "/n", head = "refs/heads/feat", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feat"] },
-          { worktree = "/m", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+refs/heads/feat:refs/heads/main" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/m", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+refs/heads/feat:refs/heads/main" }, refs = ["refs/heads/feat", "refs/heads/review", "refs/tags/v1", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
           { worktree = "/u", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/main", "push.default" = "upstream" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
           { worktree = "/g", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.fleet.url" = "f", "remotes.fleet" = "origin" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main", "refs/remotes/fleet/HEAD -> refs/remotes/fleet/feat"] },
           { worktree = "/c", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.backup.url" = "b", "branch.feat.remote" = "origin", "branch.Feat.pushRemote" = "backup", "push.default" = "current" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/feat", "refs/remotes/backup/HEAD -> refs/remotes/backup/main"] },
@@ -1863,6 +1863,17 @@ fn git_push_says_what_it_updates() -> Result<()> {
             &format!("git -C /m push --force-with-lease=feat:{oid} origin feat"),
             Decision::AlwaysDeny,
         ),
+        // git maps only a branch named alone that a mapping's source matches, and pushes with
+        // no refspec but for `--all` and `--tags`.
+        ("git -C /m push origin review", Decision::Allow),
+        ("git -C /m push origin tag v1", Decision::AskUser),
+        (
+            "git -C /m push --delete origin refs/heads/old",
+            Decision::AskUser,
+        ),
+        ("git -C /m push --all origin", Decision::AskUser),
+        ("git -C /m push --tags origin", Decision::AskUser),
+        ("git -C /m push", Decision::AlwaysDeny),
         // A lease of unknown text may name the full id, unless the mapping forces anyway.
         (
             r#"git push --force-with-lease="feat:$expected" origin feat"#,
