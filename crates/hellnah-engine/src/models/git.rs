@@ -2076,12 +2076,28 @@ fn forced_by_argv(parsed: &Parsed) -> Option<bool> {
         return Some(true);
     }
     let operands = parsed.operands();
-    let mut plus = false;
-    for refspec in operands.get(1..).unwrap_or_default() {
-        plus |= refspec.literal()?.starts_with('+');
-    }
+    // A `+` refspec forces, unless a word before it may be `tag`, which takes it as a tag's name;
     // `--delete` reads a `+` as part of the name it deletes.
-    Some(plus && !parsed.has("delete"))
+    let mut words = operands.get(1..).unwrap_or_default().iter();
+    while let Some(word) = words.next() {
+        let text = match word {
+            Arg::Literal(text) if text == "tag" => {
+                words.next();
+                continue;
+            }
+            Arg::Literal(text) => text,
+            // One word whose known start no `tag` has.
+            Arg::Unknown {
+                prefix,
+                one_word: true,
+            } if !"tag".starts_with(prefix.as_str()) => prefix,
+            Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => return None,
+        };
+        if text.starts_with('+') {
+            return Some(!parsed.has("delete"));
+        }
+    }
+    Some(false)
 }
 
 /// Returns whether every refspec a push gives has a `:`, which git pushes as written, bypassing
@@ -2124,9 +2140,10 @@ fn named_refspecs(refspecs: &[&Arg]) -> Option<Vec<Refspec>> {
 }
 
 /// Returns the remote's push mappings that git applies to a push: all of them to one that names
-/// no refspec and gives no `--all` or `--tags`, and for a refspec without `:` whose source is
-/// one local ref, those that may match it; none for `--delete`, `tag NAME` or a refspec
-/// with `:`. A source the repository does not settle may meet any of them.
+/// no refspec and gives no `--all` or `--tags`, and to a refspec without `:` that names one local
+/// ref, the one it selects for that ref; none for `--delete`, `tag NAME` or a refspec with `:`,
+/// and none for a word that names no local ref or several, which git pushes as written. A word
+/// of unknown text may meet any of them.
 fn mappings<'a>(parsed: &Parsed, state: &'a PushState, remote: &str) -> Vec<&'a str> {
     let all = state.values(&format!("remote.{remote}.push"));
     if parsed.has("delete") {
@@ -2150,31 +2167,24 @@ fn mappings<'a>(parsed: &Parsed, state: &'a PushState, remote: &str) -> Vec<&'a 
         if refspec.tag || text.contains(':') {
             continue;
         }
-        match source_ref(state, text) {
-            Some(Source::Ref(name)) if !matches!(text, "HEAD" | "@") => {
-                applied.extend(
-                    all.iter()
-                        .copied()
-                        .filter(|mapping| may_map(mapping, &name)),
-                );
-            }
-            Some(_) | None => return all,
+        if let Some((name, _)) = local_ref(state, text) {
+            applied.extend(selected_mapping(&all, name));
         }
     }
     applied
 }
 
-/// Returns whether a push mapping, such as `+refs/heads/feat:refs/heads/main` or
-/// `refs/heads/*:refs/for/*`, may apply to a local ref. git splits a mapping at its last colon
-/// and takes the first that matches, unless a negative mapping rules the ref out; a source that
-/// is no full name, and a negative mapping, count as matching, so that no mapping git may take
-/// is missed.
-fn may_map(mapping: &str, name: &str) -> bool {
-    let mapping = mapping.trim_start_matches('+');
-    let source = mapping
-        .rsplit_once(':')
-        .map_or(mapping, |(source, _)| source);
-    !source.starts_with("refs/") || matches_ref(source, name)
+/// Returns the push mapping git selects for a local ref, as `query_refspecs` does: the first with
+/// a destination whose source, up to the last colon, is the ref's full name or a pattern that
+/// matches it. A negative mapping may rule the ref out, which leaves it pushed as written; it is
+/// not read, so a mapping git leaves out may count, but none it selects is missed.
+fn selected_mapping<'a>(all: &[&'a str], name: &str) -> Option<&'a str> {
+    all.iter().copied().find(|mapping| {
+        let mapping = mapping.strip_prefix('+').unwrap_or(mapping);
+        mapping
+            .rsplit_once(':')
+            .is_some_and(|(source, _)| matches_ref(source, name))
+    })
 }
 
 /// Returns whether a refspec source, a full name or a pattern with one `*`, matches a ref.
@@ -2197,7 +2207,15 @@ fn forced_by_config(parsed: &Parsed, state: &PushState, remote: &str) -> bool {
         .any(|mapping| mapping.starts_with('+'))
         || state
             .value(&format!("remote.{remote}.mirror"))
-            .is_some_and(|value| !matches!(value, "false" | "no" | "off" | "0"))
+            .is_some_and(|value| !is_false(value))
+}
+
+/// Returns whether a setting's value is false as git reads a boolean, without regard to case. An
+/// empty value, which git reads as false, may be a key without `=`, which it reads as true.
+fn is_false(value: &str) -> bool {
+    ["false", "no", "off", "0"]
+        .iter()
+        .any(|word| value.eq_ignore_ascii_case(word))
 }
 
 /// Returns the name of a lowercase setting in a section with a subsection, such as `push` for
@@ -2216,9 +2234,7 @@ fn recurses(parsed: &Parsed, state: &PushState) -> bool {
             state.value("submodule.recurse"),
         ]
         .into_iter()
-        .any(|mode| {
-            mode.is_some_and(|mode| !matches!(mode, "check" | "no" | "false" | "off" | "0"))
-        }),
+        .any(|mode| mode.is_some_and(|mode| mode != "check" && !is_false(mode))),
     }
 }
 
@@ -2363,9 +2379,7 @@ fn requested(
     remote: &str,
     state: &PushState,
 ) -> Option<(Vec<String>, Vec<String>)> {
-    let enabled = |value: Option<&str>| {
-        value.is_some_and(|value| !matches!(value, "false" | "no" | "off" | "0"))
-    };
+    let enabled = |value: Option<&str>| value.is_some_and(|value| !is_false(value));
     // These push refs the command does not name, or map the ones it does.
     let enumerates = ["all", "mirror", "tags", "prune"]
         .iter()
@@ -2468,25 +2482,51 @@ enum Source {
     Object,
 }
 
-/// Returns what a refspec's source resolves to, or `None` when the repository does not settle
-/// it: no ref or several, which may be an object id, the all-zero one included, which deletes.
-fn source_ref(state: &PushState, source: &str) -> Option<Source> {
-    let candidates = [
+/// Returns the one local ref a refspec's source names, as git's `count_refspec_match` finds it,
+/// with the ref it points to when it is symbolic: the source as a full name, or under `refs/`,
+/// `refs/tags/`, `refs/heads/`, `refs/remotes/` or as `refs/remotes/NAME/HEAD`. A match outside
+/// `refs/heads/` and `refs/tags/` that spells less than the name is weak, and counts only when
+/// there is no other. A ref one level below `refs/`, such as `refs/stash`, is no local ref.
+fn local_ref<'a>(state: &'a PushState, source: &str) -> Option<(&'a str, Option<&'a str>)> {
+    let names = [
+        source.to_owned(),
         format!("refs/{source}"),
         format!("refs/tags/{source}"),
         format!("refs/heads/{source}"),
         format!("refs/remotes/{source}"),
         format!("refs/remotes/{source}/HEAD"),
     ];
-    let mut found = state.refs.iter().filter(|(name, _)| {
-        candidates.contains(name) || (source.starts_with("refs/") && name == source)
-    });
-    match (found.next(), found.next()) {
-        (Some((name, None)), None) => Some(Source::Ref(name.clone())),
-        (None, None) if source == "HEAD" => {
-            Some(state.head.clone().map_or(Source::Object, Source::Ref))
-        }
+    let (strong, weak): (Vec<_>, Vec<_>) = state
+        .refs
+        .iter()
+        .filter(|(name, _)| {
+            names.contains(name)
+                && name
+                    .strip_prefix("refs/")
+                    .is_some_and(|rest| rest.contains('/'))
+        })
+        .partition(|(name, _)| {
+            name.len() == source.len()
+                || name.len() == source.len() + "refs/".len()
+                || name.starts_with("refs/heads/")
+                || name.starts_with("refs/tags/")
+        });
+    match if strong.is_empty() { weak } else { strong }.as_slice() {
+        [(name, target)] => Some((name.as_str(), target.as_deref())),
         _ => None,
+    }
+}
+
+/// Returns what a refspec's source resolves to, or `None` when the repository does not settle
+/// it: no ref or several, which may be an object id, the all-zero one included, which deletes.
+fn source_ref(state: &PushState, source: &str) -> Option<Source> {
+    match local_ref(state, source) {
+        Some((name, None)) => Some(Source::Ref(name.to_owned())),
+        None if source == "HEAD" => Some(state.head.clone().map_or(Source::Object, Source::Ref)),
+        // A ref no local ref lookup finds, as `refs/stash`, names its commit.
+        None if state.refs.iter().any(|(name, _)| name == source) => Some(Source::Object),
+        // A symbolic ref, or a source that names no ref or several.
+        Some((_, Some(_))) | None => None,
     }
 }
 
@@ -2544,7 +2584,7 @@ fn pinned_lease(parsed: &Parsed, state: Option<&PushState>, remote: Option<&str>
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{CONFIG, behavior, may_map};
+    use super::{CONFIG, behavior, selected_mapping};
     use crate::execution::{Arg, Stream};
 
     /// Returns the keys a git argv sets, as `git.config` lists them.
@@ -2588,16 +2628,22 @@ mod tests {
         assert_eq!(config(&["status"], &["GIT_CONFIG_KEY_0"]), None);
     }
 
-    /// A mapping may apply to a ref when its source, read up to the last colon, is the ref's full
-    /// name or a pattern that matches it, or is no full name.
+    /// git selects the first mapping with a destination whose source, up to the last colon, is
+    /// the ref's full name or a pattern that matches it, and a negative one is not read.
     #[test]
-    fn a_mapping_may_map_a_ref() {
+    fn a_ref_takes_the_first_mapping_that_matches() {
         let feat = "refs/heads/feat";
-        assert!(may_map("+refs/heads/feat:refs/heads/main", feat));
-        assert!(may_map("refs/heads/*:refs/for/*", feat));
-        assert!(may_map("+feat:refs/heads/main", feat));
-        assert!(may_map("^refs/heads/feat", feat));
-        assert!(!may_map("+refs/heads/review:refs/heads/main", feat));
-        assert!(!may_map("refs/heads/feat:docs:refs/artifacts/docs", feat));
+        let select = |all: &[&'static str]| selected_mapping(all, feat);
+        let wildcard = "+refs/heads/*:refs/heads/*";
+        assert_eq!(
+            select(&["refs/heads/feat:refs/heads/review", wildcard]),
+            Some("refs/heads/feat:refs/heads/review")
+        );
+        assert_eq!(
+            select(&["+feat:refs/heads/main", "+refs/heads/feat", "+:"]),
+            None
+        );
+        assert_eq!(select(&["^refs/heads/feat", wildcard]), Some(wildcard));
+        assert_eq!(select(&["+refs/heads/review:refs/heads/main"]), None);
     }
 }

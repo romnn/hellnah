@@ -117,8 +117,11 @@ hellnah trusts it not to. Each is unknown wherever the command and the repositor
   last of `--follow-tags` and `--no-follow-tags` turns it off, wildcards, submodule pushes, a
   push mapping git applies, and a branch named alone with `push.default=upstream`. git applies a
   remote's push mappings to a push that names no refspec and gives no `--all` or `--tags`, and
-  to a local ref named alone, without `:`, that a mapping's source matches; never to
-  `--delete`, `tag NAME` or a refspec with `:`;
+  to a word without `:` that names one local ref, which takes the first mapping with a
+  destination whose source is that ref's full name or a pattern that matches it; never to
+  `--delete`, `tag NAME`, a refspec with `:`, or a word that names no local ref or several, such
+  as `HEAD`. A negative mapping is not read, so a push it leaves unmapped may still count as
+  mapped;
 - a receiver that is no configured remote, such as a URL, a path or a remote group;
 - a remote reached through `pushurl`, several URLs or a URL rewrite, whose default is unknown.
 
