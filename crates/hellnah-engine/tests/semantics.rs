@@ -914,7 +914,7 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         paths = [
             "/w/releases/v1/docs/README.md", "/w/releases/v1/docs/manifest.txt",
             "/w/releases/v1/manifest.txt", "/w/releases/v2/manifest.txt", "/w/manifest.txt",
-            "/w/build/old.log", "/w/secret.txt",
+            "/w/build/old.log", "/w/secret.txt", "/w/releases/backup/old.txt",
         ]
         links = { "/w/current" = "releases/v1" }
 
@@ -933,7 +933,10 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
 
         [let]
         guarded = ["**/.env", "/w/dist/assets/manifest.txt", "/w/current/manifest.txt"]
-        written = ["/w/releases/backup/manifest.txt", "/w/current/dist/manifest.txt"]
+        written = [
+            "/w/releases/backup/manifest.txt", "/w/current/dist/manifest.txt",
+            "/w/backup/manifest.txt",
+        ]
         denied = [
             "/w/releases/v1/docs/manifest.txt", "/w/releases/v2/manifest.txt", "/w/secret.txt",
         ]
@@ -1001,6 +1004,16 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
             )
             .decision,
         not(eq(Decision::Allow))
+    );
+    // `mkdir -p` may make the name's directory on its way, so bash may enter it rather than
+    // fall back to `/w/releases/backup`, and where it writes is unknown.
+    expect_that!(
+        policy
+            .decide_example(
+                r#"cd ./current && mkdir -p /w/backup/assets && cd ../backup && cp /w/manifest.txt "$PWD/manifest.txt""#
+            )
+            .decision,
+        eq(Decision::LetHarnessDecide)
     );
     // A descent keeps the name as written, through a link too.
     expect_that!(

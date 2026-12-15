@@ -595,6 +595,17 @@ impl FsView<'_> {
             return None;
         }
         let entry = self.entry(path)?;
+        // A change below a path the filesystem lacks may have made it on its way, as
+        // `mkdir -p a/b/c` makes `a/b`.
+        if entry == Entry::Missing
+            && self
+                .changes
+                .paths
+                .iter()
+                .any(|changed| changed != path && changed.is_at_or_below(path))
+        {
+            return None;
+        }
         if !self.changes.written(path) {
             return Some(entry);
         }
@@ -698,7 +709,7 @@ impl FsView<'_> {
     pub(crate) fn is_directory(&self, path: &AbsPath) -> Truth {
         match self.resolve(path.as_str(), true) {
             None => Truth::Unknown,
-            Some(physical) => match self.entry(&physical) {
+            Some(physical) => match self.entry_of(&physical) {
                 Some(Entry::Directory) => Truth::Yes,
                 Some(Entry::Missing | Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => {
                     Truth::No
