@@ -912,28 +912,25 @@ fn option_value(policy: &Policy, run: &Run, spelling: &str) -> Option<OptionValu
             .filter(|occurrence| occurrence.spellings.iter().any(|name| name == spelling))
             .map(|occurrence| (occurrence.key.as_str(), occurrence.leading))
             .collect();
-        let named: Vec<&Occurrence> = given
+        let mut named = given
             .iter()
-            .filter(|occurrence| options.contains(&(occurrence.key.as_str(), occurrence.leading)))
-            .collect();
-        let mut value = None;
-        for occurrence in &named {
-            // Before the command and after it, the spelling names two options.
-            if occurrence.leading != named.first()?.leading {
-                return None;
-            }
-            let this = match &occurrence.given {
-                Given::Text(text) => OptionValue::Text(text.clone()),
-                // Two values of unknown text may differ however they start.
-                Given::Unknown(start) if named.len() == 1 => OptionValue::Starts(start.clone()),
-                Given::Switch | Given::Unknown(_) => return None,
-            };
-            if value.as_ref().is_some_and(|value| *value != this) {
-                return None;
-            }
-            value = Some(this);
-        }
-        Some(value.unwrap_or_else(|| OptionValue::Text(String::new())))
+            .filter(|occurrence| options.contains(&(occurrence.key.as_str(), occurrence.leading)));
+        let Some(first) = named.next() else {
+            return Some(OptionValue::Text(String::new()));
+        };
+        let value = match &first.given {
+            Given::Text(text) => OptionValue::Text(text.clone()),
+            Given::Unknown(start) => OptionValue::Starts(start.clone()),
+            Given::Switch => return None,
+        };
+        // A repeat must give the same text on the same side of the command, since two values
+        // that start alike may differ, and the spelling may name two options there.
+        let repeats = named.all(|occurrence| {
+            occurrence.leading == first.leading
+                && matches!(value, OptionValue::Text(_))
+                && occurrence.given == first.given
+        });
+        repeats.then_some(value)
     })
 }
 

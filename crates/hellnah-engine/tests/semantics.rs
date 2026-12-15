@@ -503,12 +503,19 @@ fn a_listed_option_matches_its_value() -> Result<()> {
         command = "docker compose config"
         when = 'args == ["--file", "other.yml"]'
         then = "ask"
+
+        [[rule]]
+        command = "docker compose up"
+        when = 'value("--file") == "prod.yml"'
+        then = "deny"
     "#})?;
     for (command, expected) in [
         ("docker compose --file compose.yml config", Deny),
         ("docker compose --file=compose.yml config", Deny),
         ("docker compose --file \"$f\" config", Ask),
         ("docker compose --file \"team-$t.yml\" up", Defer),
+        ("docker compose --file \"prod$t.yml\" up", Ask),
+        ("docker compose --file prod.yml up", Deny),
         ("docker compose --file=\"team-$t.yml\" up", Defer),
         ("docker compose --file=\"compose$t\" up", Ask),
         // `args` keeps the option between the words the rule names.
