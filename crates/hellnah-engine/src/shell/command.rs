@@ -1529,11 +1529,14 @@ fn record_changes(state: &mut State, effects: &[Effect], vouched: bool) {
             state.changes.write(path);
             continue;
         }
-        for place in [&effect.target.name, &effect.target.object] {
-            match place {
-                Place::Exact(path) | Place::Below(path) => state.changes.record(path),
-                Place::Unknown => state.changes.record_everything(),
-            }
+        match &effect.target.name {
+            Place::Exact(path) | Place::Below(path) => state.changes.record(path),
+            Place::Unknown => state.changes.record_everything(),
+        }
+        match &effect.target.object {
+            Place::Exact(path) => state.changes.record_resolved(path),
+            Place::Below(path) => state.changes.record(path),
+            Place::Unknown => state.changes.record_everything(),
         }
     }
 }

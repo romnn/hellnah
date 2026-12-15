@@ -909,7 +909,7 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         [fixture]
         executables = [
             "/usr/bin/git", "/usr/bin/sudo", "/usr/bin/tar", "/usr/bin/make", "/usr/bin/curl",
-            "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/mkdir", "/usr/bin/cp", "/usr/bin/zsh", "/usr/bin/ln",
+            "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/mkdir", "/usr/bin/cp", "/usr/bin/zsh", "/usr/bin/ln", "/usr/bin/diff",
         ]
         paths = [
             "/w/releases/v1/docs/README.md", "/w/releases/v1/docs/manifest.txt",
@@ -928,7 +928,7 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        command = ["cd", "tar", "curl", "make", "git clone", "cat", "mv", "mkdir", "cp", "zsh", "ln"]
+        command = ["cd", "tar", "curl", "make", "git clone", "cat", "mv", "mkdir", "cp", "zsh", "ln", "diff"]
         then = "allow"
 
         [let]
@@ -1034,6 +1034,8 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
     for command in [
         r#"cd ./current && ln -sfn /w/releases/v2 /w/current && cd ./docs && cat "$PWD/manifest.txt""#,
         "cd ./current && cat manifest.txt && cd ../v2 && cat manifest.txt",
+        // A copy's name as written makes no directory, only the place it resolves to.
+        "cd ./current && cp manifest.txt ../v2/previous.txt && cd ../v2 && diff previous.txt manifest.txt",
         // A directory made in one that exists leaves the listing of its parent alone.
         "mkdir -p build/reports && cp *.txt build/reports/",
     ] {

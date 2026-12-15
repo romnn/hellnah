@@ -404,6 +404,9 @@ const MAX_ENTRIES_READ: u32 = 4096;
 pub(crate) struct Changes {
     everything: bool,
     paths: BTreeSet<AbsPath>,
+    /// Where the recorded changes resolved to, which alone may have made the directories on
+    /// their way, as `mkdir -p a/b/c` makes `a/b`; a name as written may lead elsewhere.
+    resolved: BTreeSet<AbsPath>,
     /// Paths an open for output may have written, whose kind it left as it was.
     written: BTreeSet<AbsPath>,
     /// Symlinks the command made, by path, with their targets as written, which is all that
@@ -439,6 +442,14 @@ impl Changes {
         }
     }
 
+    /// Records a change at `path`, the place it resolved to.
+    pub(crate) fn record_resolved(&mut self, path: &AbsPath) {
+        self.record(path);
+        if !self.everything {
+            self.resolved.insert(path.clone());
+        }
+    }
+
     /// Records that an open for output may have written `path`.
     pub(crate) fn write(&mut self, path: &AbsPath) {
         if !self.everything {
@@ -450,6 +461,7 @@ impl Changes {
     pub(crate) fn record_everything(&mut self) {
         self.everything = true;
         self.paths.clear();
+        self.resolved.clear();
         self.written.clear();
         self.links.clear();
     }
@@ -577,7 +589,7 @@ impl FsView<'_> {
     fn listing_changed(&self, directory: &AbsPath) -> bool {
         let depth = directory.components().count();
         self.changes.listing_changed(directory)
-            || self.changes.paths.iter().any(|changed| {
+            || self.changes.resolved.iter().any(|changed| {
                 changed != directory
                     && changed.is_at_or_below(directory)
                     && changed.components().nth(depth).is_none_or(|name| {
@@ -600,7 +612,7 @@ impl FsView<'_> {
         if entry == Entry::Missing
             && self
                 .changes
-                .paths
+                .resolved
                 .iter()
                 .any(|changed| changed != path && changed.is_at_or_below(path))
         {
