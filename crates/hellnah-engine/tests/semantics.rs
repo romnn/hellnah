@@ -1951,6 +1951,11 @@ fn git_push_says_what_it_updates() -> Result<()> {
             "git -C /b commit -m init && git push origin feat",
             Decision::AskUser,
         ),
+        // A dry run makes no commit.
+        (
+            "git -C /b commit --dry-run && git push origin feat",
+            Decision::LetHarnessDecide,
+        ),
         // git maps only a word that names one local ref, and pushes any other as written.
         ("git -C /m push -u origin HEAD", Decision::Allow),
         ("git -C /m push origin @", Decision::AskUser),

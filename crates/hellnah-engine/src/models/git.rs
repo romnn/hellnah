@@ -1289,18 +1289,20 @@ fn add(args: &[Arg]) -> Behavior {
 }
 
 /// What `git commit` does with paths: it reads its pathspecs and the file its message comes
-/// from, `-F` but for stdin, or a template where no `-m` or `-F` gives the message; a form that
-/// only reports, as `--dry-run`, reads no message.
+/// from, `-F` but for stdin, or a template where no option gives or reuses the message. A form
+/// that only reports, as `--dry-run` or `-z`, reads no message and makes no commit.
 fn commit(args: &[Arg]) -> Behavior {
     let parsed = git_parse(args, COMMIT);
     if parsed.uncertain() {
         return unread(parsed);
     }
     let paths = parsed.operands().into_iter().cloned().collect();
-    let reports = ["dry-run", "short", "porcelain", "long"]
+    let reports = ["dry-run", "short", "porcelain", "long", "null"]
         .iter()
         .any(|name| parsed.has(name));
-    let given = !parsed.values("file").is_empty() || !parsed.values("message").is_empty();
+    let given = ["file", "message", "reuse-message", "reedit-message"]
+        .iter()
+        .any(|name| !parsed.values(name).is_empty());
     // `-F -` reads the message from stdin, while `-t -` names a file.
     let files: Vec<Arg> = if reports {
         Vec::new()
@@ -1314,8 +1316,13 @@ fn commit(args: &[Arg]) -> Behavior {
     } else {
         parsed.values("template").into_iter().cloned().collect()
     };
+    let change = if reports {
+        RepositoryChange::Nothing
+    } else {
+        RepositoryChange::HeadBranch
+    };
     Behavior {
-        repository_change: Some(RepositoryChange::HeadBranch),
+        repository_change: Some(change),
         ..on_pathspecs(parsed, paths, EffectKind::Read).on_each(
             EffectKind::Read,
             &files,
@@ -2734,5 +2741,7 @@ mod tests {
         // A message given otherwise, or a form that only reports, reads no message file.
         assert_eq!(effects(&["commit", "-m", "x", "-t", "t"]), Vec::new());
         assert_eq!(effects(&["commit", "--dry-run", "-F", "m"]), Vec::new());
+        assert_eq!(effects(&["commit", "-z", "-F", "m"]), Vec::new());
+        assert_eq!(effects(&["commit", "-C", "HEAD", "-t", "t"]), Vec::new());
     }
 }
