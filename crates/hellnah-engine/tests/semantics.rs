@@ -3105,11 +3105,11 @@ fn upper_case_variables_stay_in_the_shell() -> Result<()> {
         (Dialect::Bash, "BASH_ENV"),
         (Dialect::Sh, "ENV"),
         (Dialect::Zsh, "STTY"),
-        (Dialect::Zsh, "MATCH"),
     ] {
         for (command, expected) in [
             ("S=/tmp/x; ls".to_owned(), Allow),
             ("OUT=/tmp/x && ls".to_owned(), Allow),
+            ("PSQL_HOST=db HISTORY_FILE=h; ls".to_owned(), Allow),
             ("export S=/tmp/x; ls".to_owned(), Unknown),
             ("set -a; S=x; ls".to_owned(), Unknown),
             ("PS4='$(id)'; set -x; ls".to_owned(), Unknown),
@@ -3122,6 +3122,16 @@ fn upper_case_variables_stay_in_the_shell() -> Result<()> {
             );
         }
     }
+    // A match sets the variables it reports in, whatever the command assigned before.
+    expect_that!(decide("[[ $v =~ ^v ]] && ls", Dialect::Bash), eq(Allow));
+    expect_that!(
+        decide("MATCH=build; rm -rf \"$MATCH\"", Dialect::Zsh),
+        eq(Defer)
+    );
+    expect_that!(
+        decide("MATCH=build; [[ b =~ . ]]; rm -rf \"$MATCH\"", Dialect::Zsh),
+        eq(Unknown)
+    );
     Ok(())
 }
 
