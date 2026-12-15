@@ -662,11 +662,14 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
                 // git passes each `-X` option on before the arguments it makes itself.
                 let mut words = vec![literal(&format!("git-merge-{name}"))];
                 for option in parsed.values("strategy-option") {
-                    words.push(
-                        option
-                            .literal()
-                            .map_or_else(Arg::unknown, |text| literal(&format!("--{text}"))),
-                    );
+                    words.push(match option {
+                        Arg::Literal(text) => literal(&format!("--{text}")),
+                        Arg::Unknown { prefix, one_word } => Arg::Unknown {
+                            prefix: format!("--{prefix}"),
+                            one_word: *one_word,
+                        },
+                        Arg::Below { .. } | Arg::Pipe(_) => Arg::unknown(),
+                    });
                 }
                 words.push(Arg::unknown());
                 children.push(Child::Command {
@@ -678,21 +681,10 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
             None => children.push(Child::Opaque("a merge strategy of unknown name")),
         }
     }
-    // An exec command is the child's, not a path git acts on.
-    let own: Vec<Arg> = args
-        .iter()
-        .filter(|arg| {
-            !commands.contains(arg)
-                && !arg
-                    .literal()
-                    .is_some_and(|text| text.starts_with("--exec=") || text.starts_with("-x"))
-        })
-        .cloned()
-        .collect();
     Behavior {
         children,
         options: Reading::Known(vec![parsed]),
-        ..fallback(&own)
+        ..fallback(args)
     }
 }
 

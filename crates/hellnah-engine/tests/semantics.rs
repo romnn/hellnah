@@ -4263,8 +4263,9 @@ fn git_runs_what_exec_and_strategies_name() -> Result<()> {
         ("git revert --strategy=custom abc", Allow),
         // `-s` is `--signoff` to `git revert`.
         ("git revert -s custom abc", Allow),
-        // git runs a word without shell syntax as a program, which no step before it changed.
-        ("git rebase --exec /usr/bin/check-commit origin/main", Allow),
+        // git runs a word without shell syntax as a program; a path it names is also one git's
+        // own words may change, as the fallback reads them.
+        ("git rebase --exec /usr/bin/check-commit origin/main", Defer),
         ("git rebase -x check-commit origin/main", Allow),
         // An option the table does not hold leaves what git runs unread.
         ("git rebase -x check-commit --frob origin/main", Unknown),
