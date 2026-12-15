@@ -14,7 +14,7 @@ use std::rc::Rc;
 use brush_parser::ast;
 
 use super::parse;
-use super::state::{Function, Outcomes, State, Value, dedup};
+use super::state::{Function, Outcomes, State, Value, dedup, merge_changes};
 use super::words::Mode;
 use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
 use crate::fs::{Filesystem, FsView};
@@ -249,10 +249,14 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     /// Merges equal states and bounds how many a point may hold, adding the paths it stops to
     /// `stopped`.
     ///
-    /// Beyond the bound the budget is spent: the paths stop there, and every command after
-    /// them is opaque too.
+    /// Beyond the bound, states that differ only in what they changed merge first; if that is
+    /// not enough, the budget is spent: the paths stop there, and every command after them is
+    /// opaque too.
     pub(super) fn limit(&mut self, mut states: Vec<State>, stopped: &mut Outcomes) -> Vec<State> {
         dedup(&mut states);
+        if states.len() > MAX_STATES {
+            states = merge_changes(states);
+        }
         if states.len() <= MAX_STATES {
             return states;
         }
@@ -519,7 +523,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                     let redirected =
                         self.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
                     let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
-                    let (entry, failed) = self.apply_redirects(state, &redirected);
+                    let (entry, failed) = self.apply_redirects(&state, &redirected);
                     let ran = self.compound(compound, vec![entry], &input);
                     outcomes.add(self.after_redirects(ran, failed));
                 }

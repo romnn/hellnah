@@ -1520,14 +1520,35 @@ fn a_failed_redirection_opens_none_after_it() -> Result<()> {
         command = "git push"
         when = 'git.checkout == "/w"'
         then = "deny"
+
+        [[rule]]
+        command = "git status"
+        then = "deny"
     "#})?;
+    // Each command leaves paths with and without its write, which merge once they are too
+    // many, keeping apart the path that wrote nothing.
+    let sorts = (1..=6)
+        .map(|n| format!("sort {n}.txt > {n}.out"))
+        .collect::<Vec<_>>()
+        .join("; ");
     for (command, expected) in [
-        ("sort < unsorted.txt > manifest.txt || git push", Deny),
-        ("sort < unsorted.txt > manifest.txt && git push", Ask),
-        ("{ sort; } < unsorted.txt > manifest.txt || git push", Deny),
+        (
+            "sort < unsorted.txt > manifest.txt || git push".to_owned(),
+            Deny,
+        ),
+        (
+            "sort < unsorted.txt > manifest.txt && git push".to_owned(),
+            Ask,
+        ),
+        (
+            "{ sort; } < unsorted.txt > manifest.txt || git push".to_owned(),
+            Deny,
+        ),
+        (format!("{sorts}; git status"), Deny),
+        (format!("{sorts} || git push"), Deny),
     ] {
         expect_that!(
-            outcome(&policy.decide_example(command)),
+            outcome(&policy.decide_example(&command)),
             eq(expected),
             "for {command:?}"
         );
