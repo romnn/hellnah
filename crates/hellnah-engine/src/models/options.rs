@@ -520,7 +520,14 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
                 index += long_option(syntax, text, name, attached, args.get(index), &mut parsed);
             }
             Arg::Literal(text) if text.len() > 1 && text.starts_with('-') => {
-                index += short_options(syntax, text, args.get(index), &mut parsed);
+                index += short_options(syntax, text, false, args.get(index), &mut parsed);
+            }
+            // Short options whose word goes on with unknown text, as `-L"agent-$task"` does.
+            Arg::Unknown {
+                prefix,
+                one_word: true,
+            } if prefix.len() > 1 && prefix.starts_with('-') && !prefix.starts_with("--") => {
+                index += short_options(syntax, prefix, true, args.get(index), &mut parsed);
             }
             // A long option's value of unknown text, attached to a known name, as in
             // `--namespace="$ns"`.
@@ -669,9 +676,19 @@ fn find_long(syntax: &Syntax, name: &str) -> Option<&'static Opt> {
 
 /// Reads a bundle of short options such as `-rf` or `-n10`, returning how many following words
 /// it took as a value.
-fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut Parsed) -> usize {
+///
+/// With `tail`, the word goes on with text of unknown content, which only a value attached to
+/// known text, as in `-L"agent-$task"`, is known to hold; anywhere else it may be more options,
+/// or nothing, leaving an option's value to the next word.
+fn short_options(
+    syntax: &Syntax,
+    word: &str,
+    tail: bool,
+    next: Option<&Arg>,
+    parsed: &mut Parsed,
+) -> usize {
     let cluster = word.get(1..).unwrap_or_default();
-    let word: Rc<str> = Rc::from(word);
+    let whole: Rc<str> = Rc::from(word);
     for (offset, character) in cluster.char_indices() {
         let Some(option) = syntax
             .options
@@ -686,15 +703,27 @@ fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut P
             .unwrap_or_default();
         match option.takes {
             Takes::Value | Takes::Optional if !rest.is_empty() => {
-                let value = match syntax.style {
+                let text = match syntax.style {
                     Style::Pflag => rest.strip_prefix('=').unwrap_or(rest),
                     Style::Gnu | Style::Git => rest,
+                }
+                .to_owned();
+                // The word gave the option before its value, the whole of which is unknown.
+                let (value, word) = if tail {
+                    let named = word.get(..word.len() - rest.len()).unwrap_or(word);
+                    let value = Arg::Unknown {
+                        prefix: text,
+                        one_word: true,
+                    };
+                    (value, Rc::from(named))
+                } else {
+                    (Arg::Literal(text), Rc::clone(&whole))
                 };
                 parsed.items.push(Item::Flag {
                     option,
-                    value: Some(Arg::Literal(value.to_owned())),
+                    value: Some(value),
                     negated: false,
-                    word: Rc::clone(&word),
+                    word,
                 });
                 return 0;
             }
@@ -702,8 +731,13 @@ fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut P
                 option,
                 value: None,
                 negated: false,
-                word: Rc::clone(&word),
+                word: Rc::clone(&whole),
             }),
+            // The unknown text may be the value, or nothing, leaving it to the next word.
+            Takes::Value if tail => {
+                parsed.mark_uncertain();
+                return 0;
+            }
             Takes::Value => {
                 let Some(next) = next else {
                     parsed.mark_uncertain();
@@ -716,11 +750,14 @@ fn short_options(syntax: &Syntax, word: &str, next: Option<&Arg>, parsed: &mut P
                     option,
                     value: Some(next.clone()),
                     negated: false,
-                    word: Rc::clone(&word),
+                    word: Rc::clone(&whole),
                 });
                 return 1;
             }
         }
+    }
+    if tail {
+        parsed.mark_uncertain();
     }
     0
 }

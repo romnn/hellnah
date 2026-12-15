@@ -1126,6 +1126,10 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
         ),
         ("gh -R o/a pr merge 1 -d -R o/b", Deny),
         ("gh -R o/a -R o/b pr merge 1 -d", Deny),
+        // `gh pr` takes the repository option before its subcommand too.
+        (r#"gh pr -R "$repo" merge 1 -d"#, Deny),
+        ("gh pr --repo o/r merge 1 -d", Deny),
+        ("gh pr -R $repo merge 1 -d", Unknown),
         (r#"kubectl --namespace="prod${suffix}" get pods"#, Ask),
         (r#"kubectl --namespace="$ns" get pods"#, Ask),
         (r#"kubectl --namespace="team-${team}" get pods"#, Unknown),

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`gh pr -R "$repo" merge` and `tmux -L"agent-$task" kill-server` keep their subcommand (#243).** gh takes its repository option between `pr` and its subcommand as before it, and a short option whose attached value is unknown text, as in `-L"agent-$task"`, takes that value, so the subcommand's rule decides each, where they were left to the harness. `-L"$label"` may be `-L` alone, which takes the next word, so it still leaves the subcommand unknown.
 - **`flag()` compares the known start of an attached value of unknown text (#242).** A rule on `flag("--namespace=prod")` or `flag("--namespace=")` no longer applies to `kubectl --namespace="team-${team}" get pods`, where it asked.
 - **A push whose refspecs name their destinations is not forced by the remote's push mapping (#241).** git maps only a refspec without `:` through `remote.<name>.push`, so with a `+refs/heads/feat:refs/heads/main` mapping, `git push --force-with-lease=feat:<full id> origin feat:feat` forces only through its pinned lease and now asks, where it was denied, and `git push origin feat:refs/heads/feat` is a plain branch push.
 - **A path pattern with a `.` or `..` component does not load (#236).** The paths a pattern is matched against are normalized, so `~/./release/**` or `~/a/../b/**` in a `[let]` list or in `programs` matched no path, with nothing to show it. The load now rejects such a pattern and names the spelling without the component.

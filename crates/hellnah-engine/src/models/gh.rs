@@ -133,12 +133,11 @@ pub(super) fn behavior(args: &[Arg], stdin: &Stream) -> Behavior {
 
 /// Returns what a gh call does apart from the git it runs.
 ///
-/// gh reads its repository option before its command too, as `gh -R owner/repo pr merge 1`
-/// writes it, so the command's words start after it, while its options, that one included,
-/// are read from every word in order, as gh reads them.
+/// gh finds its command past the repository option, as `gh -R owner/repo pr merge 1` and
+/// `gh pr -R owner/repo merge 1` write it, so the command's words leave it out, while its
+/// options, that one included, are read from every word in order, as gh reads them.
 fn command(args: &[Arg], stdin: &Stream) -> Behavior {
-    let skipped = repository_words(args);
-    let named = args.get(skipped..).unwrap_or_default();
+    let (named, repository) = without_repository(args);
     let Some((first, rest)) = named.split_first() else {
         return Behavior::nothing();
     };
@@ -153,17 +152,17 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
     };
     // gh reads no options before its command but help and the version.
     if command.starts_with('-') {
-        return match named {
+        return match named.as_slice() {
             [Arg::Literal(flag)] if matches!(flag.as_str(), "--help" | "-h" | "--version") => {
                 Behavior::nothing()
             }
             _ => unread(),
         };
     }
-    let subcommand = leading_words(named);
+    let subcommand = leading_words(&named);
     if command == "api" {
         // `gh api` takes no repository option, so gh refuses the call.
-        if skipped > 0 {
+        if repository {
             return unread();
         }
         return Behavior {
@@ -211,7 +210,7 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
         behavior.other_changes = Truth::Yes;
     }
     let partial = matches!(subcommand, Subcommand::Partial(_));
-    let dispatches = dispatches(named, &words, partial);
+    let dispatches = dispatches(&named, &words, partial);
     behavior.subcommand = subcommand;
     if dispatches {
         behavior.children.push(Child::Opaque(DISPATCH));
@@ -219,17 +218,31 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
     behavior
 }
 
-/// Returns how many words the repository options before gh's command take: two for `-R` or
-/// `--repo` and a value that is one word, even of unknown text when quoted, and one for a
-/// value attached to it, as in `-Rowner/repo` or `--repo="$repo"`.
+/// Returns the argv without the repository options among the words that name gh's command,
+/// and whether there were any: `-R` or `--repo` and a value that is one word, even of unknown
+/// text when quoted, or a value attached to it, as in `-Rowner/repo` or `--repo="$repo"`.
 ///
 /// A word that is `-R` and unknown text may be `-R` alone, which takes the next word as its
-/// value, so it takes none.
-fn repository_words(args: &[Arg]) -> usize {
-    match repository_option(args) {
-        0 => 0,
-        taken => taken + repository_words(args.get(taken..).unwrap_or_default()),
+/// value, so it ends the command's words, as any other option does.
+fn without_repository(args: &[Arg]) -> (Vec<Arg>, bool) {
+    let mut named = Vec::new();
+    let mut repository = false;
+    let mut index = 0;
+    while let Some(arg) = args.get(index) {
+        match repository_option(args.get(index..).unwrap_or_default()) {
+            0 if arg.literal().is_some_and(|word| !word.starts_with('-')) => {
+                named.push(arg.clone());
+                index += 1;
+            }
+            0 => break,
+            taken => {
+                repository = true;
+                index += taken;
+            }
+        }
     }
+    named.extend(args.get(index..).unwrap_or_default().iter().cloned());
+    (named, repository)
 }
 
 /// Returns how many words one repository option at the start of `args` takes.
