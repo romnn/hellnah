@@ -307,7 +307,6 @@ impl Parsed {
                 (true, Some(wanted), Some(Arg::Literal(value))) => {
                     Truth::from_bool(wanted == value)
                 }
-                // A value of unknown text is not one that lacks its known start.
                 (true, Some(wanted), Some(Arg::Unknown { prefix, .. }))
                     if !wanted.starts_with(prefix.as_str()) =>
                 {

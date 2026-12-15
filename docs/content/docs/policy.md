@@ -377,8 +377,8 @@ lists every name and predicate it may use, with its type and the calls that prov
 - `flag()`, true when the call gives any of the options it names, as the program's model or an
   `[options]` table places them, such as `flag("-f", "--force")`, and unknown where it cannot
   place them. It takes strings or `[let]` lists, and `flag("--git-dir=/tmp")` asks for that
-  option with that value, which a value of unknown text such as `--git-dir="/srv/$p"` cannot be
-  when it does not start the same way. An option placed before a word `hellnah` cannot read stays given, as
+  option with that value, which a value of unknown text that a model places, such as
+  `--git-dir="/srv/$p"`, cannot be when it does not start the same way. An option placed before a word `hellnah` cannot read stays given, as
   `-p` does in `git add -p "$f"`. Like `value()` and `flags`, it reads every option of the call,
   those before a subcommand too, so under `command = "git switch"`, `flag("-C")` holds for git's
   `-C <dir>` as well as for switch's own. A long name, such as `--force-create`, names only the

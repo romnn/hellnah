@@ -1590,47 +1590,46 @@ fn values_and_flags_are_read_from_the_parse() {
 #[gtest]
 fn flag_reads_the_options_a_model_places() {
     let force = lets(&[("forcing", &["--force"])]);
-    for (source, subject, shell, expected) in [
+    for (source, shell, expected) in [
         (
             "flag(\"--force\", \"-f\")",
-            "git push",
             "git push -f origin main",
             Truth::Yes,
         ),
-        (
-            "flag(forcing)",
-            "git push",
-            "git push --force origin main",
-            Truth::Yes,
-        ),
-        (
-            "flag(forcing)",
-            "git push",
-            "git push --dry-run origin main",
-            Truth::No,
-        ),
-        // An attached value of unknown text is any value that starts as it does, and no other.
+        ("flag(forcing)", "git push --force origin main", Truth::Yes),
+        ("flag(forcing)", "git push --dry-run origin main", Truth::No),
+    ] {
+        expect_that!(
+            truth(source, "git push", &force, shell),
+            ok(eq(&expected)),
+            "{source} on {shell}"
+        );
+    }
+}
+
+/// `flag()` compares the known start of a value of unknown text.
+#[gtest]
+fn flag_compares_the_known_start_of_a_value() {
+    let none = BTreeMap::new();
+    for (source, shell, expected) in [
         (
             "flag(\"--namespace=prod\")",
-            "kubectl get",
             r#"kubectl --namespace="team-${team}" get pods"#,
             Truth::No,
         ),
         (
             "flag(\"--namespace=\")",
-            "kubectl get",
             r#"kubectl --namespace="team-${team}" get pods"#,
             Truth::No,
         ),
         (
             "flag(\"--namespace=prod\")",
-            "kubectl get",
             r#"kubectl --namespace="prod${suffix}" get pods"#,
             Truth::Unknown,
         ),
     ] {
         expect_that!(
-            truth(source, subject, &force, shell),
+            truth(source, "kubectl get", &none, shell),
             ok(eq(&expected)),
             "{source} on {shell}"
         );
