@@ -290,6 +290,49 @@ fn conditions_outside_the_subset_do_not_load() {
     }
 }
 
+/// `inside()` and `outside()` are not each other's negation, so neither loads under a `!`, in
+/// parentheses, under a double negation or deeper in a negated expression.
+#[gtest]
+fn negated_locations_do_not_load() {
+    let access = Subject::Access(vec![EffectKind::Write]);
+    for (source, advice) in [
+        (
+            "!inside(workspace)",
+            "write `outside()` with the same locations",
+        ),
+        (
+            "!outside(workspace, tmp)",
+            "write `inside()` with the same locations",
+        ),
+        (
+            "!(inside(workspace))",
+            "write `outside()` with the same locations",
+        ),
+        (
+            "!(!inside(workspace))",
+            "write `outside()` with the same locations",
+        ),
+        (
+            "!(outside(tmp) || inside(workspace))",
+            "write `inside()` with the same locations",
+        ),
+    ] {
+        expect_that!(
+            refused(source, &access).message,
+            ends_with(advice),
+            "for {source:?}"
+        );
+    }
+    // Written without the negation, both load; CEL reads `!!x` as `x`.
+    for source in ["inside(workspace) && outside(tmp)", "!!inside(workspace)"] {
+        expect_that!(
+            refused(source, &access).message,
+            ends_with("loaded"),
+            "for {source:?}"
+        );
+    }
+}
+
 /// A retired name that another name replaces suggests that name only where the rule's subject
 /// provides it, and otherwise says where it is provided.
 #[gtest]

@@ -198,6 +198,13 @@ examples = [
   **`outside()`** when it is in none of them for certain.
 - An access rule answers `deny` or `ask`; an allow takes evidence about the whole command.
 
+`inside()` and `outside()` are not each other's negation, so a policy that writes `!` before
+either does not load. An effect touches several paths: the name as written, the file it leads to,
+and what is below it for a recursive effect. `inside()` holds when any of them is in a location,
+and `outside()` when any of them is in none, so both err toward the rule. A link in the workspace
+to `/etc` is both inside and outside it: `rm etc-link/hosts` deletes `/etc/hosts`, which
+`outside(workspace)` catches and `!inside(workspace)` would miss.
+
 Access rules cover the files a tool names too: Claude Code's `Read` reads its file, `Write`, `Edit`,
 `MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory,
 and a patch writes or deletes each file it changes.
@@ -393,7 +400,8 @@ lists every name and predicate it may use, with its type and the calls that prov
   `flags.all(f, f in ["--squash", "--subject", "--body"])`;
 - `inside()` and `outside()` for an access rule, which take `[let]` lists or the built-in
   locations, never a path itself. `outside()` holds when the path is in none of them for certain,
-  so a link in the workspace to a file elsewhere is both inside and outside it;
+  so a link in the workspace to a file elsewhere is both inside and outside it, and neither may
+  stand under a `!`;
 - `in` against `args`, a `[let]` list or a list of strings in quotes, `==` and `!=` with a value
   of the name's type, `.all()` and `.exists()` over a list, and `startsWith`, `endsWith` and
   `matches` with a string in quotes. `matches` searches with a regular expression, so `^(…)$`

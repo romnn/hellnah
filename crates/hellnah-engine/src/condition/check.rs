@@ -40,6 +40,8 @@ pub(super) struct Walk<'a> {
     dir: &'a Path,
     pub(super) found: Found,
     locals: Vec<String>,
+    /// How many `!` the walk is under, where `inside()` and `outside()` may not stand.
+    negations: usize,
 }
 
 impl<'a> Walk<'a> {
@@ -56,6 +58,7 @@ impl<'a> Walk<'a> {
             dir,
             found: Found::default(),
             locals: Vec::new(),
+            negations: 0,
         }
     }
 
@@ -165,8 +168,10 @@ impl<'a> Walk<'a> {
                 Ok(Type::Bool)
             }
             (operators::LOGICAL_NOT, None, [operand]) => {
-                self.expect(operand, Type::Bool)?;
-                Ok(Type::Bool)
+                self.negations += 1;
+                let checked = self.expect(operand, Type::Bool);
+                self.negations -= 1;
+                checked.map(|()| Type::Bool)
             }
             (operators::EQUALS | operators::NOT_EQUALS, None, [left, right]) => {
                 let ty = self.expr(left)?;
@@ -240,6 +245,9 @@ impl<'a> Walk<'a> {
                 node,
                 format!("`{}()` needs at least one argument", predicate.name()),
             ));
+        }
+        if self.negations > 0 && predicate.takes_locations() {
+            return Err(reject(node, negated(predicate)));
         }
         let mut written = Vec::new();
         for argument in arguments {
@@ -480,6 +488,18 @@ fn check_spelling(spelling: &str) -> Result<(), String> {
         Err(format!(
             "{spelling:?} is not an option spelling such as \"-f\" or \"--force\""
         ))
+    }
+}
+
+/// Explains why `inside()` or `outside()` may not stand under a `!`: each holds when any path
+/// an effect touches matches, so its negation errs away from the rule.
+fn negated(predicate: Predicate) -> &'static str {
+    if predicate == Predicate::Inside {
+        "`!inside()` holds only when nothing an effect touches is in the locations; to match a \
+         path outside them, write `outside()` with the same locations"
+    } else {
+        "`!outside()` holds only when everything an effect touches is in the locations; to match \
+         a path inside them, write `inside()` with the same locations"
     }
 }
 
