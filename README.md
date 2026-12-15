@@ -202,6 +202,8 @@ to the harness's own permission rules, so keep them in place.
 >   "https://raw.githubusercontent.com/romnn/hellnah/v$(hellnah --version | cut -d' ' -f2)/integrations/opencode/hellnah.ts"
 > ```
 >
+> A `hellnah` built from a checkout takes the plugin from that checkout instead, `integrations/opencode/hellnah.ts`.
+>
 > </details>
 >
 > <details>
@@ -242,6 +244,8 @@ to the harness's own permission rules, so keep them in place.
 > curl -fsSL -o ~/.pi/agent/extensions/hellnah.ts \
 >   "https://raw.githubusercontent.com/romnn/hellnah/v$(hellnah --version | cut -d' ' -f2)/integrations/pi/hellnah.ts"
 > ```
+>
+> A `hellnah` built from a checkout takes the plugin from that checkout instead, `integrations/pi/hellnah.ts`.
 >
 > </details>
 

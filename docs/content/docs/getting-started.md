@@ -139,6 +139,8 @@ mkdir -p ~/.config/opencode/plugins
 curl -fsSL -o ~/.config/opencode/plugins/hellnah.ts \
   "https://raw.githubusercontent.com/romnn/hellnah/v$(hellnah --version | cut -d' ' -f2)/integrations/opencode/hellnah.ts"
 ```
+
+A `hellnah` built from a checkout takes the plugin from that checkout instead, `integrations/opencode/hellnah.ts`.
 {{< /tab >}}
 {{< tab name="agy" label="agy" >}}
 ```json {title="~/.gemini/config/hooks.json"}
@@ -171,6 +173,8 @@ mkdir -p ~/.pi/agent/extensions
 curl -fsSL -o ~/.pi/agent/extensions/hellnah.ts \
   "https://raw.githubusercontent.com/romnn/hellnah/v$(hellnah --version | cut -d' ' -f2)/integrations/pi/hellnah.ts"
 ```
+
+A `hellnah` built from a checkout takes the plugin from that checkout instead, `integrations/pi/hellnah.ts`.
 {{< /tab >}}
 {{< /tabs >}}
 
