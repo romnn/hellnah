@@ -2929,6 +2929,52 @@ fn login_shells_run_opaque_startup_files() -> Result<()> {
     Ok(())
 }
 
+/// A POSIX shell, as `sh` is, exits when a special builtin's redirection fails, so a step
+/// after `exec PROGRAM` never runs there, while bash goes on.
+#[gtest]
+fn a_failed_special_builtin_redirection_ends_sh() -> Result<()> {
+    let policy = policy()?;
+    let decide = |command: &str, dialect: Dialect| {
+        let request = Request {
+            action: shell(command, &[dialect]),
+            context: context(),
+        };
+        outcome(&hellnah_engine::decide(&policy, &request, &OneFile))
+    };
+    for (dialect, command, expected) in [
+        (
+            Dialect::Sh,
+            "exec ls < missing.txt; git push --force",
+            Allow,
+        ),
+        (
+            Dialect::Bash,
+            "exec ls < missing.txt; git push --force",
+            Deny,
+        ),
+        (
+            Dialect::Zsh,
+            "exec ls < missing.txt; git push --force",
+            Deny,
+        ),
+        // Where the redirection works, `:` goes on, and `command` takes the builtin's special
+        // properties away.
+        (Dialect::Sh, ": < settings; git push --force", Deny),
+        (
+            Dialect::Sh,
+            "command exec ls < missing.txt; git push --force",
+            Deny,
+        ),
+    ] {
+        expect_that!(
+            decide(command, dialect.clone()),
+            eq(expected),
+            "for {command:?} in {dialect:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Each precommand modifier sets how the name after it is looked up, and a name whose lookup
 /// zsh's options decide, or that may be a builtin a module adds, is left to the harness.
 #[gtest]

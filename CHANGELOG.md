@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`sh` ends where a special builtin's redirection fails (#263).** dash, and bash as `sh`, exit when the redirection of `exec`, `:`, `export` or another special builtin fails, so in `exec sort < unsorted.txt > manifest.txt; git status` under `sh` the `git status` never runs: the redirections either fail and end the shell, or `exec` replaces it. bash and zsh go on, as before.
 - **`--no-follow-tags` overrides `push.followTags` (#255).** With `push.followTags = true`, `git push --no-follow-tags origin feat` pushes only `feat` and is a plain branch push, where it asked as a push that may send tags too.
 - **A comparison of `value()` is settled by how a value of unknown text starts (#260).** `value(o) == "text"`, `!=` and `value(o).startsWith("text")` now answer where every value that starts as the call's does gives the same answer: under the default policy, `tmux -L"agent-$task" kill-server` is an agent's own server and goes to the harness, where it asked, and `value("--namespace") == "prod"` does not hold for `--namespace="team-${team}"`. Any other use of such a value stays unknown.
 - **`flag()` compares the known start of a value an `[options]` table places (#259).** With `"docker compose" = { "--file" = 1 }`, a rule on `flag("--file=prod.yaml")` no longer applies to `docker compose --file "team-$t.yaml" up` or `--file="team-$t.yaml"`, where it asked; the table now reads an attached value of unknown text too.
