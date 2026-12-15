@@ -49,4 +49,7 @@ examples = [
   { command = "git status > /dev/null 2>&1", expect = "harness" },
   { command = "cd build && rm -rf ../target", expect = "harness" },
   { command = "prettier --write .", expect = "harness" },
+  # `cd -` goes back to the directory the `cd` before it left.
+  { command = "cd /w/src && cd /etc && cd - && rm -rf build", expect = "harness" },
+  { command = "cd /etc && cd /w/src && cd - && rm -f hosts", expect = "ask" },
 ]

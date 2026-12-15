@@ -55,9 +55,11 @@ enum CdTarget {
 /// Returns the target of a `cd` argv, or `None` for any form but `cd`, `cd DIR`, `cd -- DIR`
 /// and those after one `-L` or `-P`.
 ///
-/// `-` is `$OLDPWD`, and zsh reads a name starting with `+` or `-` as a directory stack entry
-/// even after `--`, so neither is a known target.
-fn cd_target(args: &[Arg], dialect: &Dialect) -> Option<CdTarget> {
+/// `-` is `$OLDPWD`, even after `--`, which bash enters as a `DIR` written out and zsh keeps
+/// as its previous directory; `oldpwd` is its text where it is known and not empty. zsh reads
+/// any other name starting with `+` or `-` as a directory stack entry even after `--`, so that
+/// is no known target.
+fn cd_target(args: &[Arg], dialect: &Dialect, oldpwd: Option<String>) -> Option<CdTarget> {
     let words: Vec<&str> = args.iter().map(Arg::literal).collect::<Option<_>>()?;
     let (physical, rest) = match words.as_slice() {
         [] => return Some(CdTarget::Home),
@@ -69,9 +71,12 @@ fn cd_target(args: &[Arg], dialect: &Dialect) -> Option<CdTarget> {
         ["--", text] => (*text, true),
         _ => return None,
     };
+    if text == "-" {
+        return oldpwd.map(|text| CdTarget::Dir { text, physical });
+    }
     let stack = *dialect == Dialect::Zsh && text.starts_with(['+', '-']);
     let option = !ended && text.starts_with('-');
-    if text.is_empty() || text == "-" || stack || option {
+    if text.is_empty() || stack || option {
         return None;
     }
     Some(CdTarget::Dir {
@@ -289,8 +294,12 @@ impl Walker<'_, '_> {
     /// Only the forms [`cd_target`] reads have a known target; any other, and `pushd`, `popd`
     /// and `chdir`, leave the directory unknown where they worked.
     fn cd(&self, state: State, name: &str, args: &[Arg]) -> Outcomes {
+        let oldpwd = match self.var(&state, "OLDPWD") {
+            Value::Literal(text) if !text.is_empty() => Some(text),
+            Value::Literal(_) | Value::Unset | Value::Integer | Value::Unknown => None,
+        };
         let target = if name == "cd" {
-            cd_target(args, &self.dialect)
+            cd_target(args, &self.dialect, oldpwd)
         } else {
             None
         };
@@ -638,7 +647,7 @@ mod tests {
             .split_whitespace()
             .map(|word| Arg::Literal(word.to_owned()))
             .collect();
-        match cd_target(&args, dialect)? {
+        match cd_target(&args, dialect, Some("/old".to_owned()))? {
             CdTarget::Home => Some("~".to_owned()),
             CdTarget::Dir { text, physical } => {
                 Some(format!("{}{text}", if physical { "-P " } else { "" }))
@@ -647,27 +656,22 @@ mod tests {
     }
 
     /// Only the exact forms have a target: `--` makes a dashed name a directory in bash, while
-    /// zsh reads it as a stack entry.
+    /// zsh reads it as a stack entry, and `-` is `$OLDPWD` in both, where it is known.
     #[test]
     fn cd_forms() {
         let bash = Dialect::Bash;
         assert_eq!(target("", &bash).as_deref(), Some("~"));
+        assert_eq!(target("-", &bash).as_deref(), Some("/old"));
+        assert_eq!(target("-P -- -", &Dialect::Zsh).as_deref(), Some("-P /old"));
+        let previous = [Arg::Literal("-".to_owned())];
+        assert!(cd_target(&previous, &bash, None).is_none());
         assert_eq!(target("src", &bash).as_deref(), Some("src"));
         assert_eq!(target("-P src", &bash).as_deref(), Some("-P src"));
         assert_eq!(target("-L -- -x", &bash).as_deref(), Some("-x"));
         assert_eq!(target("-- -x", &Dialect::Zsh), None);
         assert_eq!(target("+1", &Dialect::Zsh), None);
         assert_eq!(target("+1", &bash).as_deref(), Some("+1"));
-        for form in [
-            "-",
-            "-- -",
-            "-P",
-            "-x",
-            "-e src",
-            "-LP src",
-            "a b",
-            "-P -L src",
-        ] {
+        for form in ["-P", "-x", "-e src", "-LP src", "a b", "-P -L src"] {
             assert_eq!(target(form, &bash), None, "{form}");
         }
     }

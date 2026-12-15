@@ -171,6 +171,17 @@ fn cd_keeps_the_name_and_the_directory() -> Result<()> {
     Ok(())
 }
 
+/// `cd -` enters `$OLDPWD`, which a `cd` before it sets.
+#[gtest]
+fn cd_dash_enters_the_previous_directory() -> Result<()> {
+    assert_decisions(&[
+        ("cd /w/config && cd / && cd - && rm -rf build", Defer),
+        ("cd / && cd /w/config && cd -- - && rm -rf build", Ask),
+        ("cd - && rm -rf build", Unknown),
+    ])?;
+    Ok(())
+}
+
 /// A subshell's directory change stays inside it, while the last pipeline stage may run in the
 /// current shell.
 #[gtest]
