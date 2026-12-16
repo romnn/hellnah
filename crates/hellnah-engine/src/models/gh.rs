@@ -213,18 +213,20 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
             }
             (None, Some(options)) => {
                 let parsed = read_options(args, options);
-                // `--web` opens a browser; the other options shape what gh prints, but for the
-                // file `repo read-file -o` writes, or into the directory it names, unless it is
-                // empty, standard output, and the directory `skill list --dir` lists and maybe
-                // reads below.
+                // `--web` opens a browser; the other options shape what gh prints.
                 if !parsed.uncertain() && !parsed.has("web") {
-                    let last = |name| parsed.values(name).last().copied().cloned();
-                    let output = last("output").filter(|output| output.literal() != Some(""));
-                    let directory = last("dir");
-                    behavior = Behavior::complete()
-                        .on_each(EffectKind::Write, output.as_slice(), Recursion::Unknown)
-                        .on_each(EffectKind::List, directory.as_slice(), Recursion::No)
-                        .on_each(EffectKind::Read, directory.as_slice(), Recursion::Unknown);
+                    behavior = Behavior::complete();
+                }
+                // `repo read-file -o` may write into a directory it names, unless it is empty,
+                // standard output, and `skill list --dir` scans the tree it names.
+                let output = parsed
+                    .values("output")
+                    .last()
+                    .is_some_and(|output| output.literal() != Some(""));
+                if output || !parsed.values("dir").is_empty() {
+                    behavior.children.push(Child::Opaque(
+                        "a gh output or directory below which the walk cannot follow",
+                    ));
                 }
                 Reading::Known(vec![parsed])
             }

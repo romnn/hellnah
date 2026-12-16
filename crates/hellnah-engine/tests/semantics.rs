@@ -699,7 +699,7 @@ fn gh_reads_its_newer_commands() -> Result<()> {
         ("gh discussion create -t x -b y", Defer),
         ("gh discussion view 7 --web", Defer),
         ("gh skill install owner/skills review", Defer),
-        ("gh repo read-file README.md -o notes.md", Defer),
+        ("gh repo read-file README.md -o notes.md", Unknown),
         // A search may offer to install what it finds.
         ("gh skill search lint", Defer),
         // A name gh does not have under its group may be an alias.
@@ -711,54 +711,26 @@ fn gh_reads_its_newer_commands() -> Result<()> {
             "for {command:?}"
         );
     }
-    // `repo read-file -o` writes the file it names, and `skill list --dir` reads the tree.
+    // gh may write `repo read-file -o` into a directory, and `skill list --dir` scans a tree,
+    // below which the walk cannot follow.
     let named = Policy::parse(indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
 
-        [let]
-        protected = ["/w/team-skills/review/SKILL.md", "/w/downloads/README.md"]
-        unlisted = ["/w/private"]
-
         [fixture]
         executables = ["/usr/bin/gh", "/usr/bin/git"]
-        paths = ["/w/team-skills/review/SKILL.md", "/w/downloads/README.md", "/w/private/"]
 
         [[rule]]
         command = ["gh repo read-file", "gh skill list"]
         then = "allow"
-
-        [[rule]]
-        access = "write"
-        when = "outside(workspace)"
-        then = "ask"
-
-        [[rule]]
-        access = ["read", "write", "unknown"]
-        when = "inside(protected)"
-        then = "deny"
-
-        [[rule]]
-        access = "list"
-        when = "inside(unlisted)"
-        then = "deny"
     "#})?;
     assert_decisions_under(
         &named,
         &[
-            (
-                "gh repo read-file README.md --repo cli/cli -o ../notes.md",
-                Ask,
-            ),
-            ("gh repo read-file README.md -o notes.md", Allow),
-            // gh writes into a directory, and reads what it finds below the one it lists.
-            (
-                "gh repo read-file README.md -o downloads/ --clobber",
-                Unknown,
-            ),
+            ("gh repo read-file README.md -o docs/", Unknown),
             ("gh repo read-file README.md --output=", Allow),
             ("gh skill list --dir team-skills", Unknown),
-            ("gh skill list --dir private", Deny),
+            ("gh skill list", Allow),
         ],
     );
     Ok(())
