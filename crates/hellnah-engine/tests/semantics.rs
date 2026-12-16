@@ -3197,6 +3197,7 @@ fn options_that_name_an_output_write_it() -> Result<()> {
             // git writes the patches into the directory, not into `.git` below it.
             ("git format-patch -o . -1", Allow),
             ("git format-patch -o \"$dir\" -1", Unknown),
+            ("git format-patch --binary -p -o ~/patches -1", Ask),
             // `--stdout` prints the patches, and `-s` signs them off.
             ("git format-patch --stdout -s -1", Allow),
             ("gh release download v1.0.0 --dir \"$HOME/Downloads\"", Ask),
@@ -3205,6 +3206,9 @@ fn options_that_name_an_output_write_it() -> Result<()> {
             ("gh release download v1.0.0 -D \"$dir\"", Unknown),
             ("gh run download 123 --dir ~/artifacts", Ask),
             ("gh run download 123 -D artifacts -n dist", Allow),
+            // gh may write anywhere below the directory, under names GitHub gives.
+            ("gh release download v1.0.0 -D .git -p app.zip", Ask),
+            ("gh release download v1.0.0 -D . -p app.zip", Unknown),
         ],
     );
     // A command that writes a file does not only read.

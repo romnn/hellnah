@@ -329,12 +329,17 @@ const RUN_DOWNLOAD: &[Opt] = &[
 ];
 
 /// Adds what a download writes where its words name it: the directory the last `--dir` names,
-/// and the file the last `--output` names, unless it is `-`, standard output.
+/// and maybe the tree below it, where gh writes under names GitHub gives, and the file the last
+/// `--output` names, unless it is `-`, standard output.
 fn downloads(behavior: Behavior, parsed: &Parsed) -> Behavior {
     let last = |name| parsed.values(name).last().copied().cloned();
     let file = last("output").filter(|file| file.literal() != Some("-"));
     behavior
-        .on_each(EffectKind::Write, last("dir").as_slice(), Recursion::No)
+        .on_each(
+            EffectKind::Write,
+            last("dir").as_slice(),
+            Recursion::Unknown,
+        )
         .on_each(EffectKind::Write, file.as_slice(), Recursion::No)
 }
 

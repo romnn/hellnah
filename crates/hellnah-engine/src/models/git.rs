@@ -1598,7 +1598,7 @@ fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
 /// `git format-patch`, which writes a file for each commit into the directory the last `-o`
 /// names, unless `--stdout` prints them.
 fn format_patch(args: &[Arg]) -> Behavior {
-    let parsed = git_parse(args, FORMAT_PATCH);
+    let parsed = git_parse(args, &FORMAT_PATCH);
     let directory = (!parsed.uncertain() && !parsed.has("stdout"))
         .then(|| parsed.values("output-directory").last().copied().cloned())
         .flatten();
@@ -1758,44 +1758,45 @@ static DIFF: LazyLock<Vec<Opt>> = LazyLock::new(|| {
 });
 
 /// The options of `git format-patch` agents give: those that name and number the files it
-/// writes, and a count such as `-3`.
-const FORMAT_PATCH: &[Opt] = &[
-    both('o', "output-directory", Takes::Value),
-    long("stdout", Takes::Nothing),
-    long("cover-letter", Takes::Nothing),
-    long("no-cover-letter", Takes::Nothing),
-    both('n', "numbered", Takes::Nothing),
-    both('N', "no-numbered", Takes::Nothing),
-    long("start-number", Takes::Value),
-    long("numbered-files", Takes::Nothing),
-    both('k', "keep-subject", Takes::Nothing),
-    both('s', "signoff", Takes::Nothing),
-    long("subject-prefix", Takes::Value),
-    long("rfc", Takes::Optional),
-    both('v', "reroll-count", Takes::Value),
-    long("to", Takes::Value),
-    long("cc", Takes::Value),
-    long("from", Takes::Optional),
-    long("in-reply-to", Takes::Value),
-    long("thread", Takes::Optional),
-    long("no-thread", Takes::Nothing),
-    long("base", Takes::Value),
-    long("root", Takes::Nothing),
-    long("zero-commit", Takes::Nothing),
-    long("no-merges", Takes::Nothing),
-    long("ignore-if-in-upstream", Takes::Nothing),
-    both('q', "quiet", Takes::Nothing),
-    short('1', Takes::Nothing),
-    short('2', Takes::Nothing),
-    short('3', Takes::Nothing),
-    short('4', Takes::Nothing),
-    short('5', Takes::Nothing),
-    short('6', Takes::Nothing),
-    short('7', Takes::Nothing),
-    short('8', Takes::Nothing),
-    short('9', Takes::Nothing),
-    short('0', Takes::Nothing),
-];
+/// writes, a count such as `-3`, and the diff options but those it spells otherwise, `-p` being
+/// `--no-stat` and `-s` `--signoff` here.
+static FORMAT_PATCH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let own = [
+        both('o', "output-directory", Takes::Value),
+        long("stdout", Takes::Nothing),
+        long("cover-letter", Takes::Nothing),
+        long("no-cover-letter", Takes::Nothing),
+        both('n', "numbered", Takes::Nothing),
+        both('N', "no-numbered", Takes::Nothing),
+        long("start-number", Takes::Value),
+        long("numbered-files", Takes::Nothing),
+        both('k', "keep-subject", Takes::Nothing),
+        both('s', "signoff", Takes::Nothing),
+        both('p', "no-stat", Takes::Nothing),
+        long("subject-prefix", Takes::Value),
+        long("rfc", Takes::Optional),
+        both('v', "reroll-count", Takes::Value),
+        long("to", Takes::Value),
+        long("cc", Takes::Value),
+        long("from", Takes::Optional),
+        long("in-reply-to", Takes::Value),
+        long("thread", Takes::Optional),
+        long("no-thread", Takes::Nothing),
+        long("base", Takes::Value),
+        long("root", Takes::Nothing),
+        long("zero-commit", Takes::Nothing),
+        long("no-merges", Takes::Nothing),
+        long("ignore-if-in-upstream", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing),
+    ];
+    let diff = DIFF_OPTIONS.iter().copied().filter(|option| {
+        !["patch", "no-patch", "quiet", "output"]
+            .iter()
+            .any(|name| option.is(name))
+    });
+    let counts = ('0'..='9').map(|digit| short(digit, Takes::Nothing));
+    own.into_iter().chain(diff).chain(counts).collect()
+});
 
 /// The options of `git status`, whose refresh of the index's stat data is bookkeeping.
 const STATUS: &[Opt] = &[
