@@ -59,6 +59,7 @@ struct ShellOptions {
     startup: bool,
     interactive: bool,
     noexec: bool,
+    errexit: bool,
     startup_files: Vec<Arg>,
     /// Where the operands start.
     index: usize,
@@ -97,7 +98,7 @@ fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'sta
             "--noprofile" | "--norc" | "--verbose" | "--version" | "--help" | "--noediting" => {}
             // zsh reads a dash in a long option's name as an underscore.
             text if text.strip_prefix("--").is_some_and(|name| {
-                *dialect == Dialect::Zsh && is_noexec(&name.replace('-', "_"), dialect)
+                *dialect == Dialect::Zsh && names_option(&name.replace('-', "_"), "noexec", dialect)
             }) =>
             {
                 options.noexec = true;
@@ -118,12 +119,23 @@ fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'sta
                             options.interactive = true;
                         }
                         'n' if !matches!(dialect, Dialect::Unmodeled(_)) => options.noexec = enable,
+                        'e' if !matches!(dialect, Dialect::Unmodeled(_)) => {
+                            options.errexit = enable;
+                        }
                         'l' if enable => options.startup = true,
                         'o' | 'O' => {
                             options.index += 1;
                             let plain = match args.get(options.index).and_then(Arg::literal) {
-                                Some(name) if option == 'o' && is_noexec(name, dialect) => {
+                                Some(name)
+                                    if option == 'o' && names_option(name, "noexec", dialect) =>
+                                {
                                     options.noexec = enable;
+                                    true
+                                }
+                                Some(name)
+                                    if option == 'o' && names_option(name, "errexit", dialect) =>
+                                {
+                                    options.errexit = enable;
                                     true
                                 }
                                 Some(name) if option == 'o' => is_plain_option(name),
@@ -151,7 +163,8 @@ fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'sta
 
 /// A shell: `-c` runs its first operand, a script operand runs a file, and otherwise the
 /// shell runs what reaches its stdin. With `-n`, `-o noexec` or zsh's `--no_exec`, a shell that
-/// is not interactive reads that code and runs none of it.
+/// is not interactive reads that code and runs none of it, and with `-e` or `-o errexit` it
+/// runs it with errexit on.
 ///
 /// Only options that trace, stop early, restrict or select the mode are followed, with `-o`
 /// and `-O` values from [`is_plain_option`] and [`is_plain_shopt_option`]; any other option is
@@ -167,6 +180,7 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
         startup,
         interactive,
         noexec,
+        errexit,
         startup_files,
         index,
     } = options;
@@ -206,7 +220,7 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
         behavior.other_changes = Truth::No;
     } else if let Some(code) = code {
         behavior.facts.push((DYNAMIC_CODE, dynamic(&code)));
-        behavior.children.push(code_child(code, dialect));
+        behavior.children.push(code_child(code, dialect, errexit));
     }
     if startup {
         behavior.children.push(Child::Opaque(
@@ -217,13 +231,14 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
 }
 
 /// Returns the child that runs a shell's code, in this shell's dialect.
-fn code_child(code: Stream, dialect: &Dialect) -> Child {
+fn code_child(code: Stream, dialect: &Dialect, errexit: bool) -> Child {
     match dialect {
         Dialect::Unmodeled(_) => Child::Opaque("code for a shell the engine does not model"),
         Dialect::Bash | Dialect::Zsh | Dialect::Sh => Child::Code {
             code,
             shell: Shell::Named(dialect.clone()),
             spawn: Spawn::INHERIT,
+            errexit,
         },
     }
 }
@@ -236,12 +251,12 @@ fn may_be_option(arg: &Arg) -> bool {
     }
 }
 
-/// Returns whether a `-o` option is `noexec`: as bash and sh spell it, or in zsh in any case
-/// and with any underscores, as `NO_EXEC`.
-fn is_noexec(name: &str, dialect: &Dialect) -> bool {
+/// Returns whether a `-o` name is the option `option`: as bash and sh spell it, or in zsh in
+/// any case and with any underscores, as `NO_EXEC` is `noexec`.
+pub(crate) fn names_option(name: &str, option: &str, dialect: &Dialect) -> bool {
     match dialect {
-        Dialect::Zsh => name.to_lowercase().replace('_', "") == "noexec",
-        Dialect::Bash | Dialect::Sh => name == "noexec",
+        Dialect::Zsh => name.to_lowercase().replace('_', "") == option,
+        Dialect::Bash | Dialect::Sh => name == option,
         Dialect::Unmodeled(_) => false,
     }
 }

@@ -176,6 +176,7 @@ holds for a fresh path, with no option but those that pick what it fetches and h
 such as `-q`, `-b` and `--depth`, only where the clone succeeded, and until anything else in the
 command changes. So `git clone -q /data/work /data/land && cd /data/land && git checkout -b land HEAD`
 has it, and the same with `;` does not: after a failed clone the checkout runs where the shell is.
+After `set -e` the shell ends where the clone fails, so `;` there has it too.
 
 A policy can then be looser in the repositories agents work alone:
 

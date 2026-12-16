@@ -287,13 +287,16 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Runs a process substitution in a subshell and returns what its pipe carries.
+    /// Runs a process substitution in a subshell and returns what its pipe carries, with
+    /// errexit taken as off, as for a command substitution.
     fn process_substitution(
         &mut self,
         state: &mut State,
         subshell: &ast::SubshellCommand,
     ) -> Stream {
-        let ran = self.list(&subshell.list, vec![state.clone()], &Stream::Unknown);
+        let mut entry = state.clone();
+        entry.errexit = false;
+        let ran = self.list(&subshell.list, vec![entry], &Stream::Unknown);
         for changes in ran.outcomes.changes() {
             state.changes.merge(changes);
         }
@@ -1332,19 +1335,26 @@ impl Walker<'_, '_> {
                 self.depth -= 1;
                 state.changes.merge(&after.changes);
             }
-            Child::Code { code, shell, spawn } => {
-                self.run_code_child(state, &code, shell, &spawn, made);
+            Child::Code {
+                code,
+                shell,
+                spawn,
+                errexit,
+            } => {
+                self.run_code_child(state, &code, shell, &spawn, errexit, made);
             }
         }
     }
 
-    /// Runs shell code a program starts, in a new shell.
+    /// Runs shell code a program starts, in a new shell, which starts with errexit on if
+    /// `errexit` holds, and does not ignore it where this shell does.
     fn run_code_child(
         &mut self,
         state: &mut State,
         code: &Stream,
         shell: Shell,
         spawn: &Spawn,
+        errexit: bool,
         made: bool,
     ) {
         let Stream::Literal(code) = code else {
@@ -1372,6 +1382,7 @@ impl Walker<'_, '_> {
                 physical: physical.clone(),
             };
             let mut child_state = State::process(cwd, state.changes.clone());
+            child_state.errexit = errexit;
             if made {
                 child_state.takes_made_input();
             }
@@ -1382,7 +1393,9 @@ impl Walker<'_, '_> {
             }
             let path_unknown = self.path_unknown;
             self.path_unknown |= spawn.own_path;
+            let errexit_ignored = std::mem::replace(&mut self.errexit_ignored, false);
             let ran = self.run_code(code, &dialect, child_state, &Stream::Unknown);
+            self.errexit_ignored = errexit_ignored;
             self.path_unknown = path_unknown;
             for changes in ran.outcomes.changes() {
                 state.changes.merge(changes);

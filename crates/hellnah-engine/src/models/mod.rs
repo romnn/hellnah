@@ -23,7 +23,7 @@ mod text;
 mod tmux;
 mod wrappers;
 
-pub(crate) use shells::{is_plain_letter, is_plain_option, is_plain_shopt_option};
+pub(crate) use shells::{is_plain_letter, is_plain_option, is_plain_shopt_option, names_option};
 
 use std::collections::BTreeSet;
 
@@ -292,6 +292,8 @@ pub(crate) enum Child {
         code: Stream,
         shell: Shell,
         spawn: Spawn,
+        /// Whether the shell starts with errexit on, as `-e` turns it on.
+        errexit: bool,
     },
     /// Code the engine cannot analyze.
     Opaque(&'static str),
@@ -345,7 +347,12 @@ pub(crate) fn code(word: &Arg, shell: Shell, spawn: Spawn) -> Child {
     let code = word
         .literal()
         .map_or(Stream::Produced, |text| Stream::Literal(text.to_owned()));
-    Child::Code { code, shell, spawn }
+    Child::Code {
+        code,
+        shell,
+        spawn,
+        errexit: false,
+    }
 }
 
 /// The working directory of a child.

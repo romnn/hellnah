@@ -8,7 +8,9 @@ use super::command::{is_declaration, logical_place, physical_place};
 use super::state::{Cwd, Outcomes, State, Value};
 use super::walk::{Ran, Walker};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
-use crate::models::{EffectSpec, is_plain_letter, is_plain_option, is_plain_shopt_option};
+use crate::models::{
+    EffectSpec, is_plain_letter, is_plain_option, is_plain_shopt_option, names_option,
+};
 use crate::path::Place;
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -247,10 +249,17 @@ impl Walker<'_, '_> {
             "unset" => unset(state, args)?,
             "set" => self.set(state, args)?,
             "shopt" => shopt(state, args),
-            // zsh options can change globbing and parsing in many ways.
+            // zsh options can change globbing and parsing in many ways, but errexit only ends
+            // the shell.
             "setopt" | "unsetopt" | "emulate" => {
-                if !args.is_empty() {
-                    state.parser_changed = true;
+                let errexit: Option<Vec<bool>> = args.iter().map(sets_errexit).collect();
+                match errexit {
+                    Some(values) if name != "emulate" => {
+                        for value in values {
+                            state.errexit = value == (name == "setopt");
+                        }
+                    }
+                    Some(_) | None => state.parser_changed |= !args.is_empty(),
                 }
             }
             "alias" | "unalias" => {
@@ -427,8 +436,9 @@ impl Walker<'_, '_> {
 
     /// `set`, whose options can change how the commands after it expand and run.
     ///
-    /// Options that only trace, stop early or guard are ignored; any other, `noglob`
-    /// included, takes effect from the next command and makes every later one opaque.
+    /// `-e` and `-o errexit` turn errexit on, and with `+` off. Other options that only trace,
+    /// stop early or guard are ignored; any other, `noglob` included, takes effect from the next
+    /// command and makes every later one opaque.
     fn set(&self, state: &mut State, args: &[Arg]) -> Result<(), &'static str> {
         let mut index = 0;
         while let Some(arg) = args.get(index) {
@@ -447,11 +457,17 @@ impl Walker<'_, '_> {
                         None => return Ok(()),
                         Some(Arg::Literal(name)) => {
                             index += 1;
+                            if names_option(name, "errexit", &self.dialect) {
+                                state.errexit = enable;
+                            }
                             is_plain_option(&name.to_lowercase().replace('_', ""))
                         }
                         Some(_) => return Err("a set option that is not literal"),
                     }
                 } else {
+                    if letter == 'e' {
+                        state.errexit = enable;
+                    }
                     is_plain_letter(letter, &self.dialect, enable)
                 };
                 if !plain {
@@ -612,6 +628,16 @@ fn shopt(state: &mut State, args: &[Arg]) {
     let set_o = flags.iter().any(|flag| flag.contains('o'));
     if sets && (set_o || !names.iter().all(|name| is_plain_shopt_option(name))) {
         state.parser_changed = true;
+    }
+}
+
+/// Returns what a zsh `setopt` name sets errexit to: on for `errexit` and off for `noerrexit`,
+/// in any case and with any underscores, or `None` for any other word.
+fn sets_errexit(arg: &Arg) -> Option<bool> {
+    match arg.literal()?.to_lowercase().replace('_', "").as_str() {
+        "errexit" => Some(true),
+        "noerrexit" => Some(false),
+        _ => None,
     }
 }
 

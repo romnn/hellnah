@@ -425,6 +425,7 @@ fn watch(args: &[Arg]) -> Behavior {
         code,
         shell: Shell::Named(Dialect::Sh),
         spawn: Spawn::INHERIT,
+        errexit: false,
     }])
 }
 

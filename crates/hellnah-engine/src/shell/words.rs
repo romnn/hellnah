@@ -276,9 +276,14 @@ impl Walker<'_, '_> {
     }
 
     /// Runs a command substitution in a subshell and returns its output.
+    ///
+    /// bash runs it with errexit off, unless `inherit_errexit` is on, so the walk takes it as
+    /// off in every shell.
     fn substitute(&mut self, state: &mut State, body: &str) -> Stream {
         let dialect = self.dialect.clone();
-        let ran = self.run_code(body, &dialect, state.clone(), &Stream::Unknown);
+        let mut subshell = state.clone();
+        subshell.errexit = false;
+        let ran = self.run_code(body, &dialect, subshell, &Stream::Unknown);
         for changes in ran.outcomes.changes() {
             state.changes.merge(changes);
         }
