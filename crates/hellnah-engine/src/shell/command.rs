@@ -939,12 +939,10 @@ impl Walker<'_, '_> {
         record_changes(&mut state, &effects, vouched);
         // A git or gh call that may do more than read may change a repository's state beyond
         // the paths it names, as `git checkout` rewrites the worktree.
-        if changes_repositories {
-            if repository_change == Some(RepositoryChange::HeadBranch) {
-                state.changes.change_refs();
-            } else {
-                state.changes.change_repositories();
-            }
+        match changes_repositories {
+            Some(RepositoryChange::HeadBranch) => state.changes.change_refs(),
+            Some(_) => state.changes.change_repositories(),
+            None => {}
         }
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
@@ -990,15 +988,44 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Returns the checkout a `git clone` or `git init` makes, with what git reports of it.
+    /// Returns the checkout a `git clone` or `git init` makes, with what git reports of it, which
+    /// a step before that may have changed git's setup leaves unknown.
     fn made_checkout(
         &self,
         state: &State,
         (cloned, initialized): (Option<Cloned>, Option<Arg>),
         git: &Identity,
     ) -> Option<(AbsPath, Checkout)> {
+        if !self.setup_unchanged(state, git) {
+            return None;
+        }
         self.clone_checkout(state, cloned, git)
             .or_else(|| self.init_checkout(state, initialized.as_ref()))
+    }
+
+    /// Returns whether a new repository takes from git's setup what it did when the call was
+    /// decided: the trusted git reads a known user config, and no step before may have changed
+    /// it, as a git call or a change to a user or system config file may.
+    fn setup_unchanged(&self, state: &State, git: &Identity) -> bool {
+        let here = Arg::Literal(".".to_owned());
+        let Some(probe) = self.repository_lookup(state, Some(&here), git) else {
+            return false;
+        };
+        let home = probe.home.as_deref().and_then(AbsPath::parse);
+        let config_home = probe
+            .config_home
+            .as_deref()
+            .and_then(AbsPath::parse)
+            .or_else(|| home.as_ref().map(|home| home.child(".config")));
+        let files: Vec<AbsPath> = [
+            home.map(|home| home.child(".gitconfig")),
+            config_home.map(|config| config.child("git").child("config")),
+            AbsPath::parse("/etc/gitconfig"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        self.view(state).setup_unchanged(&files)
     }
 
     /// Returns the checkout a `git clone` makes, with the remote it gives the source and the
@@ -1048,8 +1075,9 @@ impl Walker<'_, '_> {
     /// `.git` is not there yet: git keeps the config of a repository it initializes again.
     fn init_checkout(&self, state: &State, directory: Option<&Arg>) -> Option<(AbsPath, Checkout)> {
         let view = self.view(state);
+        // git enters the directory, through a symlink to it.
         let Place::Exact(directory) =
-            physical_place(&view, &state.cwd, directory?.literal()?, false)
+            physical_place(&view, &state.cwd, directory?.literal()?, true)
         else {
             return None;
         };
@@ -1063,11 +1091,12 @@ impl Walker<'_, '_> {
         Some((directory, checkout))
     }
 
-    /// Returns whether a git or gh call may change repository state a later step reads, beyond
-    /// the paths it names. Only the git or gh a model describes is known to change no more than
-    /// the model says: nothing when it only reads, and for a commit nothing where the branch its
-    /// `HEAD` names is there or `HEAD` is detached; on an unborn `HEAD` a commit may make the
-    /// branch, which every worktree of the repository sees.
+    /// Returns what a git or gh call may change of repository state a later step reads, beyond
+    /// the paths it names, or `None` for nothing. Only the git or gh a model describes is known
+    /// to change no more than the model says: nothing when it only reads, and for a commit
+    /// nothing where the branch its `HEAD` names is there or `HEAD` is detached; on an unborn
+    /// `HEAD` a commit may make the branch, which every worktree of the repository sees, and
+    /// changes no config. Any other call may change anything.
     fn changes_repositories(
         &self,
         state: &State,
@@ -1075,14 +1104,12 @@ impl Walker<'_, '_> {
         vouched: bool,
         read_only: Truth,
         probe: Option<&Probe>,
-    ) -> bool {
-        let Some(change) = change else {
-            return false;
-        };
+    ) -> Option<RepositoryChange> {
+        let change = change?;
         if !vouched {
-            return true;
+            return Some(RepositoryChange::Any);
         }
-        match change {
+        let changes = match change {
             _ if read_only == Truth::Yes => false,
             RepositoryChange::Nothing => false,
             RepositoryChange::Any => true,
@@ -1093,7 +1120,8 @@ impl Walker<'_, '_> {
                         .as_ref()
                         .is_none_or(|head| push.refs.iter().any(|(name, _)| name == head))
                 }),
-        }
+        };
+        changes.then_some(change)
     }
 
     /// Returns the fields a program publishes, each file resolved as opening it resolves the

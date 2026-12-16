@@ -21,12 +21,18 @@ then forgets, a first commit included.
   that path, and only for a trusted git with no option before the subcommand, an init with at most
   one literal operand and no option but `-q`, `-b`, `--object-format` and `--ref-format`, in a
   directory whose `.git` the snapshot shows absent, since git keeps the config of a repository it
-  initializes again and a template may hold remotes; on the path where the init succeeded.
+  initializes again and a template may hold remotes; on the path where the init succeeded; at the
+  directory git enters, through a symlink to it.
+- Both an init's `[]` and a clone's remote need the setup git gives a new repository to be the one
+  the call was decided on: a trusted git whose user config is known, as the repository lookup
+  needs it, and no earlier step in the command that may change it, as a git or gh call that does
+  more than read or a change to the user or system config file may.
 - A clone that ADR 22 lets give its checkout a repository gives it its remote too: the one `-o`
   names, or `origin`, whatever the source's repository is.
 - What an init or a clone gives its checkout holds until a later step that may change it. A commit
-  that makes its branch, ADR 21's `HeadBranch` change, changes refs and no config, so the checkout
-  keeps its remotes and its repository across it; any other change forgets both, as ADR 22 says.
+  by a trusted git that makes its branch, ADR 21's `HeadBranch` change, changes refs and no config,
+  so the checkout keeps its remotes and its repository across it; any other change, an untrusted
+  git's included, forgets both, as ADR 22 says.
 
 ## Consequences
 

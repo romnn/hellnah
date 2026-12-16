@@ -1782,25 +1782,26 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git"]
-        paths = ["/w/.git/", "/n/.git/", "/t/a.rs"]
+        executables = ["/usr/bin/git", "/opt/git"]
+        paths = ["/w/.git/", "/n/.git/", "/t/a.rs", "/d/"]
+        links = { "/s" = "/d" }
         repositories = [
           { worktree = "/w", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main"] },
           { worktree = "/n", head = "refs/heads/main", refs = ["refs/heads/main"] },
         ]
 
         [[rule]]
-        command = ["git init", "git clone", "git remote", "git add", "git commit"]
+        command = ["git init", "git clone", "git remote", "git add", "git commit", "git config"]
         then = "allow"
 
         [[rule]]
         command = "git checkout"
-        when = "git.remotes == []"
+        when = 'git.remotes == [] || git.remotes == ["fixture"]'
         then = "deny"
 
         [[rule]]
         command = "git checkout"
-        when = 'git.remotes == ["origin"] || git.remotes == ["fixture"]'
+        when = 'git.remotes == ["origin"]'
         then = "allow"
     "#})?;
     for (command, expected) in [
@@ -1812,6 +1813,22 @@ fn a_checkout_names_its_remotes() -> Result<()> {
             Deny,
         ),
         ("git init -q /t && git -C /t checkout -qb feature", Deny),
+        // git enters a directory through a symlink to it.
+        ("git init -q /s && git -C /d checkout -qb feature", Deny),
+        // A git the policy does not trust may change anything, and an earlier step may have
+        // changed the setup a new repository takes.
+        (
+            "git init -q /t && /opt/git -C /t commit --allow-empty -qm base && git -C /t checkout -qb feature",
+            Ask,
+        ),
+        (
+            "git config --global init.templateDir /x && git init -q /t && git -C /t checkout -qb feature",
+            Ask,
+        ),
+        (
+            "echo >> /h/.gitconfig && git init -q /t && git -C /t checkout -qb feature",
+            Ask,
+        ),
         // An init may initialize a repository again, or take remotes from a template.
         ("git init -q && git checkout -qb feature", Ask),
         (
@@ -1825,6 +1842,10 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         ),
         (
             "git clone -q -o fixture /w /c && git -C /c checkout -qb feature",
+            Deny,
+        ),
+        (
+            "git clone -q /n /c && git -C /c checkout -qb feature",
             Allow,
         ),
         // A step that may change the remotes.

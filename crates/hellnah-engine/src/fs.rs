@@ -678,6 +678,20 @@ impl FsView<'_> {
         }
     }
 
+    /// Returns whether no step before may have changed the setup a new repository takes from
+    /// git: no git or gh call that may do more than read, and no change at or above one of
+    /// git's config `files`.
+    pub(crate) fn setup_unchanged(&self, files: &[AbsPath]) -> bool {
+        let changes = self.changes;
+        !changes.everything
+            && !changes.repositories
+            && changes
+                .paths
+                .keys()
+                .chain(&changes.written)
+                .all(|changed| files.iter().all(|file| !file.is_at_or_below(changed)))
+    }
+
     /// Returns whether no step before may have changed what git reports of any repository.
     pub(crate) fn repositories_unchanged(&self) -> bool {
         !self.changes.reach_repositories()
