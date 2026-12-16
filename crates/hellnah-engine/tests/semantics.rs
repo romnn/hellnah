@@ -1772,6 +1772,76 @@ fn a_failed_redirection_opens_none_after_it() -> Result<()> {
     Ok(())
 }
 
+/// `git.remotes` names a checkout's remotes, `[]` for a repository without any, as the snapshot
+/// shows them, and as a `git init` or a clone in the same command leaves them, until a later step
+/// but a commit may change them.
+#[gtest]
+fn a_checkout_names_its_remotes() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        paths = ["/w/.git/", "/n/.git/", "/t/a.rs"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main"] },
+          { worktree = "/n", head = "refs/heads/main", refs = ["refs/heads/main"] },
+        ]
+
+        [[rule]]
+        command = ["git init", "git clone", "git remote", "git add", "git commit"]
+        then = "allow"
+
+        [[rule]]
+        command = "git checkout"
+        when = "git.remotes == []"
+        then = "deny"
+
+        [[rule]]
+        command = "git checkout"
+        when = 'git.remotes == ["origin"] || git.remotes == ["fixture"]'
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("git checkout -qb feature", Allow),
+        ("git -C /n checkout -qb feature", Deny),
+        // A repository `git init` makes has no remotes, also after its first commit.
+        (
+            "cd /t && git init -q -b main && git add . && git commit -qm base && git checkout -qb feature",
+            Deny,
+        ),
+        ("git init -q /t && git -C /t checkout -qb feature", Deny),
+        // An init may initialize a repository again, or take remotes from a template.
+        ("git init -q && git checkout -qb feature", Ask),
+        (
+            "git init -q --template=/x /t && git -C /t checkout -qb feature",
+            Ask,
+        ),
+        // A clone names its source's remote.
+        (
+            "git clone -q /w /c && git -C /c checkout -qb feature",
+            Allow,
+        ),
+        (
+            "git clone -q -o fixture /w /c && git -C /c checkout -qb feature",
+            Allow,
+        ),
+        // A step that may change the remotes.
+        (
+            "git init -q /t && git -C /t remote add origin u && git -C /t checkout -qb feature",
+            Ask,
+        ),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A git call the policy trusts knows the repository it acts on, a linked worktree's main
 /// checkout and whether a rebase is in progress, unless a step before it may have changed what
 /// git would report.

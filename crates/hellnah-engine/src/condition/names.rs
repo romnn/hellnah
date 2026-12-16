@@ -50,6 +50,8 @@ pub(crate) enum Name {
     /// The github.com repository of the checkout a git call acts on, as `owner/name`: the one
     /// its remotes name.
     Repository,
+    /// The names of the remotes of the repository a git call acts on.
+    Remotes,
     /// The github.com repository a `gh pr merge` requests, as `owner/name`.
     GhRepository,
     /// What a `git push` asks for.
@@ -317,6 +319,7 @@ const GIT_REPOSITORY: &[Provided] = &[
     ("checkout", Name::Checkout, Type::String),
     ("rebasing", Name::Rebasing, Type::Bool),
     ("repo", Name::Repository, Type::String),
+    ("remotes", Name::Remotes, Type::Strings),
 ];
 
 /// The names of `git push`, which hellnah works out from the repository.

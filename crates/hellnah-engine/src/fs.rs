@@ -459,16 +459,25 @@ pub(crate) struct Changes {
 enum Made {
     /// A symlink, with its target as written.
     Link(String),
-    /// The directory a `git clone` made its checkout in, with the github.com repository it took
-    /// from its source, which holds until any later change.
-    Clone(String),
+    /// The directory a `git clone` or `git init` made a checkout in, with what git reports of
+    /// it, which holds until a later change may change it.
+    Checkout(Checkout),
+}
+
+/// What git reports of a checkout the command made, each `None` where it is unknown.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Checkout {
+    /// The github.com repository it took from its source, as `owner/name`.
+    pub(crate) repository: Option<String>,
+    /// The names of its remotes.
+    pub(crate) remotes: Option<Vec<String>>,
 }
 
 impl Made {
     fn entry(&self) -> Entry {
         match self {
             Self::Link(target) => Entry::Symlink(target.clone()),
-            Self::Clone(_) => Entry::Directory,
+            Self::Checkout(_) => Entry::Directory,
         }
     }
 }
@@ -480,15 +489,21 @@ impl Changes {
         self.forget_clones();
     }
 
-    /// Records the checkout a clone made at `path`, a fresh path, and the github.com repository
-    /// it took from its source.
-    pub(crate) fn add_clone(&mut self, path: AbsPath, repository: String) {
+    /// Records that a git call may have changed the refs of a repository, and not its config,
+    /// as a commit that makes its branch does: the checkouts the command made keep their
+    /// remotes and repository.
+    pub(crate) fn change_refs(&mut self) {
+        self.repositories = true;
+    }
+
+    /// Records the checkout a clone or init made at `path`, and what git reports of it.
+    pub(crate) fn add_checkout(&mut self, path: AbsPath, checkout: Checkout) {
         if !self.everything {
-            self.made.insert(path, Made::Clone(repository));
+            self.made.insert(path, Made::Checkout(checkout));
         }
     }
 
-    /// Forgets the checkouts clones made, whose repository any change may have changed.
+    /// Forgets the checkouts the command made, whose config any change may have changed.
     fn forget_clones(&mut self) {
         self.made.retain(|_, made| matches!(made, Made::Link(_)));
     }
@@ -654,11 +669,11 @@ impl FsView<'_> {
         self.lookups.repository(self.fs, probe)
     }
 
-    /// Returns the github.com repository a clone in the command took for the checkout it made at
-    /// `path`, if it made one there and nothing changed since.
-    pub(crate) fn cloned(&self, path: &AbsPath) -> Option<String> {
+    /// Returns what git reports of the checkout a clone or init in the command made at `path`,
+    /// if it made one there and nothing changed it since.
+    pub(crate) fn made_checkout(&self, path: &AbsPath) -> Option<&Checkout> {
         match self.changes.made.get(path)? {
-            Made::Clone(repository) => Some(repository.clone()),
+            Made::Checkout(checkout) => Some(checkout),
             Made::Link(_) => None,
         }
     }

@@ -272,6 +272,7 @@ pub(super) fn behavior(
     // An option before the subcommand may move or configure the new checkout.
     if !behavior.leading.options.items.is_empty() {
         behavior.cloned = None;
+        behavior.initialized = None;
     }
     let config = keys_set(&behavior, args, assigned, exported);
     behavior.lists = vec![(CONFIG, config), (ENV, Some(assigned.to_vec()))];
@@ -613,6 +614,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
             (super::unread(rest), Vec::new())
         }
         "clone" => (clone(rest), Vec::new()),
+        "init" => (init(rest), Vec::new()),
         command if COMMANDS.split_whitespace().any(|known| known == command) => {
             (fallback(rest), Vec::new())
         }
@@ -2638,15 +2640,46 @@ const CLONE: &[Opt] = &[
     long("filter", Takes::Value),
 ];
 
+/// The options of `git init` that leave a new repository's config as git writes it; a template
+/// may hold config, and `--separate-git-dir` and `--bare` put the repository elsewhere.
+const INIT: &[Opt] = &[
+    both('q', "quiet", Takes::Nothing),
+    both('b', "initial-branch", Takes::Value),
+    long("object-format", Takes::Value),
+    long("ref-format", Takes::Value),
+];
+
+/// `git init`, which with only [`INIT`]'s options makes a repository without remotes in the
+/// directory its operand names, or the working directory.
+fn init(args: &[Arg]) -> Behavior {
+    let parsed = git_parse(args, INIT);
+    let initialized = match parsed.operands().as_slice() {
+        _ if parsed.uncertain() => None,
+        [] => Some(literal(".")),
+        [directory] => Some((*directory).clone()),
+        _ => None,
+    };
+    Behavior {
+        initialized,
+        ..fallback(args)
+    }
+}
+
 /// `git clone`, whose other options may run a program, as `--upload-pack` does, or set the
 /// new checkout's config, and which with only [`CLONE`]'s names its source and its new
 /// checkout.
 fn clone(args: &[Arg]) -> Behavior {
     let parsed = git_parse(args, CLONE);
     let cloned = match parsed.operands().as_slice() {
+        // git names the source's remote `origin` unless `-o` names it, or the user's own
+        // `clone.defaultRemoteName` does.
         [source, destination] if !parsed.uncertain() => Some(Cloned {
             source: (*source).clone(),
             destination: (*destination).clone(),
+            remote: match parsed.values("origin").last() {
+                Some(name) => name.literal().map(str::to_owned),
+                None => Some("origin".to_owned()),
+            },
         }),
         _ => None,
     };

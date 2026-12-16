@@ -179,8 +179,8 @@ checkout's remotes, read as `git.checkout` is and unknown where it is:
 A clone in the same command gives the checkout it makes its source's repository: the one a
 github.com URL names, or the one a local repository's remotes name, read before the clone. That
 holds for a fresh path, with no option but those that pick what it fetches and how much it prints,
-such as `-q`, `-b` and `--depth`, only where the clone succeeded, and until anything else in the
-command changes. So `git clone -q /data/work /data/land && cd /data/land && git checkout -b land HEAD`
+such as `-q`, `-b` and `--depth`, only where the clone succeeded, and until a later step but a
+commit may change it. So `git clone -q /data/work /data/land && cd /data/land && git checkout -b land HEAD`
 has it, and the same with `;` does not: after a failed clone the checkout runs where the shell is.
 After `set -e` the shell ends where the clone fails, so `;` there has it too.
 
@@ -212,6 +212,32 @@ command = "git"
 when = 'git.config.exists(k, k.startsWith("remote.") || k.startsWith("url."))'
 then = "ask"
 reason = "Remotes decide which repository a checkout belongs to."
+```
+
+## The remotes of a checkout
+
+`git.remotes` is the names of the remotes of the checkout a git call acts on, on every git
+subcommand that has `git.checkout`. It comes from the `remote.NAME.*` settings, read as
+`git.checkout` is and unknown where it is, so a remote without a URL counts too. A repository
+without remotes has `[]`, and nothing in it reaches anyone else until a remote is added.
+
+A `git init` in the same command gives the checkout it makes `[]`, where it succeeded, in a
+directory whose `.git` is not there yet, with no option but `-q`, `-b`, `--object-format` and
+`--ref-format`: git keeps the config of a repository it initializes again, and a `--template` may
+hold remotes. A clone in the same command gives its checkout the remote it names the source,
+`origin` or the one `-o` names. Either holds for the directory the checkout is in, and until a later
+step but a commit may change it, so `git init -q -b main && git add . && git commit -qm base &&
+git checkout -qb feature` has `[]` on each call after the init, while a `git remote add` or any write
+before the checkout leaves it unknown.
+
+A policy can then leave identities in throwaway repositories to the harness:
+
+```toml
+[[rule]]
+command = ["git commit", "git config"]
+when = 'git.remotes != [] && git.config.exists(k, k in ["user.name", "user.email"])'
+then = "ask"
+reason = "A commit identity set in a shared repository reaches others."
 ```
 
 ## The repository a call requests
