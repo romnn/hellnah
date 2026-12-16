@@ -252,14 +252,15 @@ impl Walker<'_, '_> {
             // zsh options can change globbing and parsing in many ways, but errexit only ends
             // the shell.
             "setopt" | "unsetopt" | "emulate" => {
-                let errexit: Option<Vec<bool>> = args.iter().map(sets_errexit).collect();
-                match errexit {
-                    Some(values) if name != "emulate" => {
-                        for value in values {
-                            state.errexit = value == (name == "setopt");
-                        }
+                for arg in args {
+                    let option = arg.literal().unwrap_or_default();
+                    let on = names_option(option, "errexit", &self.dialect);
+                    if name != "emulate" && (on || names_option(option, "noerrexit", &self.dialect))
+                    {
+                        state.errexit = on == (name == "setopt");
+                    } else {
+                        state.parser_changed = true;
                     }
-                    Some(_) | None => state.parser_changed |= !args.is_empty(),
                 }
             }
             "alias" | "unalias" => {
@@ -460,7 +461,16 @@ impl Walker<'_, '_> {
                             if names_option(name, "errexit", &self.dialect) {
                                 state.errexit = enable;
                             }
-                            is_plain_option(&name.to_lowercase().replace('_', ""))
+                            // Only zsh ignores case and underscores; bash and sh reject
+                            // another spelling and the options after it.
+                            match self.dialect {
+                                Dialect::Zsh => {
+                                    is_plain_option(&name.to_lowercase().replace('_', ""))
+                                }
+                                Dialect::Bash | Dialect::Sh | Dialect::Unmodeled(_) => {
+                                    is_plain_option(name)
+                                }
+                            }
                         }
                         Some(_) => return Err("a set option that is not literal"),
                     }
@@ -628,16 +638,6 @@ fn shopt(state: &mut State, args: &[Arg]) {
     let set_o = flags.iter().any(|flag| flag.contains('o'));
     if sets && (set_o || !names.iter().all(|name| is_plain_shopt_option(name))) {
         state.parser_changed = true;
-    }
-}
-
-/// Returns what a zsh `setopt` name sets errexit to: on for `errexit` and off for `noerrexit`,
-/// in any case and with any underscores, or `None` for any other word.
-fn sets_errexit(arg: &Arg) -> Option<bool> {
-    match arg.literal()?.to_lowercase().replace('_', "").as_str() {
-        "errexit" => Some(true),
-        "noerrexit" => Some(false),
-        _ => None,
     }
 }
 

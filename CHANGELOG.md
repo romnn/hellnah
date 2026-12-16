@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **A failing command ends the shell under `set -e` (#293).** The walk read `set -e; a; b` as `a; b`, so `b` also ran where `a` failed, and a fact that held only after `a` succeeded was unknown for `b`. `set -e; git clone -q /data/work /data/land; cd /data/land; git checkout -b land HEAD` now names the clone's repository, as the same with `&&` does. `set -e`, `set -o errexit`, zsh's `setopt errexit` and `-e` or `-o errexit` on a shell's command line turn errexit on, and `set +e` and its counterparts turn it off. The walk still keeps a failing command's path where the shell ignores errexit: in an `if` or `elif` condition, after `!`, before the last command of an `&&` or `||` list, in what those run, and in a command substitution.
+- **A failing command ends the shell under `set -e` (#293).** The walk read `set -e; a; b` as `a; b`, so `b` also ran where `a` failed, and a fact that held only after `a` succeeded was unknown for `b`. `set -e; git clone -q /data/work /data/land; cd /data/land; git checkout -b land HEAD` now names the clone's repository, as the same with `&&` does. `set -e`, `set -o errexit`, zsh's `setopt errexit` and `-e` or `-o errexit` on a shell's command line turn errexit on, and `set +e` and its counterparts turn it off. A failing command, subshell, test or pipeline ends the shell, except where the shell ignores errexit: in an `if` or `elif` condition, after `!`, before the last command of an `&&` or `||` list, in what those run, and in bash's command substitutions.
 
 ## v0.5.0
 

@@ -390,23 +390,24 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         result
     }
 
-    /// Ends the paths where a simple command failed while errexit is on, as the shell does.
+    /// Ends the paths where a command failed while errexit is on, as the shell does.
     ///
-    /// The commands in a compound command end it themselves, so the failure it is left with
-    /// comes from one the shell exempts, after which the shell goes on. A subshell's failure,
-    /// which ends the shell too, is left as it is.
-    fn exit_on_failure(&self, mut ran: Ran) -> Ran {
+    /// It applies where a status returns to this shell: from a simple command, a subshell, a
+    /// test, arithmetic or a pipeline whose last stage ran in a subshell. A brace group, `if`,
+    /// `case` or `for` passes on the status of the last command it ran, which already met
+    /// errexit, or failed where the shell ignores it, and then the shell goes on.
+    fn exit_on_failure(&self, mut outcomes: Outcomes) -> Outcomes {
         if self.errexit_ignored {
-            return ran;
+            return outcomes;
         }
-        let (exits, stays) = std::mem::take(&mut ran.outcomes.fail)
+        let (exits, stays) = std::mem::take(&mut outcomes.fail)
             .into_iter()
             .partition(|state: &State| state.errexit);
-        ran.outcomes.fail = stays;
+        outcomes.fail = stays;
         for state in exits {
-            ran.outcomes.add(Outcomes::ended(Truth::No, state.changes));
+            outcomes.add(Outcomes::ended(Truth::No, state.changes));
         }
-        ran
+        outcomes
     }
 
     /// Walks `a && b || c`: each next pipeline runs only after the previous result allows it.
@@ -450,9 +451,17 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     /// fail.
     /// The shell ignores errexit throughout a pipeline negated with `!`.
     fn pipeline(&mut self, pipeline: &ast::Pipeline, states: Vec<State>, stdin: &Stream) -> Ran {
-        self.ignoring_errexit(pipeline.bang, |walker| {
+        let ran = self.ignoring_errexit(pipeline.bang, |walker| {
             walker.stages(pipeline, states, stdin)
-        })
+        });
+        if pipeline.bang {
+            Ran {
+                outcomes: ran.outcomes.negate(),
+                stdout: ran.stdout,
+            }
+        } else {
+            ran
+        }
     }
 
     fn stages(&mut self, pipeline: &ast::Pipeline, states: Vec<State>, stdin: &Stream) -> Ran {
@@ -460,15 +469,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             return Ran::both(states);
         };
         if earlier.is_empty() {
-            let ran = self.command(last, states, stdin);
-            return if pipeline.bang {
-                Ran {
-                    outcomes: ran.outcomes.negate(),
-                    stdout: ran.stdout,
-                }
-            } else {
-                ran
-            };
+            return self.command(last, states, stdin);
         }
         let mut current = states;
         let mut input = stdin.clone();
@@ -507,9 +508,13 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             }
         };
         let mut outcomes = ran.outcomes;
-        let mut decided = std::mem::take(&mut outcomes.ok);
-        decided.append(&mut outcomes.fail);
-        outcomes.add(Outcomes::both(decided));
+        // A last stage that failed fails the pipeline with or without `pipefail`.
+        let succeeded = std::mem::take(&mut outcomes.ok);
+        outcomes.add(Outcomes::both(succeeded));
+        // zsh ran the last stage in this shell, where its own command met errexit.
+        if self.dialect != Dialect::Zsh {
+            outcomes = self.exit_on_failure(outcomes);
+        }
         Ran {
             outcomes: self.limit_outcomes(outcomes),
             stdout: ran.stdout,
@@ -559,7 +564,10 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         match command {
             ast::Command::Simple(simple) => {
                 let ran = self.simple(simple, states, stdin);
-                self.exit_on_failure(ran)
+                Ran {
+                    outcomes: self.exit_on_failure(ran.outcomes),
+                    stdout: ran.stdout,
+                }
             }
             ast::Command::Compound(compound, redirects) => {
                 let Some(redirects) = redirects else {
@@ -622,7 +630,12 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         self.depth += 1;
         let outcomes = self.compound_body(compound, states, stdin);
         self.depth -= 1;
-        outcomes
+        match compound {
+            ast::CompoundCommand::Subshell(_)
+            | ast::CompoundCommand::Arithmetic(_)
+            | ast::CompoundCommand::ExtendedTest(_) => self.exit_on_failure(outcomes),
+            _ => outcomes,
+        }
     }
 
     fn compound_body(

@@ -2257,6 +2257,10 @@ fn errexit_ends_the_shell_where_a_command_fails() -> Result<()> {
         agent_repos = ["owner/tool"]
 
         [[rule]]
+        command = ["git", "bash", "zsh", "cat", "cd", "set", "setopt", "unsetopt", "echo", "true"]
+        then = "allow"
+
+        [[rule]]
         command = "git checkout"
         when = 'git.discards_changes || !(git.repo in agent_repos)'
         then = "ask"
@@ -2268,32 +2272,38 @@ fn errexit_ends_the_shell_where_a_command_fails() -> Result<()> {
             cwd = "/h"
             path = "/usr/bin:/bin"
             fixture.paths = ["/data/work/"]
-            fixture.executables = ["/usr/bin/git", "/usr/bin/bash", "/usr/bin/zsh"]
+            fixture.executables = ["/usr/bin/git", "/usr/bin/bash", "/usr/bin/zsh", "/usr/bin/cat"]
             fixture.repositories = [
               { worktree = "/data/work", config = { "remote.origin.url" = "git@github.com:owner/tool.git" } },
             ]
             examples = [
-              { command = "git clone -q /data/work /data/land && cd /data/land && git checkout -q -b land HEAD", expect = "harness" },
-              { command = "set -e; git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "harness" },
-              { command = "set -o errexit; git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "harness" },
-              { command = "set -euo pipefail; git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "harness" },
-              { command = "bash -ec 'git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD'", expect = "harness" },
-              { command = "zsh -c 'setopt ERR_EXIT; git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD'", expect = "harness" },
+              { command = "git clone -q /data/work /data/land && cd /data/land && git checkout -q -b land HEAD", expect = "allow" },
+              { command = "set -e; git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "allow" },
+              { command = "set -o errexit; git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "allow" },
+              { command = "set -euo pipefail; git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "allow" },
+              { command = "bash -ec 'git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD'", expect = "allow" },
+              { command = "zsh -c 'setopt ERR_EXIT; git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD'", expect = "allow" },
               # A shell the command starts does not ignore errexit where this one does.
-              { command = "set -e; if bash -ec 'git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD'; then echo landed; fi", expect = "harness" },
-              { command = "set -e; land() { git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD; }; land", expect = "harness" },
-              { command = "set -e; cd /data/work && git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "harness" },
+              { command = "set -e; if bash -ec 'git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD'; then echo landed; fi", expect = "allow" },
+              { command = "set -e; land() { git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD; }; land", expect = "allow" },
+              { command = "set -e; cd /data/work && git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "allow" },
+              # A subshell's failure ends the shell as a command's does.
+              { command = "set -e; (cd /data/work && git clone -q /data/work /data/land); cd /data/land; git checkout -q -b land HEAD", expect = "allow" },
               # Without errexit, after it is turned off, or where the shell ignores it, the
               # checkout may run where the shell started or in what a failed clone left behind.
               { command = "git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "ask" },
               { command = "set -e; set +e; git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "ask" },
               { command = "zsh -c 'set -e; unsetopt err_exit; git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD'", expect = "ask" },
               { command = "set -e; git clone -q /data/work /data/land || true; cd /data/land; git checkout -q -b land HEAD", expect = "ask" },
+              { command = "set -e; git clone -q /data/work /data/land 2>&1 | cat; cd /data/land; git checkout -q -b land HEAD", expect = "ask" },
+              # `!` turns a pipeline's failure into success, so the branch after it runs.
+              { command = "set -e; if ! printf '%s\\n' sample | (read -r line; exit 1); then git checkout -q -b land HEAD; fi", expect = "ask" },
               { command = "set -e; cd /data/work && git clone -q /data/work /data/land || echo 'clone failed'; cd /data/land; git checkout -q -b land HEAD", expect = "ask" },
               { command = "set -e; ! git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "ask" },
               { command = "set -e; land() { git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD; }; if land; then echo landed; fi", expect = "ask" },
               { command = "set -e; land() { git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD; }; land && echo landed", expect = "ask" },
               { command = "set -e; echo $(git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD)", expect = "ask" },
+              { command = "zsh -c 'set -e; echo $(git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD)'", expect = "allow" },
               { command = "(set -e; true); git clone -q /data/work /data/land; cd /data/land; git checkout -q -b land HEAD", expect = "ask" },
             ]
         "#},
@@ -2307,7 +2317,7 @@ fn errexit_ends_the_shell_where_a_command_fails() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(19));
+    expect_that!(corpus.cases().len(), eq(23));
     Ok(())
 }
 

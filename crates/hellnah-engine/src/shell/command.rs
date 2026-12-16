@@ -287,16 +287,13 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Runs a process substitution in a subshell and returns what its pipe carries, with
-    /// errexit taken as off, as for a command substitution.
+    /// Runs a process substitution in a subshell and returns what its pipe carries.
     fn process_substitution(
         &mut self,
         state: &mut State,
         subshell: &ast::SubshellCommand,
     ) -> Stream {
-        let mut entry = state.clone();
-        entry.errexit = false;
-        let ran = self.list(&subshell.list, vec![entry], &Stream::Unknown);
+        let ran = self.list(&subshell.list, vec![state.clone()], &Stream::Unknown);
         for changes in ran.outcomes.changes() {
             state.changes.merge(changes);
         }
