@@ -31,12 +31,13 @@ const DISPATCH: &str = "a gh alias or extension";
 /// gh's own commands that take no subcommand, which no alias or extension can hide.
 const LEAVES: &[&str] = &["api", "browse", "completion", "status", "version"];
 
-/// gh's own commands with subcommands, and those subcommands, which no alias or extension can
-/// hide either. Any other word may name an alias or an extension, which can run anything, and
+/// gh's own commands with subcommands, and those subcommands, as gh 2.107 lists them, which no
+/// alias or extension can hide either. Any other word may name an alias or an extension, which can run anything, and
 /// so may `help`, which an extension of that name replaces. A group may hold another, named by
 /// its path. `extension`'s `browse`, `create`, `exec`, `install` and `upgrade` are left out:
 /// they run or fetch code no model reads.
 const GROUPS: &[(&str, &str)] = &[
+    ("agent-task", "create list view"),
     ("alias", "delete import list set"),
     ("attestation", "download trusted-root verify"),
     ("auth", "login logout refresh setup-git status switch token"),
@@ -46,6 +47,7 @@ const GROUPS: &[(&str, &str)] = &[
         "code cp create delete edit jupyter list logs ports rebuild select ssh stop view",
     ),
     ("config", "clear-cache get list set"),
+    ("discussion", "comment create edit list view"),
     ("extension", "list remove search"),
     ("gist", "clone create delete edit list rename view"),
     ("gpg-key", "add delete list"),
@@ -74,7 +76,7 @@ const GROUPS: &[(&str, &str)] = &[
     (
         "repo",
         "archive autolink clone create delete deploy-key edit fork gitignore license list \
-         rename set-default sync unarchive view",
+         read-dir read-file rename set-default sync unarchive view",
     ),
     ("repo autolink", "create delete list view"),
     ("repo gitignore", "list view"),
@@ -85,6 +87,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("run", "cancel delete download list rerun view watch"),
     ("search", "code commits issues prs repos"),
     ("secret", "delete list set"),
+    ("skill", "install list preview publish search update"),
     ("ssh-key", "add delete list"),
     ("variable", "delete get list set"),
     ("workflow", "disable enable list run view"),
@@ -479,6 +482,9 @@ fn changes_github(words: &[&str]) -> bool {
             ..
         ] | ["workflow", "run", ..]
             | ["run", "rerun" | "cancel", ..]
+            | ["discussion", "create" | "edit" | "comment", ..]
+            | ["agent-task", "create", ..]
+            | ["skill", "publish", ..]
     )
 }
 
@@ -860,6 +866,15 @@ fn view_options(words: &[&str]) -> Option<&'static [Opt]> {
         ["run", "view", ..] => &RUN_VIEW,
         ["run", "list", ..] => &RUN_LIST,
         ["repo", "view", ..] => &REPO_VIEW,
+        ["repo", "read-file", ..] => &REPO_READ_FILE,
+        ["repo", "read-dir", ..] => &REPO_READ_DIR,
+        ["discussion", "list", ..] => &DISCUSSION_LIST,
+        ["discussion", "view", ..] => &DISCUSSION_VIEW,
+        ["agent-task", "list", ..] => &AGENT_TASK_LIST,
+        ["agent-task", "view", ..] => &AGENT_TASK_VIEW,
+        ["skill", "list", ..] => &SKILL_LIST,
+        ["skill", "preview", ..] => &SKILL_PREVIEW,
+        ["skill", "search", ..] => &SKILL_SEARCH,
         _ => return None,
     })
 }
@@ -936,6 +951,74 @@ static ISSUE_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         both('S', "search", Takes::Value),
         both('s', "state", Takes::Value),
         both('w', "web", Takes::Nothing),
+    ])
+});
+
+/// The options of `gh repo read-file` but `--output`, which writes the file elsewhere than
+/// stdout.
+static REPO_READ_FILE: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("allow-escape-sequences", Takes::Optional),
+        long("ref", Takes::Value),
+    ])
+});
+
+static REPO_READ_DIR: LazyLock<Vec<Opt>> = LazyLock::new(|| reading(&[long("ref", Takes::Value)]));
+
+static DISCUSSION_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("after", Takes::Value),
+        long("answered", Takes::Optional),
+        both('A', "author", Takes::Value),
+        both('c', "category", Takes::Value),
+        both('l', "label", Takes::Value),
+        both('L', "limit", Takes::Value),
+        long("order", Takes::Value),
+        both('S', "search", Takes::Value),
+        long("sort", Takes::Value),
+        both('s', "state", Takes::Value),
+        both('w', "web", Takes::Optional),
+    ])
+});
+
+static DISCUSSION_VIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("after", Takes::Value),
+        both('c', "comments", Takes::Optional),
+        both('L', "limit", Takes::Value),
+        long("order", Takes::Value),
+        both('w', "web", Takes::Optional),
+    ])
+});
+
+static AGENT_TASK_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        both('L', "limit", Takes::Value),
+        both('w', "web", Takes::Optional),
+    ])
+});
+
+/// The options of `gh agent-task view`, where `--follow` only polls the logs.
+static AGENT_TASK_VIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("follow", Takes::Optional),
+        long("log", Takes::Optional),
+        both('w', "web", Takes::Optional),
+    ])
+});
+
+/// The options of `gh skill list` but `--dir`, which scans a directory the call names.
+static SKILL_LIST: LazyLock<Vec<Opt>> =
+    LazyLock::new(|| reading(&[long("agent", Takes::Value), long("scope", Takes::Value)]));
+
+static SKILL_PREVIEW: LazyLock<Vec<Opt>> =
+    LazyLock::new(|| reading(&[long("allow-hidden-dirs", Takes::Optional)]));
+
+static SKILL_SEARCH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        both('L', "limit", Takes::Value),
+        long("owner", Takes::Value),
+        long("page", Takes::Value),
     ])
 });
 

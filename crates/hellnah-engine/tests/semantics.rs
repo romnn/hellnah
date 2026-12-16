@@ -667,6 +667,52 @@ fn gh_extensions_are_opaque() -> Result<()> {
     Ok(())
 }
 
+/// gh 2.107's `discussion`, `agent-task`, `skill` and `repo read-file` and `read-dir` are gh's
+/// own, and those that print what they find only read.
+#[gtest]
+fn gh_reads_its_newer_commands() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/gh", "/usr/bin/git"]
+
+        [[rule]]
+        command = "gh"
+        when = "read_only"
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("gh discussion view 7", Allow),
+        ("gh discussion view 7 --comments -L 5", Allow),
+        ("gh discussion list --state all --json number,title", Allow),
+        ("gh agent-task list", Allow),
+        ("gh agent-task view 12 --log", Allow),
+        ("gh skill list --scope project", Allow),
+        ("gh skill preview owner/skills review", Allow),
+        ("gh skill search lint --owner octo", Allow),
+        ("gh repo read-file README.md --repo o/r", Allow),
+        ("gh repo read-dir docs --ref main", Allow),
+        ("gh pr view 12", Allow),
+        // These change GitHub or files, or open a browser.
+        ("gh discussion create -t x -b y", Defer),
+        ("gh discussion view 7 --web", Defer),
+        ("gh skill install owner/skills review", Defer),
+        ("gh repo read-file README.md -o notes.md", Defer),
+        // A name gh does not have may be an extension.
+        ("gh mine", Unknown),
+        ("gh discussion mine", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// The git gh runs from its `PATH` is gh's own affair, so an allow of gh holds whether or not
 /// the policy trusts that git (ADR 20, X1).
 #[gtest]
