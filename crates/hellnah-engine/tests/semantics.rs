@@ -1636,6 +1636,72 @@ fn a_variable_set_for_a_reading_git_call_reaches_the_repository() -> Result<()> 
     Ok(())
 }
 
+/// `git checkout NAME` with NAME alone switches branches where git resolves NAME as a revision,
+/// or guesses a new branch from a remote-tracking branch of that name, and otherwise reads it as
+/// a pathspec. A revision keeps every change and names no path, even beside a file of its name.
+#[gtest]
+fn a_checkout_of_a_ref_keeps_changes() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        paths = ["/w/main", "/w/src/main.rs", "/w/notes"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feature", config = { "remote.origin.url" = "o", "remote.origin.fetch" = "+refs/heads/*:refs/remotes/origin/*", "remote.up.url" = "u", "remote.up.fetch" = "+refs/heads/main:refs/remotes/up/main" }, refs = ["refs/heads/feature", "refs/heads/main", "refs/tags/v1.0.0", "refs/remotes/origin/topic", "refs/remotes/up/stale"] },
+        ]
+
+        [let]
+        kept = ["/w/main", "/w/notes"]
+
+        [[rule]]
+        command = "git checkout"
+        when = "git.discards_changes"
+        then = "ask"
+
+        [[rule]]
+        command = "git checkout"
+        when = "!git.discards_changes"
+        then = "allow"
+
+        [[rule]]
+        command = "git branch"
+        then = "allow"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "inside(kept)"
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        ("git checkout main", Allow),
+        ("git checkout -q feature", Allow),
+        ("git checkout v1.0.0", Allow),
+        ("git -C /w checkout main", Allow),
+        // git makes a local branch from the one remote-tracking branch of that name.
+        ("git checkout topic", Allow),
+        ("git checkout --no-guess topic", Ask),
+        // A remote-tracking branch no fetch mapping gives that name is no guess.
+        ("git checkout stale", Ask),
+        // A path, or a name the repository does not settle.
+        ("git checkout src/main.rs", Ask),
+        ("git checkout notes", Ask),
+        ("git checkout main -- notes", Deny),
+        // `--merge` may merge changes into the switch.
+        ("git checkout --merge main", Ask),
+        // An earlier step may change which refs there are.
+        ("git branch -D main && git checkout main", Ask),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// The shell performs a command's redirections in order and stops at one that fails, so the
 /// path where it failed writes none of those after it.
 #[gtest]

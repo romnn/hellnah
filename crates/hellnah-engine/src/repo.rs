@@ -40,6 +40,121 @@ pub struct PushState {
     pub(crate) id_length: usize,
 }
 
+/// What `git checkout NAME` reads to tell whether NAME is a revision or a pathspec, from one
+/// repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckoutState {
+    /// Whether git resolves NAME as a revision.
+    pub(crate) revision: bool,
+    /// The value of `checkout.guess`, unless it is unset.
+    pub(crate) guess: Option<String>,
+    /// Whether a remote whose only fetch mapping is the one `git clone` sets has a
+    /// remote-tracking branch NAME, from which git guesses a new branch.
+    pub(crate) tracked: bool,
+}
+
+impl CheckoutState {
+    /// Reads what a checkout of `name` finds in a repository's settings and refs, given
+    /// whether git resolves `name` as a revision.
+    pub(crate) fn read(
+        name: &str,
+        revision: bool,
+        config: &[(String, String)],
+        refs: &[String],
+    ) -> Self {
+        let tracked = tracking_refs(name, config)
+            .iter()
+            .any(|tracking| refs.contains(tracking));
+        let guess = config
+            .iter()
+            .filter(|(key, _)| same_setting(key, "checkout.guess"))
+            .map(|(_, value)| value.clone())
+            .next_back();
+        Self {
+            revision,
+            guess,
+            tracked,
+        }
+    }
+}
+
+/// Returns the remote-tracking branches git may guess a new branch `name` from: those the
+/// remotes' fetch mappings give it, of remotes whose only mapping is the one `git clone` sets,
+/// `+refs/heads/*:refs/remotes/REMOTE/*`.
+fn tracking_refs(name: &str, config: &[(String, String)]) -> Vec<String> {
+    let mut remotes: Vec<&str> = config
+        .iter()
+        .filter_map(|(key, _)| {
+            let rest = key.strip_prefix("remote.")?;
+            Some(rest.rsplit_once('.')?.0)
+        })
+        .collect();
+    remotes.sort_unstable();
+    remotes.dedup();
+    remotes
+        .into_iter()
+        .filter(|remote| {
+            let fetch: Vec<&str> = config
+                .iter()
+                .filter(|(key, _)| same_setting(key, &format!("remote.{remote}.fetch")))
+                .map(|(_, value)| value.as_str())
+                .collect();
+            fetch == [format!("+refs/heads/*:refs/remotes/{remote}/*")]
+        })
+        .map(|remote| format!("refs/remotes/{remote}/{name}"))
+        .collect()
+}
+
+/// Returns whether a ref name is plain: no option, glob, escape, space or NUL.
+fn plain(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && !name.contains(['*', '?', '[', '\\', ' ', '\0'])
+}
+
+/// Asks git what `git checkout NAME` from a probe's directory finds, and gives up at
+/// `deadline`. A name that is no plain ref name, or that may be an abbreviated object name or
+/// name a path in a tree, as `HEAD:src` does, gives no answer.
+pub(crate) fn checkout(probe: &Probe, name: &str, deadline: Instant) -> Option<Arc<CheckoutState>> {
+    let abbreviation = name.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !plain(name) || name.contains(':') || abbreviation {
+        return None;
+    }
+    let revision = match run(probe, &["rev-parse", "--verify", "-q", name], deadline)? {
+        (0, _) => true,
+        (1, _) => false,
+        _ => return None,
+    };
+    let config = match run(
+        probe,
+        &[
+            "config",
+            "-z",
+            "--get-regexp",
+            r"^remote\..*\.fetch$|^checkout\.guess$",
+        ],
+        deadline,
+    )? {
+        (0, output) => settings(&output)?,
+        (1, _) => Vec::new(),
+        _ => return None,
+    };
+    let candidates = tracking_refs(name, &config);
+    let refs = if candidates.is_empty() {
+        Vec::new()
+    } else {
+        let mut args = vec!["for-each-ref", "--format=%(refname)"];
+        args.extend(candidates.iter().map(String::as_str));
+        let output = query(probe, &args, deadline)?;
+        std::str::from_utf8(&output)
+            .ok()?
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    Some(Arc::new(CheckoutState::read(
+        name, revision, &config, &refs,
+    )))
+}
+
 impl PushState {
     /// Returns every value of a setting, in order. git compares section and key names without
     /// regard to case, and a subsection, such as a branch's name, exactly.
@@ -88,6 +203,9 @@ const BUDGET: Duration = Duration::from_secs(1);
 /// A push lookup: where git starts, and the names the push's sources give.
 type PushQuery = (Probe, Vec<String>);
 
+/// A checkout lookup: where git starts, and the name the checkout gives.
+type CheckoutQuery = (Probe, String);
+
 /// The repositories and files a decision has looked up, across every shell reading of its
 /// command, so that each is asked once and all of them within one budget.
 #[derive(Default)]
@@ -95,6 +213,8 @@ pub(crate) struct Lookups {
     answers: RefCell<BTreeMap<Probe, Option<Arc<Repo>>>>,
     /// What a push reads, by probe and the names its sources give.
     pushes: RefCell<BTreeMap<PushQuery, Option<Arc<PushState>>>>,
+    /// What a checkout of a name finds, by probe and name.
+    checkouts: RefCell<BTreeMap<CheckoutQuery, Option<Arc<CheckoutState>>>>,
     /// The text of each file read, by its resolved path.
     texts: RefCell<BTreeMap<AbsPath, Option<Rc<str>>>>,
     /// How many bytes the reads of files have taken.
@@ -130,6 +250,23 @@ impl Lookups {
         }
         let answer = fs.push(probe, names, self.deadline());
         self.pushes.borrow_mut().insert(key, answer.clone());
+        answer
+    }
+
+    /// Returns what `git checkout NAME` from a probe's directory finds, asking `fs` the first
+    /// time.
+    pub(crate) fn checkout(
+        &self,
+        fs: &dyn Filesystem,
+        probe: &Probe,
+        name: &str,
+    ) -> Option<Arc<CheckoutState>> {
+        let key = (probe.clone(), name.to_owned());
+        if let Some(answer) = self.checkouts.borrow().get(&key) {
+            return answer.clone();
+        }
+        let answer = fs.checkout(probe, name, self.deadline());
+        self.checkouts.borrow_mut().insert(key, answer.clone());
         answer
     }
 
@@ -172,12 +309,7 @@ const PUSH_SETTINGS: &str = r"^(push|remote|remotes|branch|url)\.|^submodule\.re
 /// Asks git what a push from a probe's directory reads, with the local refs `names` may stand
 /// for, and gives up at `deadline`. A name that is no plain ref name gives no answer.
 pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option<Arc<PushState>> {
-    let plain = |name: &String| {
-        !name.is_empty()
-            && !name.starts_with('-')
-            && !name.contains(['*', '?', '[', '\\', ' ', '\0'])
-    };
-    if !names.iter().all(plain) {
+    if !names.iter().all(|name| plain(name)) {
         return None;
     }
     let head = match run(probe, &["symbolic-ref", "-q", "HEAD"], deadline)? {
@@ -320,6 +452,8 @@ fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<(i32, Vec<u8>)
         .env("GIT_TRACE2", "0")
         .env("GIT_TRACE2_EVENT", "0")
         .env("GIT_TRACE2_PERF", "0")
+        // A partial clone fetches a missing object it looks up.
+        .env("GIT_NO_LAZY_FETCH", "1")
         .args([
             "--no-pager",
             "--no-optional-locks",
@@ -472,6 +606,70 @@ mod tests {
         assert_eq!(full.refs, tag);
         assert_eq!(short.expect("push state").refs, tag);
         assert_eq!(unplain, None);
+    }
+
+    /// A checkout of a name finds whether git resolves it as a revision, and the remote-tracking
+    /// branch of that name a guess starts from, and gives no answer for a name that may be an
+    /// abbreviated object name or a path in a tree.
+    #[test]
+    fn reads_what_a_checkout_finds() {
+        let Some(git) = installed_git() else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("hellnah-checkout-{}", std::process::id()));
+        let text = root.to_string_lossy().into_owned();
+        let git_in = |args: &[&str]| {
+            std::process::Command::new(git.as_str())
+                .args(["-C", &text])
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(git_in(&["init", "-q", "-b", "main"]));
+        assert!(git_in(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "base"
+        ]));
+        assert!(git_in(&["tag", "v1"]));
+        assert!(git_in(&["remote", "add", "origin", "o"]));
+        assert!(git_in(&["update-ref", "refs/remotes/origin/topic", "HEAD"]));
+        let at = Probe {
+            dir: AbsPath::parse(&root.canonicalize().unwrap().to_string_lossy()).unwrap(),
+            git: git.clone(),
+            home: None,
+            config_home: None,
+        };
+        let later = Instant::now() + Duration::from_secs(10);
+        let found = |name: &str| super::checkout(&at, name, later).map(|state| (*state).clone());
+        let (branch, tag, guessed, absent) =
+            (found("main"), found("v1"), found("topic"), found("nope"));
+        let (abbreviation, tree_path) = (found("deadbeef"), found("HEAD:x"));
+        assert!(git_in(&["config", "checkout.guess", "false"]));
+        let unguessed = found("topic");
+        std::fs::remove_dir_all(&root).ok();
+        let state = |revision, guess: Option<&str>, tracked| {
+            Some(super::CheckoutState {
+                revision,
+                guess: guess.map(str::to_owned),
+                tracked,
+            })
+        };
+        assert_eq!(branch, state(true, None, false));
+        assert_eq!(tag, state(true, None, false));
+        assert_eq!(guessed, state(false, None, true));
+        assert_eq!(absent, state(false, None, false));
+        assert_eq!(unguessed, state(false, Some("false"), true));
+        assert_eq!(abbreviation, None);
+        assert_eq!(tree_path, None);
     }
 
     /// git itself says which repository a directory is in, and a directory outside any, or a
