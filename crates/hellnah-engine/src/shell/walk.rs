@@ -21,6 +21,7 @@ use crate::fs::{Filesystem, FsView};
 use crate::policy::Evaluator;
 use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
+use crate::truth::Truth;
 
 /// How many simple commands one decision may analyze, counting each path separately.
 const MAX_STEPS: u32 = 4000;
@@ -75,6 +76,10 @@ pub(crate) struct Walker<'run, 'policy> {
     pub(super) depth: u32,
     /// Whether a program up the chain gave the running one a `PATH` the walk does not know.
     pub(super) path_unknown: bool,
+    /// Whether the walk is where the shell ignores errexit: in an `if` or `elif` condition, a
+    /// pipeline negated with `!` or a command of an AND/OR list but the last, and in everything
+    /// these run in the same shell or a subshell, functions included.
+    pub(super) errexit_ignored: bool,
     exhausted: bool,
     pub(super) dialect: Dialect,
     /// The text of the code being walked, which the tree's source spans index.
@@ -102,6 +107,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             steps: 0,
             depth: 0,
             path_unknown: false,
+            errexit_ignored: false,
             exhausted: false,
             dialect,
             source: Rc::from(""),
@@ -375,31 +381,60 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         ran
     }
 
+    /// Walks `walk` where the shell ignores errexit if `ignored` holds.
+    fn ignoring_errexit<T>(&mut self, ignored: bool, walk: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = self.errexit_ignored;
+        self.errexit_ignored |= ignored;
+        let result = walk(self);
+        self.errexit_ignored = saved;
+        result
+    }
+
+    /// Ends the paths where a command failed while errexit is on, as the shell does.
+    ///
+    /// It applies where a status returns to this shell: from a simple command, a subshell, a
+    /// test, arithmetic or a pipeline whose last stage ran in a subshell. A brace group, `if`,
+    /// `case` or `for` passes on the status of the last command it ran, which already met
+    /// errexit, or failed where the shell ignores it, and then the shell goes on.
+    fn exit_on_failure(&self, mut outcomes: Outcomes) -> Outcomes {
+        if self.errexit_ignored {
+            return outcomes;
+        }
+        let (exits, stays) = std::mem::take(&mut outcomes.fail)
+            .into_iter()
+            .partition(|state: &State| state.errexit);
+        outcomes.fail = stays;
+        for state in exits {
+            outcomes.add(Outcomes::ended(Truth::No, state.changes));
+        }
+        outcomes
+    }
+
     /// Walks `a && b || c`: each next pipeline runs only after the previous result allows it.
     fn and_or(&mut self, and_or: &ast::AndOrList, states: Vec<State>, stdin: &Stream) -> Ran {
-        let first = self.pipeline(&and_or.first, states, stdin);
+        let last = and_or.additional.len();
+        let first = self.ignoring_errexit(last > 0, |walker| {
+            walker.pipeline(&and_or.first, states, stdin)
+        });
         let mut outcomes = first.outcomes;
         let stdout = if and_or.additional.is_empty() {
             first.stdout
         } else {
             Stream::Unknown
         };
-        for next in &and_or.additional {
+        for (index, next) in and_or.additional.iter().enumerate() {
             // Where the status is unknown, the walk cannot tell which way the next operator goes,
             // so the path stops there.
             let guessed = std::mem::take(&mut outcomes.unknown);
             let stopped = self.stop_all(guessed, "a command after a status the walk does not know");
             outcomes.add(stopped);
-            let after = match next {
-                ast::AndOr::And(pipeline) => {
-                    let entry = std::mem::take(&mut outcomes.ok);
-                    self.pipeline(pipeline, entry, stdin).outcomes
-                }
-                ast::AndOr::Or(pipeline) => {
-                    let entry = std::mem::take(&mut outcomes.fail);
-                    self.pipeline(pipeline, entry, stdin).outcomes
-                }
+            let (pipeline, entry) = match next {
+                ast::AndOr::And(pipeline) => (pipeline, std::mem::take(&mut outcomes.ok)),
+                ast::AndOr::Or(pipeline) => (pipeline, std::mem::take(&mut outcomes.fail)),
             };
+            let after = self.ignoring_errexit(index + 1 < last, |walker| {
+                walker.pipeline(pipeline, entry, stdin).outcomes
+            });
             outcomes.add(after);
             outcomes = self.limit_outcomes(outcomes);
         }
@@ -414,20 +449,27 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     /// stops where running it in the current shell would leave that shell otherwise.
     /// With `pipefail` any stage decides the status, so a pipeline that returns may succeed or
     /// fail.
+    /// The shell ignores errexit throughout a pipeline negated with `!`.
     fn pipeline(&mut self, pipeline: &ast::Pipeline, states: Vec<State>, stdin: &Stream) -> Ran {
+        let ran = self.ignoring_errexit(pipeline.bang, |walker| {
+            walker.stages(pipeline, states, stdin)
+        });
+        if pipeline.bang {
+            Ran {
+                outcomes: ran.outcomes.negate(),
+                stdout: ran.stdout,
+            }
+        } else {
+            ran
+        }
+    }
+
+    fn stages(&mut self, pipeline: &ast::Pipeline, states: Vec<State>, stdin: &Stream) -> Ran {
         let Some((last, earlier)) = pipeline.seq.split_last() else {
             return Ran::both(states);
         };
         if earlier.is_empty() {
-            let ran = self.command(last, states, stdin);
-            return if pipeline.bang {
-                Ran {
-                    outcomes: ran.outcomes.negate(),
-                    stdout: ran.stdout,
-                }
-            } else {
-                ran
-            };
+            return self.command(last, states, stdin);
         }
         let mut current = states;
         let mut input = stdin.clone();
@@ -466,9 +508,13 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             }
         };
         let mut outcomes = ran.outcomes;
-        let mut decided = std::mem::take(&mut outcomes.ok);
-        decided.append(&mut outcomes.fail);
-        outcomes.add(Outcomes::both(decided));
+        // A last stage that failed fails the pipeline with or without `pipefail`.
+        let succeeded = std::mem::take(&mut outcomes.ok);
+        outcomes.add(Outcomes::both(succeeded));
+        // zsh ran the last stage in this shell, where its own command met errexit.
+        if self.dialect != Dialect::Zsh {
+            outcomes = self.exit_on_failure(outcomes);
+        }
         Ran {
             outcomes: self.limit_outcomes(outcomes),
             stdout: ran.stdout,
@@ -516,7 +562,13 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             };
         }
         match command {
-            ast::Command::Simple(simple) => self.simple(simple, states, stdin),
+            ast::Command::Simple(simple) => {
+                let ran = self.simple(simple, states, stdin);
+                Ran {
+                    outcomes: self.exit_on_failure(ran.outcomes),
+                    stdout: ran.stdout,
+                }
+            }
             ast::Command::Compound(compound, redirects) => {
                 let Some(redirects) = redirects else {
                     return Ran {
@@ -578,7 +630,12 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         self.depth += 1;
         let outcomes = self.compound_body(compound, states, stdin);
         self.depth -= 1;
-        outcomes
+        match compound {
+            ast::CompoundCommand::Subshell(_)
+            | ast::CompoundCommand::Arithmetic(_)
+            | ast::CompoundCommand::ExtendedTest(_) => self.exit_on_failure(outcomes),
+            _ => outcomes,
+        }
     }
 
     fn compound_body(
@@ -637,7 +694,9 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         stdin: &Stream,
     ) -> Outcomes {
         let reason = "a branch after a status the walk does not know";
-        let mut condition = self.list(&clause.condition, states, stdin).outcomes;
+        let mut condition = self.ignoring_errexit(true, |walker| {
+            walker.list(&clause.condition, states, stdin).outcomes
+        });
         let then = std::mem::take(&mut condition.ok);
         let mut remaining = std::mem::take(&mut condition.fail);
         let guessed = std::mem::take(&mut condition.unknown);
@@ -647,7 +706,9 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         result.add(self.list(&clause.then, then, stdin).outcomes);
         for branch in clause.elses.iter().flatten() {
             if let Some(condition) = &branch.condition {
-                let mut tested = self.list(condition, remaining, stdin).outcomes;
+                let mut tested = self.ignoring_errexit(true, |walker| {
+                    walker.list(condition, remaining, stdin).outcomes
+                });
                 let body = std::mem::take(&mut tested.ok);
                 remaining = std::mem::take(&mut tested.fail);
                 let guessed = std::mem::take(&mut tested.unknown);

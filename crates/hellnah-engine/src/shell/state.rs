@@ -158,6 +158,9 @@ pub(crate) struct State {
     pub(crate) parser_changed: bool,
     /// Variables declared `local` in the function call that is running.
     pub(crate) locals: BTreeSet<String>,
+    /// Whether errexit is surely on, so a command that fails ends the shell, outside the places
+    /// the shell exempts; `false` where it is off or the walk cannot tell.
+    pub(crate) errexit: bool,
 }
 
 impl State {
@@ -176,6 +179,7 @@ impl State {
             changes,
             parser_changed: false,
             locals: BTreeSet::new(),
+            errexit: false,
         }
     }
 
@@ -296,6 +300,7 @@ impl State {
         self.cwd = Cwd::unknown();
         self.clobber_vars();
         self.changes.record_everything();
+        self.errexit = false;
     }
 
     /// Returns whether two states hold the same shell, whatever files each path changed.
@@ -339,6 +344,7 @@ impl State {
             joined.changes.merge(&state.changes);
             joined.parser_changed |= state.parser_changed;
             joined.locals.extend(state.locals.iter().cloned());
+            joined.errexit &= state.errexit;
         }
         Some((joined, functions_differ))
     }

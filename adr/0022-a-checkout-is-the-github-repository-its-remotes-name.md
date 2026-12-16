@@ -42,7 +42,7 @@ name.
     fail and leave it as it was, and when no earlier step may have changed what git reports, as a
     URL rewrite would;
   - on the path where the clone succeeded, so that after `;` a step that may run where the shell
-    started has no name;
+    started has no name, unless errexit ends the shell where the clone fails;
   - until any later change in the command, which leaves it unknown again.
 - The clone's path is a directory the walk can enter, for the same span. The clone's other effects
   stay unknown, as for any word of a call the model does not read, so a source or destination

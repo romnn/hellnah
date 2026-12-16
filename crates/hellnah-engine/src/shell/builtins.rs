@@ -8,7 +8,9 @@ use super::command::{is_declaration, logical_place, physical_place};
 use super::state::{Cwd, Outcomes, State, Value};
 use super::walk::{Ran, Walker};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
-use crate::models::{EffectSpec, is_plain_letter, is_plain_option, is_plain_shopt_option};
+use crate::models::{
+    EffectSpec, is_plain_letter, is_plain_option, is_plain_shopt_option, names_option,
+};
 use crate::path::Place;
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -247,10 +249,18 @@ impl Walker<'_, '_> {
             "unset" => unset(state, args)?,
             "set" => self.set(state, args)?,
             "shopt" => shopt(state, args),
-            // zsh options can change globbing and parsing in many ways.
+            // zsh options can change globbing and parsing in many ways, but errexit only ends
+            // the shell.
             "setopt" | "unsetopt" | "emulate" => {
-                if !args.is_empty() {
-                    state.parser_changed = true;
+                for arg in args {
+                    let option = arg.literal().unwrap_or_default();
+                    let on = names_option(option, "errexit", &self.dialect);
+                    if name != "emulate" && (on || names_option(option, "noerrexit", &self.dialect))
+                    {
+                        state.errexit = on == (name == "setopt");
+                    } else {
+                        state.parser_changed = true;
+                    }
                 }
             }
             "alias" | "unalias" => {
@@ -427,8 +437,9 @@ impl Walker<'_, '_> {
 
     /// `set`, whose options can change how the commands after it expand and run.
     ///
-    /// Options that only trace, stop early or guard are ignored; any other, `noglob`
-    /// included, takes effect from the next command and makes every later one opaque.
+    /// `-e` and `-o errexit` turn errexit on, and with `+` off. Other options that only trace,
+    /// stop early or guard are ignored; any other, `noglob` included, takes effect from the next
+    /// command and makes every later one opaque.
     fn set(&self, state: &mut State, args: &[Arg]) -> Result<(), &'static str> {
         let mut index = 0;
         while let Some(arg) = args.get(index) {
@@ -447,11 +458,26 @@ impl Walker<'_, '_> {
                         None => return Ok(()),
                         Some(Arg::Literal(name)) => {
                             index += 1;
-                            is_plain_option(&name.to_lowercase().replace('_', ""))
+                            if names_option(name, "errexit", &self.dialect) {
+                                state.errexit = enable;
+                            }
+                            // Only zsh ignores case and underscores; bash and sh reject
+                            // another spelling and the options after it.
+                            match self.dialect {
+                                Dialect::Zsh => {
+                                    is_plain_option(&name.to_lowercase().replace('_', ""))
+                                }
+                                Dialect::Bash | Dialect::Sh | Dialect::Unmodeled(_) => {
+                                    is_plain_option(name)
+                                }
+                            }
                         }
                         Some(_) => return Err("a set option that is not literal"),
                     }
                 } else {
+                    if letter == 'e' {
+                        state.errexit = enable;
+                    }
                     is_plain_letter(letter, &self.dialect, enable)
                 };
                 if !plain {
