@@ -2219,9 +2219,10 @@ fn checkouts_name_their_repository() -> Result<()> {
               { command = "git clone -q /data/work /data/work-land; cd /data/work-land; git checkout -q -b land 0f653fb4", expect = "ask" },
               { command = "git clone -q https://github.com/owner/helm-schema.git /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "harness" },
               { command = "git clone -q /data/work /data/used; cd /data/used; git checkout -q -b land HEAD", expect = "ask" },
-              { command = "git clone -q /data/base/../work /data/new && git -C /data/new checkout -q -b land HEAD", expect = "harness" },
+              # A path through `..` may change anything.
+              { command = "git clone -q /data/base/../work /data/new && git -C /data/new checkout -q -b land HEAD", expect = "ask" },
               # A step before the clone may have changed what it reads.
-              { command = "git config --global url.https://github.com/owner/other.git.insteadOf https://github.com/owner/helm-schema.git && git clone -q https://github.com/owner/helm-schema.git /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "ask" },
+              { command = "git config --file ~/.gitconfig url.https://github.com/owner/other.git.insteadOf https://github.com/owner/helm-schema.git && git clone -q https://github.com/owner/helm-schema.git /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "ask" },
               { command = "git clone -q /other /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "ask" },
               { command = "git clone -q --config remote.up.url=x /data/work /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "ask" },
               { command = "git clone -q /data/work /data/new && cd /data/new && git remote set-url origin /other && git checkout -q -b land HEAD", expect = "ask" },

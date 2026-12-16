@@ -44,8 +44,9 @@ name.
   - on the path where the clone succeeded, so that after `;` a step that may run where the shell
     started has no name;
   - until any later change in the command, which leaves it unknown again.
-- Such a clone reads its source, unless that is a URL, and writes its new checkout, which is a
-  directory the walk can enter for the same span.
+- The clone's path is a directory the walk can enter, for the same span. The clone's other effects
+  stay unknown, as for any word of a call the model does not read, so a source or destination
+  written through `..` changes everything and leaves no name.
 
 ## Consequences
 

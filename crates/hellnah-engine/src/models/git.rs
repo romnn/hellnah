@@ -2537,29 +2537,21 @@ const CLONE: &[Opt] = &[
 ];
 
 /// `git clone`, whose other options may run a program, as `--upload-pack` does, or set the
-/// new checkout's config, and which with only [`CLONE`]'s reads its source, unless that is a
-/// URL, and writes its new checkout.
+/// new checkout's config, and which with only [`CLONE`]'s names its source and its new
+/// checkout.
 fn clone(args: &[Arg]) -> Behavior {
     let parsed = git_parse(args, CLONE);
-    let operands = parsed.operands();
-    let (false, [source, destination]) = (parsed.uncertain(), operands.as_slice()) else {
-        return super::unread(args);
-    };
-    // A source with a colon is a URL, as a path to clone from never has one here.
-    let path = !source.literal().is_some_and(|text| text.contains(':'));
-    Behavior {
-        cloned: Some(Cloned {
+    let cloned = match parsed.operands().as_slice() {
+        [source, destination] if !parsed.uncertain() => Some(Cloned {
             source: (*source).clone(),
             destination: (*destination).clone(),
         }),
-        ..super::unread(&[])
+        _ => None,
+    };
+    Behavior {
+        cloned,
+        ..super::unread(args)
     }
-    .on_each(
-        EffectKind::Read,
-        path.then_some(*source),
-        Recursion::Following,
-    )
-    .on_each(EffectKind::Write, [*destination], Recursion::Physical)
 }
 
 /// Returns the one github.com repository a checkout's remotes name, as `owner/name`, following
