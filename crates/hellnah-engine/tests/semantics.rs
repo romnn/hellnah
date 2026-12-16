@@ -5981,8 +5981,11 @@ fn read_only_allows_only_readers() -> Result<()> {
         // `git remote` prints the configuration, unless it changes it or asks the remote.
         ("git remote -v", Allow),
         ("git remote get-url --push --all origin", Allow),
-        ("git remote -v show -n origin", Allow),
-        ("git remote -vv show origin -n", Allow),
+        ("git remote -vv", Allow),
+        ("git remote show -n origin", Allow),
+        ("git remote show origin -n", Allow),
+        // `-v` before the subcommand is no option of the subcommand's.
+        ("git remote -v show -n origin", Defer),
         (
             "git remote get-url \"$(git config --get branch.feature.remote)\"",
             Allow,

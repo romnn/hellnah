@@ -1637,34 +1637,32 @@ fn format_patch(args: &[Arg]) -> Behavior {
     .on_each(EffectKind::Write, directory.as_slice(), Recursion::No)
 }
 
-/// `git remote`, which only prints the configuration when it lists the remotes, under
-/// `get-url`, and under `show`, unless `show` names a remote without `-n`, which asks it.
+/// `git remote`, which only prints the configuration when it lists the remotes, with or without
+/// `-v`, under `get-url`, and under `show`, unless `show` names a remote without `-n`, which
+/// asks it.
 ///
-/// git takes `-v` before the subcommand, and hands `git remote --help` to `git help`.
+/// A `-v` before the subcommand, which its own options leave out, leaves it the fallback.
 fn remote(args: &[Arg]) -> Behavior {
     const GET_URL: &[Opt] = &[long("push", Takes::Nothing), long("all", Takes::Nothing)];
     const SHOW: &[Opt] = &[short('n', Takes::Nothing)];
-    let verbose = args
-        .iter()
-        .take_while(|arg| {
-            arg.literal().is_some_and(|word| {
-                word == "--verbose"
-                    || word.strip_prefix('-').is_some_and(|letters| {
-                        !letters.is_empty() && letters.bytes().all(|letter| letter == b'v')
-                    })
-            })
+    let verbose = |arg: &Arg| {
+        arg.literal().is_some_and(|word| {
+            word == "--verbose"
+                || word.strip_prefix('-').is_some_and(|letters| {
+                    !letters.is_empty() && letters.bytes().all(|letter| letter == b'v')
+                })
         })
-        .count();
-    let Some((command, words)) = args.get(verbose..).unwrap_or_default().split_first() else {
-        return Behavior::complete();
     };
-    let (parsed, prints) = match command.literal() {
-        Some("get-url") => (git_parse(words, GET_URL), true),
-        Some("show") => {
+    let (parsed, prints) = match args.split_first() {
+        Some((command, words)) if command.literal() == Some("get-url") => {
+            (git_parse(words, GET_URL), true)
+        }
+        Some((command, words)) if command.literal() == Some("show") => {
             let parsed = git_parse(words, SHOW);
             let prints = parsed.operands().is_empty() || parsed.gives("-n") == Truth::Yes;
             (parsed, prints)
         }
+        _ if args.iter().all(verbose) => return Behavior::complete(),
         _ => return fallback(args),
     };
     let base = if prints {
