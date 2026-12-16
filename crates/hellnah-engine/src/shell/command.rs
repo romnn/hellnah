@@ -13,10 +13,12 @@ use crate::execution::{
     Recursion, Run, Stream, Subcommand, Target,
 };
 use crate::fs::{Entry, FsView};
+use crate::models::git::{checkout_repository, github_url};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::models::{
-    self, Child, ChildCwd, EffectSpec, Invocation, Link, RepositoryChange, Shell, Spawn, fallback,
+    self, Child, ChildCwd, Cloned, EffectSpec, Invocation, Link, RepositoryChange, Shell, Spawn,
+    fallback,
 };
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
@@ -916,6 +918,8 @@ impl Walker<'_, '_> {
             read_only,
             probe.as_ref(),
         );
+        // What a clone makes is read before the clone changes anything.
+        let clone = self.clone_repository(&state, behavior.cloned.filter(|_| vouched), lookup);
         let run = Run {
             tool: None,
             repository: probe,
@@ -954,7 +958,42 @@ impl Walker<'_, '_> {
             );
         }
         self.run_children(&mut state, behavior.children, &unplain);
-        ProgramRun::new(state, behavior.stdout, &made)
+        ProgramRun::new(state, behavior.stdout, &made, clone)
+    }
+
+    /// Returns the checkout a `git clone` makes, with the github.com repository it takes from
+    /// its source: the one a github.com URL names, or the one a local repository's remotes name,
+    /// read before the clone. It is `None` unless the checkout's path is a fresh one, since a
+    /// clone into a directory that is there may fail and leave it as it was.
+    fn clone_repository(
+        &self,
+        state: &State,
+        cloned: Option<Cloned>,
+        git: &Identity,
+    ) -> Option<(AbsPath, String)> {
+        let cloned = cloned?;
+        let view = self.view(state);
+        let Place::Exact(destination) =
+            physical_place(&view, &state.cwd, cloned.destination.literal()?, false)
+        else {
+            return None;
+        };
+        if view.entry_of(&destination) != Some(Entry::Missing) {
+            return None;
+        }
+        let repository = github_url(cloned.source.literal()?).or_else(|| {
+            let probe = self.repository_lookup(state, Some(&cloned.source), git)?;
+            let source = view.repository(&probe)?;
+            if source.worktree != probe.dir && source.git_dir != probe.dir {
+                return None;
+            }
+            checkout_repository(
+                &probe,
+                |probe| view.repository(probe),
+                |probe| view.push(probe, &[]),
+            )
+        })?;
+        Some((destination, repository))
     }
 
     /// Returns whether a git or gh call may change repository state a later step reads, beyond
@@ -1580,16 +1619,26 @@ pub(super) struct ProgramRun {
 }
 
 impl ProgramRun {
-    /// Returns the run that ended in `state`, where the links at `made` are there only once
-    /// the program succeeded: after a failure what their paths name is unknown, since the
-    /// program may have removed what was there before.
-    fn new(state: State, stdout: Stream, made: &[AbsPath]) -> Self {
+    /// Returns the run that ended in `state`, where the links at `made`, and the checkout a
+    /// clone made with the repository it took, are there only once the program succeeded: after
+    /// a failure what their paths name is unknown, since the program may have removed what was
+    /// there before.
+    fn new(
+        state: State,
+        stdout: Stream,
+        made: &[AbsPath],
+        clone: Option<(AbsPath, String)>,
+    ) -> Self {
         let mut failed = state.clone();
         for path in made {
             failed.changes.record(path);
         }
+        let mut succeeded = state;
+        if let Some((path, repository)) = clone {
+            succeeded.changes.add_clone(path, repository);
+        }
         Self {
-            succeeded: state,
+            succeeded,
             failed,
             stdout,
         }

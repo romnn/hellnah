@@ -194,8 +194,8 @@ fn conditions_outside_the_subset_do_not_load() {
             "git.forced",
             &push,
             "does not provide `git.forced`; it provides dynamic_code, args, flags, read_only, \
-             git.config, git.env, git.checkout, git.rebasing, git.force, git.pushed, git.deleted, \
-             git.remote_default, git.pinned_lease, git.repo",
+             git.config, git.env, git.checkout, git.rebasing, git.repo, git.force, git.pushed, \
+             git.deleted, git.remote_default, git.pinned_lease, git.push_repo",
         ),
         (
             "git.force",
@@ -360,7 +360,7 @@ fn retired_names_suggest_a_name_the_subject_provides() {
             &command("git checkout"),
             "write `git.rebasing`",
         ),
-        ("repo.name", &command("git push"), "write `git.repo`"),
+        ("repo.name", &command("git push"), "write `git.push_repo`"),
         ("repo.name", &command("gh pr merge 7"), "write `gh.repo`"),
         ("gh.read_only", &command("gh api"), "write `read_only`"),
         ("kubectl.read_only", &Subject::Every, "write `read_only`"),
@@ -375,7 +375,7 @@ fn retired_names_suggest_a_name_the_subject_provides() {
         (
             "repo.name",
             &command("git"),
-            r#"write `git.repo` in a rule on `command = "git push"`, or `gh.repo` in a rule on `command = "gh pr merge"`"#,
+            r#"write `git.push_repo` in a rule on `command = "git push"`, or `gh.repo` in a rule on `command = "gh pr merge"`"#,
         ),
         (
             "gh.read_only",
@@ -571,7 +571,9 @@ fn names_load_only_where_they_are_provided() {
         ("git.deleted", "git push", "git fetch"),
         ("git.remote_default", "git push", "git fetch"),
         ("git.pinned_lease", "git push", "git fetch"),
-        ("git.repo", "git push", "git fetch"),
+        ("git.push_repo", "git push", "git fetch"),
+        // A rule on `git` itself covers `git clone`, which acts on no checkout.
+        ("git.repo", "git checkout", "git"),
         ("gh.repo", "gh pr merge", "gh issue list"),
         ("gh.repo", "gh pr merge 7", "gh pr"),
         // Each published field loads only on the commands that publish it.

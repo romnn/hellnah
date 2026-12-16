@@ -409,18 +409,50 @@ pub(crate) struct Changes {
     paths: BTreeMap<AbsPath, bool>,
     /// Paths an open for output may have written, whose kind it left as it was.
     written: BTreeSet<AbsPath>,
-    /// Symlinks the command made, by path, with their targets as written, which is all that
-    /// is known at those changed paths.
-    links: BTreeMap<AbsPath, String>,
+    /// What the command made at paths it changed, which is all that is known there.
+    made: BTreeMap<AbsPath, Made>,
     /// Whether a git or gh call ran that may have changed a repository's state beyond the paths
     /// recorded, as a `git checkout` may.
     repositories: bool,
+}
+
+/// What the command made at a path it changed.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Made {
+    /// A symlink, with its target as written.
+    Link(String),
+    /// The directory a `git clone` made its checkout in, with the github.com repository it took
+    /// from its source, which holds until any later change.
+    Clone(String),
+}
+
+impl Made {
+    fn entry(&self) -> Entry {
+        match self {
+            Self::Link(target) => Entry::Symlink(target.clone()),
+            Self::Clone(_) => Entry::Directory,
+        }
+    }
 }
 
 impl Changes {
     /// Records that a git or gh call may have changed a repository's state.
     pub(crate) fn change_repositories(&mut self) {
         self.repositories = true;
+        self.forget_clones();
+    }
+
+    /// Records the checkout a clone made at `path`, a fresh path, and the github.com repository
+    /// it took from its source.
+    pub(crate) fn add_clone(&mut self, path: AbsPath, repository: String) {
+        if !self.everything {
+            self.made.insert(path, Made::Clone(repository));
+        }
+    }
+
+    /// Forgets the checkouts clones made, whose repository any change may have changed.
+    fn forget_clones(&mut self) {
+        self.made.retain(|_, made| matches!(made, Made::Link(_)));
     }
 
     /// Returns whether the command may have changed what git reports of any repository: it
@@ -431,14 +463,15 @@ impl Changes {
             || self.repositories
             || !self.paths.is_empty()
             || !self.written.is_empty()
-            || !self.links.is_empty()
+            || !self.made.is_empty()
     }
 
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
+        self.forget_clones();
         if !self.everything {
             self.paths.entry(path.clone()).or_insert(false);
-            self.links.retain(|link, _| !link.is_at_or_below(path));
+            self.made.retain(|made, _| !made.is_at_or_below(path));
         }
     }
 
@@ -460,6 +493,7 @@ impl Changes {
 
     /// Records that an open for output may have written `path`.
     pub(crate) fn write(&mut self, path: &AbsPath) {
+        self.forget_clones();
         if !self.everything {
             self.written.insert(path.clone());
         }
@@ -470,23 +504,24 @@ impl Changes {
         self.everything = true;
         self.paths.clear();
         self.written.clear();
-        self.links.clear();
+        self.made.clear();
     }
 
     /// Records a symlink the command made at a path it changed.
     pub(crate) fn link(&mut self, path: AbsPath, target: String) {
+        self.forget_clones();
         if !self.everything {
-            self.links.insert(path, target);
+            self.made.insert(path, Made::Link(target));
         }
     }
 
-    /// Adds the changes another path of the walk made, keeping only the links both made.
+    /// Adds the changes another path of the walk made, keeping only what both made.
     pub(crate) fn merge(&mut self, other: &Self) {
-        let links: BTreeMap<AbsPath, String> = self
-            .links
+        let made: BTreeMap<AbsPath, Made> = self
+            .made
             .iter()
-            .filter(|&(path, target)| other.links.get(path) == Some(target))
-            .map(|(path, target)| (path.clone(), target.clone()))
+            .filter(|&(path, made)| other.made.get(path) == Some(made))
+            .map(|(path, made)| (path.clone(), made.clone()))
             .collect();
         self.repositories |= other.repositories;
         if other.everything {
@@ -502,7 +537,7 @@ impl Changes {
             for path in &other.written {
                 self.write(path);
             }
-            self.links = links;
+            self.made = made;
         }
     }
 
@@ -581,6 +616,15 @@ impl FsView<'_> {
         self.lookups.repository(self.fs, probe)
     }
 
+    /// Returns the github.com repository a clone in the command took for the checkout it made at
+    /// `path`, if it made one there and nothing changed since.
+    pub(crate) fn cloned(&self, path: &AbsPath) -> Option<String> {
+        match self.changes.made.get(path)? {
+            Made::Clone(repository) => Some(repository.clone()),
+            Made::Link(_) => None,
+        }
+    }
+
     /// Returns what a push from a git run's directory reads, with the local refs its sources
     /// `names` may stand for, under the same conditions as [`Self::repository`].
     pub(crate) fn push(&self, probe: &Probe, names: &[String]) -> Option<Arc<PushState>> {
@@ -611,8 +655,8 @@ impl FsView<'_> {
     }
 
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
-        if let Some(target) = self.changes.links.get(path) {
-            return Some(Entry::Symlink(target.clone()));
+        if let Some(made) = self.changes.made.get(path) {
+            return Some(made.entry());
         }
         if self.changes.path_changed(path) {
             return None;
@@ -694,16 +738,16 @@ impl FsView<'_> {
                 _ => {}
             }
             let next = current.child(&component);
-            let link = self.changes.links.get(&next);
-            if link.is_none() && self.changes.path_changed(&next) {
+            let made = self.changes.made.get(&next);
+            if made.is_none() && self.changes.path_changed(&next) {
                 return None;
             }
             if pending.is_empty() && !follow_final {
                 current = next;
                 continue;
             }
-            let entry = match link {
-                Some(target) => Entry::Symlink(target.clone()),
+            let entry = match made {
+                Some(made) => made.entry(),
                 None => self.entry(&next)?,
             };
             match entry {

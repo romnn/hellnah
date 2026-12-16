@@ -47,6 +47,9 @@ pub(crate) enum Name {
     Checkout,
     /// Whether a rebase is in progress in the worktree a git call acts on.
     Rebasing,
+    /// The github.com repository of the checkout a git call acts on, as `owner/name`: the one
+    /// its remotes name.
+    Repository,
     /// The github.com repository a `gh pr merge` requests, as `owner/name`.
     GhRepository,
     /// What a `git push` asks for.
@@ -243,7 +246,7 @@ pub(super) const RETIRED: &[Retired] = &[
         name: "repo.name",
         replacement: Replacement::Names(&[
             Renamed {
-                name: "git.repo",
+                name: "git.push_repo",
                 provided_on: r#"`command = "git push"`"#,
             },
             Renamed {
@@ -313,6 +316,7 @@ const GIT: &[Provided] = &[
 const GIT_REPOSITORY: &[Provided] = &[
     ("checkout", Name::Checkout, Type::String),
     ("rebasing", Name::Rebasing, Type::Bool),
+    ("repo", Name::Repository, Type::String),
 ];
 
 /// The names of `git push`, which hellnah works out from the repository.
@@ -330,7 +334,7 @@ const GIT_PUSH: &[Provided] = &[
         Name::Push(PushName::PinnedLease),
         Type::Bool,
     ),
-    ("repo", Name::Push(PushName::Repository), Type::String),
+    ("push_repo", Name::Push(PushName::Repository), Type::String),
 ];
 
 /// The names of `gh pr merge`.

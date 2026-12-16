@@ -90,6 +90,16 @@ pub(crate) struct Behavior {
     /// Whether the model does not read what the call runs, so that it may run as code the text
     /// the command makes, as a program without a model may.
     pub(crate) unread: bool,
+    /// The checkout a `git clone` makes, when its words leave the new checkout's remotes as its
+    /// source's.
+    pub(crate) cloned: Option<Cloned>,
+}
+
+/// A `git clone`'s source and the directory it makes the new checkout in.
+#[derive(Clone, Debug)]
+pub(crate) struct Cloned {
+    pub(crate) source: Arg,
+    pub(crate) destination: Arg,
 }
 
 /// A symlink a program makes.
@@ -131,6 +141,7 @@ impl Behavior {
             path_git: false,
             published: Vec::new(),
             unread: false,
+            cloned: None,
         }
     }
 

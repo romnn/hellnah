@@ -17,13 +17,15 @@ use super::options::{
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use crate::repo::PushState;
-use std::sync::LazyLock;
+use crate::execution::Probe;
+use crate::path::AbsPath;
+use crate::repo::{PushState, Repo};
+use std::sync::{Arc, LazyLock};
 
 use super::published::{self, Cleanup, Published};
 use super::{
-    Behavior, Child, ChildCwd, RepositoryChange, Shell, Spawn, climbs_after_a_name, code, fallback,
-    join, literal,
+    Behavior, Child, ChildCwd, Cloned, RepositoryChange, Shell, Spawn, climbs_after_a_name, code,
+    fallback, join, literal,
 };
 use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
@@ -266,6 +268,10 @@ pub(super) fn behavior(
     // `--paginate` starts a pager even where the output is no terminal.
     if behavior.leading.options.has("paginate") {
         behavior.other_changes = behavior.other_changes.or(Truth::Unknown);
+    }
+    // An option before the subcommand may move or configure the new checkout.
+    if !behavior.leading.options.items.is_empty() {
+        behavior.cloned = None;
     }
     let config = keys_set(&behavior, args, assigned, exported);
     behavior.lists = vec![(CONFIG, config), (ENV, Some(assigned.to_vec()))];
@@ -600,9 +606,10 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         // These run a program or command their words may name, as `bisect run`, `submodule
         // foreach`, `grep -O` and the `--upload-pack` of a fetch do, which the model does not
         // read.
-        "archive" | "bisect" | "clone" | "fetch" | "grep" | "ls-remote" | "pull" | "submodule" => {
+        "archive" | "bisect" | "fetch" | "grep" | "ls-remote" | "pull" | "submodule" => {
             (super::unread(rest), Vec::new())
         }
+        "clone" => (clone(rest), Vec::new()),
         command if COMMANDS.split_whitespace().any(|known| known == command) => {
             (fallback(rest), Vec::new())
         }
@@ -2509,6 +2516,98 @@ fn rewritten(state: &PushState) -> bool {
         let key = key.to_ascii_lowercase();
         matches!(setting(&key, "url"), Some("insteadof" | "pushinsteadof"))
     })
+}
+
+/// The options of `git clone` that leave the new checkout's remotes as its source's: those that
+/// pick what it fetches and checks out, and how much it prints.
+const CLONE: &[Opt] = &[
+    both('q', "quiet", Takes::Nothing),
+    both('v', "verbose", Takes::Nothing),
+    long("progress", Takes::Nothing),
+    both('n', "no-checkout", Takes::Nothing),
+    both('b', "branch", Takes::Value),
+    both('o', "origin", Takes::Value),
+    long("depth", Takes::Value),
+    long("shallow-since", Takes::Value),
+    long("shallow-exclude", Takes::Value),
+    long("single-branch", Takes::Nothing),
+    long("no-single-branch", Takes::Nothing),
+    long("no-tags", Takes::Nothing),
+    long("filter", Takes::Value),
+];
+
+/// `git clone`, whose other options may run a program, as `--upload-pack` does, or set the
+/// new checkout's config, and which with only [`CLONE`]'s names its source and its new
+/// checkout.
+fn clone(args: &[Arg]) -> Behavior {
+    let parsed = git_parse(args, CLONE);
+    let cloned = match parsed.operands().as_slice() {
+        [source, destination] if !parsed.uncertain() => Some(Cloned {
+            source: (*source).clone(),
+            destination: (*destination).clone(),
+        }),
+        _ => None,
+    };
+    Behavior {
+        cloned,
+        ..super::unread(args)
+    }
+}
+
+/// Returns the one github.com repository a checkout's remotes name, as `owner/name`, following
+/// each remote whose URL is a local repository to that repository's own remotes.
+///
+/// git fetches from a remote's first URL after the last empty one, which clears the list.
+/// It is `None` when the remotes name no repository or several, or when one may lead elsewhere:
+/// through a URL rewrite or a remote helper, a URL off github.com that is no path, or a path
+/// that is not a repository's own directory, which git would not take for one.
+pub(crate) fn checkout_repository(
+    start: &Probe,
+    repository: impl Fn(&Probe) -> Option<Arc<Repo>>,
+    settings: impl Fn(&Probe) -> Option<Arc<PushState>>,
+) -> Option<String> {
+    let mut names = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![start.clone()];
+    while let Some(probe) = pending.pop() {
+        if !seen.insert(repository(&probe)?.git_dir.clone()) {
+            continue;
+        }
+        let state = settings(&probe)?;
+        if rewritten(&state) {
+            return None;
+        }
+        for remote in remotes(&state) {
+            let setting = |key: &str| state.values(&format!("remote.{remote}.{key}"));
+            if !setting("vcs").is_empty() {
+                return None;
+            }
+            let urls = setting("url");
+            let first = urls
+                .iter()
+                .rposition(|url| url.is_empty())
+                .map_or(0, |empty| empty + 1);
+            let url = *urls.get(first)?;
+            if let Some(name) = github_url(url) {
+                names.insert(name);
+                continue;
+            }
+            let next = Probe {
+                dir: AbsPath::parse(url)?,
+                ..probe.clone()
+            };
+            let source = repository(&next)?;
+            if source.worktree != next.dir && source.git_dir != next.dir {
+                return None;
+            }
+            pending.push(next);
+        }
+    }
+    let mut names = names.into_iter();
+    match (names.next(), names.next()) {
+        (Some(name), None) => Some(name),
+        _ => None,
+    }
 }
 
 /// Returns the github.com repository a remote's one URL names, as `owner/name`, unless a

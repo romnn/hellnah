@@ -359,7 +359,11 @@ lists every name and predicate it may use, with its type and the calls that prov
   elsewhere;
 - `git.config`, the config keys a git call sets, and `git.env`, the variables the command line sets
   for it, both lists of strings, which [Commands]({{< ref "commands.md#facts" >}}) describes;
-- `gh.repo` for `gh pr merge` and `git.repo` for `git push`, the github.com repository the call
+- `git.repo`, the github.com repository of the checkout a git call acts on, for the subcommands
+  that have `git.checkout`: the one its remotes name, or the one a clone earlier in the command
+  took from its source, as the
+  [commands]({{< ref "commands.md#the-repository-a-checkout-belongs-to" >}}) describe;
+- `gh.repo` for `gh pr merge` and `git.push_repo` for `git push`, the github.com repository the call
   requests, as `owner/name` in lowercase; for a push, only to a remote it names. It is known only
   where the host is surely github.com; the
   [commands]({{< ref "commands.md#the-repository-a-call-requests" >}}) say how each program

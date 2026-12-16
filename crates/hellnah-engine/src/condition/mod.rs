@@ -585,6 +585,18 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
                 _ => Value::Bool(rebasing(fs, &repository)?),
             })
         }
+        Name::Repository => {
+            let probe = run.repository.as_ref()?;
+            fs.cloned(&probe.dir)
+                .or_else(|| {
+                    models::git::checkout_repository(
+                        probe,
+                        |probe| fs.repository(probe),
+                        |probe| fs.push(probe, &[]),
+                    )
+                })
+                .map(|name| Value::String(Arc::new(name)))
+        }
         Name::Push(wanted) => {
             let push = push(run, fs)?;
             match wanted {
