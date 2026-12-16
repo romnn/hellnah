@@ -691,17 +691,18 @@ fn gh_reads_its_newer_commands() -> Result<()> {
         ("gh agent-task view 12 --log", Allow),
         ("gh skill list --scope project", Allow),
         ("gh skill preview owner/skills review", Allow),
-        ("gh skill search lint --owner octo", Allow),
         ("gh repo read-file README.md --repo o/r", Allow),
         ("gh repo read-dir docs --ref main", Allow),
-        ("gh pr view 12", Allow),
+        // gh reads `-cL5` as `--comments --limit 5`.
+        ("gh discussion view 7 -cL5", Allow),
         // These change GitHub or files, or open a browser.
         ("gh discussion create -t x -b y", Defer),
         ("gh discussion view 7 --web", Defer),
         ("gh skill install owner/skills review", Defer),
         ("gh repo read-file README.md -o notes.md", Defer),
-        // A name gh does not have may be an extension.
-        ("gh mine", Unknown),
+        // A search may offer to install what it finds.
+        ("gh skill search lint", Defer),
+        // A name gh does not have under its group may be an alias.
         ("gh discussion mine", Unknown),
     ] {
         expect_that!(
@@ -710,6 +711,43 @@ fn gh_reads_its_newer_commands() -> Result<()> {
             "for {command:?}"
         );
     }
+    // `repo read-file -o` writes the file it names, and `skill list --dir` reads the tree.
+    let named = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        protected = ["/w/team-skills/review/SKILL.md"]
+
+        [fixture]
+        executables = ["/usr/bin/gh", "/usr/bin/git"]
+        paths = ["/w/team-skills/review/SKILL.md"]
+
+        [[rule]]
+        command = ["gh repo read-file", "gh skill list"]
+        then = "allow"
+
+        [[rule]]
+        access = "write"
+        when = "outside(workspace)"
+        then = "ask"
+
+        [[rule]]
+        access = ["read", "unknown"]
+        when = "inside(protected)"
+        then = "deny"
+    "#})?;
+    assert_decisions_under(
+        &named,
+        &[
+            (
+                "gh repo read-file README.md --repo cli/cli -o ../notes.md",
+                Ask,
+            ),
+            ("gh repo read-file README.md -o notes.md", Allow),
+            ("gh skill list --dir team-skills", Deny),
+        ],
+    );
     Ok(())
 }
 

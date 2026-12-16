@@ -213,9 +213,17 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
             }
             (None, Some(options)) => {
                 let parsed = read_options(args, options);
-                // `--web` opens a browser; the other options shape what gh prints.
+                // `--web` opens a browser; the other options shape what gh prints, but for the
+                // file `repo read-file -o` writes and the tree `skill list --dir` scans.
                 if !parsed.uncertain() && !parsed.has("web") {
-                    behavior = Behavior::complete();
+                    let last = |name| parsed.values(name).last().copied().cloned();
+                    behavior = Behavior::complete()
+                        .on_each(EffectKind::Write, last("output").as_slice(), Recursion::No)
+                        .on_each(
+                            EffectKind::Read,
+                            last("dir").as_slice(),
+                            Recursion::Following,
+                        );
                 }
                 Reading::Known(vec![parsed])
             }
@@ -484,7 +492,6 @@ fn changes_github(words: &[&str]) -> bool {
             | ["run", "rerun" | "cancel", ..]
             | ["discussion", "create" | "edit" | "comment", ..]
             | ["agent-task", "create", ..]
-            | ["skill", "publish", ..]
     )
 }
 
@@ -874,7 +881,6 @@ fn view_options(words: &[&str]) -> Option<&'static [Opt]> {
         ["agent-task", "view", ..] => &AGENT_TASK_VIEW,
         ["skill", "list", ..] => &SKILL_LIST,
         ["skill", "preview", ..] => &SKILL_PREVIEW,
-        ["skill", "search", ..] => &SKILL_SEARCH,
         _ => return None,
     })
 }
@@ -954,11 +960,11 @@ static ISSUE_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     ])
 });
 
-/// The options of `gh repo read-file` but `--output`, which writes the file elsewhere than
-/// stdout.
 static REPO_READ_FILE: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     reading(&[
-        long("allow-escape-sequences", Takes::Optional),
+        long("allow-escape-sequences", Takes::Nothing),
+        long("clobber", Takes::Nothing),
+        both('o', "output", Takes::Value),
         long("ref", Takes::Value),
     ])
 });
@@ -968,7 +974,7 @@ static REPO_READ_DIR: LazyLock<Vec<Opt>> = LazyLock::new(|| reading(&[long("ref"
 static DISCUSSION_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     reading(&[
         long("after", Takes::Value),
-        long("answered", Takes::Optional),
+        long("answered", Takes::Nothing),
         both('A', "author", Takes::Value),
         both('c', "category", Takes::Value),
         both('l', "label", Takes::Value),
@@ -977,50 +983,46 @@ static DISCUSSION_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         both('S', "search", Takes::Value),
         long("sort", Takes::Value),
         both('s', "state", Takes::Value),
-        both('w', "web", Takes::Optional),
+        both('w', "web", Takes::Nothing),
     ])
 });
 
 static DISCUSSION_VIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     reading(&[
         long("after", Takes::Value),
-        both('c', "comments", Takes::Optional),
+        both('c', "comments", Takes::Nothing),
         both('L', "limit", Takes::Value),
         long("order", Takes::Value),
-        both('w', "web", Takes::Optional),
+        both('w', "web", Takes::Nothing),
     ])
 });
 
 static AGENT_TASK_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     reading(&[
         both('L', "limit", Takes::Value),
-        both('w', "web", Takes::Optional),
+        both('w', "web", Takes::Nothing),
     ])
 });
 
 /// The options of `gh agent-task view`, where `--follow` only polls the logs.
 static AGENT_TASK_VIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     reading(&[
-        long("follow", Takes::Optional),
-        long("log", Takes::Optional),
-        both('w', "web", Takes::Optional),
+        long("follow", Takes::Nothing),
+        long("log", Takes::Nothing),
+        both('w', "web", Takes::Nothing),
     ])
 });
 
-/// The options of `gh skill list` but `--dir`, which scans a directory the call names.
-static SKILL_LIST: LazyLock<Vec<Opt>> =
-    LazyLock::new(|| reading(&[long("agent", Takes::Value), long("scope", Takes::Value)]));
+static SKILL_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("agent", Takes::Value),
+        long("dir", Takes::Value),
+        long("scope", Takes::Value),
+    ])
+});
 
 static SKILL_PREVIEW: LazyLock<Vec<Opt>> =
-    LazyLock::new(|| reading(&[long("allow-hidden-dirs", Takes::Optional)]));
-
-static SKILL_SEARCH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
-    reading(&[
-        both('L', "limit", Takes::Value),
-        long("owner", Takes::Value),
-        long("page", Takes::Value),
-    ])
-});
+    LazyLock::new(|| reading(&[long("allow-hidden-dirs", Takes::Nothing)]));
 
 static RUN_VIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     reading(&[
