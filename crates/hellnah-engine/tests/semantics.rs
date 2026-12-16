@@ -1290,6 +1290,11 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
         then = "deny"
 
         [[rule]]
+        command = "git remote"
+        when = 'flag("--push")'
+        then = "deny"
+
+        [[rule]]
         command = "kubectl get"
         when = 'flag("--namespace=prod")'
         then = "deny"
@@ -1329,6 +1334,9 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
             Deny,
         ),
         ("gh -R o/a pr merge 1 -d -R o/b", Deny),
+        // git reads `get-url`'s options after its operand too.
+        ("git remote get-url origin --push", Deny),
+        ("git remote get-url origin --all", Defer),
         ("gh -R o/a -R o/b pr merge 1 -d", Deny),
         // `gh pr` takes the repository option before its subcommand too.
         (r#"gh pr -R "$repo" merge 1 -d"#, Deny),
@@ -1616,6 +1624,7 @@ fn a_variable_set_for_a_reading_git_call_reaches_the_repository() -> Result<()> 
     for (command, expected) in [
         ("git status && git push", Deny),
         ("git log --format=%B -1 && git push", Deny),
+        ("git remote get-url origin && git push", Deny),
         ("GIT_PAGER='' git log -1 && git push", Ask),
     ] {
         expect_that!(
@@ -5969,6 +5978,23 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("git log --format=%s -1", Allow),
         ("git log origin/main..HEAD --format='%h %s'", Allow),
         ("git show --pretty=%B --no-patch", Allow),
+        // `git remote` prints the configuration, unless it changes it or asks the remote.
+        ("git remote -v", Allow),
+        ("git remote get-url --push --all origin", Allow),
+        ("git remote -vv", Allow),
+        ("git remote show -n origin", Allow),
+        ("git remote show origin -n", Allow),
+        // `-v` before the subcommand is no option of the subcommand's.
+        ("git remote -v show -n origin", Defer),
+        (
+            "git remote get-url \"$(git config --get branch.feature.remote)\"",
+            Allow,
+        ),
+        ("git remote show", Allow),
+        ("git remote show origin", Defer),
+        ("git remote --help", Defer),
+        ("git remote show \"$r\" -n", Unknown),
+        ("git remote set-url origin /w/b", Defer),
         ("git branch --sort=-committerdate", Allow),
         ("git branch --sort=signature", Defer),
         ("git branch --format='%(refname)'", Defer),
