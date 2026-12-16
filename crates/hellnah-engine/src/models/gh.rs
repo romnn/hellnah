@@ -328,19 +328,20 @@ const RUN_DOWNLOAD: &[Opt] = &[
     long("help", Takes::Nothing),
 ];
 
-/// Adds what a download writes where its words name it: the directory the last `--dir` names,
-/// and maybe the tree below it, where gh writes under names GitHub gives, and the file the last
-/// `--output` names, unless it is `-`, standard output.
+/// Adds what a download writes where its words name it: the file the last `--output` names,
+/// unless it is `-`, standard output, or else the directory the last `--dir` names, and maybe
+/// the tree below it, where gh writes under names GitHub gives.
 fn downloads(behavior: Behavior, parsed: &Parsed) -> Behavior {
     let last = |name| parsed.values(name).last().copied().cloned();
-    let file = last("output").filter(|file| file.literal() != Some("-"));
-    behavior
-        .on_each(
+    match last("output") {
+        Some(file) if file.literal() == Some("-") => behavior,
+        Some(file) => behavior.on_each(EffectKind::Write, [&file], Recursion::No),
+        None => behavior.on_each(
             EffectKind::Write,
             last("dir").as_slice(),
             Recursion::Unknown,
-        )
-        .on_each(EffectKind::Write, file.as_slice(), Recursion::No)
+        ),
+    }
 }
 
 /// Returns the github.com repository `gh pr merge` acts on, as `owner/name`, or `None` where

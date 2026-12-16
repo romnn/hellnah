@@ -3209,6 +3209,8 @@ fn options_that_name_an_output_write_it() -> Result<()> {
             // gh may write anywhere below the directory, under names GitHub gives.
             ("gh release download v1.0.0 -D .git -p app.zip", Ask),
             ("gh release download v1.0.0 -D . -p app.zip", Unknown),
+            // With `--output`, gh writes only there.
+            ("gh release download v1.0.0 -D . -O - -p app.zip", Allow),
         ],
     );
     // A command that writes a file does not only read.
