@@ -12,7 +12,7 @@ use crate::execution::{
     Arg, Effect, EffectKind, Execution, GhEnvironment, Identity, Operation, Probe, Program,
     Recursion, Run, Stream, Subcommand, Target,
 };
-use crate::fs::{Entry, FsView};
+use crate::fs::{Checkout, Entry, FsView};
 use crate::models::git::{checkout_repository, github_url, switches};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
@@ -871,15 +871,7 @@ impl Walker<'_, '_> {
             let produced = unplain.iter().any(|(_, value)| *value == Value::Unknown);
             facts = open_facts(name, &behavior.subcommand, &facts, produced);
             identity = Identity::File(Place::Unknown);
-            let values: Vec<Arg> = unplain
-                .iter()
-                .filter_map(|(_, value)| match value {
-                    Value::Literal(text) => Some(Arg::Literal(text.clone())),
-                    Value::Unknown => Some(Arg::unknown()),
-                    Value::Unset | Value::Integer => None,
-                })
-                .collect();
-            specs.extend(fallback(&values).effects);
+            specs.extend(fallback(&words(unplain.iter().map(|(_, value)| value))).effects);
         }
         // A model describes the program it is named after, which only a trusted file is, so
         // another file may run as code the text the command makes.
@@ -922,8 +914,11 @@ impl Walker<'_, '_> {
             read_only,
             probe.as_ref(),
         );
-        // What a clone makes is read before the clone changes anything.
-        let clone = self.clone_repository(&state, behavior.cloned.filter(|_| vouched), lookup);
+        // What a clone or init makes is read before it changes anything.
+        let made = (behavior.cloned, behavior.initialized);
+        let made_checkout = vouched
+            .then(|| self.made_checkout(&state, made, lookup))
+            .flatten();
         let run = Run {
             tool: None,
             repository: probe,
@@ -944,8 +939,10 @@ impl Walker<'_, '_> {
         record_changes(&mut state, &effects, vouched);
         // A git or gh call that may do more than read may change a repository's state beyond
         // the paths it names, as `git checkout` rewrites the worktree.
-        if changes_repositories {
-            state.changes.change_repositories();
+        match changes_repositories {
+            Some(RepositoryChange::HeadBranch) => state.changes.change_refs(),
+            Some(_) => state.changes.change_repositories(),
+            None => {}
         }
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
@@ -962,7 +959,7 @@ impl Walker<'_, '_> {
             );
         }
         self.run_children(&mut state, behavior.children, &unplain);
-        ProgramRun::new(state, behavior.stdout, &made, clone)
+        ProgramRun::new(state, behavior.stdout, &made, made_checkout)
     }
 
     /// Settles a `git checkout` of one word that may be a revision or a pathspec: where the
@@ -991,22 +988,36 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Returns the checkout a `git clone` makes, with the github.com repository it takes from
-    /// its source: the one a github.com URL names, or the one a local repository's remotes name,
-    /// read before the clone. It is `None` unless the checkout's path is a fresh one, since a
-    /// clone into a directory that is there may fail and leave it as it was.
-    fn clone_repository(
+    /// Returns the checkout a `git clone` or `git init` makes, with what git reports of it, unless
+    /// a step before may have changed what git reports of any repository.
+    fn made_checkout(
+        &self,
+        state: &State,
+        (cloned, initialized): (Option<Cloned>, Option<Arg>),
+        git: &Identity,
+    ) -> Option<(AbsPath, Checkout)> {
+        // An earlier step may have changed what git gives a new repository, as a `git config`
+        // or a write to a config file or template may.
+        if !self.view(state).repositories_unchanged() {
+            return None;
+        }
+        self.clone_checkout(state, cloned, git)
+            .or_else(|| self.init_checkout(state, initialized.as_ref()))
+    }
+
+    /// Returns the checkout a `git clone` makes, with the remote it gives the source and the
+    /// github.com repository it takes from it: the one a github.com URL names, or the one a
+    /// local repository's remotes name, read before the clone. It is `None` unless the
+    /// checkout's path is a fresh one, since a clone into a directory that is there may fail
+    /// and leave it as it was.
+    fn clone_checkout(
         &self,
         state: &State,
         cloned: Option<Cloned>,
         git: &Identity,
-    ) -> Option<(AbsPath, String)> {
+    ) -> Option<(AbsPath, Checkout)> {
         let cloned = cloned?;
         let view = self.view(state);
-        // An earlier step may have changed what the clone reads, such as a URL rewrite.
-        if !view.repositories_unchanged() {
-            return None;
-        }
         let Place::Exact(destination) =
             physical_place(&view, &state.cwd, cloned.destination.literal()?, false)
         else {
@@ -1015,7 +1026,7 @@ impl Walker<'_, '_> {
         if view.entry_of(&destination) != Some(Entry::Missing) {
             return None;
         }
-        let repository = github_url(cloned.source.literal()?).or_else(|| {
+        let repository = cloned.source.literal().and_then(github_url).or_else(|| {
             let probe = self.repository_lookup(state, Some(&cloned.source), git)?;
             let source = view.repository(&probe)?;
             if source.worktree != probe.dir && source.git_dir != probe.dir {
@@ -1026,15 +1037,40 @@ impl Walker<'_, '_> {
                 |probe| view.repository(probe),
                 |probe| view.push(probe, &[]),
             )
-        })?;
-        Some((destination, repository))
+        });
+        let checkout = Checkout {
+            repository,
+            remotes: cloned.remote.map(|remote| vec![remote]),
+        };
+        Some((destination, checkout))
     }
 
-    /// Returns whether a git or gh call may change repository state a later step reads, beyond
-    /// the paths it names. Only the git or gh a model describes is known to change no more than
-    /// the model says: nothing when it only reads, and for a commit nothing where the branch its
-    /// `HEAD` names is there or `HEAD` is detached; on an unborn `HEAD` a commit may make the
-    /// branch, which every worktree of the repository sees.
+    /// Returns the checkout a `git init` makes in `directory`, which has no remotes where its
+    /// `.git` is not there yet: git keeps the config of a repository it initializes again.
+    fn init_checkout(&self, state: &State, directory: Option<&Arg>) -> Option<(AbsPath, Checkout)> {
+        let view = self.view(state);
+        // git enters the directory, through a symlink to it.
+        let Place::Exact(directory) =
+            physical_place(&view, &state.cwd, directory?.literal()?, true)
+        else {
+            return None;
+        };
+        if view.entry_of(&directory.child(".git")) != Some(Entry::Missing) {
+            return None;
+        }
+        let checkout = Checkout {
+            repository: None,
+            remotes: Some(Vec::new()),
+        };
+        Some((directory, checkout))
+    }
+
+    /// Returns what a git or gh call may change of repository state a later step reads, beyond
+    /// the paths it names, or `None` for nothing. Only the git or gh a model describes is known
+    /// to change no more than the model says: nothing when it only reads, and for a commit
+    /// nothing where the branch its `HEAD` names is there or `HEAD` is detached; on an unborn
+    /// `HEAD` a commit may make the branch, which every worktree of the repository sees, and
+    /// changes no config. Any other call may change anything.
     fn changes_repositories(
         &self,
         state: &State,
@@ -1042,14 +1078,12 @@ impl Walker<'_, '_> {
         vouched: bool,
         read_only: Truth,
         probe: Option<&Probe>,
-    ) -> bool {
-        let Some(change) = change else {
-            return false;
-        };
+    ) -> Option<RepositoryChange> {
+        let change = change?;
         if !vouched {
-            return true;
+            return Some(RepositoryChange::Any);
         }
-        match change {
+        let changes = match change {
             _ if read_only == Truth::Yes => false,
             RepositoryChange::Nothing => false,
             RepositoryChange::Any => true,
@@ -1060,7 +1094,8 @@ impl Walker<'_, '_> {
                         .as_ref()
                         .is_none_or(|head| push.refs.iter().any(|(name, _)| name == head))
                 }),
-        }
+        };
+        changes.then_some(change)
     }
 
     /// Returns the fields a program publishes, each file resolved as opening it resolves the
@@ -1662,24 +1697,35 @@ pub(super) struct ProgramRun {
     stdout: Stream,
 }
 
+/// Returns assigned values as the words they are, which may name files a program uses.
+fn words<'a>(values: impl Iterator<Item = &'a Value>) -> Vec<Arg> {
+    values
+        .filter_map(|value| match value {
+            Value::Literal(text) => Some(Arg::Literal(text.clone())),
+            Value::Unknown => Some(Arg::unknown()),
+            Value::Unset | Value::Integer => None,
+        })
+        .collect()
+}
+
 impl ProgramRun {
     /// Returns the run that ended in `state`, where the links at `made`, and the checkout a
-    /// clone made with the repository it took, are there only once the program succeeded: after
+    /// clone or init made with what git reports of it, are there only once the program succeeded: after
     /// a failure what their paths name is unknown, since the program may have removed what was
     /// there before.
     fn new(
         state: State,
         stdout: Stream,
         made: &[AbsPath],
-        clone: Option<(AbsPath, String)>,
+        checkout: Option<(AbsPath, Checkout)>,
     ) -> Self {
         let mut failed = state.clone();
         for path in made {
             failed.changes.record(path);
         }
         let mut succeeded = state;
-        if let Some((path, repository)) = clone {
-            succeeded.changes.add_clone(path, repository);
+        if let Some((path, checkout)) = checkout {
+            succeeded.changes.add_checkout(path, checkout);
         }
         Self {
             succeeded,

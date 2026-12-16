@@ -93,6 +93,9 @@ pub(crate) struct Behavior {
     /// The checkout a `git clone` makes, when its words leave the new checkout's remotes as its
     /// source's.
     pub(crate) cloned: Option<Cloned>,
+    /// The directory a `git init` makes a new repository in, when its words leave it no
+    /// remotes.
+    pub(crate) initialized: Option<Arg>,
     /// The one word `git checkout` reads as a revision where git resolves one of that name, and
     /// as a pathspec otherwise, which leaves whether it discards changes to the repository.
     pub(crate) revision: Option<Revision>,
@@ -114,6 +117,8 @@ pub(crate) struct Revision {
 pub(crate) struct Cloned {
     pub(crate) source: Arg,
     pub(crate) destination: Arg,
+    /// The name of the remote it gives the source, `None` when that is unknown.
+    pub(crate) remote: Option<String>,
 }
 
 /// A symlink a program makes.
@@ -157,6 +162,7 @@ impl Behavior {
             unread: false,
             cloned: None,
             revision: None,
+            initialized: None,
         }
     }
 

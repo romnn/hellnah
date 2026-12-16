@@ -194,7 +194,7 @@ fn conditions_outside_the_subset_do_not_load() {
             "git.forced",
             &push,
             "does not provide `git.forced`; it provides dynamic_code, args, flags, read_only, \
-             git.config, git.env, git.checkout, git.rebasing, git.repo, git.force, git.pushed, \
+             git.config, git.env, git.checkout, git.rebasing, git.repo, git.remotes, git.force, git.pushed, \
              git.deleted, git.remote_default, git.pinned_lease, git.push_repo",
         ),
         (
@@ -574,6 +574,7 @@ fn names_load_only_where_they_are_provided() {
         ("git.push_repo", "git push", "git fetch"),
         // A rule on `git` itself covers `git clone`, which acts on no checkout.
         ("git.repo", "git checkout", "git"),
+        ("git.remotes", "git commit", "git"),
         ("gh.repo", "gh pr merge", "gh issue list"),
         ("gh.repo", "gh pr merge 7", "gh pr"),
         // Each published field loads only on the commands that publish it.

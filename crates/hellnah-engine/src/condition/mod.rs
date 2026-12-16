@@ -585,18 +585,8 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
                 _ => Value::Bool(rebasing(fs, &repository)?),
             })
         }
-        Name::Repository => {
-            let probe = run.repository.as_ref()?;
-            fs.cloned(&probe.dir)
-                .or_else(|| {
-                    models::git::checkout_repository(
-                        probe,
-                        |probe| fs.repository(probe),
-                        |probe| fs.push(probe, &[]),
-                    )
-                })
-                .map(|name| Value::String(Arc::new(name)))
-        }
+        Name::Repository => repository(run, fs).map(|name| Value::String(Arc::new(name))),
+        Name::Remotes => remotes(run, fs).map(|names| strings(&names)),
         Name::Push(wanted) => {
             let push = push(run, fs)?;
             match wanted {
@@ -670,6 +660,37 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
             Some(strings(&flags))
         }
     }
+}
+
+/// Returns the github.com repository of the checkout a git run acts on: the one a clone in the
+/// command gave the checkout it made there, or the one the repository's remotes name.
+fn repository(run: &Run, fs: &FsView<'_>) -> Option<String> {
+    let probe = run.repository.as_ref()?;
+    fs.made_checkout(&probe.dir)
+        .and_then(|checkout| checkout.repository.clone())
+        .or_else(|| {
+            models::git::checkout_repository(
+                probe,
+                |probe| fs.repository(probe),
+                |probe| fs.push(probe, &[]),
+            )
+        })
+}
+
+/// Returns the names of the remotes of the checkout a git run acts on: those a clone or init in
+/// the command gave the checkout it made there, or those the repository's settings name.
+fn remotes(run: &Run, fs: &FsView<'_>) -> Option<Vec<String>> {
+    let probe = run.repository.as_ref()?;
+    if let Some(checkout) = fs.made_checkout(&probe.dir) {
+        return checkout.remotes.clone();
+    }
+    let state = fs.push(probe, &[])?;
+    Some(
+        models::git::remotes(&state)
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 /// Works out what a `git push` run asks for, from its parsed argv and, for a git the policy

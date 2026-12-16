@@ -46,6 +46,7 @@ the same list, and `hellnah reference git` only the names every call has and git
 | `git.pushed` | a list of strings | git push |
 | `git.rebasing` | a boolean | every git command hellnah knows but clone, help, init, version |
 | `git.remote_default` | a string | git push |
+| `git.remotes` | a list of strings | every git command hellnah knows but clone, help, init, version |
 | `git.repo` | a string | every git command hellnah knows but clone, help, init, version |
 | `gh.body` | a string | gh issue comment, gh issue create, gh issue edit, gh pr comment, gh pr create, gh pr edit, gh pr review |
 | `gh.notes` | a string | gh release create |
