@@ -5969,7 +5969,6 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("git log --format=%s -1", Allow),
         ("git log origin/main..HEAD --format='%h %s'", Allow),
         ("git show --pretty=%B --no-patch", Allow),
-        ("git log --format='tformat:%%G %an'", Allow),
         ("git branch --sort=-committerdate", Allow),
         ("git branch --sort=signature", Defer),
         ("git branch --format='%(refname)'", Defer),

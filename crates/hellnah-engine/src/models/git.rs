@@ -1596,8 +1596,8 @@ fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
 ///
 /// git reads a value that starts with `format:` or `tformat:`, or that holds a `%`, as a format
 /// string, which verifies signatures only for a `%G` placeholder, with or without a `+`, `-` or
-/// space between. Any other value is a built-in format, which verifies none, or one the
-/// configuration names, which may.
+/// space between, and so does `%%G`, which git does not always read as a literal `%`. Any other
+/// value is a built-in format, which verifies none, or one the configuration names, which may.
 fn verifies_signatures(format: &str) -> bool {
     const FORMATS: &[&str] = &[
         "oneline",
@@ -1614,13 +1614,10 @@ fn verifies_signatures(format: &str) -> bool {
         .or_else(|| format.strip_prefix("tformat:"))
         .or_else(|| format.contains('%').then_some(format));
     match string {
-        // `%%` is a literal `%`.
-        Some(string) => string.split("%%").any(|text| {
-            text.split('%').skip(1).any(|placeholder| {
-                placeholder
-                    .trim_start_matches(['+', '-', ' '])
-                    .starts_with('G')
-            })
+        Some(string) => string.split('%').skip(1).any(|placeholder| {
+            placeholder
+                .trim_start_matches(['+', '-', ' '])
+                .starts_with('G')
         }),
         None => !FORMATS.contains(&format),
     }
