@@ -1616,6 +1616,7 @@ fn a_variable_set_for_a_reading_git_call_reaches_the_repository() -> Result<()> 
     for (command, expected) in [
         ("git status && git push", Deny),
         ("git log --format=%B -1 && git push", Deny),
+        ("git remote get-url origin && git push", Deny),
         ("GIT_PAGER='' git log -1 && git push", Ask),
     ] {
         expect_that!(
@@ -5969,6 +5970,12 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("git log --format=%s -1", Allow),
         ("git log origin/main..HEAD --format='%h %s'", Allow),
         ("git show --pretty=%B --no-patch", Allow),
+        // `git remote` prints the configuration, unless it changes it or asks the remote.
+        ("git remote -v", Allow),
+        ("git remote get-url --push --all origin", Allow),
+        ("git remote -v show -n origin", Allow),
+        ("git remote show origin", Defer),
+        ("git remote set-url origin /w/b", Defer),
         ("git branch --sort=-committerdate", Allow),
         ("git branch --sort=signature", Defer),
         ("git branch --format='%(refname)'", Defer),

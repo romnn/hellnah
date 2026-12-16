@@ -1637,13 +1637,25 @@ fn format_patch(args: &[Arg]) -> Behavior {
     .on_each(EffectKind::Write, directory.as_slice(), Recursion::No)
 }
 
-/// `git remote`, which only lists the remotes, with their URLs under `-v`, when it has no other
-/// word.
+/// `git remote`, which only prints the configuration when it lists the remotes, with or without
+/// `-v`, and under `get-url` and `show -n`, which does not ask the remote.
 fn remote(args: &[Arg]) -> Behavior {
-    let lists = args
+    const GET_URL: &[Opt] = &[long("push", Takes::Nothing), long("all", Takes::Nothing)];
+    const SHOW: &[Opt] = &[short('n', Takes::Nothing)];
+    let verbose = args
         .iter()
-        .all(|arg| matches!(arg.literal(), Some("-v" | "--verbose")));
-    if lists {
+        .take_while(|arg| matches!(arg.literal(), Some("-v" | "--verbose")))
+        .count();
+    let rest = args.get(verbose..).unwrap_or_default();
+    let prints = match rest.split_first() {
+        None => true,
+        Some((command, rest)) => match command.literal() {
+            Some("get-url") => git_options(rest, GET_URL).is_some(),
+            Some("show") => git_options(rest, SHOW).is_some_and(|parsed| parsed.has("n")),
+            _ => false,
+        },
+    };
+    if prints {
         Behavior::complete()
     } else {
         fallback(args)
