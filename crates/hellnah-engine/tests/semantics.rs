@@ -717,11 +717,12 @@ fn gh_reads_its_newer_commands() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [let]
-        protected = ["/w/team-skills/review/SKILL.md"]
+        protected = ["/w/team-skills/review/SKILL.md", "/w/downloads/README.md"]
+        unlisted = ["/w/private"]
 
         [fixture]
         executables = ["/usr/bin/gh", "/usr/bin/git"]
-        paths = ["/w/team-skills/review/SKILL.md"]
+        paths = ["/w/team-skills/review/SKILL.md", "/w/downloads/README.md", "/w/private/"]
 
         [[rule]]
         command = ["gh repo read-file", "gh skill list"]
@@ -733,8 +734,13 @@ fn gh_reads_its_newer_commands() -> Result<()> {
         then = "ask"
 
         [[rule]]
-        access = ["read", "unknown"]
+        access = ["read", "write", "unknown"]
         when = "inside(protected)"
+        then = "deny"
+
+        [[rule]]
+        access = "list"
+        when = "inside(unlisted)"
         then = "deny"
     "#})?;
     assert_decisions_under(
@@ -745,7 +751,14 @@ fn gh_reads_its_newer_commands() -> Result<()> {
                 Ask,
             ),
             ("gh repo read-file README.md -o notes.md", Allow),
-            ("gh skill list --dir team-skills", Deny),
+            // gh writes into a directory, and reads what it finds below the one it lists.
+            (
+                "gh repo read-file README.md -o downloads/ --clobber",
+                Unknown,
+            ),
+            ("gh repo read-file README.md --output=", Allow),
+            ("gh skill list --dir team-skills", Unknown),
+            ("gh skill list --dir private", Deny),
         ],
     );
     Ok(())
