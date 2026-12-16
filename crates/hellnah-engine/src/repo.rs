@@ -74,42 +74,61 @@ impl CheckoutState {
 }
 
 /// Returns the refs git tries for a revision `name` under `refs/`, as `git checkout` does
-/// before it reads the word as a pathspec.
-fn revision_refs(name: &str) -> [String; 5] {
-    [
+/// before it reads the word as a pathspec: `name` itself when it is a full ref name.
+fn revision_refs(name: &str) -> Vec<String> {
+    let mut refs = vec![
         format!("refs/{name}"),
         format!("refs/tags/{name}"),
         format!("refs/heads/{name}"),
         format!("refs/remotes/{name}"),
         format!("refs/remotes/{name}/HEAD"),
-    ]
+    ];
+    if name.starts_with("refs/") {
+        refs.push(name.to_owned());
+    }
+    refs
 }
 
-/// Returns the remote-tracking branches the remotes' fetch mappings, `remote.*.fetch` in
-/// `config`, give a branch `name`, or `None` when a mapping is one this does not read: a
-/// mapping of every branch, `refs/heads/*:DESTINATION/*`, and one of a single branch are read.
+/// Returns the remote-tracking branch each remote's fetch mappings, `remote.*.fetch` in
+/// `config`, give a branch `name`: the first mapping that matches it, as git takes. `None`
+/// when a mapping is one this does not read: a mapping of every branch,
+/// `refs/heads/*:DESTINATION/*`, and one of a single branch are read.
 fn tracking_refs(name: &str, config: &[(String, String)]) -> Option<Vec<String>> {
     let branch = format!("refs/heads/{name}");
-    let mut tracking = Vec::new();
+    let mut tracking: Vec<(&str, Option<String>)> = Vec::new();
     for (key, mapping) in config {
-        if !key.starts_with("remote.") || !key.to_ascii_lowercase().ends_with(".fetch") {
+        let Some(remote) = key
+            .strip_prefix("remote.")
+            .and_then(|rest| rest.strip_suffix(".fetch"))
+        else {
             continue;
-        }
+        };
         let mapping = mapping.strip_prefix('+').unwrap_or(mapping);
         let (source, destination) = mapping.split_once(':')?;
-        match (source.strip_suffix('*'), destination.strip_suffix('*')) {
+        let mapped = match (source.strip_suffix('*'), destination.strip_suffix('*')) {
             (Some("refs/heads/"), Some(prefix)) if !prefix.contains('*') => {
-                tracking.push(format!("{prefix}{name}"));
+                Some(format!("{prefix}{name}"))
             }
             (None, None) if !source.contains('*') && !destination.contains('*') => {
-                if source == branch {
-                    tracking.push(destination.to_owned());
-                }
+                (source == branch).then(|| destination.to_owned())
             }
             _ => return None,
+        };
+        match tracking.iter_mut().find(|(known, _)| *known == remote) {
+            Some((_, first)) => {
+                if first.is_none() {
+                    *first = mapped;
+                }
+            }
+            None => tracking.push((remote, mapped)),
         }
     }
-    Some(tracking)
+    Some(
+        tracking
+            .into_iter()
+            .filter_map(|(_, mapped)| mapped)
+            .collect(),
+    )
 }
 
 /// Returns whether a ref name is plain: no option, glob, escape, space or NUL.
@@ -454,6 +473,8 @@ fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<(i32, Vec<u8>)
         .env("GIT_TRACE2", "0")
         .env("GIT_TRACE2_EVENT", "0")
         .env("GIT_TRACE2_PERF", "0")
+        // A partial clone may fetch an object a lookup touches, as listing refs checks them.
+        .env("GIT_NO_LAZY_FETCH", "1")
         .args([
             "--no-pager",
             "--no-optional-locks",
@@ -606,6 +627,31 @@ mod tests {
         assert_eq!(full.refs, tag);
         assert_eq!(short.expect("push state").refs, tag);
         assert_eq!(unplain, None);
+    }
+
+    /// git takes the first fetch mapping of each remote that matches a branch.
+    #[test]
+    fn takes_each_remotes_first_mapping() {
+        let config = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        let two = config(&[
+            (
+                "remote.origin.fetch",
+                "+refs/heads/topic:refs/remotes/origin/review/topic",
+            ),
+            ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+            ("remote.up.fetch", "+refs/heads/main:refs/remotes/up/main"),
+        ]);
+        assert_eq!(
+            super::tracking_refs("topic", &two),
+            Some(vec!["refs/remotes/origin/review/topic".to_owned()])
+        );
+        let odd = config(&[("remote.origin.fetch", "refs/tags/*:refs/tags/*")]);
+        assert_eq!(super::tracking_refs("topic", &odd), None);
     }
 
     /// A checkout of a name finds whether a ref git tries for it is there, and the one

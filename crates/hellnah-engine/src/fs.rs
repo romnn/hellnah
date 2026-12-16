@@ -368,7 +368,8 @@ impl Filesystem for Fixture {
         self.declared(probe).map(|(_, push)| Arc::clone(push))
     }
 
-    /// The refs and fetch mappings the repository declares, with `checkout.guess` true or false.
+    /// The refs and fetch mappings the repository declares, with `checkout.guess` as git reads a
+    /// boolean.
     fn checkout(
         &self,
         probe: &Probe,
@@ -377,7 +378,11 @@ impl Filesystem for Fixture {
     ) -> Option<Arc<CheckoutState>> {
         let (_, push) = self.declared(probe)?;
         let refs: Vec<String> = push.refs.iter().map(|(name, _)| name.clone()).collect();
-        let guess = push.value("checkout.guess").map(|value| value == "true");
+        let guess = push.value("checkout.guess").map(|value| {
+            ["true", "yes", "on", "1"]
+                .iter()
+                .any(|word| value.eq_ignore_ascii_case(word))
+        });
         Some(Arc::new(CheckoutState::read(
             name,
             &push.config,

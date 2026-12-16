@@ -1680,6 +1680,7 @@ fn a_checkout_of_a_ref_keeps_changes() -> Result<()> {
         ("git checkout -q feature", Allow),
         ("git checkout v1.0.0", Allow),
         ("git -C /w checkout main", Allow),
+        ("git checkout refs/heads/main", Allow),
         // git makes a local branch from the one remote-tracking branch of that name.
         ("git checkout topic", Allow),
         ("git checkout --no-guess topic", Ask),
