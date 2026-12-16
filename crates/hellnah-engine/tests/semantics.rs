@@ -3143,6 +3143,82 @@ fn upper_case_variables_stay_in_the_shell() -> Result<()> {
     Ok(())
 }
 
+/// An option that names the file or directory a command writes gives it a write there: the
+/// `--output` of the diff family, `git format-patch -o` and the `--dir` and `--output` of gh's
+/// downloads.
+#[gtest]
+fn options_that_name_an_output_write_it() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/gh"]
+
+        [[rule]]
+        command = [
+            "git diff",
+            "git log",
+            "git format-patch",
+            "gh release download",
+            "gh run download",
+        ]
+        then = "allow"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
+    "#})?;
+    assert_decisions_under(
+        &policy,
+        &[
+            ("git diff --output=\"$HOME/review.patch\" HEAD", Ask),
+            ("git diff --output ~/review.patch", Ask),
+            ("git log -p --output=../log.patch", Ask),
+            ("git diff --output=review.patch HEAD", Allow),
+            ("git diff --output=\"$x\" HEAD", Unknown),
+            ("git format-patch -o ~/patches HEAD~1", Ask),
+            ("git format-patch --output-directory=patches -3", Allow),
+            ("git format-patch -o \"$dir\" -1", Unknown),
+            // `--stdout` prints the patches, and `-s` signs them off.
+            ("git format-patch --stdout -s -1", Allow),
+            ("gh release download v1.0.0 --dir \"$HOME/Downloads\"", Ask),
+            ("gh release download v1.0.0 -O ~/app.zip", Ask),
+            ("gh release download v1.0.0 -O - -p app.zip", Allow),
+            ("gh release download v1.0.0 -D \"$dir\"", Unknown),
+            ("gh run download 123 --dir ~/artifacts", Ask),
+            ("gh run download 123 -D artifacts -n dist", Allow),
+        ],
+    );
+    // A command that writes a file does not only read.
+    let read_only = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/gh"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+    "#})?;
+    for command in [
+        "git diff --output=review.patch HEAD",
+        "git format-patch -o patches -1",
+        "gh release download v1.0.0 -D artifacts",
+        "gh run download 123 -D artifacts",
+    ] {
+        expect_that!(
+            outcome(&read_only.decide_example(command)),
+            not(eq(Allow)),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Each precommand modifier sets how the name after it is looked up, and a name whose lookup
 /// zsh's options decide, or that may be a builtin a module adds, is left to the harness.
 #[gtest]

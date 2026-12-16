@@ -570,6 +570,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "config" => (config(rest), Vec::new()),
         "log" | "show" => (inspect(rest, &LOG), Vec::new()),
         "diff" => (inspect(rest, &DIFF), Vec::new()),
+        "format-patch" => (format_patch(rest), Vec::new()),
         "status" => (inspect(rest, STATUS), Vec::new()),
         "rev-parse" => (inspect(rest, REV_PARSE), Vec::new()),
         "ls-files" => (inspect(rest, LS_FILES), Vec::new()),
@@ -1577,10 +1578,28 @@ fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
         return read_with(args, options);
     }
     let words: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
+    let behavior = Behavior::complete()
+        .on_each(EffectKind::Read, &words, Recursion::No)
+        .on_each(EffectKind::Write, parsed.values("output"), Recursion::No);
     Behavior {
         options: Reading::Known(vec![parsed]),
-        ..Behavior::complete().on_each(EffectKind::Read, &words, Recursion::No)
+        ..behavior
     }
+}
+
+/// `git format-patch`, which writes a file for each commit into the directory `-o` names, unless
+/// `--stdout` prints them.
+fn format_patch(args: &[Arg]) -> Behavior {
+    let parsed = git_parse(args, &FORMAT_PATCH);
+    let behavior = read_with(args, &FORMAT_PATCH);
+    if parsed.uncertain() || parsed.has("stdout") {
+        return behavior;
+    }
+    behavior.on_each(
+        EffectKind::Write,
+        parsed.values("output-directory"),
+        Recursion::Physical,
+    )
 }
 
 /// `git remote`, which only lists the remotes, with their URLs under `-v`, when it has no other
@@ -1596,7 +1615,8 @@ fn remote(args: &[Arg]) -> Behavior {
     }
 }
 
-/// The options that shape the diffs `git diff`, `git log` and `git show` print.
+/// The options that shape the diffs `git diff`, `git log` and `git show` print, and `--output`,
+/// the file they print them to.
 const DIFF_OPTIONS: &[Opt] = &[
     both('p', "patch", Takes::Nothing),
     short('u', Takes::Nothing),
@@ -1654,6 +1674,7 @@ const DIFF_OPTIONS: &[Opt] = &[
     long("dst-prefix", Takes::Value),
     long("ignore-submodules", Takes::Optional),
     long("submodule", Takes::Optional),
+    long("output", Takes::Value),
 ];
 
 /// The options of `git log` and `git show`: the diff options, and those that pick and print
@@ -1727,6 +1748,44 @@ static DIFF: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         long("no-index", Takes::Nothing),
     ];
     [DIFF_OPTIONS, &own].concat()
+});
+
+/// The options of `git format-patch` agents give: those that name and number the files it
+/// writes, a count such as `-3`, and the diff options but `-s`, which here is `--signoff`.
+static FORMAT_PATCH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let own = [
+        both('o', "output-directory", Takes::Value),
+        long("stdout", Takes::Nothing),
+        long("cover-letter", Takes::Nothing),
+        long("no-cover-letter", Takes::Nothing),
+        both('n', "numbered", Takes::Nothing),
+        both('N', "no-numbered", Takes::Nothing),
+        long("start-number", Takes::Value),
+        long("numbered-files", Takes::Nothing),
+        both('k', "keep-subject", Takes::Nothing),
+        both('s', "signoff", Takes::Nothing),
+        long("subject-prefix", Takes::Value),
+        long("rfc", Takes::Optional),
+        both('v', "reroll-count", Takes::Value),
+        long("to", Takes::Value),
+        long("cc", Takes::Value),
+        long("from", Takes::Optional),
+        long("in-reply-to", Takes::Value),
+        long("thread", Takes::Optional),
+        long("no-thread", Takes::Nothing),
+        long("base", Takes::Value),
+        long("root", Takes::Nothing),
+        long("zero-commit", Takes::Nothing),
+        long("no-merges", Takes::Nothing),
+        long("ignore-if-in-upstream", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing),
+    ];
+    let diff = DIFF_OPTIONS
+        .iter()
+        .filter(|option| !option.is("no-patch"))
+        .copied();
+    let counts = ('0'..='9').map(|digit| short(digit, Takes::Nothing));
+    own.into_iter().chain(diff).chain(counts).collect()
 });
 
 /// The options of `git status`, whose refresh of the index's stat data is bookkeeping.

@@ -181,6 +181,18 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
             behavior.repository = Some(literal("."));
             Reading::Known(vec![read_options(args, PR_MERGE)])
         }
+        [command @ ("release" | "run"), "download", ..] => {
+            let options = if *command == "release" {
+                RELEASE_DOWNLOAD
+            } else {
+                RUN_DOWNLOAD
+            };
+            let parsed = read_options(args, options);
+            if !parsed.uncertain() {
+                behavior = downloads(behavior, &parsed);
+            }
+            Reading::Known(vec![parsed])
+        }
         ["workflow", "run", ..] => {
             let (reading, files) = workflow_run(args);
             behavior = behavior.on_each(EffectKind::Read, &files, Recursion::No);
@@ -293,6 +305,41 @@ const PR_MERGE: &[Opt] = &[
     both('R', "repo", Takes::Value),
     long("help", Takes::Nothing),
 ];
+
+/// The options of `gh release download` in gh 2.107.
+const RELEASE_DOWNLOAD: &[Opt] = &[
+    long("allow-escape-sequences", Takes::Optional),
+    both('A', "archive", Takes::Value),
+    long("clobber", Takes::Optional),
+    both('D', "dir", Takes::Value),
+    both('O', "output", Takes::Value),
+    both('p', "pattern", Takes::Value),
+    long("skip-existing", Takes::Optional),
+    both('R', "repo", Takes::Value),
+    long("help", Takes::Nothing),
+];
+
+/// The options of `gh run download` in gh 2.107.
+const RUN_DOWNLOAD: &[Opt] = &[
+    both('D', "dir", Takes::Value),
+    both('n', "name", Takes::Value),
+    both('p', "pattern", Takes::Value),
+    both('R', "repo", Takes::Value),
+    long("help", Takes::Nothing),
+];
+
+/// Adds what a download writes where its words name it: the tree below `--dir`, and the file
+/// `--output` names, unless it is `-`, standard output.
+fn downloads(behavior: Behavior, parsed: &Parsed) -> Behavior {
+    let files: Vec<&Arg> = parsed
+        .values("output")
+        .into_iter()
+        .filter(|file| file.literal() != Some("-"))
+        .collect();
+    behavior
+        .on_each(EffectKind::Write, parsed.values("dir"), Recursion::Physical)
+        .on_each(EffectKind::Write, files, Recursion::No)
+}
 
 /// Returns the github.com repository `gh pr merge` acts on, as `owner/name`, or `None` where
 /// gh's choice is not certain, with the settings of the repository it runs in from `local`.
