@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.5.0
+
 - **A git call names the GitHub repository of its checkout (#290).** `git.repo` is now the github.com repository the checkout's remotes name, on every git subcommand that has `git.checkout`, following a remote that is a local repository; a clone in the same command gives the fresh checkout it makes its source's, where the clone succeeded. A policy can let `git checkout` run in the repositories it lists, wherever their checkouts are. **Breaking:** on `git push`, the repository the push requests, which was `git.repo`, is now `git.push_repo`.
 - **gh 2.107's newer commands are gh's own (#285).** `gh discussion`, `gh agent-task`, `gh skill` and `gh repo read-file` and `read-dir` were read as a possible alias or extension, so an allow of them never applied. They are now known, with the forms that print what they find, such as `gh discussion view` and `gh repo read-file`, `read_only`; `gh repo read-file -o` and `gh skill list --dir`, which reach below a directory, stay opaque.
 - **An option that names the file a command writes is a write there (#284).** `--output` of `git diff`, `git log` and `git show`, `-o` of `git format-patch`, and `--dir` and `--output` of `gh release download` and `gh run download` now report a write of that file or directory, and for a gh download maybe the tree below it, so `git diff --output="$HOME/review.patch"` asks as `gh pr diff > ~/review.patch` does rather than going to the harness.
@@ -9,6 +11,7 @@
 - **A shell started with `-n` runs nothing (#279).** `bash -n`, `sh -n`, `sh -o noexec` and `zsh --no_exec` read their script and run none of it, so `git show HEAD~1:scripts/build.sh | bash -n` is no `dynamic_code`, and `bash -n script.sh` is `read_only`. An interactive shell, or a later `+n`, still runs the script.
 - **`git rebase --exec` and a custom merge strategy run what they name (#281).** An allow of `git rebase`, `merge`, `cherry-pick` or `revert` allowed the shell command `--exec` runs and the program a strategy names, which no deny or ask rule saw, so `git rebase -x 'rm -rf ~' origin/main` was allowed. Each `--exec` is now read as `sh -c` code at the top of the worktree, and a strategy other than git's own as the program `git-merge-NAME`, so every rule meets them.
 - **A push after `git add` or `git commit` keeps its repository facts (#278).** `git add -A && git commit -qm x && git push` reads `git.pushed`, `git.force`, `git.pinned_lease`, `git.checkout` and `git.rebasing` from the repository, where it asked as unknown. On an unborn `HEAD`, where the commit may make the branch or fail, the push still asks. `git add` and `git commit` read the paths their pathspecs and message files name. Every other git call that may do more than read still leaves the repository unknown (ADR 21).
+
 ## v0.4.0
 
 - **`push.default=upstream` maps only a word that names one local ref.** git pushes `HEAD` as written, so `git push -u origin HEAD` from `feat` is a plain push of `feat`, where it asked.
