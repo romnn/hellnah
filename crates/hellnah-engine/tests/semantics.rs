@@ -3152,13 +3152,18 @@ fn options_that_name_an_output_write_it() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
+        [let]
+        git_dirs = ["**/.git", "**/.git/**"]
+
         [fixture]
         executables = ["/usr/bin/git", "/usr/bin/gh"]
+        paths = ["/w/.git/HEAD"]
 
         [[rule]]
         command = [
             "git diff",
             "git log",
+            "git show",
             "git format-patch",
             "gh release download",
             "gh run download",
@@ -3169,6 +3174,11 @@ fn options_that_name_an_output_write_it() -> Result<()> {
         access = ["write", "delete"]
         when = "outside(workspace, tmp)"
         then = "ask"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "inside(git_dirs)"
+        then = "ask"
     "#})?;
     assert_decisions_under(
         &policy,
@@ -3177,9 +3187,15 @@ fn options_that_name_an_output_write_it() -> Result<()> {
             ("git diff --output ~/review.patch", Ask),
             ("git log -p --output=../log.patch", Ask),
             ("git diff --output=review.patch HEAD", Allow),
+            (
+                "git show --format='%h %s' --output=\"$HOME/review.patch\" HEAD",
+                Ask,
+            ),
             ("git diff --output=\"$x\" HEAD", Unknown),
             ("git format-patch -o ~/patches HEAD~1", Ask),
             ("git format-patch --output-directory=patches -3", Allow),
+            // git writes the patches into the directory, not into `.git` below it.
+            ("git format-patch -o . -1", Allow),
             ("git format-patch -o \"$dir\" -1", Unknown),
             // `--stdout` prints the patches, and `-s` signs them off.
             ("git format-patch --stdout -s -1", Allow),

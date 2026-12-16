@@ -308,13 +308,13 @@ const PR_MERGE: &[Opt] = &[
 
 /// The options of `gh release download` in gh 2.107.
 const RELEASE_DOWNLOAD: &[Opt] = &[
-    long("allow-escape-sequences", Takes::Optional),
+    long("allow-escape-sequences", Takes::Nothing),
     both('A', "archive", Takes::Value),
-    long("clobber", Takes::Optional),
+    long("clobber", Takes::Nothing),
     both('D', "dir", Takes::Value),
     both('O', "output", Takes::Value),
     both('p', "pattern", Takes::Value),
-    long("skip-existing", Takes::Optional),
+    long("skip-existing", Takes::Nothing),
     both('R', "repo", Takes::Value),
     long("help", Takes::Nothing),
 ];
@@ -328,17 +328,14 @@ const RUN_DOWNLOAD: &[Opt] = &[
     long("help", Takes::Nothing),
 ];
 
-/// Adds what a download writes where its words name it: the tree below `--dir`, and the file
-/// `--output` names, unless it is `-`, standard output.
+/// Adds what a download writes where its words name it: the directory the last `--dir` names,
+/// and the file the last `--output` names, unless it is `-`, standard output.
 fn downloads(behavior: Behavior, parsed: &Parsed) -> Behavior {
-    let files: Vec<&Arg> = parsed
-        .values("output")
-        .into_iter()
-        .filter(|file| file.literal() != Some("-"))
-        .collect();
+    let last = |name| parsed.values(name).last().copied().cloned();
+    let file = last("output").filter(|file| file.literal() != Some("-"));
     behavior
-        .on_each(EffectKind::Write, parsed.values("dir"), Recursion::Physical)
-        .on_each(EffectKind::Write, files, Recursion::No)
+        .on_each(EffectKind::Write, last("dir").as_slice(), Recursion::No)
+        .on_each(EffectKind::Write, file.as_slice(), Recursion::No)
 }
 
 /// Returns the github.com repository `gh pr merge` acts on, as `owner/name`, or `None` where
