@@ -160,14 +160,15 @@ repository a rule that denies an unpinned lease asks.
 lowercase, on every git subcommand that has `git.checkout`, `git push` included. It comes from the
 checkout's remotes, read as `git.checkout` is and unknown where it is:
 
-- a remote counts by its fetch URL, its first `url` after the last empty one; its `pushurl` plays
-  no part;
-- a plain github.com URL over HTTPS or SSH names that repository, and a path that is a repository's
-  own directory stands for that repository's remotes in turn, so a clone of a local clone still has
-  a name;
+- a remote counts by its fetch URL, its first `url` after the last empty one; its `pushurl` and
+  any `pushInsteadOf` play no part;
+- a plain github.com URL over HTTPS or SSH names that repository, and an absolute path that is a
+  repository's worktree stands for that repository's remotes in turn, so a clone of a local clone
+  still has a name;
 - the name is known only when the remotes name exactly one repository. A fork with `upstream`, a
-  remote on another host or through an SSH alias, a URL rewrite, a remote helper, or a path inside
-  a repository rather than its own leaves it unknown.
+  remote on another host or through an SSH alias, an `insteadOf` rewrite, a remote helper, a
+  relative path or one through `..`, a bare repository, or a path inside a repository rather than
+  its own leaves it unknown.
 
 A clone in the same command gives the checkout it makes its source's repository: the one a
 github.com URL names, or the one a local repository's remotes name, read before the clone. That

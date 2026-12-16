@@ -973,6 +973,10 @@ impl Walker<'_, '_> {
     ) -> Option<(AbsPath, String)> {
         let cloned = cloned?;
         let view = self.view(state);
+        // An earlier step may have changed what the clone reads, such as a URL rewrite.
+        if !view.repositories_unchanged() {
+            return None;
+        }
         let Place::Exact(destination) =
             physical_place(&view, &state.cwd, cloned.destination.literal()?, false)
         else {

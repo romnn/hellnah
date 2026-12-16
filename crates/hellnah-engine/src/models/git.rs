@@ -2537,21 +2537,29 @@ const CLONE: &[Opt] = &[
 ];
 
 /// `git clone`, whose other options may run a program, as `--upload-pack` does, or set the
-/// new checkout's config, and which with only [`CLONE`]'s names its source and its new
-/// checkout.
+/// new checkout's config, and which with only [`CLONE`]'s reads its source, unless that is a
+/// URL, and writes its new checkout.
 fn clone(args: &[Arg]) -> Behavior {
     let parsed = git_parse(args, CLONE);
-    let cloned = match parsed.operands().as_slice() {
-        [source, destination] if !parsed.uncertain() => Some(Cloned {
+    let operands = parsed.operands();
+    let (false, [source, destination]) = (parsed.uncertain(), operands.as_slice()) else {
+        return super::unread(args);
+    };
+    // A source with a colon is a URL, as a path to clone from never has one here.
+    let path = !source.literal().is_some_and(|text| text.contains(':'));
+    Behavior {
+        cloned: Some(Cloned {
             source: (*source).clone(),
             destination: (*destination).clone(),
         }),
-        _ => None,
-    };
-    Behavior {
-        cloned,
-        ..super::unread(args)
+        ..super::unread(&[])
     }
+    .on_each(
+        EffectKind::Read,
+        path.then_some(*source),
+        Recursion::Following,
+    )
+    .on_each(EffectKind::Write, [*destination], Recursion::Physical)
 }
 
 /// Returns the one github.com repository a checkout's remotes name, as `owner/name`, following
@@ -2559,8 +2567,9 @@ fn clone(args: &[Arg]) -> Behavior {
 ///
 /// git fetches from a remote's first URL after the last empty one, which clears the list.
 /// It is `None` when the remotes name no repository or several, or when one may lead elsewhere:
-/// through a URL rewrite or a remote helper, a URL off github.com that is no path, or a path
-/// that is not a repository's own directory, which git would not take for one.
+/// through a URL rewrite or a remote helper, a URL off github.com that is no absolute path, a
+/// path through `..`, or one that is not a repository's own directory, which git would not take
+/// for one.
 pub(crate) fn checkout_repository(
     start: &Probe,
     repository: impl Fn(&Probe) -> Option<Arc<Repo>>,
@@ -2574,7 +2583,12 @@ pub(crate) fn checkout_repository(
             continue;
         }
         let state = settings(&probe)?;
-        if rewritten(&state) {
+        // A fetch takes `insteadOf` rewrites, and only a push `pushInsteadOf` ones.
+        let rewrites = state
+            .config
+            .iter()
+            .any(|(key, _)| setting(&key.to_ascii_lowercase(), "url") == Some("insteadof"));
+        if rewrites {
             return None;
         }
         for remote in remotes(&state) {
@@ -2590,7 +2604,14 @@ pub(crate) fn checkout_repository(
             let url = *urls.get(first)?;
             if let Some(name) = github_url(url) {
                 names.insert(name);
+                if names.len() > 1 {
+                    return None;
+                }
                 continue;
+            }
+            // git resolves `..` after the symlinks before it, which a lexical path does not.
+            if url.split('/').any(|part| part == "..") {
+                return None;
             }
             let next = Probe {
                 dir: AbsPath::parse(url)?,
@@ -2603,11 +2624,7 @@ pub(crate) fn checkout_repository(
             pending.push(next);
         }
     }
-    let mut names = names.into_iter();
-    match (names.next(), names.next()) {
-        (Some(name), None) => Some(name),
-        _ => None,
-    }
+    names.pop_first()
 }
 
 /// Returns the github.com repository a remote's one URL names, as `owner/name`, unless a

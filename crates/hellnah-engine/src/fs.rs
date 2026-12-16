@@ -468,10 +468,10 @@ impl Changes {
 
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
-        self.forget_clones();
         if !self.everything {
             self.paths.entry(path.clone()).or_insert(false);
-            self.made.retain(|made, _| !made.is_at_or_below(path));
+            self.made
+                .retain(|made, what| matches!(what, Made::Link(_)) && !made.is_at_or_below(path));
         }
     }
 
@@ -623,6 +623,11 @@ impl FsView<'_> {
             Made::Clone(repository) => Some(repository.clone()),
             Made::Link(_) => None,
         }
+    }
+
+    /// Returns whether no step before may have changed what git reports of any repository.
+    pub(crate) fn repositories_unchanged(&self) -> bool {
+        !self.changes.reach_repositories()
     }
 
     /// Returns what a push from a git run's directory reads, with the local refs its sources

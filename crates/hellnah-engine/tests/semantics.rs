@@ -2182,7 +2182,7 @@ fn checkouts_name_their_repository() -> Result<()> {
             [[scenario]]
             cwd = "/h"
             path = "/usr/bin:/bin"
-            fixture.paths = ["/data/used/", "/data/work/scratch/"]
+            fixture.paths = ["/data/used/", "/data/work/scratch/", "/data/base/"]
             fixture.executables = ["/usr/bin/git"]
             fixture.repositories = [
               { worktree = "/h", config = { "remote.origin.url" = "git@github.com:owner/helm-schema.git" } },
@@ -2193,13 +2193,18 @@ fn checkouts_name_their_repository() -> Result<()> {
               { worktree = "/data/mixed", config = { "remote.github.url" = "git@github.com:owner/helm-schema.git", "remote.origin.url" = "/other" } },
               { worktree = "/data/scratch", config = { "remote.origin.url" = "/data/work/scratch" } },
               { worktree = "/split", config = { "remote.origin.url" = "https://github.com/owner/helm-schema", "remote.origin.pushurl" = "https://github.com/owner/other" } },
+              { worktree = "/publish", config = { "remote.origin.url" = "https://github.com/owner/helm-schema.git", "url.ssh://git@github.com/.pushInsteadOf" = "https://github.com/" } },
+              { worktree = "/dots", config = { "remote.origin.url" = "/data/base/../origin" } },
             ]
             examples = [
               # One github.com remote, and a local remote that leads to the same repository.
               { command = "git checkout -q -b land HEAD", expect = "harness" },
               { command = "git -C /data/work checkout -q -b land HEAD", expect = "harness" },
-              # Another repository, two, one a local remote leads to, and a path that is no
-              # repository's own.
+              # A rewrite only a push takes leaves the fetch URL as it is.
+              { command = "git checkout -q -b land HEAD", expect = "harness", cwd = "/publish" },
+              # Another repository, two, one a local remote leads to, a path through `..`, which
+              # git resolves after the symlinks before it, and a path that is no repository's own.
+              { command = "git checkout -q -b land HEAD", expect = "ask", cwd = "/dots" },
               { command = "git checkout -q -b land HEAD", expect = "ask", cwd = "/other" },
               { command = "git checkout -q -b land HEAD", expect = "ask", cwd = "/fork" },
               { command = "git checkout -q -b land HEAD", expect = "ask", cwd = "/data/mixed" },
@@ -2214,6 +2219,9 @@ fn checkouts_name_their_repository() -> Result<()> {
               { command = "git clone -q /data/work /data/work-land; cd /data/work-land; git checkout -q -b land 0f653fb4", expect = "ask" },
               { command = "git clone -q https://github.com/owner/helm-schema.git /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "harness" },
               { command = "git clone -q /data/work /data/used; cd /data/used; git checkout -q -b land HEAD", expect = "ask" },
+              { command = "git clone -q /data/base/../work /data/new && git -C /data/new checkout -q -b land HEAD", expect = "harness" },
+              # A step before the clone may have changed what it reads.
+              { command = "git config --global url.https://github.com/owner/other.git.insteadOf https://github.com/owner/helm-schema.git && git clone -q https://github.com/owner/helm-schema.git /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "ask" },
               { command = "git clone -q /other /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "ask" },
               { command = "git clone -q --config remote.up.url=x /data/work /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "ask" },
               { command = "git clone -q /data/work /data/new && cd /data/new && git remote set-url origin /other && git checkout -q -b land HEAD", expect = "ask" },
@@ -2232,7 +2240,7 @@ fn checkouts_name_their_repository() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(16));
+    expect_that!(corpus.cases().len(), eq(20));
     Ok(())
 }
 
