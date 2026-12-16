@@ -10,6 +10,7 @@ use super::parse;
 use super::state::{Outcomes, State, Value};
 use super::walk::Walker;
 use super::words::Mode;
+use crate::request::Dialect;
 
 /// How deeply variable values may refer to further expressions.
 const MAX_INDIRECTION: u32 = 8;
@@ -196,6 +197,15 @@ impl Walker<'_, '_> {
                             &mut state,
                             "an arithmetic comparison of a value that is not known",
                         ),
+                    }
+                }
+                if self.dialect == Dialect::Zsh
+                    && matches!(predicate, BinaryPredicate::StringMatchesRegex)
+                {
+                    // A match sets zsh's `MATCH` family, which the walk cannot tell from a
+                    // failed one inside a longer condition.
+                    for name in ["MATCH", "MBEGIN", "MEND", "match", "mbegin", "mend"] {
+                        state.set_var(name, Value::Unknown);
                     }
                 }
                 Outcomes::both(vec![state])

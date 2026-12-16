@@ -799,9 +799,9 @@ fn a_child_shell_starts_where_pwd_says() -> Result<()> {
 fn hidden_code_is_opaque() -> Result<()> {
     assert_decisions(&[
         ("export FOO=1; ls", Unknown),
-        // The shell may read `FOO` for itself, while `CDPATH` is not in the environment and
-        // the walk reads it as the shell does.
-        ("FOO=1; ls", Unknown),
+        // No shell reads `FOO` for itself, and `CDPATH` is not in the environment and the walk
+        // reads it as the shell does.
+        ("FOO=1; ls", Allow),
         ("CDPATH=x; ls", Allow),
         // A temporary assignment reaches only the function's own programs.
         ("f() { ls; }; CDPATH=x f", Unknown),
@@ -850,7 +850,8 @@ fn plain_variables_stay_in_the_shell() -> Result<()> {
         ("x=1; ls", Allow),
         ("export x=1; ls", Unknown),
         ("PATH=/w; ls", Unknown),
-        ("X=1; ls", Unknown),
+        ("X=1; ls", Allow),
+        ("PS4=x; ls", Unknown),
         ("path=/w; ls", Unknown),
     ])?;
     Ok(())
@@ -3085,6 +3086,60 @@ fn a_failed_special_builtin_redirection_ends_sh() -> Result<()> {
             "for {command:?} in {dialect:?}"
         );
     }
+    Ok(())
+}
+
+/// A variable the command does not export reaches no program, unless the shell reads it for
+/// itself, as bash reads `BASH_ENV`, sh `ENV` and zsh `STTY`, or `set -a` exports it.
+#[gtest]
+fn upper_case_variables_stay_in_the_shell() -> Result<()> {
+    let policy = policy()?;
+    let decide = |command: &str, dialect: Dialect| {
+        let request = Request {
+            action: shell(command, &[dialect]),
+            context: context(),
+        };
+        outcome(&hellnah_engine::decide(&policy, &request, &OneFile))
+    };
+    for (dialect, special) in [
+        (Dialect::Bash, "BASH_ENV"),
+        (Dialect::Sh, "ENV"),
+        (Dialect::Zsh, "STTY"),
+    ] {
+        for (command, expected) in [
+            ("S=/tmp/x; ls".to_owned(), Allow),
+            ("OUT=/tmp/x && ls".to_owned(), Allow),
+            ("PSQL_HOST=db HISTORY_FILE=h; ls".to_owned(), Allow),
+            ("export S=/tmp/x; ls".to_owned(), Unknown),
+            ("set -a; S=x; ls".to_owned(), Unknown),
+            ("PS4='$(id)'; set -x; ls".to_owned(), Unknown),
+            (format!("{special}=/tmp/x; ls"), Unknown),
+        ] {
+            expect_that!(
+                decide(&command, dialect.clone()),
+                eq(expected),
+                "for {command:?} in {dialect:?}"
+            );
+        }
+    }
+    // A match sets the variables it reports in, whatever the command assigned before.
+    expect_that!(decide("[[ $v =~ ^v ]] && ls", Dialect::Bash), eq(Allow));
+    expect_that!(
+        decide("MATCH=build; rm -rf \"$MATCH\"", Dialect::Zsh),
+        eq(Defer)
+    );
+    expect_that!(
+        decide("MATCH=build; [[ b =~ . ]]; rm -rf \"$MATCH\"", Dialect::Zsh),
+        eq(Unknown)
+    );
+    // bash never sets it.
+    expect_that!(
+        decide(
+            "MATCH=build; [[ $MATCH =~ . ]] && rm -rf \"$MATCH\"",
+            Dialect::Bash
+        ),
+        eq(Defer)
+    );
     Ok(())
 }
 

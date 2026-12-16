@@ -31,6 +31,45 @@ const LOWER_CASE_SPECIALS: &str = "\
     userdirs usergroups watch widgets zsh_directory_name_functions zsh_eval_context \
     zsh_scheduled_events zshaddhistory_functions zshexit_functions";
 
+/// The variables with names in upper case that bash, POSIX sh or zsh reads for itself, from
+/// their manuals, beside the families [`UPPER_CASE_PREFIXES`] names. bash reads `BASH_ENV` and
+/// `PS4`, POSIX sh `ENV`, and zsh runs `STTY` before every command and `READNULLCMD` for a lone
+/// redirection.
+const UPPER_CASE_SPECIALS: &str = "\
+    ARGC BASH BASHOPTS BASHPID BAUD CHILD_MAX COLUMNS COMPREPLY COPROC CPUTYPE \
+    CORRECT_IGNORE CORRECT_IGNORE_FILE DIRSTACK DIRSTACKSIZE EGID EMACS ENV EPOCHREALTIME \
+    EPOCHSECONDS ERRNO EUID EXECIGNORE FCEDIT FIGNORE FPATH FUNCNAME FUNCNEST GID GLOBIGNORE \
+    GLOBSORT GROUPS HISTCHARS HISTCMD HISTCONTROL HISTFILE HISTFILESIZE HISTIGNORE \
+    HISTORY_IGNORE HISTSIZE HISTTIMEFORMAT HOST HOSTFILE HOSTNAME HOSTTYPE IGNOREEOF INPUTRC \
+    INSIDE_EMACS KEYBOARD_HACK KEYTIMEOUT LANG LANGUAGE LINENO LINES LISTMAX LOGCHECK LOGNAME \
+    MACHTYPE MAIL MAILCHECK MAILPATH MANPATH MAPFILE MODULE_PATH NULLCMD OPTARG OPTERR OPTIND \
+    OSTYPE PIPESTATUS POSIXLY_CORRECT POSTEDIT PPID PROMPT PROMPT2 PROMPT3 PROMPT4 \
+    PROMPT_COMMAND PROMPT_DIRTRIM PS0 PS1 PS2 PS3 PS4 PSVAR RANDOM READNULLCMD REPLY \
+    REPORTMEMORY REPORTTIME RPROMPT RPROMPT2 RPS1 RPS2 SAVEHIST SECONDS SHELL SHELLOPTS SHLVL \
+    SPROMPT SRANDOM STTY TERM TERMINFO TERMINFO_DIRS TIMEFMT TIMEFORMAT TMOUT TMPDIR TMPPREFIX \
+    TMPSUFFIX TTY TTYIDLE UID USERNAME VENDOR WATCH WATCHFMT WORDCHARS ZBEEP ZDOTDIR";
+
+/// The families of upper-case variables bash or zsh reads for itself, by the start of their
+/// names, as `BASH_ENV` and `LC_ALL`.
+const UPPER_CASE_PREFIXES: &[&str] = &[
+    "BASH_",
+    "COMP_",
+    "LC_",
+    "READLINE_",
+    "TRY_BLOCK_",
+    "ZLE_",
+    "ZSH_",
+];
+
+fn is_upper_case_special(name: &str) -> bool {
+    UPPER_CASE_SPECIALS
+        .split_whitespace()
+        .any(|special| special == name)
+        || UPPER_CASE_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+}
+
 /// Returns whether the walk reads a variable as the shell does.
 fn is_followed(name: &str) -> bool {
     matches!(name, "CDPATH" | "HOME" | "IFS" | "OLDPWD" | "PATH" | "PWD")
@@ -43,14 +82,10 @@ fn is_lower_case_special(name: &str) -> bool {
 }
 
 /// Returns whether the shell may read a variable for itself in a way the walk does not follow,
-/// as it reads `PS4` or zsh's `path`.
-///
-/// Every name with an upper-case letter may be one, except those the walk reads as the shell
-/// does.
+/// as it reads `PS4` or zsh's `path`; any other variable it leaves to the programs it exports
+/// it to.
 fn may_be_special(name: &str) -> bool {
-    !is_followed(name)
-        && (name.chars().any(|character| character.is_ascii_uppercase())
-            || is_lower_case_special(name))
+    !is_followed(name) && (is_upper_case_special(name) || is_lower_case_special(name))
 }
 
 /// Returns whether a variable set before a program's name may change how the shell finds or
