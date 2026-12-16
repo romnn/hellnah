@@ -910,11 +910,10 @@ impl Walker<'_, '_> {
         let lookup = path_git.as_ref().unwrap_or(&program.identity);
         let published = self.place_published(&state, &behavior.published, unplain.is_empty());
         let probe = self.repository_lookup(&state, repository, lookup);
-        let revision = behavior
-            .revision
-            .as_ref()
-            .filter(|_| vouched && unplain.is_empty());
-        self.settle_revision(&state, revision, probe.as_ref(), &mut facts, &mut specs);
+        let trusted = probe.as_ref().filter(|_| vouched && unplain.is_empty());
+        if let Some(revision) = &behavior.revision {
+            self.settle_revision(&state, revision, trusted, &mut facts, &mut specs);
+        }
         let effects = self.resolve_all(&state, &specs);
         let changes_repositories = self.changes_repositories(
             &state,
@@ -966,25 +965,23 @@ impl Walker<'_, '_> {
         ProgramRun::new(state, behavior.stdout, &made, clone)
     }
 
-    /// Settles a `git checkout` of one word that may be a revision or a pathspec, for the git
-    /// a model describes, where the repository shows git reads it as a revision: then it
-    /// switches branches, which keeps every change, and names no path.
+    /// Settles a `git checkout` of one word that may be a revision or a pathspec: where the
+    /// repository the `probe` of a git the model describes reaches shows git reads it as a
+    /// revision, it switches branches, which keeps every change, and names no path; otherwise
+    /// the word has its effect as a path.
     fn settle_revision(
         &self,
         state: &State,
-        revision: Option<&Revision>,
+        revision: &Revision,
         probe: Option<&Probe>,
         facts: &mut [(&'static str, Truth)],
         specs: &mut Vec<EffectSpec>,
     ) {
-        let (Some(revision), Some(probe)) = (revision, probe) else {
-            return;
-        };
-        let switches = self
-            .view(state)
-            .checkout(probe, &revision.name)
+        let switches = probe
+            .and_then(|probe| self.view(state).checkout(probe, &revision.name))
             .is_some_and(|found| switches(revision, &found));
         if !switches {
+            specs.push(revision.effect.clone());
             return;
         }
         for (name, truth) in facts {
@@ -992,7 +989,6 @@ impl Walker<'_, '_> {
                 *truth = Truth::No;
             }
         }
-        specs.retain(|spec| spec.path != revision.path);
     }
 
     /// Returns the checkout a `git clone` makes, with the github.com repository it takes from

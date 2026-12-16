@@ -44,65 +44,72 @@ pub struct PushState {
 /// repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckoutState {
-    /// Whether git resolves NAME as a revision.
+    /// Whether NAME is a ref under one of the names git tries for it.
     pub(crate) revision: bool,
-    /// The value of `checkout.guess`, unless it is unset.
-    pub(crate) guess: Option<String>,
-    /// Whether a remote whose only fetch mapping is the one `git clone` sets has a
-    /// remote-tracking branch NAME, from which git guesses a new branch.
+    /// Whether `checkout.guess` turns guessing on or off, unless it is unset.
+    pub(crate) guess: Option<bool>,
+    /// Whether the remotes' fetch mappings give NAME exactly one remote-tracking branch that is
+    /// there, from which git makes a new branch NAME.
     pub(crate) tracked: bool,
 }
 
 impl CheckoutState {
-    /// Reads what a checkout of `name` finds in a repository's settings and refs, given
-    /// whether git resolves `name` as a revision.
+    /// Reads what a checkout of `name` finds in a repository's fetch mappings, `config`, and
+    /// its refs, of which `refs` holds at least those named after `name`.
     pub(crate) fn read(
         name: &str,
-        revision: bool,
         config: &[(String, String)],
         refs: &[String],
+        guess: Option<bool>,
     ) -> Self {
+        let there = |name: &String| refs.contains(name);
         let tracked = tracking_refs(name, config)
-            .iter()
-            .any(|tracking| refs.contains(tracking));
-        let guess = config
-            .iter()
-            .filter(|(key, _)| same_setting(key, "checkout.guess"))
-            .map(|(_, value)| value.clone())
-            .next_back();
+            .is_some_and(|tracking| tracking.iter().filter(|name| there(name)).count() == 1);
         Self {
-            revision,
+            revision: revision_refs(name).iter().any(there),
             guess,
             tracked,
         }
     }
 }
 
-/// Returns the remote-tracking branches git may guess a new branch `name` from: those the
-/// remotes' fetch mappings give it, of remotes whose only mapping is the one `git clone` sets,
-/// `+refs/heads/*:refs/remotes/REMOTE/*`.
-fn tracking_refs(name: &str, config: &[(String, String)]) -> Vec<String> {
-    let mut remotes: Vec<&str> = config
-        .iter()
-        .filter_map(|(key, _)| {
-            let rest = key.strip_prefix("remote.")?;
-            Some(rest.rsplit_once('.')?.0)
-        })
-        .collect();
-    remotes.sort_unstable();
-    remotes.dedup();
-    remotes
-        .into_iter()
-        .filter(|remote| {
-            let fetch: Vec<&str> = config
-                .iter()
-                .filter(|(key, _)| same_setting(key, &format!("remote.{remote}.fetch")))
-                .map(|(_, value)| value.as_str())
-                .collect();
-            fetch == [format!("+refs/heads/*:refs/remotes/{remote}/*")]
-        })
-        .map(|remote| format!("refs/remotes/{remote}/{name}"))
-        .collect()
+/// Returns the refs git tries for a revision `name` under `refs/`, as `git checkout` does
+/// before it reads the word as a pathspec.
+fn revision_refs(name: &str) -> [String; 5] {
+    [
+        format!("refs/{name}"),
+        format!("refs/tags/{name}"),
+        format!("refs/heads/{name}"),
+        format!("refs/remotes/{name}"),
+        format!("refs/remotes/{name}/HEAD"),
+    ]
+}
+
+/// Returns the remote-tracking branches the remotes' fetch mappings, `remote.*.fetch` in
+/// `config`, give a branch `name`, or `None` when a mapping is one this does not read: a
+/// mapping of every branch, `refs/heads/*:DESTINATION/*`, and one of a single branch are read.
+fn tracking_refs(name: &str, config: &[(String, String)]) -> Option<Vec<String>> {
+    let branch = format!("refs/heads/{name}");
+    let mut tracking = Vec::new();
+    for (key, mapping) in config {
+        if !key.starts_with("remote.") || !key.to_ascii_lowercase().ends_with(".fetch") {
+            continue;
+        }
+        let mapping = mapping.strip_prefix('+').unwrap_or(mapping);
+        let (source, destination) = mapping.split_once(':')?;
+        match (source.strip_suffix('*'), destination.strip_suffix('*')) {
+            (Some("refs/heads/"), Some(prefix)) if !prefix.contains('*') => {
+                tracking.push(format!("{prefix}{name}"));
+            }
+            (None, None) if !source.contains('*') && !destination.contains('*') => {
+                if source == branch {
+                    tracking.push(destination.to_owned());
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(tracking)
 }
 
 /// Returns whether a ref name is plain: no option, glob, escape, space or NUL.
@@ -111,48 +118,43 @@ fn plain(name: &str) -> bool {
 }
 
 /// Asks git what `git checkout NAME` from a probe's directory finds, and gives up at
-/// `deadline`. A name that is no plain ref name, or that may be an abbreviated object name or
-/// name a path in a tree, as `HEAD:src` does, gives no answer.
+/// `deadline`. A name that is no plain ref name gives no answer.
 pub(crate) fn checkout(probe: &Probe, name: &str, deadline: Instant) -> Option<Arc<CheckoutState>> {
-    let abbreviation = name.bytes().all(|byte| byte.is_ascii_hexdigit());
-    if !plain(name) || name.contains(':') || abbreviation {
+    if !plain(name) {
         return None;
     }
-    let revision = match run(probe, &["rev-parse", "--verify", "-q", name], deadline)? {
-        (0, _) => true,
-        (1, _) => false,
-        _ => return None,
-    };
     let config = match run(
         probe,
-        &[
-            "config",
-            "-z",
-            "--get-regexp",
-            r"^remote\..*\.fetch$|^checkout\.guess$",
-        ],
+        &["config", "-z", "--get-regexp", r"^remote\..*\.fetch$"],
         deadline,
     )? {
         (0, output) => settings(&output)?,
         (1, _) => Vec::new(),
         _ => return None,
     };
-    let candidates = tracking_refs(name, &config);
-    let refs = if candidates.is_empty() {
-        Vec::new()
-    } else {
-        let mut args = vec!["for-each-ref", "--format=%(refname)"];
-        args.extend(candidates.iter().map(String::as_str));
-        let output = query(probe, &args, deadline)?;
-        std::str::from_utf8(&output)
-            .ok()?
-            .lines()
-            .map(str::to_owned)
-            .collect()
+    let mut args = vec!["for-each-ref".to_owned(), "--format=%(refname)".to_owned()];
+    args.extend(revision_refs(name));
+    args.extend(tracking_refs(name, &config).unwrap_or_default());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let refs: Vec<String> = std::str::from_utf8(&query(probe, &args, deadline)?)
+        .ok()?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let state = CheckoutState::read(name, &config, &refs, None);
+    if state.revision || !state.tracked {
+        return Some(Arc::new(state));
+    }
+    let guess = match run(
+        probe,
+        &["config", "--type=bool", "--get", "checkout.guess"],
+        deadline,
+    )? {
+        (0, output) => Some(line(&output)? == "true"),
+        (1, _) => None,
+        _ => return None,
     };
-    Some(Arc::new(CheckoutState::read(
-        name, revision, &config, &refs,
-    )))
+    Some(Arc::new(CheckoutState { guess, ..state }))
 }
 
 impl PushState {
@@ -452,8 +454,6 @@ fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<(i32, Vec<u8>)
         .env("GIT_TRACE2", "0")
         .env("GIT_TRACE2_EVENT", "0")
         .env("GIT_TRACE2_PERF", "0")
-        // A partial clone fetches a missing object it looks up.
-        .env("GIT_NO_LAZY_FETCH", "1")
         .args([
             "--no-pager",
             "--no-optional-locks",
@@ -608,9 +608,8 @@ mod tests {
         assert_eq!(unplain, None);
     }
 
-    /// A checkout of a name finds whether git resolves it as a revision, and the remote-tracking
-    /// branch of that name a guess starts from, and gives no answer for a name that may be an
-    /// abbreviated object name or a path in a tree.
+    /// A checkout of a name finds whether a ref git tries for it is there, and the one
+    /// remote-tracking branch a fetch mapping gives it, from which git guesses a new branch.
     #[test]
     fn reads_what_a_checkout_finds() {
         let Some(git) = installed_git() else {
@@ -640,6 +639,7 @@ mod tests {
             "base"
         ]));
         assert!(git_in(&["tag", "v1"]));
+        assert!(git_in(&["branch", "2026"]));
         assert!(git_in(&["remote", "add", "origin", "o"]));
         assert!(git_in(&["update-ref", "refs/remotes/origin/topic", "HEAD"]));
         let at = Probe {
@@ -650,26 +650,33 @@ mod tests {
         };
         let later = Instant::now() + Duration::from_secs(10);
         let found = |name: &str| super::checkout(&at, name, later).map(|state| (*state).clone());
-        let (branch, tag, guessed, absent) =
-            (found("main"), found("v1"), found("topic"), found("nope"));
-        let (abbreviation, tree_path) = (found("deadbeef"), found("HEAD:x"));
-        assert!(git_in(&["config", "checkout.guess", "false"]));
+        let (branch, tag, number, guessed, absent) = (
+            found("main"),
+            found("v1"),
+            found("2026"),
+            found("topic"),
+            found("nope"),
+        );
+        let (head, caret) = (found("HEAD"), found("^main"));
+        assert!(git_in(&["config", "checkout.guess", "off"]));
         let unguessed = found("topic");
         std::fs::remove_dir_all(&root).ok();
-        let state = |revision, guess: Option<&str>, tracked| {
+        let state = |revision, guess, tracked| {
             Some(super::CheckoutState {
                 revision,
-                guess: guess.map(str::to_owned),
+                guess,
                 tracked,
             })
         };
         assert_eq!(branch, state(true, None, false));
         assert_eq!(tag, state(true, None, false));
+        assert_eq!(number, state(true, None, false));
         assert_eq!(guessed, state(false, None, true));
         assert_eq!(absent, state(false, None, false));
-        assert_eq!(unguessed, state(false, Some("false"), true));
-        assert_eq!(abbreviation, None);
-        assert_eq!(tree_path, None);
+        assert_eq!(unguessed, state(false, Some(false), true));
+        // A root ref, which another git call may change, and revision syntax are not read.
+        assert_eq!(head, state(false, None, false));
+        assert_eq!(caret, state(false, None, false));
     }
 
     /// git itself says which repository a directory is in, and a directory outside any, or a

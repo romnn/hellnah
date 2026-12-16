@@ -52,8 +52,9 @@ These programs have their own:
 `kubectl.reads_secrets`, since its model cannot tell what the plugin prints.
 
 `git.discards_changes` of `git checkout NAME`, with `NAME` its only word, is `no` where the
-repository shows that git reads `NAME` as a revision and switches to it: a ref git resolves, or a
-remote-tracking branch git makes a new branch from. Otherwise, and after an earlier step that may
+repository shows that git reads `NAME` as a revision and switches to it: a branch, tag or other ref
+of that name, or the one remote-tracking branch the fetch mappings give it, which git makes a new
+branch from. Otherwise, and after an earlier step that may
 change the refs, such as `git fetch`, it is unknown.
 
 Apart from that checkout, a fact is `no` only where the command itself settles it, whatever the

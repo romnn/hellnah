@@ -368,7 +368,7 @@ impl Filesystem for Fixture {
         self.declared(probe).map(|(_, push)| Arc::clone(push))
     }
 
-    /// A revision is a ref the repository declares under a name git tries for `name`.
+    /// The refs and fetch mappings the repository declares, with `checkout.guess` true or false.
     fn checkout(
         &self,
         probe: &Probe,
@@ -377,21 +377,12 @@ impl Filesystem for Fixture {
     ) -> Option<Arc<CheckoutState>> {
         let (_, push) = self.declared(probe)?;
         let refs: Vec<String> = push.refs.iter().map(|(name, _)| name.clone()).collect();
-        let revision = [
-            name.to_owned(),
-            format!("refs/{name}"),
-            format!("refs/tags/{name}"),
-            format!("refs/heads/{name}"),
-            format!("refs/remotes/{name}"),
-            format!("refs/remotes/{name}/HEAD"),
-        ]
-        .iter()
-        .any(|candidate| refs.contains(candidate));
+        let guess = push.value("checkout.guess").map(|value| value == "true");
         Some(Arc::new(CheckoutState::read(
             name,
-            revision,
             &push.config,
             &refs,
+            guess,
         )))
     }
 

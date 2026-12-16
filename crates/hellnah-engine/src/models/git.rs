@@ -24,10 +24,10 @@ use std::sync::{Arc, LazyLock};
 
 use super::published::{self, Cleanup, Published};
 use super::{
-    Behavior, Child, ChildCwd, Cloned, RepositoryChange, Revision, Shell, Spawn,
+    Behavior, Child, ChildCwd, Cloned, EffectSpec, RepositoryChange, Revision, Shell, Spawn,
     climbs_after_a_name, code, fallback, join, literal,
 };
-use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
+use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
 use crate::truth::Truth;
 
@@ -558,7 +558,7 @@ fn place(
             effect.path = join(directory, &effect.path);
         }
         if let Some(revision) = &mut behavior.revision {
-            revision.path = join(directory, &revision.path);
+            revision.effect.path = join(directory, &revision.effect.path);
         }
         for (_, field) in &mut behavior.published {
             if let Some(Published {
@@ -1017,10 +1017,12 @@ fn checkout(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let no_overlay = parsed.gives("--no-overlay") == Truth::Yes && !parsed.has("overlay");
     let kinds = rewrites(&parsed, no_overlay && from_tree);
     let revision = lone_revision(&parsed, discards);
-    // A word that may be a revision has an effect of unknown kind, as any operand has.
+    // A word that may be a revision has an effect of unknown kind, as any operand has, which
+    // the walk gives a lone one unless the repository shows it is a revision.
+    let unsettled = if revision.is_some() { &[][..] } else { &either };
     let behavior = on_paths(parsed, &paths, kinds).on_each_link(
         EffectKind::Unknown,
-        &either,
+        unsettled,
         Recursion::Unknown,
     );
     (
@@ -1053,8 +1055,14 @@ fn lone_revision(parsed: &Parsed, discards: Truth) -> Option<Revision> {
         } if plain && paths.is_empty() && discards == Truth::Unknown => {
             word.literal().map(|name| Revision {
                 name: name.to_owned(),
-                path: pathspec(word),
                 guess: parsed.switch("guess"),
+                effect: EffectSpec {
+                    kind: EffectKind::Unknown,
+                    path: pathspec(word),
+                    recursion: Recursion::Unknown,
+                    follow: false,
+                    operation: Operation::Any,
+                },
             })
         }
         Operands::Placed { .. } | Operands::Unplaced => None,
@@ -1066,14 +1074,7 @@ fn lone_revision(parsed: &Parsed, discards: Truth) -> Option<Revision> {
 /// remote-tracking branch of that name, which git does unless `--no-guess` or
 /// `checkout.guess` turns it off.
 pub(crate) fn switches(revision: &Revision, state: &CheckoutState) -> bool {
-    let configured = || {
-        state.guess.as_deref().is_none_or(|value| {
-            ["true", "yes", "on", "1"]
-                .iter()
-                .any(|word| value.eq_ignore_ascii_case(word))
-        })
-    };
-    state.revision || (state.tracked && revision.guess.unwrap_or_else(configured))
+    state.revision || (state.tracked && revision.guess.or(state.guess).unwrap_or(true))
 }
 
 /// Returns what a checkout or restore of paths does to them: it writes them from the index, and

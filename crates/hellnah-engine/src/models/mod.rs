@@ -102,10 +102,11 @@ pub(crate) struct Behavior {
 #[derive(Clone, Debug)]
 pub(crate) struct Revision {
     pub(crate) name: String,
-    /// The path the word names as a pathspec, whose effect the walk drops for a revision.
-    pub(crate) path: Arg,
     /// Whether the argv turns `--guess` on or off, which otherwise `checkout.guess` decides.
     pub(crate) guess: Option<bool>,
+    /// The effect on the path the word names as a pathspec, which the call has unless the
+    /// repository shows the word is a revision.
+    pub(crate) effect: EffectSpec,
 }
 
 /// A `git clone`'s source and the directory it makes the new checkout in.
