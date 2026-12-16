@@ -988,44 +988,21 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Returns the checkout a `git clone` or `git init` makes, with what git reports of it, which
-    /// a step before that may have changed git's setup leaves unknown.
+    /// Returns the checkout a `git clone` or `git init` makes, with what git reports of it, unless
+    /// a step before may have changed what git reports of any repository.
     fn made_checkout(
         &self,
         state: &State,
         (cloned, initialized): (Option<Cloned>, Option<Arg>),
         git: &Identity,
     ) -> Option<(AbsPath, Checkout)> {
-        if !self.setup_unchanged(state, git) {
+        // An earlier step may have changed what git gives a new repository, as a `git config`
+        // or a write to a config file or template may.
+        if !self.view(state).repositories_unchanged() {
             return None;
         }
         self.clone_checkout(state, cloned, git)
             .or_else(|| self.init_checkout(state, initialized.as_ref()))
-    }
-
-    /// Returns whether a new repository takes from git's setup what it did when the call was
-    /// decided: the trusted git reads a known user config, and no step before may have changed
-    /// it, as a git call or a change to a user or system config file may.
-    fn setup_unchanged(&self, state: &State, git: &Identity) -> bool {
-        let here = Arg::Literal(".".to_owned());
-        let Some(probe) = self.repository_lookup(state, Some(&here), git) else {
-            return false;
-        };
-        let home = probe.home.as_deref().and_then(AbsPath::parse);
-        let config_home = probe
-            .config_home
-            .as_deref()
-            .and_then(AbsPath::parse)
-            .or_else(|| home.as_ref().map(|home| home.child(".config")));
-        let files: Vec<AbsPath> = [
-            home.map(|home| home.child(".gitconfig")),
-            config_home.map(|config| config.child("git").child("config")),
-            AbsPath::parse("/etc/gitconfig"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        self.view(state).setup_unchanged(&files)
     }
 
     /// Returns the checkout a `git clone` makes, with the remote it gives the source and the
@@ -1049,23 +1026,20 @@ impl Walker<'_, '_> {
         if view.entry_of(&destination) != Some(Entry::Missing) {
             return None;
         }
-        // An earlier step may have changed what the clone reads, such as a URL rewrite.
-        let repository = view.repositories_unchanged().then(|| {
-            cloned.source.literal().and_then(github_url).or_else(|| {
-                let probe = self.repository_lookup(state, Some(&cloned.source), git)?;
-                let source = view.repository(&probe)?;
-                if source.worktree != probe.dir && source.git_dir != probe.dir {
-                    return None;
-                }
-                checkout_repository(
-                    &probe,
-                    |probe| view.repository(probe),
-                    |probe| view.push(probe, &[]),
-                )
-            })
+        let repository = cloned.source.literal().and_then(github_url).or_else(|| {
+            let probe = self.repository_lookup(state, Some(&cloned.source), git)?;
+            let source = view.repository(&probe)?;
+            if source.worktree != probe.dir && source.git_dir != probe.dir {
+                return None;
+            }
+            checkout_repository(
+                &probe,
+                |probe| view.repository(probe),
+                |probe| view.push(probe, &[]),
+            )
         });
         let checkout = Checkout {
-            repository: repository.flatten(),
+            repository,
             remotes: cloned.remote.map(|remote| vec![remote]),
         };
         Some((destination, checkout))

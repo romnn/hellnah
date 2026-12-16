@@ -23,10 +23,10 @@ then forgets, a first commit included.
   directory whose `.git` the snapshot shows absent, since git keeps the config of a repository it
   initializes again and a template may hold remotes; on the path where the init succeeded; at the
   directory git enters, through a symlink to it.
-- Both an init's `[]` and a clone's remote need the setup git gives a new repository to be the one
-  the call was decided on: a trusted git whose user config is known, as the repository lookup
-  needs it, and no earlier step in the command that may change it, as a git or gh call that does
-  more than read or a change to the user or system config file may.
+- Both an init's `[]` and a clone's remote need what git gives a new repository to be what it
+  was when the call was decided: no earlier step in the command may have changed what git reports
+  of any repository, under G7's conditions, since a `git config` or a write to a config file or a
+  template may change it.
 - A clone that ADR 22 lets give its checkout a repository gives it its remote too: the one `-o`
   names, or `origin`, whatever the source's repository is.
 - What an init or a clone gives its checkout holds until a later step that may change it. A commit

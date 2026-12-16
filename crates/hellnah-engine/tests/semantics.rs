@@ -1815,6 +1815,12 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         ("git init -q /t && git -C /t checkout -qb feature", Deny),
         // git enters a directory through a symlink to it.
         ("git init -q /s && git -C /d checkout -qb feature", Deny),
+        ("git init -q /s && git -C /s checkout -qb feature", Deny),
+        // A working directory the walk cannot place changes nothing.
+        (
+            "cd \"$(git rev-parse --show-toplevel)\" && git init -q /t && git -C /t checkout -qb feature",
+            Deny,
+        ),
         // A git the policy does not trust may change anything, and an earlier step may have
         // changed the setup a new repository takes.
         (

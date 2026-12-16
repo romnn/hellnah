@@ -2651,18 +2651,23 @@ const INIT: &[Opt] = &[
 
 /// `git init`, which with only [`INIT`]'s options makes a repository without remotes in the
 /// directory its operand names, or the working directory.
+///
+/// git makes the repository in the directory's `.git`, making the directory on its way if it is
+/// missing, and enters a symlink to the directory, which stays as it was.
 fn init(args: &[Arg]) -> Behavior {
     let parsed = git_parse(args, INIT);
-    let initialized = match parsed.operands().as_slice() {
-        _ if parsed.uncertain() => None,
-        [] => Some(literal(".")),
-        [directory] => Some((*directory).clone()),
-        _ => None,
+    let directory = match parsed.operands().as_slice() {
+        _ if parsed.uncertain() => return fallback(args),
+        [] => literal("."),
+        [directory] => (*directory).clone(),
+        _ => return fallback(args),
     };
+    let repository = join(&directory, &literal(".git"));
     Behavior {
-        initialized,
-        ..fallback(args)
+        initialized: Some(directory.clone()),
+        ..Behavior::nothing()
     }
+    .on_each(EffectKind::Unknown, [&repository], Recursion::Physical)
 }
 
 /// `git clone`, whose other options may run a program, as `--upload-pack` does, or set the

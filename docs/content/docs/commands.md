@@ -225,9 +225,9 @@ A `git init` in the same command gives the checkout it makes `[]`, where it succ
 directory whose `.git` is not there yet, with no option but `-q`, `-b`, `--object-format` and
 `--ref-format`: git keeps the config of a repository it initializes again, and a `--template` may
 hold remotes. A clone in the same command gives its checkout the remote it names the source,
-`origin` or the one `-o` names. Either needs no earlier step in the command to have changed git's
-setup, such as a `git config --global` or a write to `~/.gitconfig`, holds for the directory the
-checkout is in, and lasts until a later step but a commit may change it, so `git init -q -b main && git add . && git commit -qm base &&
+`origin` or the one `-o` names. Either needs that no earlier step in the command may have changed
+what git reports of a repository, such as a `git config --global` or any write, holds for the
+directory the checkout is in, and lasts until a later step but a commit may change it, so `git init -q -b main && git add . && git commit -qm base &&
 git checkout -qb feature` has `[]` on each call after the init, while a `git remote add` or any write
 before the checkout leaves it unknown.
 
