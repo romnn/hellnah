@@ -570,6 +570,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "config" => (config(rest), Vec::new()),
         "log" | "show" => (inspect(rest, &LOG), Vec::new()),
         "diff" => (inspect(rest, &DIFF), Vec::new()),
+        "format-patch" => (format_patch(rest), Vec::new()),
         "status" => (inspect(rest, STATUS), Vec::new()),
         "rev-parse" => (inspect(rest, REV_PARSE), Vec::new()),
         "ls-files" => (inspect(rest, LS_FILES), Vec::new()),
@@ -1551,9 +1552,9 @@ fn branch_changes(parsed: &Parsed) -> (Truth, Truth) {
 }
 
 /// A command that only reads the repository and the files its words name, with the options
-/// `options` lists, none of which writes or runs a program; any other option, a word the parse
-/// cannot place, or a format other than a built-in one, which may verify signatures and so run
-/// gpg, leaves the fallback's effects.
+/// `options` lists, of which only `--output` writes, the file it names; any other option, a word
+/// the parse cannot place, or a format other than a built-in one, which may verify signatures
+/// and so run gpg, leaves the fallback's effects.
 fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
     const FORMATS: &[&str] = &[
         "oneline",
@@ -1573,14 +1574,39 @@ fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
                 .is_none_or(|format| !FORMATS.contains(&format))
         })
     });
-    if parsed.uncertain() || verifies {
+    if parsed.uncertain() {
         return read_with(args, options);
     }
+    if verifies {
+        // git opens each `--output` as it reads the option.
+        return read_with(args, options).on_each(
+            EffectKind::Write,
+            parsed.values("output"),
+            Recursion::No,
+        );
+    }
     let words: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
+    let behavior = Behavior::complete()
+        .on_each(EffectKind::Read, &words, Recursion::No)
+        .on_each(EffectKind::Write, parsed.values("output"), Recursion::No);
     Behavior {
         options: Reading::Known(vec![parsed]),
-        ..Behavior::complete().on_each(EffectKind::Read, &words, Recursion::No)
+        ..behavior
     }
+}
+
+/// `git format-patch`, which writes a file for each commit into the directory the last `-o`
+/// names, unless `--stdout` prints them.
+fn format_patch(args: &[Arg]) -> Behavior {
+    let parsed = git_parse(args, &FORMAT_PATCH);
+    let directory = (!parsed.uncertain() && !parsed.has("stdout"))
+        .then(|| parsed.values("output-directory").last().copied().cloned())
+        .flatten();
+    Behavior {
+        options: Reading::Known(vec![parsed]),
+        ..fallback(args)
+    }
+    .on_each(EffectKind::Write, directory.as_slice(), Recursion::No)
 }
 
 /// `git remote`, which only lists the remotes, with their URLs under `-v`, when it has no other
@@ -1596,7 +1622,8 @@ fn remote(args: &[Arg]) -> Behavior {
     }
 }
 
-/// The options that shape the diffs `git diff`, `git log` and `git show` print.
+/// The options that shape the diffs `git diff`, `git log` and `git show` print, and `--output`,
+/// the file they print them to.
 const DIFF_OPTIONS: &[Opt] = &[
     both('p', "patch", Takes::Nothing),
     short('u', Takes::Nothing),
@@ -1654,6 +1681,7 @@ const DIFF_OPTIONS: &[Opt] = &[
     long("dst-prefix", Takes::Value),
     long("ignore-submodules", Takes::Optional),
     long("submodule", Takes::Optional),
+    long("output", Takes::Value),
 ];
 
 /// The options of `git log` and `git show`: the diff options, and those that pick and print
@@ -1727,6 +1755,47 @@ static DIFF: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         long("no-index", Takes::Nothing),
     ];
     [DIFF_OPTIONS, &own].concat()
+});
+
+/// The options of `git format-patch` agents give: those that name and number the files it
+/// writes, a count such as `-3`, and the diff options but those it spells otherwise, `-p` being
+/// `--no-stat` and `-s` `--signoff` here.
+static FORMAT_PATCH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let own = [
+        both('o', "output-directory", Takes::Value),
+        long("stdout", Takes::Nothing),
+        long("cover-letter", Takes::Nothing),
+        long("no-cover-letter", Takes::Nothing),
+        both('n', "numbered", Takes::Nothing),
+        both('N', "no-numbered", Takes::Nothing),
+        long("start-number", Takes::Value),
+        long("numbered-files", Takes::Nothing),
+        both('k', "keep-subject", Takes::Nothing),
+        both('s', "signoff", Takes::Nothing),
+        both('p', "no-stat", Takes::Nothing),
+        long("subject-prefix", Takes::Value),
+        long("rfc", Takes::Optional),
+        both('v', "reroll-count", Takes::Value),
+        long("to", Takes::Value),
+        long("cc", Takes::Value),
+        long("from", Takes::Optional),
+        long("in-reply-to", Takes::Value),
+        long("thread", Takes::Optional),
+        long("no-thread", Takes::Nothing),
+        long("base", Takes::Value),
+        long("root", Takes::Nothing),
+        long("zero-commit", Takes::Nothing),
+        long("no-merges", Takes::Nothing),
+        long("ignore-if-in-upstream", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing),
+    ];
+    let diff = DIFF_OPTIONS.iter().copied().filter(|option| {
+        !["patch", "no-patch", "quiet", "output"]
+            .iter()
+            .any(|name| option.is(name))
+    });
+    let counts = ('0'..='9').map(|digit| short(digit, Takes::Nothing));
+    own.into_iter().chain(diff).chain(counts).collect()
 });
 
 /// The options of `git status`, whose refresh of the index's stat data is bookkeeping.
