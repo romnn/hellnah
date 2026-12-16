@@ -2154,7 +2154,98 @@ fn a_push_has_one_force() -> Result<()> {
     Ok(())
 }
 
-/// `gh.repo` and `git.repo` are the github.com repository a call requests.
+/// `git.repo` is the github.com repository of the checkout a git call acts on: the one its
+/// remotes name, following a remote that is a local repository, and the one a clone in the same
+/// command takes from its source for the fresh checkout it makes.
+#[gtest]
+fn checkouts_name_their_repository() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        agent_repos = ["owner/helm-schema"]
+
+        [[rule]]
+        command = "git checkout"
+        when = 'git.discards_changes || !(git.repo in agent_repos)'
+        then = "ask"
+
+        [[rule]]
+        command = "git push"
+        when = 'git.repo == "owner/helm-schema"'
+        then = "deny"
+    "#})?;
+    let corpus = CorpusFile::parse(
+        "checkout-repo.toml",
+        indoc! {r#"
+            [[scenario]]
+            cwd = "/h"
+            path = "/usr/bin:/bin"
+            fixture.paths = ["/data/used/", "/data/work/scratch/", "/data/base/"]
+            fixture.executables = ["/usr/bin/git"]
+            fixture.repositories = [
+              { worktree = "/h", config = { "remote.origin.url" = "git@github.com:owner/helm-schema.git" } },
+              { worktree = "/other", config = { "remote.origin.url" = "git@github.com:owner/other.git" } },
+              { worktree = "/fork", config = { "remote.origin.url" = "https://github.com/owner/helm-schema", "remote.upstream.url" = "https://github.com/owner/other" } },
+              { worktree = "/data/work", config = { "remote.github.url" = "git@github.com:owner/helm-schema.git", "remote.origin.url" = "/data/origin" } },
+              { worktree = "/data/origin", config = { "remote.origin.url" = "https://github.com/owner/helm-schema.git" } },
+              { worktree = "/data/mixed", config = { "remote.github.url" = "git@github.com:owner/helm-schema.git", "remote.origin.url" = "/other" } },
+              { worktree = "/data/scratch", config = { "remote.origin.url" = "/data/work/scratch" } },
+              { worktree = "/split", config = { "remote.origin.url" = "https://github.com/owner/helm-schema", "remote.origin.pushurl" = "https://github.com/owner/other" } },
+              { worktree = "/publish", config = { "remote.origin.url" = "https://github.com/owner/helm-schema.git", "url.ssh://git@github.com/.pushInsteadOf" = "https://github.com/" } },
+              { worktree = "/dots", config = { "remote.origin.url" = "/data/base/../origin" } },
+            ]
+            examples = [
+              # One github.com remote, and a local remote that leads to the same repository.
+              { command = "git checkout -q -b land HEAD", expect = "harness" },
+              { command = "git -C /data/work checkout -q -b land HEAD", expect = "harness" },
+              # A rewrite only a push takes leaves the fetch URL as it is.
+              { command = "git checkout -q -b land HEAD", expect = "harness", cwd = "/publish" },
+              # Another repository, two, one a local remote leads to, a path through `..`, which
+              # git resolves after the symlinks before it, and a path that is no repository's own.
+              { command = "git checkout -q -b land HEAD", expect = "ask", cwd = "/dots" },
+              { command = "git checkout -q -b land HEAD", expect = "ask", cwd = "/other" },
+              { command = "git checkout -q -b land HEAD", expect = "ask", cwd = "/fork" },
+              { command = "git checkout -q -b land HEAD", expect = "ask", cwd = "/data/mixed" },
+              { command = "git checkout -q -b land HEAD", expect = "ask", cwd = "/data/scratch" },
+              # A checkout that discards changes, and one after a change to the remotes.
+              { command = "git checkout -- .", expect = "ask" },
+              { command = "git remote set-url origin git@github.com:owner/helm-schema.git && git checkout -q -b land HEAD", expect = "ask", cwd = "/other" },
+              # A clone in the same command passes its source's repository to the fresh
+              # checkout it makes, a local one's or a URL's, but only where it succeeded:
+              # after `;` the checkout may run where the shell started.
+              { command = "git clone -q /data/work /data/work-land && cd /data/work-land && git checkout -q -b land 0f653fb4", expect = "harness" },
+              { command = "git clone -q /data/work /data/work-land; cd /data/work-land; git checkout -q -b land 0f653fb4", expect = "ask" },
+              { command = "git clone -q https://github.com/owner/helm-schema.git /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "harness" },
+              { command = "git clone -q /data/work /data/used; cd /data/used; git checkout -q -b land HEAD", expect = "ask" },
+              # A path through `..` may change anything.
+              { command = "git clone -q /data/base/../work /data/new && git -C /data/new checkout -q -b land HEAD", expect = "ask" },
+              # A step before the clone may have changed what it reads.
+              { command = "git config --file ~/.gitconfig url.https://github.com/owner/other.git.insteadOf https://github.com/owner/helm-schema.git && git clone -q https://github.com/owner/helm-schema.git /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "ask" },
+              { command = "git clone -q /other /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "ask" },
+              { command = "git clone -q --config remote.up.url=x /data/work /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "ask" },
+              { command = "git clone -q /data/work /data/new && cd /data/new && git remote set-url origin /other && git checkout -q -b land HEAD", expect = "ask" },
+              # A push's checkout is the repository its remote fetches from, whatever it pushes
+              # to.
+              { command = "git push origin HEAD:refs/heads/land", expect = "deny", cwd = "/split" },
+            ]
+        "#},
+    )?;
+    for case in corpus.cases() {
+        expect_that!(
+            case.decide(&policy, &case.action).decision,
+            eq(case.expect),
+            "line {}: {:?}",
+            case.line,
+            case.action
+        );
+    }
+    expect_that!(corpus.cases().len(), eq(20));
+    Ok(())
+}
+
+/// `gh.repo` and `git.push_repo` are the github.com repository a call requests.
 /// gh takes a pull request URL, then `--repo`, then `GH_REPO`, then the remote
 /// `gh repo set-default` marked, then `upstream`, `github` or `origin` when it cannot prompt.
 /// Each step here names another repository than the next, so a step out of order changes the
@@ -2173,7 +2264,7 @@ fn calls_name_the_repository_they_request() -> Result<()> {
 
         [[rule]]
         command = "git push"
-        when = 'git.repo == "acme/app"'
+        when = 'git.push_repo == "acme/app"'
         then = "allow"
 
         [[rule]]
@@ -2183,7 +2274,7 @@ fn calls_name_the_repository_they_request() -> Result<()> {
 
         [[rule]]
         command = "git push"
-        when = 'git.repo == "acme/other"'
+        when = 'git.push_repo == "acme/other"'
         then = "deny"
     "#})?;
     // Each worktree's remotes lead gh to the repository its name says, or to none it can be

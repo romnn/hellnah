@@ -23,3 +23,4 @@
 | [19](0019-read-only-comes-from-a-complete-account.md) | `read_only` comes from a complete account, and defaults to unknown |
 | [20](0020-hellnah-decides-the-command-as-written.md) | hellnah decides the command as written, and the sandbox bounds what runs |
 | [21](0021-git-add-and-commit-keep-a-pushs-facts.md) | `git add` and `git commit` keep the repository facts a later step reads |
+| [22](0022-a-checkout-is-the-github-repository-its-remotes-name.md) | A checkout is the github.com repository its remotes name, and a clone passes its source's on |

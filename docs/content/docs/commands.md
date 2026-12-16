@@ -154,10 +154,63 @@ mapping can force it, and `git push origin main:main` names its destination but
 pins nothing. Whether 40 digits are a full id depends on the repository's hash, so without the
 repository a rule that denies an unpinned lease asks.
 
+## The repository a checkout belongs to
+
+`git.repo` is the github.com repository of the checkout a git call acts on, as `owner/name` in
+lowercase, on every git subcommand that has `git.checkout`, `git push` included. It comes from the
+checkout's remotes, read as `git.checkout` is and unknown where it is:
+
+- a remote counts by its fetch URL, its first `url` after the last empty one; its `pushurl` and
+  any `pushInsteadOf` play no part;
+- a plain github.com URL over HTTPS or SSH names that repository, and an absolute path that is a
+  repository's worktree stands for that repository's remotes in turn, so a clone of a local clone
+  still has a name;
+- the name is known only when the remotes name exactly one repository. A fork with `upstream`, a
+  remote on another host or through an SSH alias, an `insteadOf` rewrite, a remote helper, a
+  relative path or one through `..`, a bare repository, or a path inside a repository rather than
+  its own leaves it unknown.
+
+A clone in the same command gives the checkout it makes its source's repository: the one a
+github.com URL names, or the one a local repository's remotes name, read before the clone. That
+holds for a fresh path, with no option but those that pick what it fetches and how much it prints,
+such as `-q`, `-b` and `--depth`, only where the clone succeeded, and until anything else in the
+command changes. So `git clone -q /data/work /data/land && cd /data/land && git checkout -b land HEAD`
+has it, and the same with `;` does not: after a failed clone the checkout runs where the shell is.
+
+A policy can then be looser in the repositories agents work alone:
+
+```toml
+[let]
+agent_repos = ["owner/helm-schema"]
+
+[[rule]]
+command = "git checkout"
+when = 'git.discards_changes || !(git.repo in agent_repos)'
+then = "ask"
+reason = "A checkout switches branches or overwrites uncommitted changes."
+```
+
+Each call reads the remotes as it finds them, so a call that changes them can point any checkout at
+a listed repository for the calls after it. Guard that too:
+
+```toml
+[[rule]]
+command = "git remote"
+when = 'args.exists(a, a in ["add", "set-url", "rename", "remove", "rm"])'
+then = "ask"
+reason = "Remotes decide which repository a checkout belongs to."
+
+[[rule]]
+command = "git"
+when = 'git.config.exists(k, k.startsWith("remote.") || k.startsWith("url."))'
+then = "ask"
+reason = "Remotes decide which repository a checkout belongs to."
+```
+
 ## The repository a call requests
 
-`gh.repo`, on `gh pr merge`, and `git.repo`, on `git push`, are the github.com repository the call
-requests, as `owner/name` in lowercase.
+`gh.repo`, on `gh pr merge`, and `git.push_repo`, on `git push`, are the github.com repository the
+call requests, as `owner/name` in lowercase.
 GitHub may redirect a renamed or transferred repository, and `hellnah` trusts it to. The name is
 known only where the host is surely github.com, so a GitHub Enterprise repository, and any choice
 `hellnah` cannot be sure of, is unknown.

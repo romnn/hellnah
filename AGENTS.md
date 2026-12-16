@@ -25,7 +25,8 @@ hellnah answers for:
 - **G6 Models.** What a model says of a call is what the documented program does with those
   words, and unknown where the words do not settle it.
 - **G7 Repository state.** git's own answer in the snapshot, unknown after a named change or a
-  git or gh call not shown to only read, but for what `git add` and `git commit` keep (ADR 21).
+  git or gh call not shown to only read, but for what `git add` and `git commit` keep (ADR 21)
+  and the repository a clone gives its checkout (ADR 22).
 - **G8 Rules.** Answers combine as documented, an unknown never allows, and a failure denies.
 
 hellnah does not answer for:
