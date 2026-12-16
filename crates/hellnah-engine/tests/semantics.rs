@@ -3132,6 +3132,21 @@ fn upper_case_variables_stay_in_the_shell() -> Result<()> {
         decide("MATCH=build; [[ b =~ . ]]; rm -rf \"$MATCH\"", Dialect::Zsh),
         eq(Unknown)
     );
+    // A failed match leaves it, and bash never sets it.
+    expect_that!(
+        decide(
+            "MATCH=build; [[ b =~ x ]] || rm -rf \"$MATCH\"",
+            Dialect::Zsh
+        ),
+        eq(Defer)
+    );
+    expect_that!(
+        decide(
+            "MATCH=build; [[ $MATCH =~ . ]] && rm -rf \"$MATCH\"",
+            Dialect::Bash
+        ),
+        eq(Defer)
+    );
     Ok(())
 }
 

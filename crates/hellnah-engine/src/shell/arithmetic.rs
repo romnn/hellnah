@@ -10,6 +10,7 @@ use super::parse;
 use super::state::{Outcomes, State, Value};
 use super::walk::Walker;
 use super::words::Mode;
+use crate::request::Dialect;
 
 /// How deeply variable values may refer to further expressions.
 const MAX_INDIRECTION: u32 = 8;
@@ -171,13 +172,6 @@ impl Walker<'_, '_> {
                 Outcomes::both(vec![state])
             }
             ExtendedTestExpr::BinaryTest(predicate, left, right) => {
-                if matches!(predicate, BinaryPredicate::StringMatchesRegex) {
-                    // A match sets zsh's `MATCH` family; bash's `BASH_REMATCH` is an array the
-                    // walk never reads.
-                    for name in ["MATCH", "MBEGIN", "MEND", "match", "mbegin", "mend"] {
-                        state.set_var(name, Value::Unknown);
-                    }
-                }
                 let arithmetic = matches!(
                     predicate,
                     BinaryPredicate::ArithmeticEqualTo
@@ -205,7 +199,18 @@ impl Walker<'_, '_> {
                         ),
                     }
                 }
-                Outcomes::both(vec![state])
+                let mut outcomes = Outcomes::both(vec![state]);
+                if self.dialect == Dialect::Zsh
+                    && matches!(predicate, BinaryPredicate::StringMatchesRegex)
+                {
+                    // A match sets zsh's `MATCH` family; a failed one leaves it.
+                    for matched in &mut outcomes.ok {
+                        for name in ["MATCH", "MBEGIN", "MEND", "match", "mbegin", "mend"] {
+                            matched.set_var(name, Value::Unknown);
+                        }
+                    }
+                }
+                outcomes
             }
         }
     }
