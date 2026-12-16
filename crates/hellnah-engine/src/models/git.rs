@@ -1560,26 +1560,15 @@ fn branch_changes(parsed: &Parsed) -> (Truth, Truth) {
 
 /// A command that only reads the repository and the files its words name, with the options
 /// `options` lists, of which only `--output` writes, the file it names; any other option, a word
-/// the parse cannot place, or a format other than a built-in one, which may verify signatures
-/// and so run gpg, leaves the fallback's effects.
+/// the parse cannot place, or a format that may verify signatures and so run gpg leaves the
+/// fallback's effects.
 fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
-    const FORMATS: &[&str] = &[
-        "oneline",
-        "short",
-        "medium",
-        "full",
-        "fuller",
-        "reference",
-        "email",
-        "raw",
-    ];
     let parsed = git_parse(args, options);
     let verifies = ["format", "pretty"].iter().any(|name| {
-        parsed.values(name).iter().any(|format| {
-            format
-                .literal()
-                .is_none_or(|format| !FORMATS.contains(&format))
-        })
+        parsed
+            .values(name)
+            .iter()
+            .any(|format| format.literal().is_none_or(verifies_signatures))
     });
     if parsed.uncertain() {
         return read_with(args, options);
@@ -1599,6 +1588,41 @@ fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
     Behavior {
         options: Reading::Known(vec![parsed]),
         ..behavior
+    }
+}
+
+/// Returns whether git may verify signatures to print commits in the `--format` or `--pretty`
+/// value `format`.
+///
+/// git reads a value that starts with `format:` or `tformat:`, or that holds a `%`, as a format
+/// string, which verifies signatures only for a `%G` placeholder, with or without a `+`, `-` or
+/// space between. Any other value is a built-in format, which verifies none, or one the
+/// configuration names, which may.
+fn verifies_signatures(format: &str) -> bool {
+    const FORMATS: &[&str] = &[
+        "oneline",
+        "short",
+        "medium",
+        "full",
+        "fuller",
+        "reference",
+        "email",
+        "raw",
+    ];
+    let string = format
+        .strip_prefix("format:")
+        .or_else(|| format.strip_prefix("tformat:"))
+        .or_else(|| format.contains('%').then_some(format));
+    match string {
+        // `%%` is a literal `%`.
+        Some(string) => string.split("%%").any(|text| {
+            text.split('%').skip(1).any(|placeholder| {
+                placeholder
+                    .trim_start_matches(['+', '-', ' '])
+                    .starts_with('G')
+            })
+        }),
+        None => !FORMATS.contains(&format),
     }
 }
 

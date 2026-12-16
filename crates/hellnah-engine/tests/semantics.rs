@@ -1615,6 +1615,7 @@ fn a_variable_set_for_a_reading_git_call_reaches_the_repository() -> Result<()> 
     "#})?;
     for (command, expected) in [
         ("git status && git push", Deny),
+        ("git log --format=%B -1 && git push", Deny),
         ("GIT_PAGER='' git log -1 && git push", Ask),
     ] {
         expect_that!(
@@ -5961,7 +5962,14 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("test -v 'a[$(cmd)]'", Defer),
         ("uniq +1 a b", Defer),
         ("git log --pretty='format:% G?'", Defer),
+        ("git log --format='%h %+GS'", Defer),
+        ("git log --pretty=custom", Defer),
         ("git log --pretty=oneline", Allow),
+        // A format string without a signature placeholder only prints.
+        ("git log --format=%s -1", Allow),
+        ("git log origin/main..HEAD --format='%h %s'", Allow),
+        ("git show --pretty=%B --no-patch", Allow),
+        ("git log --format='tformat:%%G %an'", Allow),
         ("git branch --sort=-committerdate", Allow),
         ("git branch --sort=signature", Defer),
         ("git branch --format='%(refname)'", Defer),
