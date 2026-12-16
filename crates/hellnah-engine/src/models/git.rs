@@ -1637,35 +1637,44 @@ fn format_patch(args: &[Arg]) -> Behavior {
     .on_each(EffectKind::Write, directory.as_slice(), Recursion::No)
 }
 
-/// The options of `git remote` and of the subcommands that only print, `get-url` and `show`.
-/// git refuses one given where it does not belong, which changes nothing either.
-const REMOTE: &[Opt] = &[
-    both('v', "verbose", Takes::Nothing),
-    long("push", Takes::Nothing),
-    long("all", Takes::Nothing),
-    short('n', Takes::Nothing),
-];
-
 /// `git remote`, which only prints the configuration when it lists the remotes, under
 /// `get-url`, and under `show`, unless `show` names a remote without `-n`, which asks it.
+///
+/// git takes `-v` before the subcommand, and hands `git remote --help` to `git help`.
 fn remote(args: &[Arg]) -> Behavior {
-    let parsed = git_parse(args, REMOTE);
-    let operands = parsed.operands();
-    let prints = match operands.split_first() {
-        None => true,
-        Some((command, names)) => match command.literal() {
-            Some("get-url") => true,
-            Some("show") => names.is_empty() || parsed.gives("-n") == Truth::Yes,
-            _ => false,
-        },
+    const GET_URL: &[Opt] = &[long("push", Takes::Nothing), long("all", Takes::Nothing)];
+    const SHOW: &[Opt] = &[short('n', Takes::Nothing)];
+    let verbose = args
+        .iter()
+        .take_while(|arg| {
+            arg.literal().is_some_and(|word| {
+                word == "--verbose"
+                    || word.strip_prefix('-').is_some_and(|letters| {
+                        !letters.is_empty() && letters.bytes().all(|letter| letter == b'v')
+                    })
+            })
+        })
+        .count();
+    let Some((command, words)) = args.get(verbose..).unwrap_or_default().split_first() else {
+        return Behavior::complete();
     };
-    if prints {
-        Behavior {
-            options: Reading::Known(vec![parsed]),
-            ..Behavior::complete()
+    let (parsed, prints) = match command.literal() {
+        Some("get-url") => (git_parse(words, GET_URL), true),
+        Some("show") => {
+            let parsed = git_parse(words, SHOW);
+            let prints = parsed.operands().is_empty() || parsed.gives("-n") == Truth::Yes;
+            (parsed, prints)
         }
+        _ => return fallback(args),
+    };
+    let base = if prints {
+        Behavior::complete()
     } else {
-        read_with(args, REMOTE)
+        fallback(args)
+    };
+    Behavior {
+        options: Reading::Known(vec![parsed]),
+        ..base
     }
 }
 

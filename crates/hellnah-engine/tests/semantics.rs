@@ -5989,6 +5989,7 @@ fn read_only_allows_only_readers() -> Result<()> {
         ),
         ("git remote show", Allow),
         ("git remote show origin", Defer),
+        ("git remote --help", Defer),
         ("git remote show \"$r\" -n", Unknown),
         ("git remote set-url origin /w/b", Defer),
         ("git branch --sort=-committerdate", Allow),
