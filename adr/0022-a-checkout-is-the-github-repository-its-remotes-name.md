@@ -46,7 +46,7 @@ name.
   - until any later change in the command, which leaves it unknown again.
 - The clone's path is a directory the walk can enter, for the same span. The clone's other effects
   stay unknown, as for any word of a call the model does not read, so a source or destination
-  written through `..` changes everything and leaves no name.
+  with `..` after a named directory changes everything and leaves no name.
 
 ## Consequences
 
