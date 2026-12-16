@@ -1636,6 +1636,90 @@ fn a_variable_set_for_a_reading_git_call_reaches_the_repository() -> Result<()> 
     Ok(())
 }
 
+/// `git checkout NAME` with NAME alone switches branches where git resolves NAME as a revision,
+/// or guesses a new branch from a remote-tracking branch of that name, and otherwise reads it as
+/// a pathspec. A revision keeps every change and names no path, even beside a file of its name.
+#[gtest]
+fn a_checkout_of_a_ref_keeps_changes() -> Result<()> {
+    let policy_text = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        paths = ["/w/main", "/w/src/main.rs", "/w/notes"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feature", config = { "remote.origin.url" = "o", "remote.origin.fetch" = "+refs/heads/*:refs/remotes/origin/*", "remote.up.url" = "u", "remote.up.fetch" = "+refs/heads/main:refs/remotes/up/main", "remote.solo.url" = "s", "remote.solo.fetch" = "+refs/heads/release:refs/remotes/solo/release", "remote.pair.url" = "p", "remote.pair.fetch" = "+refs/heads/*:refs/remotes/pair/*" }, refs = ["refs/heads/feature", "refs/heads/main", "refs/tags/v1.0.0", "refs/remotes/origin/topic", "refs/remotes/up/stale", "refs/remotes/solo/release", "refs/remotes/origin/shared", "refs/remotes/pair/shared"] },
+        ]
+
+        [let]
+        kept = ["/w/main", "/w/notes"]
+
+        [[rule]]
+        command = "git checkout"
+        when = "git.discards_changes"
+        then = "ask"
+
+        [[rule]]
+        command = "git checkout"
+        when = "!git.discards_changes"
+        then = "allow"
+
+        [[rule]]
+        command = "git branch"
+        then = "allow"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "inside(kept)"
+        then = "deny"
+    "#};
+    let policy = Policy::parse(policy_text)?;
+    for (command, expected) in [
+        ("git checkout main", Allow),
+        ("git checkout -q feature", Allow),
+        ("git checkout v1.0.0", Allow),
+        ("git -C /w checkout main", Allow),
+        ("git checkout refs/heads/main", Allow),
+        // git makes a local branch from the one remote-tracking branch of that name.
+        ("git checkout topic", Allow),
+        ("git checkout --no-guess topic", Ask),
+        // A single-branch clone maps that branch alone.
+        ("git checkout release", Allow),
+        // A remote-tracking branch no fetch mapping gives that name is no guess, and an older
+        // git reads a name that two remotes track as a pathspec.
+        ("git checkout stale", Ask),
+        ("git checkout shared", Ask),
+        // A path, or a name the repository does not settle.
+        ("git checkout src/main.rs", Ask),
+        ("git checkout notes", Ask),
+        ("git checkout main -- notes", Deny),
+        // `--merge` may merge changes into the switch.
+        ("git checkout --merge main", Ask),
+        // An earlier step may change which refs there are.
+        ("git branch -D main && git checkout main", Ask),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    // A word the repository does not settle may still be a path.
+    let anywhere = Policy::parse(&policy_text.replace("git.discards_changes", "false"))?;
+    for (command, expected) in [
+        ("git checkout main", Allow),
+        ("git checkout notes", Unknown),
+    ] {
+        expect_that!(
+            outcome(&anywhere.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// The shell performs a command's redirections in order and stops at one that fails, so the
 /// path where it failed writes none of those after it.
 #[gtest]

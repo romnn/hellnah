@@ -13,12 +13,12 @@ use crate::execution::{
     Recursion, Run, Stream, Subcommand, Target,
 };
 use crate::fs::{Entry, FsView};
-use crate::models::git::{checkout_repository, github_url};
+use crate::models::git::{checkout_repository, github_url, switches};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::models::{
-    self, Child, ChildCwd, Cloned, EffectSpec, Invocation, Link, RepositoryChange, Shell, Spawn,
-    fallback,
+    self, Child, ChildCwd, Cloned, EffectSpec, Invocation, Link, RepositoryChange, Revision, Shell,
+    Spawn, fallback,
 };
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
@@ -895,7 +895,6 @@ impl Walker<'_, '_> {
         let read_only = behavior.read_only().and(unset);
         facts.push((models::READ_ONLY, read_only));
         let repository_change = behavior.repository_change;
-        let effects = self.resolve_all(&state, &specs);
         let program = Program {
             name: name.to_owned(),
             subcommand: behavior.subcommand.clone(),
@@ -911,6 +910,11 @@ impl Walker<'_, '_> {
         let lookup = path_git.as_ref().unwrap_or(&program.identity);
         let published = self.place_published(&state, &behavior.published, unplain.is_empty());
         let probe = self.repository_lookup(&state, repository, lookup);
+        let trusted = probe.as_ref().filter(|_| vouched && unplain.is_empty());
+        if let Some(revision) = &behavior.revision {
+            self.settle_revision(&state, revision, trusted, &mut facts, &mut specs);
+        }
+        let effects = self.resolve_all(&state, &specs);
         let changes_repositories = self.changes_repositories(
             &state,
             repository_change,
@@ -959,6 +963,32 @@ impl Walker<'_, '_> {
         }
         self.run_children(&mut state, behavior.children, &unplain);
         ProgramRun::new(state, behavior.stdout, &made, clone)
+    }
+
+    /// Settles a `git checkout` of one word that may be a revision or a pathspec: where the
+    /// repository the `probe` of a git the model describes reaches shows git reads it as a
+    /// revision, it switches branches, which keeps every change, and names no path; otherwise
+    /// the word has its effect as a path.
+    fn settle_revision(
+        &self,
+        state: &State,
+        revision: &Revision,
+        probe: Option<&Probe>,
+        facts: &mut [(&'static str, Truth)],
+        specs: &mut Vec<EffectSpec>,
+    ) {
+        let switches = probe
+            .and_then(|probe| self.view(state).checkout(probe, &revision.name))
+            .is_some_and(|found| switches(revision, &found));
+        if !switches {
+            specs.push(revision.effect.clone());
+            return;
+        }
+        for (name, truth) in facts {
+            if *name == "discards_changes" {
+                *truth = Truth::No;
+            }
+        }
     }
 
     /// Returns the checkout a `git clone` makes, with the github.com repository it takes from

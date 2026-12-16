@@ -40,6 +40,142 @@ pub struct PushState {
     pub(crate) id_length: usize,
 }
 
+/// What `git checkout NAME` reads to tell whether NAME is a revision or a pathspec, from one
+/// repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckoutState {
+    /// Whether NAME is a ref under one of the names git tries for it.
+    pub(crate) revision: bool,
+    /// Whether `checkout.guess` turns guessing on or off, unless it is unset.
+    pub(crate) guess: Option<bool>,
+    /// Whether the remotes' fetch mappings give NAME exactly one remote-tracking branch that is
+    /// there, from which git makes a new branch NAME.
+    pub(crate) tracked: bool,
+}
+
+impl CheckoutState {
+    /// Reads what a checkout of `name` finds in a repository's fetch mappings, `config`, and
+    /// its refs, of which `refs` holds at least those named after `name`.
+    pub(crate) fn read(
+        name: &str,
+        config: &[(String, String)],
+        refs: &[String],
+        guess: Option<bool>,
+    ) -> Self {
+        let there = |name: &String| refs.contains(name);
+        let tracked = tracking_refs(name, config)
+            .is_some_and(|tracking| tracking.iter().filter(|name| there(name)).count() == 1);
+        Self {
+            revision: revision_refs(name).iter().any(there),
+            guess,
+            tracked,
+        }
+    }
+}
+
+/// Returns the refs git tries for a revision `name` under `refs/`, as `git checkout` does
+/// before it reads the word as a pathspec: `name` itself when it is a full ref name.
+fn revision_refs(name: &str) -> Vec<String> {
+    let mut refs = vec![
+        format!("refs/{name}"),
+        format!("refs/tags/{name}"),
+        format!("refs/heads/{name}"),
+        format!("refs/remotes/{name}"),
+        format!("refs/remotes/{name}/HEAD"),
+    ];
+    if name.starts_with("refs/") {
+        refs.push(name.to_owned());
+    }
+    refs
+}
+
+/// Returns the remote-tracking branch each remote's fetch mappings, `remote.*.fetch` in
+/// `config`, give a branch `name`: the first mapping that matches it, as git takes. `None`
+/// when a mapping is one this does not read: a mapping of every branch,
+/// `refs/heads/*:DESTINATION/*`, and one of a single branch are read.
+fn tracking_refs(name: &str, config: &[(String, String)]) -> Option<Vec<String>> {
+    let branch = format!("refs/heads/{name}");
+    let mut tracking: Vec<(&str, Option<String>)> = Vec::new();
+    for (key, mapping) in config {
+        let Some(remote) = key
+            .strip_prefix("remote.")
+            .and_then(|rest| rest.strip_suffix(".fetch"))
+        else {
+            continue;
+        };
+        let mapping = mapping.strip_prefix('+').unwrap_or(mapping);
+        let (source, destination) = mapping.split_once(':')?;
+        let mapped = match (source.strip_suffix('*'), destination.strip_suffix('*')) {
+            (Some("refs/heads/"), Some(prefix)) if !prefix.contains('*') => {
+                Some(format!("{prefix}{name}"))
+            }
+            (None, None) if !source.contains('*') && !destination.contains('*') => {
+                (source == branch).then(|| destination.to_owned())
+            }
+            _ => return None,
+        };
+        match tracking.iter_mut().find(|(known, _)| *known == remote) {
+            Some((_, first)) => {
+                if first.is_none() {
+                    *first = mapped;
+                }
+            }
+            None => tracking.push((remote, mapped)),
+        }
+    }
+    Some(
+        tracking
+            .into_iter()
+            .filter_map(|(_, mapped)| mapped)
+            .collect(),
+    )
+}
+
+/// Returns whether a ref name is plain: no option, glob, escape, space or NUL.
+fn plain(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && !name.contains(['*', '?', '[', '\\', ' ', '\0'])
+}
+
+/// Asks git what `git checkout NAME` from a probe's directory finds, and gives up at
+/// `deadline`. A name that is no plain ref name gives no answer.
+pub(crate) fn checkout(probe: &Probe, name: &str, deadline: Instant) -> Option<Arc<CheckoutState>> {
+    if !plain(name) {
+        return None;
+    }
+    let config = match run(
+        probe,
+        &["config", "-z", "--get-regexp", r"^remote\..*\.fetch$"],
+        deadline,
+    )? {
+        (0, output) => settings(&output)?,
+        (1, _) => Vec::new(),
+        _ => return None,
+    };
+    let mut args = vec!["for-each-ref".to_owned(), "--format=%(refname)".to_owned()];
+    args.extend(revision_refs(name));
+    args.extend(tracking_refs(name, &config).unwrap_or_default());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let refs: Vec<String> = std::str::from_utf8(&query(probe, &args, deadline)?)
+        .ok()?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let state = CheckoutState::read(name, &config, &refs, None);
+    if state.revision || !state.tracked {
+        return Some(Arc::new(state));
+    }
+    let guess = match run(
+        probe,
+        &["config", "--type=bool", "--get", "checkout.guess"],
+        deadline,
+    )? {
+        (0, output) => Some(line(&output)? == "true"),
+        (1, _) => None,
+        _ => return None,
+    };
+    Some(Arc::new(CheckoutState { guess, ..state }))
+}
+
 impl PushState {
     /// Returns every value of a setting, in order. git compares section and key names without
     /// regard to case, and a subsection, such as a branch's name, exactly.
@@ -88,6 +224,9 @@ const BUDGET: Duration = Duration::from_secs(1);
 /// A push lookup: where git starts, and the names the push's sources give.
 type PushQuery = (Probe, Vec<String>);
 
+/// A checkout lookup: where git starts, and the name the checkout gives.
+type CheckoutQuery = (Probe, String);
+
 /// The repositories and files a decision has looked up, across every shell reading of its
 /// command, so that each is asked once and all of them within one budget.
 #[derive(Default)]
@@ -95,6 +234,8 @@ pub(crate) struct Lookups {
     answers: RefCell<BTreeMap<Probe, Option<Arc<Repo>>>>,
     /// What a push reads, by probe and the names its sources give.
     pushes: RefCell<BTreeMap<PushQuery, Option<Arc<PushState>>>>,
+    /// What a checkout of a name finds, by probe and name.
+    checkouts: RefCell<BTreeMap<CheckoutQuery, Option<Arc<CheckoutState>>>>,
     /// The text of each file read, by its resolved path.
     texts: RefCell<BTreeMap<AbsPath, Option<Rc<str>>>>,
     /// How many bytes the reads of files have taken.
@@ -130,6 +271,23 @@ impl Lookups {
         }
         let answer = fs.push(probe, names, self.deadline());
         self.pushes.borrow_mut().insert(key, answer.clone());
+        answer
+    }
+
+    /// Returns what `git checkout NAME` from a probe's directory finds, asking `fs` the first
+    /// time.
+    pub(crate) fn checkout(
+        &self,
+        fs: &dyn Filesystem,
+        probe: &Probe,
+        name: &str,
+    ) -> Option<Arc<CheckoutState>> {
+        let key = (probe.clone(), name.to_owned());
+        if let Some(answer) = self.checkouts.borrow().get(&key) {
+            return answer.clone();
+        }
+        let answer = fs.checkout(probe, name, self.deadline());
+        self.checkouts.borrow_mut().insert(key, answer.clone());
         answer
     }
 
@@ -172,12 +330,7 @@ const PUSH_SETTINGS: &str = r"^(push|remote|remotes|branch|url)\.|^submodule\.re
 /// Asks git what a push from a probe's directory reads, with the local refs `names` may stand
 /// for, and gives up at `deadline`. A name that is no plain ref name gives no answer.
 pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option<Arc<PushState>> {
-    let plain = |name: &String| {
-        !name.is_empty()
-            && !name.starts_with('-')
-            && !name.contains(['*', '?', '[', '\\', ' ', '\0'])
-    };
-    if !names.iter().all(plain) {
+    if !names.iter().all(|name| plain(name)) {
         return None;
     }
     let head = match run(probe, &["symbolic-ref", "-q", "HEAD"], deadline)? {
@@ -320,6 +473,8 @@ fn run(probe: &Probe, args: &[&str], deadline: Instant) -> Option<(i32, Vec<u8>)
         .env("GIT_TRACE2", "0")
         .env("GIT_TRACE2_EVENT", "0")
         .env("GIT_TRACE2_PERF", "0")
+        // A partial clone may fetch an object a lookup touches, as listing refs checks them.
+        .env("GIT_NO_LAZY_FETCH", "1")
         .args([
             "--no-pager",
             "--no-optional-locks",
@@ -472,6 +627,102 @@ mod tests {
         assert_eq!(full.refs, tag);
         assert_eq!(short.expect("push state").refs, tag);
         assert_eq!(unplain, None);
+    }
+
+    /// git takes the first fetch mapping of each remote that matches a branch.
+    #[test]
+    fn takes_each_remotes_first_mapping() {
+        let config = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        let two = config(&[
+            (
+                "remote.origin.fetch",
+                "+refs/heads/topic:refs/remotes/origin/review/topic",
+            ),
+            ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+            ("remote.up.fetch", "+refs/heads/main:refs/remotes/up/main"),
+        ]);
+        assert_eq!(
+            super::tracking_refs("topic", &two),
+            Some(vec!["refs/remotes/origin/review/topic".to_owned()])
+        );
+        let odd = config(&[("remote.origin.fetch", "refs/tags/*:refs/tags/*")]);
+        assert_eq!(super::tracking_refs("topic", &odd), None);
+    }
+
+    /// A checkout of a name finds whether a ref git tries for it is there, and the one
+    /// remote-tracking branch a fetch mapping gives it, from which git guesses a new branch.
+    #[test]
+    fn reads_what_a_checkout_finds() {
+        let Some(git) = installed_git() else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("hellnah-checkout-{}", std::process::id()));
+        let text = root.to_string_lossy().into_owned();
+        let git_in = |args: &[&str]| {
+            std::process::Command::new(git.as_str())
+                .args(["-C", &text])
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(git_in(&["init", "-q", "-b", "main"]));
+        assert!(git_in(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "base"
+        ]));
+        assert!(git_in(&["tag", "v1"]));
+        assert!(git_in(&["branch", "2026"]));
+        assert!(git_in(&["remote", "add", "origin", "o"]));
+        assert!(git_in(&["update-ref", "refs/remotes/origin/topic", "HEAD"]));
+        let at = Probe {
+            dir: AbsPath::parse(&root.canonicalize().unwrap().to_string_lossy()).unwrap(),
+            git: git.clone(),
+            home: None,
+            config_home: None,
+        };
+        let later = Instant::now() + Duration::from_secs(10);
+        let found = |name: &str| super::checkout(&at, name, later).map(|state| (*state).clone());
+        let (branch, tag, number, guessed, absent) = (
+            found("main"),
+            found("v1"),
+            found("2026"),
+            found("topic"),
+            found("nope"),
+        );
+        let (head, caret) = (found("HEAD"), found("^main"));
+        assert!(git_in(&["config", "checkout.guess", "off"]));
+        let unguessed = found("topic");
+        std::fs::remove_dir_all(&root).ok();
+        let state = |revision, guess, tracked| {
+            Some(super::CheckoutState {
+                revision,
+                guess,
+                tracked,
+            })
+        };
+        assert_eq!(branch, state(true, None, false));
+        assert_eq!(tag, state(true, None, false));
+        assert_eq!(number, state(true, None, false));
+        assert_eq!(guessed, state(false, None, true));
+        assert_eq!(absent, state(false, None, false));
+        assert_eq!(unguessed, state(false, Some(false), true));
+        // A root ref, which another git call may change, and revision syntax are not read.
+        assert_eq!(head, state(false, None, false));
+        assert_eq!(caret, state(false, None, false));
     }
 
     /// git itself says which repository a directory is in, and a directory outside any, or a

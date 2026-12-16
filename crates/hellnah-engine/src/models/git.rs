@@ -19,15 +19,15 @@ use std::rc::Rc;
 
 use crate::execution::Probe;
 use crate::path::AbsPath;
-use crate::repo::{PushState, Repo};
+use crate::repo::{CheckoutState, PushState, Repo};
 use std::sync::{Arc, LazyLock};
 
 use super::published::{self, Cleanup, Published};
 use super::{
-    Behavior, Child, ChildCwd, Cloned, RepositoryChange, Shell, Spawn, climbs_after_a_name, code,
-    fallback, join, literal,
+    Behavior, Child, ChildCwd, Cloned, EffectSpec, RepositoryChange, Revision, Shell, Spawn,
+    climbs_after_a_name, code, fallback, join, literal,
 };
-use crate::execution::{Arg, EffectKind, Recursion, Stream, Subcommand};
+use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
 use crate::truth::Truth;
 
@@ -557,6 +557,9 @@ fn place(
         for effect in &mut behavior.effects {
             effect.path = join(directory, &effect.path);
         }
+        if let Some(revision) = &mut behavior.revision {
+            revision.effect.path = join(directory, &revision.effect.path);
+        }
         for (_, field) in &mut behavior.published {
             if let Some(Published {
                 source: published::Source::File(path),
@@ -1013,13 +1016,65 @@ fn checkout(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     };
     let no_overlay = parsed.gives("--no-overlay") == Truth::Yes && !parsed.has("overlay");
     let kinds = rewrites(&parsed, no_overlay && from_tree);
-    // A word that may be a revision has an effect of unknown kind, as any operand has.
+    let revision = lone_revision(&parsed, discards);
+    // A word that may be a revision has an effect of unknown kind, as any operand has, which
+    // the walk gives a lone one unless the repository shows it is a revision.
+    let unsettled = if revision.is_some() { &[][..] } else { &either };
     let behavior = on_paths(parsed, &paths, kinds).on_each_link(
         EffectKind::Unknown,
-        &either,
+        unsettled,
         Recursion::Unknown,
     );
-    (behavior, facts)
+    (
+        Behavior {
+            revision,
+            ..behavior
+        },
+        facts,
+    )
+}
+
+/// Returns the word of a checkout whose only operand may be a revision or a pathspec, when the
+/// repository settles which: a revision switches branches, which keeps every change, or makes
+/// git stop.
+///
+/// Under any option but `--quiet`, `--guess` and `--progress` it stays unknown, as `--merge`
+/// may merge changes into the switch.
+fn lone_revision(parsed: &Parsed, discards: Truth) -> Option<Revision> {
+    let plain = parsed.items.iter().all(|item| match item {
+        Item::Flag { option, .. } => ["quiet", "guess", "progress"]
+            .iter()
+            .any(|name| option.is(name)),
+        Item::Operand(_) | Item::EndOfOptions => true,
+    });
+    match operands(parsed) {
+        Operands::Placed {
+            either: Some(word),
+            paths,
+            ..
+        } if plain && paths.is_empty() && discards == Truth::Unknown => {
+            word.literal().map(|name| Revision {
+                name: name.to_owned(),
+                guess: parsed.switch("guess"),
+                effect: EffectSpec {
+                    kind: EffectKind::Unknown,
+                    path: pathspec(word),
+                    recursion: Recursion::Unknown,
+                    follow: false,
+                    operation: Operation::Any,
+                },
+            })
+        }
+        Operands::Placed { .. } | Operands::Unplaced => None,
+    }
+}
+
+/// Returns whether `git checkout NAME`, with NAME its one operand, reads NAME as a revision,
+/// as the repository shows: git resolves it as one, or it guesses a new branch from a
+/// remote-tracking branch of that name, which git does unless `--no-guess` or
+/// `checkout.guess` turns it off.
+pub(crate) fn switches(revision: &Revision, state: &CheckoutState) -> bool {
+    state.revision || (state.tracked && revision.guess.or(state.guess).unwrap_or(true))
 }
 
 /// Returns what a checkout or restore of paths does to them: it writes them from the index, and

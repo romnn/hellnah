@@ -93,6 +93,20 @@ pub(crate) struct Behavior {
     /// The checkout a `git clone` makes, when its words leave the new checkout's remotes as its
     /// source's.
     pub(crate) cloned: Option<Cloned>,
+    /// The one word `git checkout` reads as a revision where git resolves one of that name, and
+    /// as a pathspec otherwise, which leaves whether it discards changes to the repository.
+    pub(crate) revision: Option<Revision>,
+}
+
+/// A word `git checkout` reads as a revision or as a pathspec, whichever the repository makes it.
+#[derive(Clone, Debug)]
+pub(crate) struct Revision {
+    pub(crate) name: String,
+    /// Whether the argv turns `--guess` on or off, which otherwise `checkout.guess` decides.
+    pub(crate) guess: Option<bool>,
+    /// The effect on the path the word names as a pathspec, which the call has unless the
+    /// repository shows the word is a revision.
+    pub(crate) effect: EffectSpec,
 }
 
 /// A `git clone`'s source and the directory it makes the new checkout in.
@@ -142,6 +156,7 @@ impl Behavior {
             published: Vec::new(),
             unread: false,
             cloned: None,
+            revision: None,
         }
     }
 

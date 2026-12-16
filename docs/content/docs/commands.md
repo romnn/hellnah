@@ -51,8 +51,14 @@ These programs have their own:
 `clean.requireForce` decides. A kubectl plugin, such as `kubectl view-secret`, provides no
 `kubectl.reads_secrets`, since its model cannot tell what the plugin prints.
 
-A fact is `no` only where the command itself settles it, whatever the program's configuration says.
-Where configuration can decide it, the fact is unknown.
+`git.discards_changes` of `git checkout NAME`, with `NAME` its only word, is `no` where the
+repository shows that git reads `NAME` as a revision and switches to it: a branch, tag or other ref
+of that name, or the one remote-tracking branch the fetch mappings give it, which git makes a new
+branch from. Otherwise, and after an earlier step that may
+change the refs, such as `git fetch`, it is unknown.
+
+Apart from that checkout, a fact is `no` only where the command itself settles it, whatever the
+program's configuration says. Where configuration can decide it, the fact is unknown.
 
 A rule on any git call can read two lists, which are unknown wherever the command does not settle
 them:

@@ -12,7 +12,7 @@ use std::time::Instant;
 use crate::execution::Probe;
 use crate::path::AbsPath;
 use crate::pattern::{Glob, PathPattern};
-use crate::repo::{self, Lookups, PushState, Repo};
+use crate::repo::{self, CheckoutState, Lookups, PushState, Repo};
 use crate::truth::Truth;
 
 /// What a path names, without following a final symlink.
@@ -71,6 +71,17 @@ pub trait Filesystem {
     ) -> Option<Arc<PushState>> {
         None
     }
+
+    /// Returns what `git checkout NAME` from a git run's directory finds of `name`, giving up
+    /// at `deadline`: unknown unless the filesystem can tell.
+    fn checkout(
+        &self,
+        _probe: &Probe,
+        _name: &str,
+        _deadline: Instant,
+    ) -> Option<Arc<CheckoutState>> {
+        None
+    }
 }
 
 /// The host's filesystem.
@@ -92,6 +103,10 @@ impl Filesystem for RealFilesystem {
 
     fn push(&self, probe: &Probe, names: &[String], deadline: Instant) -> Option<Arc<PushState>> {
         repo::push(probe, names, deadline)
+    }
+
+    fn checkout(&self, probe: &Probe, name: &str, deadline: Instant) -> Option<Arc<CheckoutState>> {
+        repo::checkout(probe, name, deadline)
     }
 
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
@@ -351,6 +366,29 @@ impl Filesystem for Fixture {
     /// Every ref the repository declares, of which the push reads those it needs.
     fn push(&self, probe: &Probe, _names: &[String], _deadline: Instant) -> Option<Arc<PushState>> {
         self.declared(probe).map(|(_, push)| Arc::clone(push))
+    }
+
+    /// The refs and fetch mappings the repository declares, with `checkout.guess` as git reads a
+    /// boolean.
+    fn checkout(
+        &self,
+        probe: &Probe,
+        name: &str,
+        _deadline: Instant,
+    ) -> Option<Arc<CheckoutState>> {
+        let (_, push) = self.declared(probe)?;
+        let refs: Vec<String> = push.refs.iter().map(|(name, _)| name.clone()).collect();
+        let guess = push.value("checkout.guess").map(|value| {
+            ["true", "yes", "on", "1"]
+                .iter()
+                .any(|word| value.eq_ignore_ascii_case(word))
+        });
+        Some(Arc::new(CheckoutState::read(
+            name,
+            &push.config,
+            &refs,
+            guess,
+        )))
     }
 
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
@@ -637,6 +675,15 @@ impl FsView<'_> {
             return None;
         }
         self.lookups.push(self.fs, probe, names)
+    }
+
+    /// Returns what `git checkout NAME` from a git run's directory finds, under the same
+    /// conditions as [`Self::repository`].
+    pub(crate) fn checkout(&self, probe: &Probe, name: &str) -> Option<Arc<CheckoutState>> {
+        if self.changes.reach_repositories() {
+            return None;
+        }
+        self.lookups.checkout(self.fs, probe, name)
     }
 
     /// Returns what a resolved path names, or `None` when that is unknown or changed.
