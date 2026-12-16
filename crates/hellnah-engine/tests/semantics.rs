@@ -1290,6 +1290,11 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
         then = "deny"
 
         [[rule]]
+        command = "git remote"
+        when = 'flag("--push")'
+        then = "deny"
+
+        [[rule]]
         command = "kubectl get"
         when = 'flag("--namespace=prod")'
         then = "deny"
@@ -1329,6 +1334,9 @@ fn a_quoted_unknown_value_keeps_the_subcommand() -> Result<()> {
             Deny,
         ),
         ("gh -R o/a pr merge 1 -d -R o/b", Deny),
+        // git reads `get-url`'s options after its operand too.
+        ("git remote get-url origin --push", Deny),
+        ("git remote get-url origin --all", Defer),
         ("gh -R o/a -R o/b pr merge 1 -d", Deny),
         // `gh pr` takes the repository option before its subcommand too.
         (r#"gh pr -R "$repo" merge 1 -d"#, Deny),
@@ -5974,7 +5982,14 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("git remote -v", Allow),
         ("git remote get-url --push --all origin", Allow),
         ("git remote -v show -n origin", Allow),
+        ("git remote -vv show origin -n", Allow),
+        (
+            "git remote get-url \"$(git config --get branch.feature.remote)\"",
+            Allow,
+        ),
+        ("git remote show", Allow),
         ("git remote show origin", Defer),
+        ("git remote show \"$r\" -n", Unknown),
         ("git remote set-url origin /w/b", Defer),
         ("git branch --sort=-committerdate", Allow),
         ("git branch --sort=signature", Defer),
