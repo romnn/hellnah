@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.6.0
+
 - **A path whose last component is not followed resolves after a change above it (#309).** `rm -f /c/README.md` after `git clone … /c` in the same command named an unknown file, since the clone changed `/c`, so a path rule asked even on a file it does not cover. A step that does not follow a path's last component, such as `rm`, `mkdir` or `ln -sfn`, now names that component whenever the directory above it resolves; a path through a component the clone may have made a symlink stays unknown.
 - **A write in a new repository keeps what its init or clone gave it (#305).** A write after `git init` or `git clone` in the same command, such as `printf … > a.rs`, forgot the new checkout's `git.remotes` and `git.repo`. A change in the checkout's worktree outside its `.git`, judged where it resolves, now keeps them, so the usual fixture, init, write a file, add, commit and check out, has `[]` throughout; a change to its `.git`, to the checkout itself or outside it still forgets them.
 - **`git -c user.name=… -c user.email=…` is read (#304).** A setting on git's command line made the call opaque, since one may name a program such as a pager, so `git -c user.name=t -c user.email=t@t commit` in a fresh repository lost every fact for the steps after it and its own repository lookup. A `-c` that only sets an identity, `user.`, `author.` or `committer.` `name` and `email`, names no program, so it no longer does either; the keys stay in `git.config` for a policy to ask on.
