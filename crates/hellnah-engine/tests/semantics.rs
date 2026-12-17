@@ -6397,6 +6397,9 @@ fn git_message_is_the_whole_message() -> Result<()> {
                 "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.cleanup GIT_CONFIG_VALUE_0=verbatim; git commit -m 'fix: y'",
                 Ask,
             ),
+            // Any other variable may too, whether set for git alone or exported.
+            ("GIT_TERMINAL_PROMPT=0 git commit -m 'fix: y'", Ask),
+            ("export GIT_TERMINAL_PROMPT=0; git commit -m 'fix: y'", Ask),
             // Files, from where `-C` leads and through a link
             ("git commit -F credited", Deny),
             ("git commit --file=plain", Defer),
