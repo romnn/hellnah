@@ -1447,12 +1447,17 @@ impl Walker<'_, '_> {
                         child_state.set_var("OLDPWD", oldpwd);
                     }
                 }
+                let assigned: Vec<(String, Value)> = spawn
+                    .assigned
+                    .iter()
+                    .map(|(name, value)| (name.clone(), Value::Literal(value.clone())))
+                    .collect();
                 self.depth += 1;
                 let path_unknown = self.path_unknown;
                 self.path_unknown |= spawn.own_path;
                 // The child may have failed, which the parent does not see.
                 let after = self
-                    .run_program(child_state, word, args, false, &[], &stdin)
+                    .run_program(child_state, word, args, false, &assigned, &stdin)
                     .failed;
                 self.path_unknown = path_unknown;
                 self.depth -= 1;

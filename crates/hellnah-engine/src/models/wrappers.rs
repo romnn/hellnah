@@ -271,11 +271,15 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
     if empties {
         words.remove(0);
     }
-    let assignments = words
+    // Each `NAME=value` word reaches the command as that assignment before its name would.
+    let assigned: Vec<(String, String)> = words
         .iter()
-        .take_while(|word| word.literal().is_some_and(|text| text.contains('=')))
-        .count();
-    let words = words.get(assignments..).unwrap_or_default();
+        .map_while(|word| {
+            let (name, value) = word.literal()?.split_once('=')?;
+            Some((name.to_owned(), value.to_owned()))
+        })
+        .collect();
+    let words = words.get(assigned.len()..).unwrap_or_default();
     if words.first().is_some_and(|word| word.literal().is_none()) {
         return opaque("env runs a command whose name is not literal");
     }
@@ -293,14 +297,11 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         stdin: stdin.clone(),
         spawn: Spawn {
             cwd,
+            assigned,
             ..Spawn::INHERIT
         },
     }];
-    if assignments > 0
-        || empties
-        || parsed.has("ignore-environment")
-        || !parsed.values("unset").is_empty()
-    {
+    if empties || parsed.has("ignore-environment") || !parsed.values("unset").is_empty() {
         children.push(Child::Opaque("env changes the command's environment"));
     }
     Behavior::wrapper(children)

@@ -68,8 +68,8 @@ mode = "log_only"
   the agent cannot change without being asked, since an allow trusts whatever is there.
 - `log`: an absolute path, or one under `~/`. `hellnah` logs every call it decides while it is
   set, and [log-only mode]({{< ref "log-only.md" >}}) shows what each line holds.
-- `plain_variables`: variables whose assignment, before a program's name or in the shell, changes
-  what no command does, whatever its value. Any other assignment keeps a command from being
+- `plain_variables`: variables whose assignment, before a program's name, by `env` or in the
+  shell, changes what no command does, whatever its value. Any other assignment keeps a command from being
   allowed, since a variable may change which code a program runs. The assignment still reaches
   every fact that reads it, such as `git.env`. The list cannot hold a variable `hellnah` reads
   itself, such as `SHELL` or one starting with `GIT_`, `GH_` or `KUBE`, nor one the shell, the

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`env NAME=value COMMAND` decides as `NAME=value COMMAND` does (#324).** A variable `plain_variables` lists no longer keeps it from an allow, and `git.env` holds what `env` sets.
 - **A throwaway repository keeps `git.remotes == []` across the setup agents do around `git init` (#319).** Clearing the directory first, as `rm -rf $D && mkdir -p $D && cd $D && git init` does, `GIT_AUTHOR_*` and `GIT_COMMITTER_*` on a call, and `git config user.email x` no longer leave it unknown.
 
 ## v0.6.1

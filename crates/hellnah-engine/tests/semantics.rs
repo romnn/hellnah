@@ -345,7 +345,8 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
 
         [fixture]
         executables = [
-          "/usr/bin/cargo", "/usr/bin/cat", "/usr/bin/git", "/usr/bin/ls", "/usr/bin/timeout",
+          "/usr/bin/cargo", "/usr/bin/cat", "/usr/bin/env", "/usr/bin/git", "/usr/bin/ls",
+          "/usr/bin/timeout",
         ]
         paths = ["/w/color.txt"]
 
@@ -390,6 +391,11 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
         ("git status", Allow),
         // git's identity variables leave its facts as they are, but no allow holds.
         ("GIT_AUTHOR_NAME=t git status", Defer),
+        // A variable `env` sets reaches the command as one set before its name would.
+        ("env NO_COLOR=1 git status", Allow),
+        ("env RUST_LOG=debug git status", Ask),
+        ("env FOO=1 git status", Defer),
+        ("env -i NO_COLOR=1 git status", Unknown),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(

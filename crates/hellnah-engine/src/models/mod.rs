@@ -345,6 +345,9 @@ pub(crate) struct Spawn {
     /// Whether the child gets an environment the walk does not know, such as a server's, in
     /// which every variable may hold anything.
     pub(crate) environment_unknown: bool,
+    /// The variables the program sets for the child alone, as `env NAME=value` does, which
+    /// reach it as an assignment before its name does.
+    pub(crate) assigned: Vec<(String, String)>,
 }
 
 impl Spawn {
@@ -353,6 +356,7 @@ impl Spawn {
         cwd: ChildCwd::Inherit,
         own_path: false,
         environment_unknown: false,
+        assigned: Vec::new(),
     };
 }
 

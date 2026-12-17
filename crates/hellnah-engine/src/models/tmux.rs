@@ -699,6 +699,7 @@ fn launched(launch: &Launch, args: &[Arg]) -> Option<Vec<Child>> {
         cwd,
         own_path: true,
         environment_unknown: true,
+        assigned: Vec::new(),
     };
     // tmux's `default-shell` is `$SHELL` unless its configuration says otherwise.
     let shell = if launch.user_shell {
