@@ -70,10 +70,10 @@ them:
   unknown, since it may pass settings too;
 - `git.env`, the variables the command line sets for the call, such as `GIT_AUTHOR_NAME`.
 
-A variable set for a call makes its facts unknown, since it may change what the program does, but
-for git's identity variables, `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_AUTHOR_DATE` and their
-`GIT_COMMITTER_` twins: they name no program, repository or config, so the call keeps its facts.
-Like any variable `plain_variables` does not list, they still keep the call from being allowed.
+git's identity variables, `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_AUTHOR_DATE` and their
+`GIT_COMMITTER_` twins, name no program, repository or config, so a call they are set for keeps
+its facts. Like any variable `plain_variables` does not list, they still keep the call from being
+allowed.
 
 A rule against setting the identity commits carry can then read:
 
