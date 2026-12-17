@@ -859,23 +859,103 @@ fn start(harness: &str) -> Result<std::process::Child> {
 }
 
 /// A hook whose payload never ends denies the call after 5 seconds, before the harness's
-/// timeout, instead of leaving the call to a harness that may let it through.
+/// timeout, instead of leaving the call to a harness that may let it through, and says that a
+/// loaded host may cause that rather than asking for the command. Its decision logs the call
+/// once it ends, as one the hook gave up on.
 #[gtest]
 fn a_hook_that_cannot_finish_denies_in_time() -> Result<()> {
-    let mut child = start("claude")?;
+    let log = fresh_log("timeout/endless.jsonl")?;
+    let policy = policy_with("endless", "claude", "answer", &log)?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .args(["hook", "claude", "--policy"])
+        .arg(&policy)
+        .env("HOME", "/h")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
     let started = std::time::Instant::now();
     let output = {
         // The payload never ends while this end of the pipe stays open.
         let _stdin = child.stdin.take().or_fail()?;
         finish(child, std::time::Duration::from_secs(15))?
     };
-    // The OpenCode and pi shims, the shortest to wait, give up after 10 seconds.
+    // The OpenCode and pi shims, the shortest to wait, give up after 10 seconds, and wait for
+    // the hook's pipes to close, which a decision that runs on must not hold.
     expect_that!(started.elapsed().as_secs(), lt(9));
     expect_that!(output.status.code(), some(eq(0)));
     expect_that!(decision(&output)?, eq("deny"));
+    let answer = String::from_utf8_lossy(&output.stdout).into_owned();
     expect_that!(
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        contains_substring("did not decide within")
+        answer,
+        contains_substring("did not decide within 5 seconds")
+    );
+    expect_that!(answer, not(contains_substring("Report the command")));
+    let line = only_line(&log)?;
+    expect_that!(line.get("decision"), none());
+    expect_that!(line["error"].as_str(), some(contains_substring("payload")));
+    expect_that!(line["timeout"].get("stage"), some(anything()));
+    Ok(())
+}
+
+/// Removes the log at `name` under the test directory, if a run before left one.
+fn fresh_log(name: &str) -> Result<PathBuf> {
+    let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if log.exists() {
+        std::fs::remove_file(&log)?;
+    }
+    Ok(log)
+}
+
+/// Returns the one line a log holds, once a decision that runs on has written it.
+fn only_line(log: &std::path::Path) -> Result<serde_json::Value> {
+    let started = std::time::Instant::now();
+    while !log.exists() && started.elapsed() < std::time::Duration::from_secs(20) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // A second line, if any, would follow at once.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let text = std::fs::read_to_string(log)?;
+    let lines: Vec<&str> = text.lines().collect();
+    verify_that!(lines.len(), eq(1))?;
+    Ok(serde_json::from_str(lines.first().or_fail()?)?)
+}
+
+/// A decision stuck reading its policy is denied at the deadline, and once it goes on it logs
+/// the call with what it decided and how late it was, which `replay` decides again.
+#[cfg(unix)]
+#[gtest]
+fn a_late_decision_logs_what_it_decided() -> Result<()> {
+    let log = fresh_log("timeout/late.jsonl")?;
+    let written = policy_with("late", "claude", "answer", &log)?;
+    let policy = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("timeout/late-policy");
+    std::fs::create_dir_all(policy.parent().or_fail()?)?;
+    if policy.exists() {
+        std::fs::remove_file(&policy)?;
+    }
+    verify_that!(
+        Command::new("mkfifo").arg(&policy).status()?.success(),
+        eq(true)
+    )?;
+    let started = std::time::Instant::now();
+    let output = run(&["hook", "claude"], &policy, &bash_payload("ls"))?;
+    expect_that!(started.elapsed().as_secs(), lt(9));
+    expect_that!(decision(&output)?, eq("deny"));
+    // The decision reads the policy only now, long after the hook gave up on it.
+    std::fs::write(&policy, std::fs::read_to_string(&written)?)?;
+    let line = only_line(&log)?;
+    expect_that!(line["decision"].as_str(), some(anything()));
+    expect_that!(line.get("context"), some(anything()));
+    expect_that!(line["timeout"]["stage"], eq(&serde_json::Value::Null));
+    let replayed = Command::new(env!("CARGO_BIN_EXE_hellnah"))
+        .arg("--policy")
+        .arg(&written)
+        .arg("replay")
+        .arg(&log)
+        .output()?;
+    expect_that!(
+        String::from_utf8_lossy(&replayed.stdout).into_owned(),
+        contains_substring("0 changed, 1 unchanged")
     );
     Ok(())
 }
@@ -1187,7 +1267,7 @@ fn a_broken_rule_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
 /// deadline, as if the hook were not there.
 #[gtest]
 fn a_hang_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
-    let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log-only/hang.jsonl");
+    let log = fresh_log("log-only/hang.jsonl")?;
     let policy = policy_with("hang", "claude", "log_only", &log)?;
     let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
         .args(["hook", "claude", "--policy"])
@@ -1204,6 +1284,7 @@ fn a_hang_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
     };
     expect_that!(output.status.code(), some(eq(0)));
     expect_that!(output.stdout, is_empty());
+    expect_that!(only_line(&log)?.get("timeout"), some(anything()));
     Ok(())
 }
 

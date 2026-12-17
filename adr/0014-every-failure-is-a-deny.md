@@ -16,7 +16,8 @@ Every failure hellnah itself can catch is answered as a deny in the harness's ow
 - the hook decides in a child process of itself, which prints its mode and then its verdict, and
   the hook alone writes the harness's answer;
 - an error, a panic, a crash, an unreadable verdict and an oversized payload are each a deny
-  saying the call was blocked, and so is a child that has not exited 5 seconds after it started;
+  saying the call was blocked, and so is no verdict within 5 seconds of the hook's start, whose
+  decision then logs the call as one the hook gave up on (ADR 27);
 - a policy that fails to load is a deny with the error and how to repair it;
 - the answer is at most 512 bytes and goes out in one `write`, which to a pipe writes all of it or
   fails; an answer that cannot be written exits with status 2 and the reason on stderr, which

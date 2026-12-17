@@ -28,9 +28,9 @@ instead of stopping the call.
 
 The mode comes from the policy, so a call whose settings `hellnah` cannot read, such as a policy
 file that is not valid TOML, is denied, as in any mode. A decision that crashes, or has no answer
-within 5 seconds, after it has read its settings lets the call go on, but may leave no line in the
-log, since the hook stops it before it wrote one. A `hellnah` that cannot run at all is the
-harness's to handle:
+within 5 seconds, after it has read its settings lets the call go on. One that has no answer in time
+still logs the call once it ends, with `timeout`, while a crash leaves no line. A `hellnah` that
+cannot run at all is the harness's to handle:
 
 - **Claude Code** blocks the call, with `"onFailure": "block"`.
 - **Codex** lets the call through.
@@ -64,6 +64,13 @@ One JSON object per call of a tool `hellnah` reads:
 - `session_id` and `tool_use_id`: where to find the call in the session's transcript, such as
   Claude Code's under `~/.claude/projects/`, to see what actually happened. The pi extension
   reports no session, so its `session_id` is `null`.
+- `timeout`: only on a call the decision did not answer within 5 seconds, which the hook denied, or
+  in log-only mode let go on. `stage` is the last step the decision finished in time, `null` for
+  none, and `ms` when it reached each step, in milliseconds since the hook started: `started`,
+  `settings`, `payload`, `call`, `policy` and `decided`. A slow host shows in every step, a slow
+  check in `decided` alone. The line is written when the decision ends, up to 15 seconds after the
+  hook started, and its `decision` is still what `hellnah` decided, so `replay` reads it like any
+  other.
 
 A hook that the harness stops while it writes, such as one past the 10 seconds the OpenCode plugin
 waits, can leave its line unfinished. The next record still starts on a line of its own, unless

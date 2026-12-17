@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A call the hook does not decide within 5 seconds is logged, with how far its decision got (#321).** Its line has `timeout`, with the last step finished in time and when each was reached, and the deny says a busy host or one short of memory can cause it instead of asking for the command.
 - **A throwaway repository keeps `git.remotes == []` across the setup agents do around `git init` (#319).** Clearing the directory first, as `rm -rf $D && mkdir -p $D && cd $D && git init` does, `GIT_AUTHOR_*` and `GIT_COMMITTER_*` on a call, and `git config user.email x` no longer leave it unknown.
 
 ## v0.6.1
