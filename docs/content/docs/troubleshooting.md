@@ -8,13 +8,10 @@ weight: 7
 
 Start with `hellnah explain`, which prints what the policy answers for a command and why: each
 program the command runs, with its facts and the files it touches, and how far it reached each
-rule.
+rule. With the [example policy](https://github.com/romnn/hellnah/blob/main/policy/default.toml):
 
-{{< command "hellnah explain 'gh api repos/o/r/pulls | head -3'" >}}
-
-With the [example policy](https://github.com/romnn/hellnah/blob/main/policy/default.toml):
-
-```text
+```console
+$ hellnah explain 'gh api repos/o/r/pulls | head -3'
 harness
   no rule allows `head -3`
 
@@ -22,12 +19,12 @@ bash and zsh:
   gh api repos/o/r/pulls
     runs /usr/bin/gh
     facts: read_only yes
-    default.toml: rule at line 191 (gh api): then yes, else no
-    default.toml: rule at line 209 (*): then no
+    default.toml: rule at line 209 (gh api): then yes, else no
+    default.toml: rule at line 227 (*): then no
   head -3
     runs /usr/bin/head
     facts: read_only yes
-    default.toml: rule at line 209 (*): then no
+    default.toml: rule at line 227 (*): then no
 ```
 
 `--cwd` and `--workspace` set where the command runs, and `--harness` which shells read it.
