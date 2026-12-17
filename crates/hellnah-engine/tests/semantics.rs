@@ -1927,6 +1927,15 @@ fn a_checkout_names_its_remotes() -> Result<()> {
             Deny,
         ),
         ("git init -q /t && git -C /t checkout -qb feature", Deny),
+        // An identity set for one commit names no program.
+        (
+            "git init -q /t && git -C /t -c user.name=t -c user.email=t@t commit -q --allow-empty -m base && git -C /t checkout -qb feature",
+            Deny,
+        ),
+        (
+            "git init -q /t && git -C /t -c core.pager=less commit -q --allow-empty -m base && git -C /t checkout -qb feature",
+            Ask,
+        ),
         // git enters a directory through a symlink to it.
         ("git init -q /s && git -C /d checkout -qb feature", Deny),
         ("git init -q /s && git -C /s checkout -qb feature", Deny),
@@ -6378,6 +6387,19 @@ fn git_message_is_the_whole_message() -> Result<()> {
             ("git tag -a v1 -m 'feat: x' -m body", Ask),
             ("git tag v1 -m 'Co-authored-by: Codex'", Deny),
             ("git commit --amend -m 'fix: y'", Defer),
+            // An identity on git's command line leaves the message as git cleans it up, and a
+            // setting the command exports may not.
+            (
+                "git -c user.name=t -c user.email=t@t commit -m 'fix: y'",
+                Defer,
+            ),
+            (
+                "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.cleanup GIT_CONFIG_VALUE_0=verbatim; git commit -m 'fix: y'",
+                Ask,
+            ),
+            // Any other variable may too, whether set for git alone or exported.
+            ("GIT_TERMINAL_PROMPT=0 git commit -m 'fix: y'", Ask),
+            ("export GIT_TERMINAL_PROMPT=0; git commit -m 'fix: y'", Ask),
             // Files, from where `-C` leads and through a link
             ("git commit -F credited", Deny),
             ("git commit --file=plain", Defer),

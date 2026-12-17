@@ -900,7 +900,10 @@ impl Walker<'_, '_> {
         // gh looks its repository up with the git its `PATH` finds, and git with itself.
         let path_git = behavior.path_git.then(|| self.path_program(&state, "git"));
         let lookup = path_git.as_ref().unwrap_or(&program.identity);
-        let published = self.place_published(&state, &behavior.published, unplain.is_empty());
+        // A variable the command exported, or set for git alone, may pass git settings, such as
+        // `commit.cleanup`, or point it at other hooks.
+        let plain = unplain.is_empty() && !self.environment_changed(&state);
+        let published = self.place_published(&state, &behavior.published, plain);
         let probe = self.repository_lookup(&state, repository, lookup);
         let trusted = probe.as_ref().filter(|_| vouched && unplain.is_empty());
         if let Some(revision) = &behavior.revision {
