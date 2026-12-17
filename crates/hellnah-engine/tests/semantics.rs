@@ -1908,6 +1908,46 @@ fn a_failed_redirection_opens_none_after_it() -> Result<()> {
     Ok(())
 }
 
+/// A rule on every git call reads the checkout's remotes, which are unknown on a call with no
+/// checkout, such as a clone or a subcommand hellnah does not know.
+#[gtest]
+fn a_rule_on_every_git_call_reads_the_remotes() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        paths = ["/w/.git/", "/data/src/.git/"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main"] },
+          { worktree = "/data/src", head = "refs/heads/main", refs = ["refs/heads/main"] },
+        ]
+
+        [[rule]]
+        command = "git"
+        when = 'git.config.exists(k, k in ["user.name", "user.email"]) && git.remotes != []'
+        then = "ask"
+        reason = "This overrides the git identity."
+    "#})?;
+    for (command, expected) in [
+        (
+            "git init -q /data/fixture && git -C /data/fixture -c user.name=t -c user.email=t@t commit -q --allow-empty -m base",
+            Defer,
+        ),
+        ("git -c user.name=t commit -q -m x", Ask),
+        ("git -c user.name=t ci -m x", Ask),
+        ("git clone -c user.email=t@t /data/src /data/dst", Ask),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A path whose last component a step does not follow names that component wherever the
 /// directory above it is known, even one a clone in the command just filled, while a path through
 /// a component the clone may have made a symlink stays unknown.
