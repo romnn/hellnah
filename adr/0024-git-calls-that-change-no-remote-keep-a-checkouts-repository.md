@@ -24,16 +24,19 @@ alone left every repository unknown.
   anything, as before.
 - After a local change, `git.repo` and `git.remotes` stay what the repository's settings give,
   and every other repository fact stays unknown under G7, as a push's.
-- They also need that no step before changed anything in the repository's worktree or git
-  directory, where its own config and the files it includes from its tree are, nor a file git
-  read settings from, as `git config --list --show-origin` names them, includes among them, under
-  the name git gives and the file it resolves to, nor a directory above one. A step that may
+- They also need that no step before opened anything for output, since a symlink in the tree
+  may lead such an open out of it, changed anything in the repository's worktree or git
+  directory, where its own config and the files it includes from its tree are, or changed a file
+  git read settings from, as `git config --list --show-origin` names them, includes among them,
+  at the file git opens through its symlinks, or a directory above one. A step that may
   change anything, or that the walk cannot place, leaves them unknown.
 - The operands of `switch`, `merge`, `rebase`, `cherry-pick`, `fetch` and `branch` name no path,
-  so they have no path effects; `merge -F` reads its file, a fetch reads the repository its first
-  operand names, which may be a path or a bundle, and `worktree remove` deletes the directory it
-  names when the operand is a path git cannot take for the end of a worktree's, one that is
-  absolute or starts with `./` or `../`.
+  so they have no path effects; `merge -F` reads its file; a fetch reads the local repository or
+  bundle its first operand names, a `file://` URL's path or a word with a `/` and no scheme or
+  `host:` before it, and nothing for a remote's name or another URL; and `worktree remove`
+  deletes the directory it names when the operand is a path git cannot take for the end of a
+  worktree's, one that is absolute or starts with `./` or `../`, and a directory of unknown place
+  otherwise.
 
 ## Consequences
 

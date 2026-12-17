@@ -680,15 +680,36 @@ fn fetch(args: &[Arg]) -> Behavior {
     let Some(behavior) = local(args, FETCH) else {
         return super::unread(args);
     };
-    let source: Vec<Arg> = match &behavior.options {
+    let source = match &behavior.options {
         Reading::Known(readings) => readings
             .first()
-            .and_then(|parsed| parsed.operands().first().map(|&word| word.clone()))
-            .into_iter()
-            .collect(),
-        _ => Vec::new(),
+            .and_then(|parsed| parsed.operands().first().map(|&word| local_source(word))),
+        _ => None,
     };
-    behavior.on_each(EffectKind::Read, &source, Recursion::Unknown)
+    behavior.on_each(
+        EffectKind::Read,
+        source.flatten().as_slice(),
+        Recursion::Unknown,
+    )
+}
+
+/// Returns the local repository or bundle a fetch's source names, as git reads the word: the path
+/// of a `file://` URL, or a word with a `/` and no URL scheme or `host:` before it, or that starts
+/// with `.`; `None` for a remote's name or another URL, and an unknown path for a word of unknown
+/// text.
+fn local_source(word: &Arg) -> Option<Arg> {
+    let Some(text) = word.literal() else {
+        return Some(Arg::unknown());
+    };
+    if let Some(path) = text.strip_prefix("file://") {
+        return Some(literal(&format!("/{}", path.split_once('/')?.1)));
+    }
+    let scheme = text.contains("://");
+    let host = text
+        .split_once(':')
+        .is_some_and(|(before, _)| !before.contains('/'));
+    let path = text.contains('/') || text.starts_with('.');
+    (path && !scheme && !host).then(|| word.clone())
 }
 
 /// `git worktree remove`, which deletes the linked worktree its operand names and changes no
@@ -719,6 +740,12 @@ fn worktree(args: &[Arg]) -> Behavior {
             }
             .on_each(EffectKind::Delete, [&path], Recursion::Physical)
         }
+        // It deletes a worktree, wherever git finds the one whose path ends so.
+        (Some("remove"), [_]) if !parsed.uncertain() => Behavior {
+            options: Reading::Known(vec![parsed]),
+            ..Behavior::nothing()
+        }
+        .on_each(EffectKind::Delete, [&Arg::unknown()], Recursion::Physical),
         _ => fallback(args),
     }
 }

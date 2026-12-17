@@ -724,27 +724,34 @@ impl FsView<'_> {
 
     /// Returns the repository a git run acts on and the settings a push reads there, for the
     /// facts its remotes give. They hold while the command ran no git or gh call that may change
-    /// remotes, changed nothing in the repository's worktree or git directory, where its own
-    /// config and the files it includes from its tree are, and changed no file git reads
-    /// settings from, nor a directory above one.
+    /// remotes, opened nothing for output, changed nothing in the repository's worktree or git
+    /// directory, where its own config and the files it includes from its tree are, and changed
+    /// no file git reads settings from, as git resolves it, nor a directory above one.
     pub(crate) fn remote_settings(&self, probe: &Probe) -> Option<(Arc<Repo>, Arc<PushState>)> {
         let changes = self.changes;
         if changes.everything || changes.repositories == Reach::Any {
             return None;
         }
         let repository = self.lookups.repository(self.fs, probe)?;
+        // git opens each file through its symlinks, a relative one from the top of the worktree.
         let mut files = Vec::new();
         for origin in self.lookups.origins(self.fs, probe)?.iter() {
-            let spelled = AbsPath::parse(origin)
-                .unwrap_or_else(|| repository.worktree.join_lexically(origin));
-            files.push(spelled.clone());
-            files.push(self.resolve(spelled.as_str(), true)?);
+            let spelled = if origin.starts_with('/') {
+                origin.clone()
+            } else {
+                format!("{}/{origin}", repository.worktree)
+            };
+            files.push(self.resolve(&spelled, true)?);
+        }
+        // An open for output records only where it resolved to, which a symlink in the tree may
+        // lead out of.
+        if !changes.written.is_empty() {
+            return None;
         }
         let trees = [&repository.worktree, &repository.git_dir];
         let reached = changes
             .paths
             .keys()
-            .chain(&changes.written)
             .chain(changes.made.keys())
             .any(|changed| {
                 trees
