@@ -26,11 +26,6 @@ such as `curl --netrc` reading `~/.netrc`, are outside what a hook can see.
 - A program that changes a path its words do not name is out of scope, and belongs to the
   sandbox (ADR 20, X1).
 - Retargeting a path between the decision and the run is out of scope, as with every hook.
-- Where a removal succeeds, as `rm -f` with no switch but `-r`, `-R` and `-v` does on a path
-  with no `..` after a name, nothing is at its path or below it, and a `mkdir` that succeeds makes
-  empty directories where nothing was. Both hold until a later step changes something there, which leaves a directory the
-  command made known to be one, and what is in it unknown, or a git call may rewrite a work tree
-  (#319).
 - What the walk records about a path holds by its resolved name. A symlink is the only way two
   names reach one file that hellnah follows. Hard links, case folding, Unicode normalization and
   a directory mounted twice are out of scope (ADR 20, X2).

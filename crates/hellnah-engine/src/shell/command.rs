@@ -965,8 +965,8 @@ impl Walker<'_, '_> {
 
     /// Returns the effects of a program that change what is there, and what is known to be
     /// there where it succeeds: the paths a removal leaves empty and the directories a `mkdir`
-    /// makes, read before the program changes anything. A `mkdir` of a directory that is there
-    /// changes nothing.
+    /// makes, read before the program changes anything. A removal of nothing and a `mkdir` of a
+    /// directory that is there change nothing.
     fn settle_paths(
         &self,
         state: &State,
@@ -979,6 +979,7 @@ impl Walker<'_, '_> {
         for effect in effects {
             if let (true, Place::Exact(path)) = (vouched, &effect.target.object) {
                 match effect.operation {
+                    Operation::Remove if view.entry_of(path) == Some(Entry::Missing) => continue,
                     Operation::Remove => known.removed.push(path.clone()),
                     Operation::MakeDirectory => {
                         let new = view.new_directories(path);

@@ -27,3 +27,4 @@
 | [23](0023-a-checkout-knows-its-remotes-and-an-init-has-none.md) | A checkout knows its remotes, and a repository `git init` makes in the command has none |
 | [24](0024-git-calls-that-change-no-remote-keep-a-checkouts-repository.md) | Git calls that change no remote keep a checkout's repository and remotes |
 | [25](0025-predicted-effects-are-checked-by-replay-under-strace.md) | Predicted effects are checked by replaying the corpus under strace |
+| [26](0026-a-removal-leaves-nothing-and-a-mkdir-an-empty-directory.md) | A removal that succeeds leaves nothing, and a `mkdir` an empty directory |

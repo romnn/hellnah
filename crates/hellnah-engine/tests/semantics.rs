@@ -1753,7 +1753,7 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
 
         [fixture]
         executables = ["/usr/bin/git", "/usr/bin/ln", "/usr/bin/rm"]
-        paths = ["/w/.git/", "/w/sub/", "/w/release.bundle", "/repo-feature/", "/transfer/release.bundle"]
+        paths = ["/w/.git/", "/w/sub/", "/w/config.inc", "/w/release.bundle", "/repo-feature/", "/transfer/release.bundle"]
         repositories = [
           { worktree = "/w", head = "refs/heads/feature", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main", "refs/heads/feature", "refs/remotes/origin/main"] },
         ]
@@ -1989,19 +1989,26 @@ fn a_throwaway_repository_keeps_its_remotes_across_its_setup() -> Result<()> {
         (format!("D=/data/fx && rm -rf $D && mkdir -p $D && cd $D && git init -q -b main && {here}"), Defer),
         (format!("rm -rf /data/fx && mkdir -p /data/fx/state /data/fx/work && cd /data/fx/work && git init -q && {here}"), Defer),
         (format!("rm -rf /data/fx && mkdir -p /data/fx && mkdir -p /data/fx/src && cd /data/fx && git init -q && {here}"), Defer),
+        // Files written after the init are placed in it, so the checkout keeps its `[]`.
+        ("D=/data/fx && rm -rf $D && mkdir -p $D && cd $D && git init -q -b main && echo 'fn a() {}' > a.rs && git add a.rs && git -c user.name=t -c user.email=t@t commit -qm base".to_owned(), Defer),
+        (format!("rm -rf /data/fx && git init -q /data/fx && cd /data/fx && echo x > a.rs && {here}"), Defer),
+        (format!("set -e; mkdir -p /data/new/src; cd /data/new; git init -q -b main; echo x > src/a.rs; {here}"), Defer),
+        (format!("rm -rf /data/fx && mkdir -p /data/fx && cd /data/fx && git init -q && mkdir -p src && echo x > src/a.rs && {here}"), Defer),
+        // A removal of nothing changes nothing, even where it may fail.
+        (format!("S=/data/new; rm -rf $S; mkdir -p $S/state $S/work && cd $S/work && git init -q && {here}"), Defer),
         ("git init -q /data/new && GIT_AUTHOR_NAME=t git -C /data/new commit -q --allow-empty -m b".to_owned(), Defer),
         ("git init -q /data/new && git -C /data/new config user.email t@t && git -C /data/new checkout -qb x".to_owned(), Defer),
         // An init keeps the config of a repository that may still be there.
         (format!("git init -q /data/fx && {old}"), Ask),
         (format!("rm -rf /data/fx; git init -q /data/fx && {old}"), Ask),
+        (format!("rm -rf /data/fx; mkdir -p /data/fx && cd /data/fx && git init -q && {here}"), Ask),
+        (format!("rm -rf /data/fx && mkdir -p /data/fx && cd /data/fx && git init -q && cp -r /data/tpl/. . && {here}"), Ask),
         (format!("rm -ri /data/fx && git init -q /data/fx && {old}"), Ask),
         // Without `-f`, rm may prompt and skip the tree, and a `..` may climb out of a name that
         // is not there.
         (format!("rm -r /data/fx && git init -q /data/fx && {old}"), Ask),
         (format!("rm -rf /data/build/../fx && git init -q /data/fx && {old}"), Ask),
         (format!("rm -rf /data/fx/.git/config && git init -q /data/fx && {old}"), Ask),
-        // A git call may rewrite a work tree without naming a path.
-        (format!("rm -rf /data/fx && git switch -q main && git init -q /data/fx && {old}"), Ask),
         (format!("rm -rf /data/fx && cp -r /data/tpl /data/fx && git init -q /data/fx && {old}"), Ask),
         // A step that may change what git gives a new repository, or the repository itself.
         (format!(r#"echo '[remote "o"]' >> ~/.gitconfig && git init -q /data/new && {new}"#), Ask),
@@ -2012,6 +2019,56 @@ fn a_throwaway_repository_keeps_its_remotes_across_its_setup() -> Result<()> {
     ] {
         expect_that!(
             outcome(&policy.decide_example(&command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
+/// What a successful `mkdir` or removal leaves is known to the steps after it, only where every
+/// path of the walk left it, and a symlink the command makes is still followed.
+#[gtest]
+fn made_directories_are_known_where_every_path_made_them() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/mkdir", "/usr/bin/rm", "/usr/bin/ln", "/usr/bin/cat", "/usr/bin/test"]
+        paths = ["/data/reference/manifest.json", "/data/old/"]
+        links = { "/data/old/lnk" = "/data/reference" }
+
+        [let]
+        manifest = ["/data/reference/manifest.json"]
+
+        [[rule]]
+        command = ["mkdir", "rm", "ln", "cat", "test"]
+        then = "allow"
+
+        [[rule]]
+        access = "read"
+        when = "inside(manifest)"
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        // `inputs` is a directory on one path only, so where the link lands is unknown.
+        (
+            "mkdir -p /data/job && (if test -d /data/reference; then mkdir -p /data/job/inputs; fi) && ln -s /data/reference /data/job/inputs && cat /data/job/inputs/reference/manifest.json",
+            Unknown,
+        ),
+        (
+            "mkdir -p /data/job && ln -s /data/reference /data/job/in && cat /data/job/in/manifest.json",
+            Deny,
+        ),
+        // The removal took the old link with it.
+        (
+            "rm -rf /data/old && mkdir -p /data/old && cat /data/old/lnk/manifest.json",
+            Allow,
+        ),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
             eq(expected),
             "for {command:?}"
         );

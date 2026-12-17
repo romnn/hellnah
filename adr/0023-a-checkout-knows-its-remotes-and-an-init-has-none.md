@@ -20,7 +20,7 @@ then forgets, a first commit included.
 - A `git init` in the command gives the checkout it makes `[]`. This narrows G7 for that fact, at
   that path, and only for a trusted git with no option before the subcommand, an init with at most
   one literal operand and no option but `-q`, `-b`, `--object-format` and `--ref-format`, in a
-  directory whose `.git` is absent, as the snapshot shows it or an earlier removal left it (ADR 7),
+  directory whose `.git` is absent, as the snapshot shows it or an earlier removal left it (ADR 26),
   since git keeps the config of a repository it initializes again and a template may hold
   remotes; on the path where the init succeeded; at the directory git enters, through a symlink
   to it.

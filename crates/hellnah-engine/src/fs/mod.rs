@@ -412,10 +412,8 @@ const MAX_ENTRIES_READ: u32 = 4096;
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Changes {
     everything: bool,
-    /// The changed paths, each with whether a change resolved to it, which alone may have made
-    /// the directories on its way, as `mkdir -p a/b/c` makes `a/b`; a name as written may lead
-    /// elsewhere.
-    paths: BTreeMap<AbsPath, bool>,
+    /// The changed paths, each with what its change left there.
+    paths: BTreeMap<AbsPath, Change>,
     /// Paths an open for output may have written, whose kind it left as it was.
     written: BTreeSet<AbsPath>,
     /// What the command made at paths it changed, which is all that is known there.
@@ -437,6 +435,50 @@ enum Reach {
     Any,
 }
 
+/// What a change left at the path it changed and below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Change {
+    /// Anything, with whether a change resolved to the path, which alone may have made the
+    /// directories on its way, as `mkdir -p a/b/c` makes `a/b`; a name as written may lead
+    /// elsewhere.
+    Unknown { resolved: bool },
+    /// Nothing, where a removal succeeded.
+    Removed,
+    /// A directory a `mkdir` made where nothing was, holding nothing.
+    Directory,
+}
+
+impl Change {
+    /// Returns what is left once something else may have changed the path too.
+    const fn unknown(self) -> Self {
+        Self::Unknown {
+            resolved: self.resolved(),
+        }
+    }
+
+    /// Returns whether a change resolved to the path, and may have made directories on its way.
+    const fn resolved(self) -> bool {
+        match self {
+            Self::Unknown { resolved } => resolved,
+            Self::Directory => true,
+            Self::Removed => false,
+        }
+    }
+}
+
+/// What the changes before a step left at a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Left {
+    /// What the snapshot shows, since no change reached the path.
+    Snapshot,
+    /// Nothing.
+    Nothing,
+    /// An empty directory.
+    Directory,
+    /// Anything.
+    Unknown,
+}
+
 /// Returns whether a change at `path` leaves what git reports of the checkout the command made
 /// at `checkout` as it was: a change in its worktree outside its `.git`, where git keeps the
 /// config of a repository it just made. Any other may change its config or the user's, where a
@@ -455,11 +497,6 @@ enum Made {
     /// The directory a `git clone` or `git init` made a checkout in, with what git reports of
     /// it, which holds until a later change may change it.
     Checkout(Checkout),
-    /// Nothing, at the path or below it, where a removal succeeded.
-    Removed,
-    /// A directory made where nothing was, `empty` while it holds nothing but what the command
-    /// made in it since.
-    Directory { empty: bool },
 }
 
 /// What git reports of a checkout the command made, each `None` where it is unknown.
@@ -475,14 +512,8 @@ impl Made {
     fn entry(&self) -> Entry {
         match self {
             Self::Link(target) => Entry::Symlink(target.clone()),
-            Self::Checkout(_) | Self::Directory { .. } => Entry::Directory,
-            Self::Removed => Entry::Missing,
+            Self::Checkout(_) => Entry::Directory,
         }
-    }
-
-    /// Returns whether it says what is below its path: nothing but what the command made there.
-    const fn empties(&self) -> bool {
-        matches!(self, Self::Removed | Self::Directory { empty: true })
     }
 }
 
@@ -491,7 +522,6 @@ impl Changes {
     pub(crate) fn change_repositories(&mut self) {
         self.repositories = Reach::Any;
         self.forget_clones();
-        self.forget_work_trees();
     }
 
     /// Records that a git call may have changed a repository's refs, `HEAD`, worktrees, branch
@@ -500,17 +530,6 @@ impl Changes {
     /// repository.
     pub(crate) fn change_refs(&mut self) {
         self.repositories = self.repositories.max(Reach::Local);
-        self.forget_work_trees();
-    }
-
-    /// Forgets what the command emptied, which a work tree git rewrites may hold.
-    fn forget_work_trees(&mut self) {
-        self.made.retain(|_, what| !matches!(what, Made::Removed));
-        for what in self.made.values_mut() {
-            if let Made::Directory { empty } = what {
-                *empty = false;
-            }
-        }
     }
 
     /// Records the checkout a clone or init made at `path`, and what git reports of it.
@@ -522,8 +541,7 @@ impl Changes {
 
     /// Forgets the checkouts the command made, whose config any change may have changed.
     fn forget_clones(&mut self) {
-        self.made
-            .retain(|_, made| !matches!(made, Made::Checkout(_)));
+        self.made.retain(|_, made| matches!(made, Made::Link(_)));
     }
 
     /// Returns whether the remotes git reads may be as they were, as far as the steps before
@@ -551,60 +569,75 @@ impl Changes {
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
         self.record_name(path);
-        self.forget_checkouts(path);
+        self.made
+            .retain(|made, what| matches!(what, Made::Link(_)) || keeps_checkout(made, path));
     }
 
     /// Records a change through `path` as written, which changes only what it resolves to: a
     /// checkout keeps what git reports of it unless that place may reach its config.
     pub(crate) fn record_name(&mut self, path: &AbsPath) {
         if !self.everything {
-            self.paths.entry(path.clone()).or_insert(false);
+            self.paths
+                .entry(path.clone())
+                .and_modify(|change| *change = change.unknown())
+                .or_insert(Change::Unknown { resolved: false });
             self.made.retain(|made, what| {
                 matches!(what, Made::Checkout(_)) || !made.is_at_or_below(path)
             });
-            self.forget_emptied(path);
-        }
-    }
-
-    /// Forgets the checkouts whose config a change at `path` may reach.
-    fn forget_checkouts(&mut self, path: &AbsPath) {
-        self.made
-            .retain(|made, what| !matches!(what, Made::Checkout(_)) || keeps_checkout(made, path));
-    }
-
-    /// Forgets what a change at `path` may have put below what the command emptied: a removal
-    /// above it, and that a new directory above it is empty.
-    fn forget_emptied(&mut self, path: &AbsPath) {
-        self.made
-            .retain(|made, what| !matches!(what, Made::Removed) || !path.is_at_or_below(made));
-        for (made, what) in &mut self.made {
-            if let Made::Directory { empty } = what
-                && path.is_at_or_below(made)
-            {
-                *empty = false;
-            }
-        }
-    }
-
-    /// Records that a removal of `path` succeeded: nothing is there or below it.
-    pub(crate) fn remove(&mut self, path: AbsPath) {
-        if !self.everything {
-            self.made.insert(path, Made::Removed);
-        }
-    }
-
-    /// Records a directory a `mkdir` made at `path` where nothing was.
-    pub(crate) fn make_directory(&mut self, path: AbsPath) {
-        if !self.everything {
-            self.made.insert(path, Made::Directory { empty: true });
         }
     }
 
     /// Records a change at `path`, the place it resolved to.
     pub(crate) fn record_resolved(&mut self, path: &AbsPath) {
         self.record(path);
-        if let Some(resolved) = self.paths.get_mut(path) {
-            *resolved = true;
+        if let Some(change) = self.paths.get_mut(path) {
+            *change = Change::Unknown { resolved: true };
+        }
+    }
+
+    /// Records that a removal of `path` succeeded: nothing is there or below it, but what an
+    /// earlier change below it may have left unknown.
+    pub(crate) fn remove(&mut self, path: AbsPath) {
+        if !self.everything {
+            self.paths.retain(|changed, change| {
+                !(changed != &path
+                    && changed.is_at_or_below(&path)
+                    && !matches!(change, Change::Unknown { .. }))
+            });
+            self.paths.insert(path, Change::Removed);
+        }
+    }
+
+    /// Records a directory a `mkdir` made at `path` where nothing was.
+    pub(crate) fn make_directory(&mut self, path: AbsPath) {
+        if !self.everything {
+            self.paths.insert(path, Change::Directory);
+        }
+    }
+
+    /// Returns what the changes left at `path`: what the nearest change at or above it left,
+    /// unless a change at or above it left anything there.
+    fn left(&self, path: &AbsPath) -> Left {
+        if self.everything {
+            return Left::Unknown;
+        }
+        let mut left = Left::Snapshot;
+        let mut current = path.clone();
+        loop {
+            match self.paths.get(&current) {
+                Some(Change::Unknown { .. }) => return Left::Unknown,
+                Some(Change::Directory) if left == Left::Snapshot && current == *path => {
+                    left = Left::Directory;
+                }
+                Some(Change::Removed | Change::Directory) if left == Left::Snapshot => {
+                    left = Left::Nothing;
+                }
+                Some(_) | None => {}
+            }
+            if current == AbsPath::root() {
+                return left;
+            }
+            current = current.parent();
         }
     }
 
@@ -612,14 +645,14 @@ impl Changes {
     fn resolved(&self) -> impl Iterator<Item = &AbsPath> {
         self.paths
             .iter()
-            .filter(|&(_, &resolved)| resolved)
+            .filter(|&(_, change)| change.resolved())
             .map(|(path, _)| path)
     }
 
     /// Records that an open for output may have written `path`.
     pub(crate) fn write(&mut self, path: &AbsPath) {
-        self.forget_checkouts(path);
-        self.forget_emptied(path);
+        self.made
+            .retain(|made, what| matches!(what, Made::Link(_)) || keeps_checkout(made, path));
         if !self.everything {
             self.written.insert(path.clone());
         }
@@ -641,7 +674,8 @@ impl Changes {
         }
     }
 
-    /// Adds the changes another path of the walk made, keeping only what both made.
+    /// Adds the changes another path of the walk made, keeping only what both made, and what
+    /// both left at a path.
     pub(crate) fn merge(&mut self, other: &Self) {
         let made: BTreeMap<AbsPath, Made> = self
             .made
@@ -652,17 +686,24 @@ impl Changes {
         self.repositories = self.repositories.max(other.repositories);
         if other.everything {
             self.record_everything();
-        } else {
-            for (path, &resolved) in &other.paths {
-                if resolved {
-                    self.record_resolved(path);
-                } else {
-                    self.record(path);
-                }
-            }
-            for path in &other.written {
-                self.write(path);
-            }
+        } else if !self.everything {
+            let paths = self
+                .paths
+                .keys()
+                .chain(other.paths.keys())
+                .map(|path| {
+                    let change = match (self.paths.get(path), other.paths.get(path)) {
+                        (Some(mine), Some(theirs)) if mine == theirs => *mine,
+                        (mine, theirs) => Change::Unknown {
+                            resolved: mine.is_some_and(|change| change.resolved())
+                                || theirs.is_some_and(|change| change.resolved()),
+                        },
+                    };
+                    (path.clone(), change)
+                })
+                .collect();
+            self.paths = paths;
+            self.written.extend(other.written.iter().cloned());
             self.made = made;
         }
     }
@@ -725,26 +766,19 @@ impl FsView<'_> {
         Some(names)
     }
 
-    /// Returns what the command made at a path, where that says what is there: what it made at
-    /// the path, or nothing below a removal or a new directory, as far as it made nothing on the
-    /// way between them.
-    fn made_entry(&self, path: &AbsPath) -> Option<Entry> {
-        if let Some(made) = self.changes.made.get(path) {
-            return Some(made.entry());
+    /// Returns what the changes before left at a path, the snapshot's entry where they reached
+    /// none at or above it, or `None` where that is unknown.
+    fn left_entry(&self, path: &AbsPath) -> Option<Entry> {
+        match self.changes.left(path) {
+            Left::Snapshot => self.entry(path),
+            Left::Nothing => Some(Entry::Missing),
+            Left::Directory => Some(Entry::Directory),
+            Left::Unknown => None,
         }
-        let mut above = path.clone();
-        while above != AbsPath::root() {
-            above = above.parent();
-            if let Some(made) = self.changes.made.get(&above) {
-                return made.empties().then_some(Entry::Missing);
-            }
-        }
-        None
     }
 
     /// Returns the directories a `mkdir -p` of `path` makes where it succeeds: the path and those
-    /// above it that are not there, and the empty directory the command made that holds them,
-    /// which holds nothing else after.
+    /// above it that are not there.
     pub(crate) fn new_directories(&self, path: &AbsPath) -> Vec<AbsPath> {
         let mut made = Vec::new();
         let mut current = path.clone();
@@ -752,14 +786,6 @@ impl FsView<'_> {
             let parent = current.parent();
             made.push(current);
             current = parent;
-        }
-        if !made.is_empty()
-            && matches!(
-                self.changes.made.get(&current),
-                Some(Made::Directory { empty: true })
-            )
-        {
-            made.push(current);
         }
         made
     }
@@ -786,7 +812,7 @@ impl FsView<'_> {
     pub(crate) fn made_checkout(&self, path: &AbsPath) -> Option<&Checkout> {
         match self.changes.made.get(path)? {
             Made::Checkout(checkout) => Some(checkout),
-            Made::Link(_) | Made::Removed | Made::Directory { .. } => None,
+            Made::Link(_) => None,
         }
     }
 
@@ -909,20 +935,17 @@ impl FsView<'_> {
                 changed != directory
                     && changed.is_at_or_below(directory)
                     && changed.components().nth(depth).is_none_or(|name| {
-                        self.entry(&directory.child(name))
+                        self.entry_of(&directory.child(name))
                             .is_none_or(|entry| entry == Entry::Missing)
                     })
             })
     }
 
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
-        if let Some(entry) = self.made_entry(path) {
-            return Some(entry);
+        if let Some(made) = self.changes.made.get(path) {
+            return Some(made.entry());
         }
-        if self.changes.path_changed(path) {
-            return None;
-        }
-        let entry = self.entry(path)?;
+        let entry = self.left_entry(path)?;
         // A change below a path the filesystem lacks may have made it on its way, as
         // `mkdir -p a/b/c` makes `a/b`.
         if entry == Entry::Missing
@@ -1004,10 +1027,9 @@ impl FsView<'_> {
                 current = next;
                 continue;
             }
-            let entry = match self.made_entry(&next) {
-                Some(entry) => entry,
-                None if self.changes.path_changed(&next) => return None,
-                None => self.entry(&next)?,
+            let entry = match self.changes.made.get(&next) {
+                Some(made) => made.entry(),
+                None => self.left_entry(&next)?,
             };
             match entry {
                 Entry::Symlink(target) => {
@@ -1288,6 +1310,47 @@ mod tests {
         assert_eq!(view.resolve("/w/link", true), Some(path("/etc")));
         assert_eq!(view.resolve("/w/up/.ssh", false), Some(path("/h/.ssh")));
         assert_eq!(view.resolve("/tmp/../", false), Some(AbsPath::root()));
+    }
+
+    /// A removal that succeeded leaves nothing below its path, and a `mkdir` after it an empty
+    /// directory, whatever was there before.
+    #[test]
+    fn a_removal_leaves_nothing_and_a_mkdir_an_empty_directory() {
+        let fixture = fixture();
+        let mut changes = Changes::default();
+        changes.make_directory(path("/w/n/a"));
+        changes.remove(path("/w/n"));
+        changes.make_directory(path("/w/n"));
+        let work = Cell::new(0);
+        let view = FsView {
+            fs: &fixture,
+            changes: &changes,
+            work: &work,
+            lookups: &crate::repo::Lookups::default(),
+        };
+        assert_eq!(view.entry_of(&path("/w/n")), Some(Entry::Directory));
+        assert_eq!(view.entry_of(&path("/w/n/a")), Some(Entry::Missing));
+    }
+
+    /// Paths of the walk that join keep what a change left only where both left it.
+    #[test]
+    fn a_join_keeps_only_what_both_paths_left() {
+        let fixture = fixture();
+        let mut changes = Changes::default();
+        changes.make_directory(path("/w/n"));
+        let mut other = changes.clone();
+        other.make_directory(path("/w/n/a"));
+        changes.merge(&other);
+        let work = Cell::new(0);
+        let view = FsView {
+            fs: &fixture,
+            changes: &changes,
+            work: &work,
+            lookups: &crate::repo::Lookups::default(),
+        };
+        assert_eq!(view.entry_of(&path("/w/n")), Some(Entry::Directory));
+        assert_eq!(view.entry_of(&path("/w/n/a")), None);
+        assert_eq!(view.entry_of(&path("/w/n/b")), Some(Entry::Missing));
     }
 
     /// A written path keeps its kind and its place in resolution, an absent one may now exist,

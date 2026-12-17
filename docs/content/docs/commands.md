@@ -244,7 +244,8 @@ A clone in the same command gives its checkout the remote it names the source, `
 - **An init's directory** must have no `.git`, since git keeps the config of a repository it
   initializes again. A removal that succeeded clears it, so
   `rm -rf /data/fx && mkdir -p /data/fx && cd /data/fx && git init -q` has `[]` even where
-  `/data/fx` held an older repository, while the same with `;` after the `rm` does not.
+  `/data/fx` held an older repository, while the same with `;` after the `rm` does not, unless
+  nothing was there.
 - **The settings every repository shares** must not have changed before an init: no git or gh
   call that may change remotes, no redirection to a file, no symlink, and no change to a file git
   reads its settings from outside any repository, such as `~/.gitconfig`, or to a directory above
