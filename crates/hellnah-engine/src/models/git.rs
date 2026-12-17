@@ -14,6 +14,7 @@
 use super::options::{
     Item, Leading, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short,
 };
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -482,7 +483,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
         });
     };
     let (command, rest) = dispatched(command, args.get(index..).unwrap_or_default());
-    let rest = rest.as_slice();
+    let rest = &*rest;
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, facts) = run_subcommand(&command, rest);
     behavior.published = message_field(&command, &behavior.options, &globals, stdin);
@@ -511,7 +512,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
 
 /// Returns the subcommand git runs and its words: `git SUBCOMMAND --help …` runs as
 /// `git help SUBCOMMAND …`.
-fn dispatched(command: String, rest: &[Arg]) -> (String, Vec<Arg>) {
+fn dispatched(command: String, rest: &[Arg]) -> (String, Cow<'_, [Arg]>) {
     match rest.split_first() {
         Some((first, after)) if first.literal() == Some("--help") => (
             "help".to_owned(),
@@ -519,7 +520,7 @@ fn dispatched(command: String, rest: &[Arg]) -> (String, Vec<Arg>) {
                 .chain(after.iter().cloned())
                 .collect(),
         ),
-        _ => (command, rest.to_vec()),
+        _ => (command, Cow::Borrowed(rest)),
     }
 }
 
