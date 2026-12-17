@@ -165,6 +165,7 @@ mod tests {
     use super::{DEFER, Payload, answer, requests};
     use crate::Harness;
     use hellnah_engine::{Action, Decision, Dialect, Environment, FileAccess, Verdict};
+    use strum::IntoEnumIterator;
 
     fn payload(tool: &str, input: serde_json::Value) -> Payload {
         Payload {
@@ -266,7 +267,11 @@ mod tests {
             actions(Harness::Pi, "ls", path.clone()),
             file("list", FileAccess::List, "/w/a")
         );
-        let deletion = "*** Begin Patch\n*** Delete File: /w/a\n*** End Patch\n";
+        let deletion = indoc::indoc! {"
+            *** Begin Patch
+            *** Delete File: /w/a
+            *** End Patch
+        "};
         assert_eq!(
             actions(
                 Harness::Opencode,
@@ -335,12 +340,7 @@ mod tests {
     /// policy's name for it, and log-only mode defers.
     #[test]
     fn always_answers() {
-        for decision in [
-            Decision::AlwaysDeny,
-            Decision::AskUser,
-            Decision::Allow,
-            Decision::LetHarnessDecide,
-        ] {
+        for decision in Decision::iter() {
             let verdict = Verdict {
                 decision,
                 reasons: Vec::new(),

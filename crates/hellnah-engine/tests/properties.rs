@@ -153,9 +153,13 @@ proptest! {
     ) {
         let case = case(index, false)?;
         let composed = if before {
-            format!("true\n{}", case.command)
+            indoc::formatdoc!("
+                true
+                {}", case.command)
         } else {
-            format!("{}\ntrue", case.command)
+            indoc::formatdoc!("
+                {}
+                true", case.command)
         };
         prop_assert!(
             case.decide(&composed) >= case.decide(case.command),

@@ -169,17 +169,50 @@ mod tests {
     #[test]
     fn bodies_do_not_nest() {
         let body = "f(x)\n".repeat(70);
-        let note = format!("cat > notes.txt <<'EOF'\n{body}EOF\n");
+        let note = indoc::formatdoc!(
+            "
+            cat > notes.txt <<'EOF'
+            {body}EOF
+        "
+        );
         assert!(parse(&note, &Dialect::Bash).is_some());
         let deep = format!("{}{}", "(".repeat(70), ")".repeat(70));
-        assert!(parse(&format!("cat <<'EOF'\nx\nEOF\n{deep}"), &Dialect::Bash).is_none());
-        assert!(parse(&format!("echo $(( 1 << 2 ))\n{deep}"), &Dialect::Bash).is_none());
+        assert!(
+            parse(
+                &indoc::formatdoc!(
+                    "
+            cat <<'EOF'
+            x
+            EOF
+            {deep}"
+                ),
+                &Dialect::Bash
+            )
+            .is_none()
+        );
+        assert!(
+            parse(
+                &indoc::formatdoc!(
+                    "
+            echo $(( 1 << 2 ))
+            {deep}"
+                ),
+                &Dialect::Bash
+            )
+            .is_none()
+        );
     }
 
     /// The commands before a syntax error on a later line are recovered, as bash runs them.
     #[test]
     fn recovers_the_prefix_before_an_error() {
-        let parsed = parse("git stash list\nif true; then", &Dialect::Bash).unwrap();
+        let parsed = parse(
+            indoc::indoc! {"
+            git stash list
+            if true; then"},
+            &Dialect::Bash,
+        )
+        .unwrap();
         assert_eq!(parsed.program.complete_commands.len(), 1);
         assert!(parsed.rest_opaque);
 
@@ -187,7 +220,13 @@ mod tests {
         assert!(same_line.program.complete_commands.is_empty());
         assert!(same_line.rest_opaque);
 
-        let fine = parse("git status\necho ok", &Dialect::Bash).unwrap();
+        let fine = parse(
+            indoc::indoc! {"
+            git status
+            echo ok"},
+            &Dialect::Bash,
+        )
+        .unwrap();
         assert!(!fine.rest_opaque);
     }
 
@@ -209,6 +248,8 @@ mod tests {
         assert!(parse(&keywords, &Dialect::Bash).is_none());
         let quoted = "( echo ')' ".repeat(70);
         assert!(parse(&quoted, &Dialect::Bash).is_none());
+        // A line continuation inside a keyword, which only escapes show.
+        // ast-grep-ignore: rust-multiline-string-needs-indoc
         let continued = "i\\\nf true; then ".repeat(70);
         assert!(parse(&continued, &Dialect::Bash).is_none());
     }

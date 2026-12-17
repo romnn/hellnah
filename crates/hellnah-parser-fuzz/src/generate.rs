@@ -433,8 +433,8 @@ impl<'a> Grammar<'a> {
         self.out.push_str(if strip_tabs { "<<-" } else { "<<" });
         let (spelling, delimiter) = match self.rng.below(5) {
             0 => ("'EOF'", "EOF"),
-            1 => ("\"E\"OF", "EOF"),
-            2 => ("\\EOF", "EOF"),
+            1 => (r#""E"OF"#, "EOF"),
+            2 => (r"\EOF", "EOF"),
             3 => (" END", "END"),
             _ => ("EOF", "EOF"),
         };
@@ -447,7 +447,10 @@ impl<'a> Grammar<'a> {
             "EOFX\n",
             "",
             "${x:-$(a;b)}\n",
-            "line \\\ncontinued\n",
+            indoc::indoc! {r"
+                line \
+                continued
+            "},
         ]);
         let document = HereDocument {
             delimiter,
@@ -470,7 +473,16 @@ impl<'a> Grammar<'a> {
         match self.rng.below(16) {
             0 => {
                 self.out.push('\'');
-                let text = self.rng.pick(&["a b", "$x", "\\", "\"", ")", "a\nb"]);
+                let text = self.rng.pick(&[
+                    "a b",
+                    "$x",
+                    r"\",
+                    r#"""#,
+                    ")",
+                    indoc::indoc! {"
+                    a
+                    b"},
+                ]);
                 self.out.push_str(text);
                 self.out.push('\'');
             }
@@ -481,7 +493,7 @@ impl<'a> Grammar<'a> {
                         0 => self.substitution(),
                         1 => self.parameter(),
                         2 => {
-                            let text = self.rng.pick(&["\\\"", "\\$", "'", "\\\\", "a b", ")"]);
+                            let text = self.rng.pick(&[r#"\""#, r"\$", "'", r"\\", "a b", ")"]);
                             self.out.push_str(text);
                         }
                         3 => self.backquote(),
@@ -501,13 +513,13 @@ impl<'a> Grammar<'a> {
             8 => {
                 let text = self
                     .rng
-                    .pick(&["$'a\\nb'", "$'\\x67it'", "$'it\\'s'", "$\"hi $x\""]);
+                    .pick(&[r"$'a\nb'", r"$'\x67it'", r"$'it\'s'", r#"$"hi $x""#]);
                 self.out.push_str(text);
             }
             9 => {
                 let text = self
                     .rng
-                    .pick(&["\\ ", "\\;", "\\'", "\\\n", "\\$", "\\#", "\\\\"]);
+                    .pick(&[r"\ ", r"\;", r"\'", "\\\n", r"\$", r"\#", r"\\"]);
                 self.out.push_str(text);
             }
             10 => {
@@ -569,7 +581,7 @@ impl<'a> Grammar<'a> {
     fn backquote(&mut self) {
         let text = self
             .rng
-            .pick(&["`a`", "`a | b`", "`echo \\`b\\``", "`a; b`", "`$(a)`"]);
+            .pick(&["`a`", "`a | b`", r"`echo \`b\``", "`a; b`", "`$(a)`"]);
         self.out.push_str(text);
     }
 
@@ -591,9 +603,9 @@ const TOKENS: &[&str] = &[
     ")",
     "(",
     "'",
-    "\"",
+    r#"""#,
     "`",
-    "\\",
+    r"\",
     "\\\n",
     "\n",
     ";",
@@ -609,7 +621,11 @@ const TOKENS: &[&str] = &[
     "]]",
     "((",
     "))",
-    "<<EOF\nx\nEOF\n",
+    indoc::indoc! {"
+        <<EOF
+        x
+        EOF
+    "},
     "<<",
     "<<<",
     ">",
@@ -637,7 +653,7 @@ const TOKENS: &[&str] = &[
     "coproc ",
     "select ",
     "$'",
-    "$\"",
+    r#"$""#,
 ];
 
 /// Mutates a seed with one to four edits: deletions, insertions of shell tokens, duplications

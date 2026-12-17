@@ -178,7 +178,7 @@ fn strings(text: &str) -> Result<Vec<String>, String> {
         .step_by(2)
         .map(|escaped| {
             let bytes = escaped
-                .split("\\x")
+                .split(r"\x")
                 .skip(1)
                 .map(|hex| u8::from_str_radix(hex, 16).map_err(|err| err.to_string()))
                 .collect::<Result<Vec<u8>, String>>()?;
@@ -271,27 +271,28 @@ mod tests {
 
     /// Quotes a string the way `strace -xx` does.
     fn quoted(text: &str) -> String {
-        let mut escaped = String::from("\"");
+        let mut escaped = String::from(r#"""#);
         for byte in text.bytes() {
-            write!(escaped, "\\x{byte:02x}").unwrap();
+            write!(escaped, r"\x{byte:02x}").unwrap();
         }
-        escaped + "\""
+        escaped + r#"""#
     }
 
     /// Log lines decode to the process, the exact argv and the file of an execution, and to
     /// how processes ended.
     #[test]
     fn decodes_executions_and_ends() {
-        let (path, program, word) = (quoted("/no/x"), quoted("x"), quoted("a \"b"));
-        let log = format!(
-            "7 execve({path}, [{program}, {word}], 0x7ffd /* 2 vars */) = 0\n\
-             7 +++ exited with 3 +++\n\
-             8 +++ killed by SIGKILL +++"
+        let (path, program, word) = (quoted("/no/x"), quoted("x"), quoted(r#"a "b"#));
+        let log = indoc::formatdoc!(
+            "
+                7 execve({path}, [{program}, {word}], 0x7ffd /* 2 vars */) = 0
+                7 +++ exited with 3 +++
+                8 +++ killed by SIGKILL +++"
         );
         let read = read(&log, &[]).unwrap();
         let exec = Exec {
             pid: 7,
-            argv: vec!["x".to_owned(), "a \"b".to_owned()],
+            argv: vec!["x".to_owned(), r#"a "b"#.to_owned()],
             file: Ok("/no/x".to_owned()),
         };
         assert_eq!(read.execs, [exec]);

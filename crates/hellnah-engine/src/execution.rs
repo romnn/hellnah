@@ -4,6 +4,7 @@ use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::path::{AbsPath, Place};
 use crate::truth::Truth;
+use strum::IntoEnumIterator;
 
 /// One word of an argv after expansion.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -232,7 +233,7 @@ impl Recursion {
 }
 
 /// The kinds of path effects.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, strum::EnumIter)]
 pub(crate) enum EffectKind {
     Read,
     Write,
@@ -268,16 +269,7 @@ impl EffectKind {
 
     /// Parses the name the policy uses.
     pub(crate) fn from_name(name: &str) -> Option<Self> {
-        [
-            Self::Read,
-            Self::Write,
-            Self::Delete,
-            Self::Execute,
-            Self::List,
-            Self::Unknown,
-        ]
-        .into_iter()
-        .find(|kind| kind.name() == name)
+        Self::iter().find(|kind| kind.name() == name)
     }
 }
 
@@ -322,15 +314,15 @@ pub(crate) fn quoted(word: &str) -> String {
         return word.to_owned();
     }
     if !word.contains(['\n', '\r']) {
-        return format!("'{}'", word.replace('\'', "'\\''"));
+        return format!("'{}'", word.replace('\'', r"'\''"));
     }
     let mut escaped = String::from("$'");
     for character in word.chars() {
         match character {
-            '\\' => escaped.push_str("\\\\"),
-            '\'' => escaped.push_str("\\'"),
-            '\n' => escaped.push_str("\\n"),
-            '\r' => escaped.push_str("\\r"),
+            '\\' => escaped.push_str(r"\\"),
+            '\'' => escaped.push_str(r"\'"),
+            '\n' => escaped.push_str(r"\n"),
+            '\r' => escaped.push_str(r"\r"),
             other => escaped.push(other),
         }
     }
@@ -348,7 +340,12 @@ mod tests {
         assert_eq!(quoted("ls"), "ls");
         assert_eq!(quoted(""), "''");
         assert_eq!(quoted("a b"), "'a b'");
-        assert_eq!(quoted("it's"), "'it'\\''s'");
-        assert_eq!(quoted("café\nit's"), "$'café\\nit\\'s'");
+        assert_eq!(quoted("it's"), r"'it'\''s'");
+        assert_eq!(
+            quoted(indoc::indoc! {"
+            café
+            it's"}),
+            r"$'café\nit\'s'"
+        );
     }
 }

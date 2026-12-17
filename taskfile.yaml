@@ -22,6 +22,7 @@ tasks:
 
     test:
         desc: "run unit tests with nextest"
+        aliases: [test:unit]
         cmds:
             - cargo nextest run -P default --workspace --all-targets --no-tests warn
 
@@ -30,12 +31,17 @@ tasks:
         cmds:
             - cargo fc nextest run -P default --all-targets --no-tests warn
 
-    test:effects:
+    test:integration:
         desc: "replay effect cases in offline containers and check the engine predicted each effect"
-        env:
-            HELLNAH_EFFECTS: "1"
         cmds:
-            - cargo nextest run -P default -p hellnah-engine --lib --no-capture -E 'test(/^replay::/)'
+            # The replay prints what it skipped and its counts per corpus file.
+            - cargo nextest run -P integration --workspace --all-targets --no-tests warn --no-capture
+
+    test:all:
+        desc: "run every test, the integration tests included"
+        aliases: [test:ci]
+        cmds:
+            - cargo nextest run -P ci --workspace --all-targets --no-tests warn
 
     test:doc:
         desc: "run doctests, which nextest cannot run"
@@ -55,6 +61,12 @@ tasks:
             - >-
               uv run --no-project --with fonttools==4.68.0 --with brotli==1.2.1
               --with pyyaml==6.0.3 python -I diagram.py
+
+    docs:diagram:check:
+        desc: "fail when the README's decision diagram differs from the site's data"
+        cmds:
+            - task: docs:diagram
+            - git diff --exit-code -- docs/screenshots
 
     docs:build:
         desc: "build the static documentation site into docs/public"
@@ -109,20 +121,46 @@ tasks:
             - docker build -t hellnah-parser-oracle crates/hellnah-parser-fuzz/oracle
 
     lint:
-        desc: "lint the workspace with clippy"
+        desc: "lint the workspace with clippy and ast-grep"
         cmds:
             - cargo lint --workspace --all-features
+            - task: lint:ast
 
     lint:fc:
-        desc: "lint every configured target and feature combination"
+        desc: "lint every configured target and feature combination, then with ast-grep"
         cmds:
             - cargo fc lint
+            - task: lint:ast
 
     lint:fix:
-        desc: "apply clippy's automatic fixes"
+        desc: "apply clippy's automatic fixes, then lint with ast-grep"
         aliases: [fix]
         cmds:
             - cargo fixit --workspace --all-features
+            - task: lint:ast
+
+    lint:ast:
+        desc: "lint source structure with ast-grep"
+        cmds:
+            # research/ holds throwaway spikes outside the workspace, which no lint gate covers.
+            # Without COLORFGBG, ast-grep asks the terminal for its background color and stops
+            # listening after 20 ms; a terminal that answers later leaves the raw reply in the
+            # shell's input.
+            - COLORFGBG="${COLORFGBG:-15;0}" ast-grep scan --globs '!research/**' {{.CLI_ARGS}}
+
+    ast-grep:shared:check:
+        desc: "check that .ast-grep/shared holds the rule packs mise.lock pins"
+        cmds:
+            # The tool's postinstall hook rewrites the copy from the locked release.
+            - mise install --locked github:romnn/ast-grep-rules
+            - |
+                set -e
+                status=$(git status --porcelain --untracked-files=all --ignored=matching -- .ast-grep/shared)
+                if [ -n "$status" ]; then
+                    echo "$status"
+                    echo "commit .ast-grep/shared together with the mise.lock that pins it" >&2
+                    exit 1
+                fi
 
     lint:actions:
         desc: "lint the GitHub workflow files with actionlint"
@@ -242,8 +280,8 @@ tasks:
             - task: goreleaser
               vars:
                   GORELEASER_ARGS: "build --snapshot --clean"
-                  # The snapshot only proves that every target compiles and links.
-                  # LTO with one codegen unit dominates its build time, and `task release` keeps it.
+                  # The snapshot only proves that every target compiles and links, so it skips
+                  # optimization.
                   DOCKER_ENV: >-
                       -e CARGO_PROFILE_RELEASE_OPT_LEVEL=0 -e CARGO_PROFILE_RELEASE_LTO=off -e
                       CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256
@@ -283,6 +321,8 @@ tasks:
         dir: "{{.ROOT_DIR}}"
         cmds:
             - cargo clean {{.CLI_ARGS}}
+            # A nested workspace keeps its own target directory.
+            - cargo clean --manifest-path research/parser-spike/Cargo.toml {{.CLI_ARGS}}
             # The dist directory that .goreleaser.yaml names.
             - rm -rf goreleaser-dist
             - rm -rf docs/public docs/resources docs/.hugo_build.lock

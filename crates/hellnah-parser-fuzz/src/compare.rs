@@ -222,7 +222,7 @@ fn verdict(status: i32) -> Option<bool> {
 /// substitution body holding one of these.
 fn structure_class(printed: &Printed) -> Class {
     // bash 5.3's `${ cmd; }` and `${| cmd; }`, which brush reads as literal text.
-    let funsub = ["${ ", "${\\t", "${\\n", "${|"]
+    let funsub = ["${ ", r"${\t", r"${\n", "${|"]
         .iter()
         .any(|marker| printed.text.contains(marker));
     if funsub
@@ -255,11 +255,11 @@ fn opaque(body: &str) -> bool {
 ///   bash trims only their leading whitespace; arithmetic ignores whitespace.
 fn normalize(tree: &str) -> String {
     let tree = tree
-        .replace("(cond-binary \"=\" ", "(cond-binary \"==\" ")
-        .replace("(cond-unary \"-a\" ", "(cond-unary \"-e\" ");
+        .replace(r#"(cond-binary "=" "#, r#"(cond-binary "==" "#)
+        .replace(r#"(cond-unary "-a" "#, r#"(cond-unary "-e" "#);
     let mut out = String::with_capacity(tree.len());
     let mut rest = tree.as_str();
-    while let Some(start) = ["(init (word \"", "(test (word \"", "(step (word \""]
+    while let Some(start) = [r#"(init (word ""#, r#"(test (word ""#, r#"(step (word ""#]
         .iter()
         .filter_map(|marker| rest.find(marker).map(|index| index + marker.len()))
         .min()

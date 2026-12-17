@@ -2,8 +2,10 @@
 
 use std::fmt;
 
+use strum::IntoEnumIterator;
+
 /// The engine's answer for one tool call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, strum::EnumIter)]
 pub enum Decision {
     /// Runs without asking anyone; requires positive evidence for the whole call.
     Allow,
@@ -31,14 +33,7 @@ impl Decision {
     /// Parses a decision's name.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        [
-            Self::Allow,
-            Self::LetHarnessDecide,
-            Self::AskUser,
-            Self::AlwaysDeny,
-        ]
-        .into_iter()
-        .find(|decision| decision.name() == name)
+        Self::iter().find(|decision| decision.name() == name)
     }
 }
 

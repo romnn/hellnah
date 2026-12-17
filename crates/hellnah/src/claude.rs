@@ -427,7 +427,7 @@ mod tests {
             "hellnah: No."
         );
         // A long reason is cut, and one that escaping lengthens past the bound is replaced.
-        for reason in ["x".repeat(2000), "\"quoted\" ".repeat(200)] {
+        for reason in ["x".repeat(2000), r#""quoted" "#.repeat(200)] {
             let long = Verdict {
                 decision: Decision::AskUser,
                 reasons: vec![Reason::plain(reason)],

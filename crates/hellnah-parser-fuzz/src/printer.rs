@@ -25,10 +25,10 @@ use brush_parser::{Parser, ParserOptions, SourceSpan};
 pub type Fragments = BTreeMap<String, Option<String>>;
 
 /// The prefix bash-oracle prints before a fragment sent as [`fragment_request`].
-const FRAGMENT_PREFIX: &str = "(command (word \":\") (redirect \">\" \"";
+const FRAGMENT_PREFIX: &str = r#"(command (word ":") (redirect ">" ""#;
 
 /// The suffix bash-oracle prints after a fragment sent as [`fragment_request`].
-const FRAGMENT_SUFFIX: &str = "\"))";
+const FRAGMENT_SUFFIX: &str = r#""))"#;
 
 /// Returns the input that makes bash-oracle print `fragment` alone.
 ///
@@ -249,7 +249,7 @@ impl Printer<'_> {
                 text
             }
             Command::Function(function) => {
-                let mut text = format!("(function \"{}\" ", function.fname.value);
+                let mut text = format!(r#"(function "{}" "#, function.fname.value);
                 text.push_str(&self.compound(&function.body.0));
                 self.push_redirects(function.body.1.as_ref(), &mut text);
                 text.push(')');
@@ -272,7 +272,7 @@ impl Printer<'_> {
             | CommandPrefixOrSuffixItem::AssignmentWord(_, word) => words.push(self.word(word)),
             CommandPrefixOrSuffixItem::ProcessSubstitution(kind, subshell) => {
                 let text = self.process_substitution(kind, subshell);
-                words.push(format!("(word \"{}\")", escape(&text)));
+                words.push(format!(r#"(word "{}")"#, escape(&text)));
             }
         }
     }
@@ -293,10 +293,10 @@ impl Printer<'_> {
                 format!("(subshell {})", self.list(&subshell.list).render())
             }
             CompoundCommand::ForClause(clause) => {
-                let mut text = format!("(for (word \"{}\") (in", clause.variable_name);
+                let mut text = format!(r#"(for (word "{}") (in"#, clause.variable_name);
                 match &clause.values {
                     // `for a; do` loops over the positional parameters.
-                    None => text.push_str(" (word \"\\\"$@\\\"\")"),
+                    None => text.push_str(r#" (word "\"$@\"")"#),
                     Some(values) => {
                         for value in values {
                             text.push(' ');
@@ -319,7 +319,7 @@ impl Printer<'_> {
                 let test = part(&clause.condition);
                 let step = part(&clause.updater);
                 format!(
-                    "(arith-for (init (word \"{init}\")) (test (word \"{test}\")) (step (word \"{step}\")) {})",
+                    r#"(arith-for (init (word "{init}")) (test (word "{test}")) (step (word "{step}")) {})"#,
                     self.list(&clause.body.list).render()
                 )
             }
@@ -359,7 +359,7 @@ impl Printer<'_> {
                     .name
                     .as_ref()
                     .map_or("COPROC", |n| n.value.as_str());
-                format!("(coproc \"{name}\" {})", self.command(&coprocess.body))
+                format!(r#"(coproc "{name}" {})"#, self.command(&coprocess.body))
             }
             CompoundCommand::Arithmetic(arithmetic) => {
                 // brush trims the expression, and bash keeps the text between the parentheses,
@@ -371,7 +371,7 @@ impl Printer<'_> {
                     .unwrap_or(&arithmetic.expr.value)
                     .replace("\\\n", "");
                 let expression = self.arithmetic_text(&expression);
-                format!("(arith (word \"{}\"))", escape(&expression))
+                format!(r#"(arith (word "{}"))"#, escape(&expression))
             }
             CompoundCommand::ExtendedTest(test) => format!("(cond {})", self.test(&test.expr)),
         }
@@ -408,10 +408,10 @@ impl Printer<'_> {
             ExtendedTestExpr::Not(inner) => self.test(inner),
             ExtendedTestExpr::Parenthesized(inner) => format!("(cond-expr {})", self.test(inner)),
             ExtendedTestExpr::UnaryTest(predicate, operand) => {
-                format!("(cond-unary \"{predicate}\" {})", self.cond_term(operand))
+                format!(r#"(cond-unary "{predicate}" {})"#, self.cond_term(operand))
             }
             ExtendedTestExpr::BinaryTest(predicate, left, right) => format!(
-                "(cond-binary \"{predicate}\" {} {})",
+                r#"(cond-binary "{predicate}" {} {})"#,
                 self.cond_term(left),
                 self.cond_term(right)
             ),
@@ -440,7 +440,7 @@ impl Printer<'_> {
     }
 
     fn cond_term(&mut self, word: &Word) -> String {
-        format!("(cond-term \"{}\")", self.word_text(&word.value))
+        format!(r#"(cond-term "{}")"#, self.word_text(&word.value))
     }
 
     fn redirect(&mut self, redirect: &IoRedirect) -> String {
@@ -456,27 +456,27 @@ impl Printer<'_> {
                     IoFileRedirectKind::DuplicateOutput => ">&",
                 };
                 match target {
-                    IoFileRedirectTarget::Fd(fd) => format!("(redirect \"{operator}\" {fd})"),
+                    IoFileRedirectTarget::Fd(fd) => format!(r#"(redirect "{operator}" {fd})"#),
                     // bash-oracle prints both `<&-` and `>&-` this way.
                     IoFileRedirectTarget::Duplicate(word) if word.value == "-" => {
-                        String::from("(redirect \">&-\" 0)")
+                        String::from(r#"(redirect ">&-" 0)"#)
                     }
                     // bash prints a file descriptor bare.
                     IoFileRedirectTarget::Duplicate(word)
                         if !word.value.is_empty()
                             && word.value.chars().all(|c| c.is_ascii_digit()) =>
                     {
-                        format!("(redirect \"{operator}\" {})", word.value)
+                        format!(r#"(redirect "{operator}" {})"#, word.value)
                     }
                     IoFileRedirectTarget::Filename(word)
                     | IoFileRedirectTarget::Duplicate(word) => {
                         format!(
-                            "(redirect \"{operator}\" \"{}\")",
+                            r#"(redirect "{operator}" "{}")"#,
                             self.word_text(&word.value)
                         )
                     }
                     IoFileRedirectTarget::ProcessSubstitution(kind, subshell) => format!(
-                        "(redirect \"{operator}\" \"{}\")",
+                        r#"(redirect "{operator}" "{}")"#,
                         self.process_substitution(kind, subshell)
                     ),
                 }
@@ -487,15 +487,15 @@ impl Printer<'_> {
                 } else {
                     "<<"
                 };
-                format!("(redirect \"{operator}\" \"{}\")", here_document.doc.value)
+                format!(r#"(redirect "{operator}" "{}")"#, here_document.doc.value)
             }
             IoRedirect::HereString(_, word) => {
-                format!("(redirect \"<<<\" \"{}\")", self.word_text(&word.value))
+                format!(r#"(redirect "<<<" "{}")"#, self.word_text(&word.value))
             }
             IoRedirect::OutputAndError(word, append) => {
                 let operator = if *append { "&>>" } else { "&>" };
                 format!(
-                    "(redirect \"{operator}\" \"{}\")",
+                    r#"(redirect "{operator}" "{}")"#,
                     self.word_text(&word.value)
                 )
             }
@@ -505,7 +505,7 @@ impl Printer<'_> {
     /// Prints a word in a word position, where bash-oracle escapes quotes, backslashes, tabs
     /// and newlines.
     fn word(&mut self, word: &Word) -> String {
-        format!("(word \"{}\")", escape(&self.word_text(&word.value)))
+        format!(r#"(word "{}")"#, escape(&self.word_text(&word.value)))
     }
 
     /// Returns a word's text as bash-oracle prints it, before escaping.
@@ -634,7 +634,7 @@ impl Printer<'_> {
 
 /// Whether bash rewrites text inside a parameter expansion when it prints it.
 fn needs_reprint(source: &str) -> bool {
-    ["$(", "$'", "$\"", "<(", ">("]
+    ["$(", "$'", r#"$""#, "<(", ">("]
         .iter()
         .any(|marker| source.contains(marker))
 }
@@ -644,10 +644,10 @@ fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
+            '"' => out.push_str(r#"\""#),
+            '\\' => out.push_str(r"\\"),
+            '\n' => out.push_str(r"\n"),
+            '\t' => out.push_str(r"\t"),
             _ => out.push(c),
         }
     }

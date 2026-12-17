@@ -29,7 +29,9 @@ fn brush_matches_the_recorded_verdicts() -> color_eyre::eyre::Result<()> {
     }
     assert!(
         changed.is_empty(),
-        "changed verdicts:\n{}",
+        indoc::indoc! {"
+            changed verdicts:
+            {}"},
         changed.join("\n")
     );
     Ok(())

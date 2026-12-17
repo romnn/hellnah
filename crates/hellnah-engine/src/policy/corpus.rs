@@ -337,7 +337,7 @@ pub(super) fn example(table: toml::Table) -> Result<(Action, Decision, Option<St
     for old in ["read", "write", "search", "list", "delete"] {
         if table.contains_key(old) {
             return Err(format!(
-                "`{old} = \"…\"` is `access = \"{old}\", path = \"…\"` now"
+                r#"`{old} = "…"` is `access = "{old}", path = "…"` now"#
             ));
         }
     }

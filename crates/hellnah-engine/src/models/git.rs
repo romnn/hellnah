@@ -858,7 +858,8 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
 /// Returns the child an `--exec` value runs: git runs a word without shell syntax as a program
 /// it looks up itself, and any other as `sh -c` code.
 fn exec_child(command: &Arg, spawn: &Spawn) -> Child {
-    // The characters git's `prepare_shell_cmd` hands to a shell.
+    // The characters git's `prepare_shell_cmd` hands to a shell, a set rather than lines.
+    // ast-grep-ignore: rust-multiline-string-needs-indoc
     const SHELL_SYNTAX: &str = "|&;<>()$`\\\"' \t\n*?[#~=%";
     match command.literal() {
         Some(word) if !word.contains(|character| SHELL_SYNTAX.contains(character)) => {

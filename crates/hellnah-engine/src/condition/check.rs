@@ -319,7 +319,7 @@ impl<'a> Walk<'a> {
         let mut written = Vec::new();
         for argument in arguments {
             if predicate == Predicate::Value && arguments.len() > 1 {
-                return Err(reject(node, "`value()` takes one option, such as \"-L\""));
+                return Err(reject(node, r#"`value()` takes one option, such as "-L""#));
             }
             if let Expr::Ident(name) = &argument.expr
                 && self.locals.iter().any(|local| local == name)
@@ -545,7 +545,7 @@ fn check_spelling(spelling: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "{spelling:?} is not an option spelling such as \"-f\" or \"--force\""
+            r#"{spelling:?} is not an option spelling such as "-f" or "--force""#
         ))
     }
 }

@@ -1,6 +1,7 @@
 __pycache__/
 .DS_Store
 /target/
+/research/parser-spike/target/
 /.task/
 .cooldown.lock
 goreleaser-dist/

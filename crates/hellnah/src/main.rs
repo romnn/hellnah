@@ -277,29 +277,28 @@ fn policy_path(flag: Option<PathBuf>, home: Option<&str>) -> Result<PathBuf, Str
 
 /// Returns `HELLNAH_POLICY` unless it is empty, when `HOME` is unset or a directory other than
 /// the account's own home in the user database. A home that cannot be told apart, because the
-/// lookup fails or a path does not resolve, counts as the account's.
-#[cfg(unix)]
+/// lookup fails or a path does not resolve, counts as the account's. Windows has no user database
+/// to tell a temporary home apart, so there the variable is ignored.
 fn temporary_home_policy() -> Option<std::ffi::OsString> {
-    let named = std::env::var_os("HELLNAH_POLICY").filter(|named| !named.is_empty())?;
-    let Some(home) = std::env::var_os("HOME") else {
-        return Some(named);
-    };
-    let home = Path::new(&home);
-    let Ok(Some(account)) = nix::unistd::User::from_uid(nix::unistd::getuid()) else {
-        return None;
-    };
-    let temporary = home != account.dir
-        && matches!(
-            (home.canonicalize(), account.dir.canonicalize()),
-            (Ok(home), Ok(account)) if home != account
-        );
-    temporary.then_some(named)
-}
-
-/// Windows has no user database to tell a temporary home apart, so the variable is ignored.
-#[cfg(not(unix))]
-fn temporary_home_policy() -> Option<std::ffi::OsString> {
-    None
+    cfg_select! {
+        unix => {
+            let named = std::env::var_os("HELLNAH_POLICY").filter(|named| !named.is_empty())?;
+            let Some(home) = std::env::var_os("HOME") else {
+                return Some(named);
+            };
+            let home = Path::new(&home);
+            let Ok(Some(account)) = nix::unistd::User::from_uid(nix::unistd::getuid()) else {
+                return None;
+            };
+            let temporary = home != account.dir
+                && matches!(
+                    (home.canonicalize(), account.dir.canonicalize()),
+                    (Ok(home), Ok(account)) if home != account
+                );
+            temporary.then_some(named)
+        }
+        _ => None,
+    }
 }
 
 /// Loads the policy, or explains how to repair it.
@@ -1720,7 +1719,7 @@ mod tests {
         let writes: Vec<String> = (0..6)
             .map(|n| format!("write /etc/review-{n:02}"))
             .collect();
-        let long = "\"".repeat(1700);
+        let long = r#"""#.repeat(1700);
         let many = verdict(
             &writes
                 .iter()
@@ -1739,7 +1738,10 @@ mod tests {
             "{shown}"
         );
         assert!(!shown.ends_with(" - "), "{shown}");
-        assert!(shown.ends_with(']') || shown.contains("] - \""), "{shown}");
+        assert!(
+            shown.ends_with(']') || shown.contains(r#"] - ""#),
+            "{shown}"
+        );
         // A trigger too long for any answer gives way to a mark, and the reason still shows.
         let path = format!("write /{}", "d/".repeat(400));
         let huge = verdict(&[(

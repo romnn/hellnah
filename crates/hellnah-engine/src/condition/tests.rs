@@ -205,7 +205,7 @@ fn conditions_outside_the_subset_do_not_load() {
         (
             "read_only",
             &command("tailscale"),
-            "`tailscale` has no model; use `command = \"*\"`",
+            r#"`tailscale` has no model; use `command = "*"`"#,
         ),
         (
             "git.force",
@@ -221,31 +221,31 @@ fn conditions_outside_the_subset_do_not_load() {
             "`has()` is not part of a condition",
         ),
         (
-            "args[0] == \"x\"",
+            r#"args[0] == "x""#,
             &push,
             "indexing is not part of a condition",
         ),
         ("git.force ? true : false", &push, "instead of `?:`"),
-        ("\"a\" + \"b\" == \"ab\"", &push, "arithmetic"),
+        (r#""a" + "b" == "ab""#, &push, "arithmetic"),
         ("args", &push, "it must be true or false"),
         (
-            "args == \"--force\"",
+            r#"args == "--force""#,
             &push,
             "this is a string, where a list of strings belongs",
         ),
         (
-            "args.exists(a, a.matches(\"(\"))",
+            r#"args.exists(a, a.matches("("))"#,
             &push,
             "the pattern does not compile",
         ),
         (
-            "args.map(a, a).exists(a, a == \"x\")",
+            r#"args.map(a, a).exists(a, a == "x")"#,
             &push,
             "only `all` and `exists`",
         ),
         ("inside(workspace)", &push, "use it in an `access` rule"),
         (
-            "flag(\"-f\")",
+            r#"flag("-f")"#,
             &Subject::Access(vec![EffectKind::Read]),
             "an `access` rule is about a path",
         ),
@@ -255,17 +255,17 @@ fn conditions_outside_the_subset_do_not_load() {
             "`git` is a name a condition reads; give the variable another",
         ),
         (
-            "args.exists(read_only, read_only == \"x\")",
+            r#"args.exists(read_only, read_only == "x")"#,
             &push,
             "`read_only` is a name a condition reads; give the variable another",
         ),
         (
-            "args.exists(near, near.matches(\"^release/\"))",
+            r#"args.exists(near, near.matches("^release/"))"#,
             &push,
             "`near` is a name a condition reads; give the variable another",
         ),
         (
-            "args.exists(a, args.all(a, a != \"x\"))",
+            r#"args.exists(a, args.all(a, a != "x"))"#,
             &push,
             "`a` is a name a condition reads; give the variable another",
         ),
@@ -663,11 +663,11 @@ fn options_read_one_scope() {
     let none = BTreeMap::new();
     let shell = "git -C . reset --soft";
     for (source, expected) in [
-        ("flag(\"-C\")", Truth::Yes),
-        ("value(\"-C\") == \".\"", Truth::Yes),
-        ("\"-C\" in flags", Truth::Yes),
-        ("args == [\"-C\", \".\", \"--soft\"]", Truth::Yes),
-        ("args == [\"--soft\"]", Truth::No),
+        (r#"flag("-C")"#, Truth::Yes),
+        (r#"value("-C") == ".""#, Truth::Yes),
+        (r#""-C" in flags"#, Truth::Yes),
+        (r#"args == ["-C", ".", "--soft"]"#, Truth::Yes),
+        (r#"args == ["--soft"]"#, Truth::No),
     ] {
         expect_that!(
             truth(source, "git reset", &none, shell),
@@ -678,7 +678,7 @@ fn options_read_one_scope() {
     // The verb an option comes before is the only word of its text, so `args` keeps the rest.
     expect_that!(
         truth(
-            "args == [\"-n\", \"default\", \"pods\"]",
+            r#"args == ["-n", "default", "pods"]"#,
             "kubectl get",
             &none,
             "kubectl -n default get pods"
@@ -688,7 +688,7 @@ fn options_read_one_scope() {
     // A word of the same text elsewhere leaves unclear which one is the verb.
     expect_that!(
         truth(
-            "args == [\"-n\", \"get\", \"pods\"]",
+            r#"args == ["-n", "get", "pods"]"#,
             "kubectl get",
             &none,
             "kubectl -n get --context x get pods"
@@ -703,67 +703,67 @@ fn models_publish_their_parse() {
     let none = BTreeMap::new();
     for (source, subject, shell, expected) in [
         (
-            "value(\"--method\") == \"GET\"",
+            r#"value("--method") == "GET""#,
             "gh api",
             "gh api -X GET repos/o/r",
             Truth::Yes,
         ),
         (
-            "value(\"--method\") == \"GET\"",
+            r#"value("--method") == "GET""#,
             "gh api",
             "gh api --method POST repos/o/r",
             Truth::No,
         ),
         (
-            "flag(\"--paginate\")",
+            r#"flag("--paginate")"#,
             "gh api",
             "gh api --paginate repos/o/r",
             Truth::Yes,
         ),
         (
-            "flags == [\"--jq\"]",
+            r#"flags == ["--jq"]"#,
             "gh api",
             "gh api -q .x repos/o/r",
             Truth::Yes,
         ),
         (
-            "arg(\"repos/o/r\")",
+            r#"arg("repos/o/r")"#,
             "gh api",
             "gh api -X GET repos/o/r",
             Truth::Yes,
         ),
         (
-            "arg(\"pods\")",
+            r#"arg("pods")"#,
             "kubectl get",
             "kubectl get pods",
             Truth::Yes,
         ),
         (
-            "arg(\"pods\")",
+            r#"arg("pods")"#,
             "kubectl get",
             "kubectl -n default get pods",
             Truth::Yes,
         ),
         (
-            "arg(\"default\")",
+            r#"arg("default")"#,
             "kubectl get",
             "kubectl -n default get pods",
             Truth::No,
         ),
         (
-            "value(\"--namespace\") == \"default\"",
+            r#"value("--namespace") == "default""#,
             "kubectl get",
             "kubectl -n default get pods",
             Truth::Yes,
         ),
         (
-            "flag(\"--watch\")",
+            r#"flag("--watch")"#,
             "kubectl get",
             "kubectl get pods -w",
             Truth::Yes,
         ),
         (
-            "flag(\"--watch\")",
+            r#"flag("--watch")"#,
             "kubectl get",
             "kubectl get pods",
             Truth::No,
@@ -771,29 +771,29 @@ fn models_publish_their_parse() {
         // A verb without a table of the model's own keeps its raw words, since a short option
         // of its own may read as a global one: `-l` is `--labels` here, not `--selector`.
         (
-            "flag(\"--selector\")",
+            r#"flag("--selector")"#,
             "kubectl expose",
             "kubectl expose deployment demo -l app=demo",
             Truth::Unknown,
         ),
         // cobra looks for no verb after `--`.
         (
-            "arg(\"pods\")",
+            r#"arg("pods")"#,
             "kubectl get",
             "kubectl -- get pods",
             Truth::Unknown,
         ),
         // An option placed before a word the parse cannot read stays given.
         (
-            "flag(\"--method\")",
+            r#"flag("--method")"#,
             "gh api",
-            "gh api -X GET \"$endpoint\"",
+            r#"gh api -X GET "$endpoint""#,
             Truth::Yes,
         ),
         (
-            "flag(\"--namespace\")",
+            r#"flag("--namespace")"#,
             "kubectl get",
-            "kubectl -n default get pods \"$flag\"",
+            r#"kubectl -n default get pods "$flag""#,
             Truth::Yes,
         ),
     ] {
@@ -812,55 +812,62 @@ fn models_publish_their_parse() {
 fn made_text_reaches_dynamic_code() {
     let none = BTreeMap::new();
     for (subject, shell, expected) in [
-        ("watch", "watch -- date \"$x\"", Truth::Unknown),
+        ("watch", r#"watch -- date "$x""#, Truth::Unknown),
         ("watch", "watch date", Truth::No),
         // The environment, inherited by the programs a program starts too.
-        ("mytool", "export X=\"$(cat f)\"; mytool", Truth::Unknown),
+        ("mytool", r#"export X="$(cat f)"; mytool"#, Truth::Unknown),
         (
             "mytool",
-            "export X=\"$(cat f)\"; timeout 1 mytool",
+            r#"export X="$(cat f)"; timeout 1 mytool"#,
             Truth::Unknown,
         ),
-        ("mytool", "X=\"$(cat f)\" timeout 1 mytool", Truth::Unknown),
+        ("mytool", r#"X="$(cat f)" timeout 1 mytool"#, Truth::Unknown),
         (
             "mytool",
-            "export n; : \"$((n=1+2))\"; mytool",
+            r#"export n; : "$((n=1+2))"; mytool"#,
             Truth::Unknown,
         ),
-        ("mytool", "X=\"$(cat f)\"; mytool", Truth::No),
+        ("mytool", r#"X="$(cat f)"; mytool"#, Truth::No),
         ("mytool", "export X=1; mytool", Truth::No),
         (
             "mytool",
-            "export x=old; unset x; x=\"$(cat f)\"; mytool",
+            r#"export x=old; unset x; x="$(cat f)"; mytool"#,
             Truth::No,
         ),
         // A descriptor above 2 the command fills with made text.
-        ("bash", "bash /dev/fd/3 3<<<\"$(cat f)\"", Truth::Unknown),
-        ("bash", "bash -s 3<<<\"$(cat f)\" <&3", Truth::Unknown),
+        ("bash", r#"bash /dev/fd/3 3<<<"$(cat f)""#, Truth::Unknown),
+        ("bash", r#"bash -s 3<<<"$(cat f)" <&3"#, Truth::Unknown),
         (
             "bash",
-            "bash --rcfile /dev/fd/3 -ic 'echo main' 3<<<\"$(cat f)\"",
+            r#"bash --rcfile /dev/fd/3 -ic 'echo main' 3<<<"$(cat f)""#,
             Truth::Unknown,
         ),
         (
             "source",
-            "source /dev/fd/3 3<<<\"$(cat f)\"",
+            r#"source /dev/fd/3 3<<<"$(cat f)""#,
             Truth::Unknown,
         ),
-        ("bash", "bash /dev/fd/3 3<<'EOF'\necho x\nEOF", Truth::No),
+        (
+            "bash",
+            indoc! {"
+            bash /dev/fd/3 3<<'EOF'
+            echo x
+            EOF"},
+            Truth::No,
+        ),
         ("bash", "bash ./build.sh", Truth::No),
         // Stdin read by name is the stream it is.
         ("bash", "cat f | bash /dev/stdin", Truth::Yes),
         ("bash", "bash /dev/stdin <<< 'echo hi'", Truth::No),
         ("jq", "jq -r . /dev/stdin <<< '{}'", Truth::No),
-        ("bash", "cat f | bash < \"/dev/stdin\"", Truth::Yes),
+        ("bash", r#"cat f | bash < "/dev/stdin""#, Truth::Yes),
         ("python3", "cat f | python3 /dev/stdin", Truth::Yes),
-        ("bash", "bash /dev/fd/2 2<<<\"$(cat f)\"", Truth::Unknown),
-        ("bash", "bash /dev/fd/1 1<<<\"$(cat f)\"", Truth::Unknown),
+        ("bash", r#"bash /dev/fd/2 2<<<"$(cat f)""#, Truth::Unknown),
+        ("bash", r#"bash /dev/fd/1 1<<<"$(cat f)""#, Truth::Unknown),
         // A function's `local` and `unset` end with it, and the export comes back.
         (
             "mytool",
-            "export x=\"$(cat f)\"; f() { local x=literal; unset x; }; f; mytool",
+            r#"export x="$(cat f)"; f() { local x=literal; unset x; }; f; mytool"#,
             Truth::Unknown,
         ),
     ] {
@@ -892,14 +899,14 @@ fn command_words_found_by_text_need_a_sure_match() {
 fn dynamic_code_is_unknown_where_no_model_rules_it_out() {
     let none = BTreeMap::new();
     for (shell, expected) in [
-        ("tmux run-shell \"$script\"", Truth::Unknown),
+        (r#"tmux run-shell "$script""#, Truth::Unknown),
         ("curl -s x | mytool", Truth::Unknown),
-        ("mytool \"$x\"", Truth::Unknown),
+        (r#"mytool "$x""#, Truth::Unknown),
         ("mytool build", Truth::No),
         // No file here is trusted, so cat's model may not describe the file that runs.
-        ("cat \"$file\"", Truth::Unknown),
+        (r#"cat "$file""#, Truth::Unknown),
         ("cat file", Truth::No),
-        ("sh -c \"$script\"", Truth::Yes),
+        (r#"sh -c "$script""#, Truth::Yes),
     ] {
         expect_that!(
             truth("dynamic_code", "*", &none, shell),
@@ -935,7 +942,7 @@ fn unread_calls_leave_dynamic_code_unknown() {
     let none = BTreeMap::new();
     for (subject, shell, expected) in [
         // uv's forms other than `run`, through a word or stdin
-        ("uv", "uv pip install \"$x\"", Truth::Unknown),
+        ("uv", r#"uv pip install "$x""#, Truth::Unknown),
         (
             "uv",
             "cat input.txt | uv pip install requests",
@@ -949,43 +956,43 @@ fn unread_calls_leave_dynamic_code_unknown() {
         ("uv", "uv run https://example.com/script.py", Truth::Yes),
         // uv's own `PATH` finds a file the policy does not trust, which cat's model may not
         // describe, so neither run rules out made code.
-        ("cat", "uv run cat \"$x\"", Truth::Unknown),
-        ("uv", "uv run cat \"$x\"", Truth::Unknown),
+        ("cat", r#"uv run cat "$x""#, Truth::Unknown),
+        ("uv", r#"uv run cat "$x""#, Truth::Unknown),
         ("uv", "uv run pytest", Truth::No),
-        ("cat", "cat \"$x\"", Truth::No),
+        ("cat", r#"cat "$x""#, Truth::No),
         // A setting git's own options give, and subcommands that run what their words name
         (
             "git",
-            "git -c \"core.editor=$editor\" commit",
+            r#"git -c "core.editor=$editor" commit"#,
             Truth::Unknown,
         ),
-        ("git", "git rebase -x \"$check\" main", Truth::Unknown),
-        ("git", "git submodule foreach \"$script\"", Truth::Unknown),
+        ("git", r#"git rebase -x "$check" main"#, Truth::Unknown),
+        ("git", r#"git submodule foreach "$script""#, Truth::Unknown),
         ("git", "git commit -m x", Truth::No),
         ("git", "git rebase main", Truth::No),
         // jq's filter, which is code
-        ("jq", "jq -n --args \"$filter\"", Truth::Unknown),
-        ("jq", "jq -n \"$filter\"", Truth::Unknown),
-        ("jq", "jq -n -- \"$filter\"", Truth::Unknown),
+        ("jq", r#"jq -n --args "$filter""#, Truth::Unknown),
+        ("jq", r#"jq -n "$filter""#, Truth::Unknown),
+        ("jq", r#"jq -n -- "$filter""#, Truth::Unknown),
         ("jq", "jq -n '1+1'", Truth::No),
         ("jq", "cat f.json | jq .", Truth::No),
         // Options the table does not hold, which may name a program
         (
             "rg",
-            "rg --pre \"$filter\" --pre-glob '*.pdf' needle .",
+            r#"rg --pre "$filter" --pre-glob '*.pdf' needle ."#,
             Truth::Unknown,
         ),
         ("rg", "rg needle .", Truth::No),
         (
             "sort",
-            "sort --compress-program \"$helper\" -S 1K input.txt",
+            r#"sort --compress-program "$helper" -S 1K input.txt"#,
             Truth::Unknown,
         ),
         ("sort", "sort input.txt", Truth::No),
         // The command a container runs
         (
             "kubectl",
-            "kubectl exec pod -- sh -c \"$x\"",
+            r#"kubectl exec pod -- sh -c "$x""#,
             Truth::Unknown,
         ),
         ("kubectl", "kubectl exec pod -- ls", Truth::No),
@@ -995,7 +1002,7 @@ fn unread_calls_leave_dynamic_code_unknown() {
             Truth::Unknown,
         ),
         // The keys tmux types into a pane
-        ("tmux", "tmux send-keys \"$x\" Enter", Truth::Unknown),
+        ("tmux", r#"tmux send-keys "$x" Enter"#, Truth::Unknown),
         ("tmux", "tmux -L agent-x kill-server", Truth::No),
     ] {
         expect_that!(
@@ -1014,60 +1021,60 @@ fn git_lists_the_keys_and_variables_it_sets() {
     for (source, shell, expected) in [
         // Keys from `-c` and `--config-env`, with the section and variable in lowercase
         (
-            "git.config == [\"user.name\"]",
+            r#"git.config == ["user.name"]"#,
             "git -c User.Name=a commit -m x",
             Truth::Yes,
         ),
         (
-            "git.config == [\"url.Foo.insteadof\"]",
+            r#"git.config == ["url.Foo.insteadof"]"#,
             "git -c url.Foo.insteadOf=x fetch",
             Truth::Yes,
         ),
         (
-            "git.config == [\"core.pager\", \"user.email\"]",
+            r#"git.config == ["core.pager", "user.email"]"#,
             "git -c core.pager -c core.pager=cat --config-env=user.email=E commit",
             Truth::No,
         ),
         (
-            "git.config == [\"core.pager\", \"user.email\"]",
+            r#"git.config == ["core.pager", "user.email"]"#,
             "git -c core.pager --config-env=user.email=E commit",
             Truth::Yes,
         ),
         ("git.config == []", "git commit -m x", Truth::Yes),
         // An included file may set any key.
         (
-            "\"user.name\" in git.config",
+            r#""user.name" in git.config"#,
             "git -c include.path=/tmp/x commit -m x",
             Truth::Unknown,
         ),
         (
-            "\"user.name\" in git.config",
+            r#""user.name" in git.config"#,
             "git config includeIf.gitdir:/w/.path /tmp/x",
             Truth::Unknown,
         ),
         // The keys `git config` writes or removes, and none for a read
         (
-            "git.config == [\"user.email\"]",
+            r#"git.config == ["user.email"]"#,
             "git config --global user.email a",
             Truth::Yes,
         ),
         (
-            "git.config == [\"user.name\"]",
+            r#"git.config == ["user.name"]"#,
             "git config set --file f user.name a",
             Truth::Yes,
         ),
         (
-            "git.config == [\"user.name\"]",
+            r#"git.config == ["user.name"]"#,
             "git config --add user.name a",
             Truth::Yes,
         ),
         (
-            "git.config == [\"user.name\"]",
+            r#"git.config == ["user.name"]"#,
             "git config --unset user.name",
             Truth::Yes,
         ),
         (
-            "git.config == [\"user.name\"]",
+            r#"git.config == ["user.name"]"#,
             "git config unset user.name",
             Truth::Yes,
         ),
@@ -1080,12 +1087,12 @@ fn git_lists_the_keys_and_variables_it_sets() {
         ("git.config == []", "git config list", Truth::Yes),
         // An option leads git's config `set` to be a key, which git refuses.
         (
-            "git.config == [\"set\"]",
+            r#"git.config == ["set"]"#,
             "git config --file f set user.name a",
             Truth::Yes,
         ),
         // Unknown where a key's text is, or a form names no single key
-        ("git.config == []", "git -c \"$k\" commit", Truth::Unknown),
+        ("git.config == []", r#"git -c "$k" commit"#, Truth::Unknown),
         (
             "git.config == []",
             "git config user.name $v",
@@ -1108,24 +1115,24 @@ fn git_lists_the_keys_and_variables_it_sets() {
         ),
         // The variables set for the call, whose names are always known
         (
-            "git.env == [\"GIT_AUTHOR_NAME\"]",
+            r#"git.env == ["GIT_AUTHOR_NAME"]"#,
             "GIT_AUTHOR_NAME=a git commit -m x",
             Truth::Yes,
         ),
         (
-            "git.env == [\"GIT_CONFIG_COUNT\"]",
+            r#"git.env == ["GIT_CONFIG_COUNT"]"#,
             "GIT_CONFIG_COUNT=1 git commit",
             Truth::Yes,
         ),
         ("git.env == []", "git commit -m x", Truth::Yes),
         // A rule on the identity a commit carries
         (
-            "\"user.name\" in git.config || git.env.exists(v, v.startsWith(\"GIT_AUTHOR_\"))",
+            r#""user.name" in git.config || git.env.exists(v, v.startsWith("GIT_AUTHOR_"))"#,
             "GIT_AUTHOR_NAME=a git commit -m x",
             Truth::Yes,
         ),
         (
-            "\"user.name\" in git.config || git.env.exists(v, v.startsWith(\"GIT_AUTHOR_\"))",
+            r#""user.name" in git.config || git.env.exists(v, v.startsWith("GIT_AUTHOR_"))"#,
             "git commit -m x",
             Truth::No,
         ),
@@ -1145,182 +1152,192 @@ fn flag_reads_aborts_and_prompts() {
     let none = BTreeMap::new();
     for (source, subject, shell, expected) in [
         (
-            "flag(\"--abort\")",
+            r#"flag("--abort")"#,
             "git rebase",
             "git rebase --abort",
             Truth::Yes,
         ),
         (
-            "flag(\"--abort\")",
+            r#"flag("--abort")"#,
             "git rebase",
             "git rebase --abo",
             Truth::Yes,
         ),
         (
-            "flag(\"--abort\")",
+            r#"flag("--abort")"#,
             "git rebase",
             "git rebase -i main",
             Truth::No,
         ),
         (
-            "flag(\"--abort\")",
+            r#"flag("--abort")"#,
             "git rebase",
             "git rebase --frobnicate --abort",
             Truth::Unknown,
         ),
         (
-            "flag(\"--abort\")",
+            r#"flag("--abort")"#,
             "git merge",
             "git merge --abort",
             Truth::Yes,
         ),
         (
-            "flag(\"--abort\")",
+            r#"flag("--abort")"#,
             "git merge",
             "git merge --no-ff x",
             Truth::No,
         ),
         (
-            "flag(\"--abort\")",
+            r#"flag("--abort")"#,
             "git cherry-pick",
             "git cherry-pick --abort",
             Truth::Yes,
         ),
         (
-            "flag(\"--abort\")",
+            r#"flag("--abort")"#,
             "git cherry-pick",
             "git cherry-pick -x abc",
             Truth::No,
         ),
         (
-            "flag(\"--abort\")",
+            r#"flag("--abort")"#,
             "git revert",
             "git revert --abort",
             Truth::Yes,
         ),
         (
-            "flag(\"--abort\")",
+            r#"flag("--abort")"#,
             "git revert",
             "git revert HEAD",
             Truth::No,
         ),
-        ("flag(\"--abort\")", "git am", "git am --abort", Truth::Yes),
+        (r#"flag("--abort")"#, "git am", "git am --abort", Truth::Yes),
         (
-            "flag(\"--abort\")",
+            r#"flag("--abort")"#,
             "git am",
             "git am -3 x.patch",
             Truth::No,
         ),
-        ("flag(\"--patch\")", "git add", "git add -p", Truth::Yes),
-        ("flag(\"--patch\")", "git add", "git add .", Truth::No),
+        (r#"flag("--patch")"#, "git add", "git add -p", Truth::Yes),
+        (r#"flag("--patch")"#, "git add", "git add .", Truth::No),
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
             "git commit",
             "git commit -p",
             Truth::Yes,
         ),
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
             "git commit",
             "git commit -am x",
             Truth::No,
         ),
-        ("flag(\"--patch\")", "git reset", "git reset -p", Truth::Yes),
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
+            "git reset",
+            "git reset -p",
+            Truth::Yes,
+        ),
+        (
+            r#"flag("--patch")"#,
             "git reset",
             "git reset --hard",
             Truth::No,
         ),
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
             "git checkout",
             "git checkout -p",
             Truth::Yes,
         ),
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
             "git checkout",
             "git checkout main",
             Truth::No,
         ),
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
             "git restore",
             "git restore -p .",
             Truth::Yes,
         ),
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
             "git restore",
             "git restore x",
             Truth::No,
         ),
-        ("flag(\"--patch\")", "git stash", "git stash -p", Truth::Yes),
-        ("flag(\"--patch\")", "git stash", "git stash", Truth::No),
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
+            "git stash",
+            "git stash -p",
+            Truth::Yes,
+        ),
+        (r#"flag("--patch")"#, "git stash", "git stash", Truth::No),
+        (
+            r#"flag("--patch")"#,
             "git stash",
             "git stash pop --index",
             Truth::No,
         ),
         // `show` and `list` hand their options to diff and log, which the model does not read.
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
             "git stash",
             "git stash show -p",
             Truth::Unknown,
         ),
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
             "git stash",
             "git stash list",
             Truth::No,
         ),
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
             "git stash",
             "git stash show --frobnicate",
             Truth::Unknown,
         ),
         (
-            "flag(\"--interactive\", \"--patch\")",
+            r#"flag("--interactive", "--patch")"#,
             "git clean",
             "git clean -i",
             Truth::Yes,
         ),
         (
-            "flag(\"--interactive\", \"--patch\")",
+            r#"flag("--interactive", "--patch")"#,
             "git clean",
             "git clean -fd",
             Truth::No,
         ),
         (
-            "flag(\"--interactive\", \"--patch\")",
+            r#"flag("--interactive", "--patch")"#,
             "git commit",
             "git commit --interactive",
             Truth::Yes,
         ),
         (
-            "flag(\"--interactive\")",
+            r#"flag("--interactive")"#,
             "git rebase",
             "git rebase -i main",
             Truth::Yes,
         ),
         (
-            "flag(\"--delete-branch\")",
+            r#"flag("--delete-branch")"#,
             "gh pr merge",
             "gh pr merge 5 -d",
             Truth::Yes,
         ),
         (
-            "flag(\"--watch\")",
+            r#"flag("--watch")"#,
             "gh pr checks",
             "gh pr checks 5 --watch",
             Truth::Yes,
         ),
         (
-            "flag(\"--watch\")",
+            r#"flag("--watch")"#,
             "gh pr checks",
             "gh pr checks 5",
             Truth::No,
@@ -1337,7 +1354,12 @@ fn flag_reads_aborts_and_prompts() {
 /// A message points at the part of the expression at fault.
 #[gtest]
 fn errors_point_at_the_part_at_fault() {
-    let error = refused("flag(\"--squash\")\n  && git.nope", &command("git push"));
+    let error = refused(
+        indoc! {r#"
+        flag("--squash")
+          && git.nope"#},
+        &command("git push"),
+    );
     expect_that!((error.line, error.column), eq((2, 6)));
     let error = refused("git.force )", &command("git push"));
     expect_that!((error.line, error.column), eq((1, 11)));
@@ -1375,7 +1397,7 @@ fn facts_read_yes_no_and_unknown() {
         ),
         // The model leaves out a list it cannot establish, which stays unknown.
         (
-            "!(\"user.name\" in git.config)",
+            r#"!("user.name" in git.config)"#,
             "git $options commit",
             Truth::Unknown,
         ),
@@ -1406,35 +1428,35 @@ fn options_and_words_are_read_from_the_parse() {
     for (source, shell, expected) in [
         // gh's parse places the options: a value is not an option, and a short name is.
         (
-            "flag(\"--squash\")",
+            r#"flag("--squash")"#,
             "gh pr merge 12 --body --squash",
             Truth::No,
         ),
-        ("flag(\"--squash\")", "gh pr merge 12 -s", Truth::Yes),
-        ("flag(\"--squash\")", "gh pr merge 12", Truth::No),
+        (r#"flag("--squash")"#, "gh pr merge 12 -s", Truth::Yes),
+        (r#"flag("--squash")"#, "gh pr merge 12", Truth::No),
         (
-            "args == [\"12\", \"--squash\"]",
+            r#"args == ["12", "--squash"]"#,
             "gh pr merge 12 --squash",
             Truth::Yes,
         ),
-        ("args == [\"12\"]", "gh pr merge $n", Truth::Unknown),
+        (r#"args == ["12"]"#, "gh pr merge $n", Truth::Unknown),
         ("args.exists(a, a in numbers)", "gh pr merge 12", Truth::Yes),
         (
-            "args.all(a, a.startsWith(\"1\"))",
+            r#"args.all(a, a.startsWith("1"))"#,
             "gh pr merge 12 14",
             Truth::Yes,
         ),
         (
-            "args.all(a, a.matches(\"^[0-9]+$\"))",
+            r#"args.all(a, a.matches("^[0-9]+$"))"#,
             "gh pr merge 12 --squash",
             Truth::No,
         ),
         (
-            "args.exists(a, a == \"12\")",
+            r#"args.exists(a, a == "12")"#,
             "gh pr merge $n",
             Truth::Unknown,
         ),
-        ("\"12\" in args", "gh pr merge $n", Truth::Unknown),
+        (r#""12" in args"#, "gh pr merge $n", Truth::Unknown),
     ] {
         expect_that!(
             truth(source, merge, &repos, shell),
@@ -1451,129 +1473,129 @@ fn values_and_flags_are_read_from_the_parse() {
     let none = lets(&[]);
     for (source, subject, shell, expected) in [
         (
-            "value(\"-L\") == \"agent-x\"",
+            r#"value("-L") == "agent-x""#,
             "tmux kill-server",
             "tmux -L agent-x kill-server",
             Truth::Yes,
         ),
         (
-            "value(\"-L\") == \"\"",
+            r#"value("-L") == """#,
             "tmux kill-server",
             "tmux kill-server",
             Truth::Yes,
         ),
         (
-            "value(\"-L\") == \"\"",
+            r#"value("-L") == """#,
             "tmux kill-server",
-            "tmux -L \"$l\" kill-server",
+            r#"tmux -L "$l" kill-server"#,
             Truth::Unknown,
         ),
         (
-            "flags == [\"--squash\"]",
+            r#"flags == ["--squash"]"#,
             "gh pr merge",
             "gh pr merge 12 -s",
             Truth::Yes,
         ),
         (
-            "flags.all(f, f in [\"--body\"])",
+            r#"flags.all(f, f in ["--body"])"#,
             "gh pr merge",
             "gh pr merge 12 --body x --bogus",
             Truth::Unknown,
         ),
         // A variable may take a predicate's name, which a call resolves apart.
         (
-            "flags.all(flag, flag in [\"--squash\"])",
+            r#"flags.all(flag, flag in ["--squash"])"#,
             "gh pr merge",
             "gh pr merge 12 --squash",
             Truth::Yes,
         ),
         // A negation is its own option, which an allow names itself.
         (
-            "flags == [\"--no-patch\"]",
+            r#"flags == ["--no-patch"]"#,
             "git add",
             "git add --no-patch x",
             Truth::Yes,
         ),
         (
-            "\"-C\" in flags",
+            r#""-C" in flags"#,
             "git branch",
             "git -C . branch",
             Truth::Yes,
         ),
         // An option placed before a word that may be `--` stays given.
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
             "git add",
-            "git add -p \"$f\"",
+            r#"git add -p "$f""#,
             Truth::Yes,
         ),
         (
-            "flag(\"--patch\")",
+            r#"flag("--patch")"#,
             "git add",
-            "git add \"$f\" -p",
+            r#"git add "$f" -p"#,
             Truth::Unknown,
         ),
         // Without a model or a table, `--help` may be another option's value.
         (
-            "flag(\"--help\")",
+            r#"flag("--help")"#,
             "claude",
             "claude -p x --append-system-prompt --help",
             Truth::Unknown,
         ),
         // git's `-C` and `git branch -C` are two options.
         (
-            "flags.all(f, f in [\"-C\"])",
+            r#"flags.all(f, f in ["-C"])"#,
             "git branch",
             "git -C . branch -C a b",
             Truth::Unknown,
         ),
         // A value given, even an empty one, is not one left out.
         (
-            "value(\"-C\") == \"HEAD\"",
+            r#"value("-C") == "HEAD""#,
             "git commit",
             "git -C '' commit -C HEAD",
             Truth::Unknown,
         ),
         // An abbreviation names its option, and a switch has no value to read.
         (
-            "value(\"--col\") == \"always\"",
+            r#"value("--col") == "always""#,
             "grep",
             "grep --col=always x notes.txt",
             Truth::Yes,
         ),
         (
-            "value(\"--watch\") == \"\"",
+            r#"value("--watch") == """#,
             "gh pr checks",
             "gh pr checks 12 --watch=true",
             Truth::Unknown,
         ),
         (
-            "flag(\"--quiet\")",
+            r#"flag("--quiet")"#,
             "grep",
-            "grep -q \"$p\" notes.txt",
+            r#"grep -q "$p" notes.txt"#,
             Truth::Yes,
         ),
         // Two spellings or a negation of one option are that option given twice.
         (
-            "value(\"--col\") == \"always\"",
+            r#"value("--col") == "always""#,
             "grep",
             "grep --col=always --color=never x notes.txt",
             Truth::Unknown,
         ),
         (
-            "value(\"--color\") == \"always\"",
+            r#"value("--color") == "always""#,
             "git branch",
             "git branch --color=always --no-color --list",
             Truth::Unknown,
         ),
         (
-            "value(\"-w\") == \"\"",
+            r#"value("-w") == """#,
             "gh pr checks",
             "gh pr checks 12 --web=false",
             Truth::Unknown,
         ),
         (
-            "value(\"--no-web\") == \"\"",
+            r#"value("--no-web") == """#,
             "gh pr checks",
             "gh pr checks 12 --web=false",
             Truth::Unknown,
@@ -1595,7 +1617,7 @@ fn flag_reads_the_options_a_model_places() {
     let force = lets(&[("forcing", &["--force"])]);
     for (source, shell, expected) in [
         (
-            "flag(\"--force\", \"-f\")",
+            r#"flag("--force", "-f")"#,
             "git push -f origin main",
             Truth::Yes,
         ),
@@ -1616,17 +1638,17 @@ fn flag_compares_the_known_start_of_a_value() {
     let none = BTreeMap::new();
     for (source, shell, expected) in [
         (
-            "flag(\"--namespace=prod\")",
+            r#"flag("--namespace=prod")"#,
             r#"kubectl --namespace="team-${team}" get pods"#,
             Truth::No,
         ),
         (
-            "flag(\"--namespace=\")",
+            r#"flag("--namespace=")"#,
             r#"kubectl --namespace="team-${team}" get pods"#,
             Truth::No,
         ),
         (
-            "flag(\"--namespace=prod\")",
+            r#"flag("--namespace=prod")"#,
             r#"kubectl --namespace="prod${suffix}" get pods"#,
             Truth::Unknown,
         ),
@@ -1683,7 +1705,7 @@ fn every_execution_has_dynamic_code() {
     let none = BTreeMap::new();
     expect_that!(truth("dynamic_code", "*", &none, "ls"), ok(eq(&Truth::No)));
     expect_that!(
-        truth("dynamic_code", "*", &none, "sh -c \"$(curl -s x)\""),
+        truth("dynamic_code", "*", &none, r#"sh -c "$(curl -s x)""#),
         ok(eq(&Truth::Yes))
     );
 }
@@ -1765,10 +1787,13 @@ impl Filesystem for Counting<'_> {
 fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
     // Small directories, each listed within the budget, so a walk over all of them spends it.
     let files: Vec<String> = (0..5000)
-        .map(|index| format!("\"/w/big/d{}/f{index}\"", index / 50))
+        .map(|index| format!(r#""/w/big/d{}/f{index}""#, index / 50))
         .collect();
-    let policy = Policy::parse(&format!(
-        "[fixture]\npaths = [\"/w/.env\", {}]\n",
+    let policy = Policy::parse(&indoc::formatdoc!(
+        r#"
+            [fixture]
+            paths = ["/w/.env", {}]
+        "#,
         files.join(", ")
     ))?;
     let world = World::example(&policy);
@@ -1831,9 +1856,9 @@ fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
 fn calls_behind_an_unknown_are_answered() {
     let none = BTreeMap::new();
     for (source, expected) in [
-        ("flag(\"-q\") || git.force", Truth::Yes),
-        ("git.force || flag(\"-q\")", Truth::Yes),
-        ("git.force && flag(\"--dry-run\")", Truth::No),
+        (r#"flag("-q") || git.force"#, Truth::Yes),
+        (r#"git.force || flag("-q")"#, Truth::Yes),
+        (r#"git.force && flag("--dry-run")"#, Truth::No),
     ] {
         expect_that!(
             truth(source, "git push", &none, "git push -q origin main"),
@@ -1962,7 +1987,7 @@ fn the_reference_lists_every_name_with_its_providers() {
             "every kubectl command hellnah knows, and `kubectl` alone"
         ))
     );
-    expect_that!(providers("read_only"), some(contains_substring("\"*\"")));
+    expect_that!(providers("read_only"), some(contains_substring(r#""*""#)));
     expect_that!(providers("workspace"), some(eq("inside() and outside()")));
     let gh = super::reference(Some("gh"));
     expect_that!(
@@ -1983,11 +2008,19 @@ fn the_reference_lists_every_name_with_its_providers() {
     let generated = page.split_once("-->\n").map(|(_, generated)| generated);
     expect_that!(
         generated
-            == Some(&format!(
-                "| Name | Type | Provided by |\n| --- | --- | --- |\n{table}"
+            == Some(&indoc::formatdoc!(
+                "
+                    | Name | Type | Provided by |
+                    | --- | --- | --- |
+                    {table}"
             )),
         eq(true),
-        "docs/content/docs/reference.md differs from `hellnah reference`; its table is:\n{table}"
+        "{}",
+        indoc::formatdoc!(
+            "
+            docs/content/docs/reference.md differs from `hellnah reference`; its table is:
+            {table}"
+        )
     );
     let docs = [
         include_str!("../../../../docs/content/docs/policy.md"),

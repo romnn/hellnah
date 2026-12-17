@@ -485,7 +485,13 @@ mod tests {
             }
         );
         // A patch that names no file is malformed.
-        assert!(patch("*** Begin Patch\n*** End Patch\n").is_err());
+        assert!(
+            patch(indoc! {"
+            *** Begin Patch
+            *** End Patch
+        "})
+            .is_err()
+        );
     }
 
     /// A deny and an ask both deny, the ask saying that a human must run it, while an allow

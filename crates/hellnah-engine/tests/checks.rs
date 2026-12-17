@@ -96,7 +96,14 @@ fn a_check_answers_the_condition() -> Result<()> {
 /// but keeps an allow of the command from applying.
 #[gtest]
 fn an_unknown_check_leaves_the_condition_unknown() -> Result<()> {
-    let allow = format!("[[rule]]\n{PUSH}\nthen = \"allow\"\n\n");
+    let allow = formatdoc!(
+        r#"
+        [[rule]]
+        {PUSH}
+        then = "allow"
+
+    "#
+    );
     for (also, subject, then, yes, unknown) in [
         (
             "",
@@ -372,7 +379,7 @@ fn a_call_rule_takes_only_checks_and_restricts() {
         (rule(CALL, "read_only", "deny"), "only `check()` reads"),
         (
             rule(r#"call = "edit""#, r#"check("true")"#, "deny"),
-            "`call` is \"edit\"",
+            r#"`call` is "edit""#,
         ),
     ] {
         expect_that!(
@@ -484,8 +491,10 @@ fn examples_of_a_check_rule_run_in_tests_only() -> Result<()> {
 /// before it left, and one still running when that is up denies the call, naming the check.
 #[gtest]
 fn checks_share_the_calls_time() -> Result<()> {
-    let policy = policy(&format!(
-        "{}\n{}",
+    let policy = policy(&formatdoc!(
+        "
+            {}
+            {}",
         indoc! {r#"
             [checks.first]
             run = ["sh", "-c", "sleep 1.8; echo no"]
@@ -574,20 +583,41 @@ fn a_wrong_named_check_fails_to_load() {
             "takes the name of a `[checks]` entry alone",
         ),
         ("run = []", "check(c)", "`run` names no program"),
-        ("run = [\"true\"]\ntimeout = \"0ms\"", "check(c)", "is zero"),
         (
-            "run = [\"true\"]\ntimeout = \"4s\"",
+            indoc! {r#"
+            run = ["true"]
+            timeout = "0ms""#},
+            "check(c)",
+            "is zero",
+        ),
+        (
+            indoc! {r#"
+                run = ["true"]
+                timeout = "4s""#},
             "check(c)",
             "longer than the 3s all of a call's checks share",
         ),
-        ("run = [\"true\"]\nretries = 2", "check(c)", "unknown field"),
+        (
+            indoc! {r#"
+            run = ["true"]
+            retries = 2"#},
+            "check(c)",
+            "unknown field",
+        ),
         (
             program,
             &["check(c)"; 9].join(" || "),
             "a condition runs at most 8 checks",
         ),
     ] {
-        let rules = format!("[checks.c]\n{entry}\n\n{}", rule(PUSH, when, "deny"));
+        let rules = formatdoc!(
+            "
+            [checks.c]
+            {entry}
+
+            {}",
+            rule(PUSH, when, "deny")
+        );
         expect_that!(
             policy(&rules).err().map(|err| err.to_string()),
             some(contains_substring(problem)),
@@ -600,8 +630,13 @@ fn a_wrong_named_check_fails_to_load() {
 /// before the call's time for checks is up.
 #[gtest]
 fn a_named_check_out_of_time_denies() -> Result<()> {
-    let policy = policy(&format!(
-        "[checks.slow]\nrun = [\"sleep\", \"5\"]\ntimeout = \"200ms\"\n\n{}",
+    let policy = policy(&formatdoc!(
+        r#"
+            [checks.slow]
+            run = ["sleep", "5"]
+            timeout = "200ms"
+
+            {}"#,
         rule(PUSH, "check(slow)", "deny")
     ))?;
     let started = Instant::now();

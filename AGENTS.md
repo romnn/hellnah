@@ -102,3 +102,30 @@ adversarial reviews included. The table above holds even when a brief leaves it 
 
 - `task docs` previews the documentation site in `docs/` (Hugo with the recto theme), and
   `task docs:build` builds it as the pages workflow does.
+
+## Decision records
+
+`adr/` holds the project's lasting decisions ([index](adr/README.md)). Read the ones that govern an
+area before you change it. A change that alters a recorded decision adds a new ADR that supersedes
+the old one, and sets the old one's status to `superseded by [ADR N](…)`.
+
+## Changelog
+
+A pull request with a change users notice adds one bullet at the top of `## Unreleased` in
+`CHANGELOG.md`: a bold one-line statement of what users notice, then at most one short sentence
+naming the key, command or flag. Lead a breaking change with `**Breaking:**`. CI, tooling, tests,
+refactors and dependency bumps get no entry.
+
+## Versioning
+
+A patch release keeps what users rely on:
+
+- the policy format: its files, rule keys, `[settings]`, `[let]`, `[fixture]` and the names a
+  `when` condition reads;
+- the command line: `hellnah`'s commands `test`, `explain`, `reference`, `replay` and
+  `hook <harness>`, and their flags;
+- each harness's hook protocol, the answer `hellnah` prints for it;
+- the contract of the `integrations/*.ts` shims.
+
+`hellnah-engine` serves the `hellnah` binary: its Rust API is an internal layer and may change in
+any release.
