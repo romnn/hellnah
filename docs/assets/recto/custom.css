@@ -49,13 +49,8 @@
    install. */
 .commands {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  margin: 1rem 0;
-  border-top: 1px solid var(--gray-200);
-}
-
-.commands--labeled {
   grid-template-columns: max-content minmax(0, 1fr) auto;
+  border-top: 1px solid var(--gray-200);
 }
 
 .intro__install {
@@ -106,17 +101,17 @@
 
 @media (max-width: 40rem) {
   /* Each install command gets a line of its own under its label, which carries the copy button. */
-  .commands--labeled {
+  .commands {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .commands--labeled .command code {
+  .commands .command code {
     min-width: 0;
     padding: 0.1rem 0.5rem 0.6rem 0;
     font-size: 0.8rem;
   }
 
-  .commands--labeled .icon-button {
+  .commands .icon-button {
     align-self: start;
   }
 
