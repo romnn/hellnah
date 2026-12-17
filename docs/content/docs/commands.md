@@ -70,6 +70,10 @@ them:
   unknown, since it may pass settings too;
 - `git.env`, the variables the command line sets for the call, such as `GIT_AUTHOR_NAME`.
 
+Any variable set for a call keeps it from being allowed, as `plain_variables` describes, but for
+git's identity variables, `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_AUTHOR_DATE` and their
+`GIT_COMMITTER_` twins: they name no program, repository or config, so the call keeps its facts.
+
 A rule against setting the identity commits carry can then read:
 
 ```hellnah
@@ -188,7 +192,9 @@ Unlike `git.checkout`, the name holds across earlier git calls that change no re
 checkout, branch, merge, rebase, cherry-pick or revert with options hellnah reads, a fetch from a
 named remote, and `git worktree remove`. So
 `git switch -q main && git merge -q --ff-only origin/main && git branch -D feature` has it in every
-step. A `git remote` or `git config` write, a redirection to a file, a symlink, any change in the checkout's
+step. A `git remote` write, a `git config` write but one of identity keys alone, `user.name`,
+`user.email` and their `author.` and `committer.` twins, in the repository's own config, a
+redirection to a file, a symlink, any change in the checkout's
 worktree or `.git`, a change to another file git reads its settings from, as `git config --show-origin` names them, or any other
 git or gh call leaves it unknown again.
 `git.remotes` holds across the same calls.
@@ -230,17 +236,27 @@ subcommand that has `git.checkout`. It comes from the `remote.NAME.*` settings, 
 `git.checkout` is and unknown where it is, so a remote without a URL counts too. A repository
 without remotes has `[]`, and nothing in it reaches anyone else until a remote is added.
 
-A `git init` in the same command gives the checkout it makes `[]`, where it succeeded, in a
-directory whose `.git` is not there yet, with no option but `-q`, `-b`, `--object-format` and
-`--ref-format`: git keeps the config of a repository it initializes again, and a `--template` may
-hold remotes. A clone in the same command gives its checkout the remote it names the source,
-`origin` or the one `-o` names. Either needs that no earlier step in the command may have changed
-what git reports of a repository, such as a `git config --global` or any write, holds for the
-directory the checkout is in, and lasts until a later step may change it. A commit, and a write in
-the checkout outside its `.git`, do not, so `git init -q -b main && printf 'x\n' > a.rs &&
-git add . && git commit -qm base && git checkout -qb feature` has `[]` on each call after the init,
-while a `git remote add`, or a write to the checkout's `.git` or outside the checkout, leaves it
-unknown.
+A `git init` in the same command gives the checkout it makes `[]` where it succeeded, with no
+option but `-q`, `-b`, `--object-format` and `--ref-format`, since a `--template` may hold remotes.
+A clone in the same command gives its checkout the remote it names the source, `origin` or the one
+`-o` names. Each needs what git gives a new repository to be as it was:
+
+- **An init's directory** must have no `.git`, since git keeps the config of a repository it
+  initializes again. A removal that succeeded clears it, so
+  `rm -rf /data/fx && mkdir -p /data/fx && cd /data/fx && git init -q` has `[]` even where
+  `/data/fx` held an older repository, while the same with `;` after the `rm` does not.
+- **The settings every repository shares** must not have changed before an init: no git or gh
+  call that may change remotes, no redirection to a file, no symlink, and no change to a file git
+  reads its settings from outside any repository, such as `~/.gitconfig`, or to a directory above
+  one. Making or clearing other directories keeps them.
+- **A clone** needs that no earlier step in the command may have changed what git reports of a
+  repository, such as a `git config --global` or any write.
+
+What either gives holds for the directory the checkout is in, until a later step may change it. A
+commit, a `git config` of identity keys alone, and a write in the checkout outside its `.git` do
+not, so `git init -q -b main && printf 'x\n' > a.rs && git add . && git commit -qm base &&
+git checkout -qb feature` has `[]` on each call after the init, while a `git remote add`, or a
+write to the checkout's `.git` or outside the checkout, leaves it unknown.
 
 A policy can then leave identities in throwaway repositories to the harness:
 

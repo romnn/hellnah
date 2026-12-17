@@ -331,12 +331,12 @@ impl Filesystem for Fixture {
         self.declared(probe).map(|(_, push)| Arc::clone(push))
     }
 
-    /// The repository's own config file.
+    /// The repository's own config file, and none outside a repository.
     fn origins(&self, probe: &Probe, _deadline: Instant) -> Option<Arc<Vec<String>>> {
-        let (repository, _) = self.declared(probe)?;
-        Some(Arc::new(vec![
-            repository.git_dir.child("config").to_string(),
-        ]))
+        let files = self
+            .declared(probe)
+            .map(|(repository, _)| repository.git_dir.child("config").to_string());
+        Some(Arc::new(files.into_iter().collect()))
     }
 
     /// The refs and fetch mappings the repository declares, with `checkout.guess` as git reads a
@@ -431,7 +431,7 @@ enum Reach {
     /// Not at all.
     #[default]
     Nothing,
-    /// Its refs, `HEAD`, worktrees and branch settings, and none of its remotes.
+    /// Its refs, `HEAD`, worktrees, branch settings and identity, and none of its remotes.
     Local,
     /// Anything.
     Any,
@@ -455,6 +455,11 @@ enum Made {
     /// The directory a `git clone` or `git init` made a checkout in, with what git reports of
     /// it, which holds until a later change may change it.
     Checkout(Checkout),
+    /// Nothing, at the path or below it, where a removal succeeded.
+    Removed,
+    /// A directory made where nothing was, `empty` while it holds nothing but what the command
+    /// made in it since.
+    Directory { empty: bool },
 }
 
 /// What git reports of a checkout the command made, each `None` where it is unknown.
@@ -470,8 +475,14 @@ impl Made {
     fn entry(&self) -> Entry {
         match self {
             Self::Link(target) => Entry::Symlink(target.clone()),
-            Self::Checkout(_) => Entry::Directory,
+            Self::Checkout(_) | Self::Directory { .. } => Entry::Directory,
+            Self::Removed => Entry::Missing,
         }
+    }
+
+    /// Returns whether it says what is below its path: nothing but what the command made there.
+    const fn empties(&self) -> bool {
+        matches!(self, Self::Removed | Self::Directory { empty: true })
     }
 }
 
@@ -480,13 +491,26 @@ impl Changes {
     pub(crate) fn change_repositories(&mut self) {
         self.repositories = Reach::Any;
         self.forget_clones();
+        self.forget_work_trees();
     }
 
-    /// Records that a git call may have changed a repository's refs, `HEAD`, worktrees and
-    /// branch settings, and none of its remotes, as a commit or a switch does: the checkouts the
-    /// command made keep their remotes and repository, and so does every other repository.
+    /// Records that a git call may have changed a repository's refs, `HEAD`, worktrees, branch
+    /// settings and identity, and none of its remotes, as a commit or a switch does: the
+    /// checkouts the command made keep their remotes and repository, and so does every other
+    /// repository.
     pub(crate) fn change_refs(&mut self) {
         self.repositories = self.repositories.max(Reach::Local);
+        self.forget_work_trees();
+    }
+
+    /// Forgets what the command emptied, which a work tree git rewrites may hold.
+    fn forget_work_trees(&mut self) {
+        self.made.retain(|_, what| !matches!(what, Made::Removed));
+        for what in self.made.values_mut() {
+            if let Made::Directory { empty } = what {
+                *empty = false;
+            }
+        }
     }
 
     /// Records the checkout a clone or init made at `path`, and what git reports of it.
@@ -498,7 +522,19 @@ impl Changes {
 
     /// Forgets the checkouts the command made, whose config any change may have changed.
     fn forget_clones(&mut self) {
-        self.made.retain(|_, made| matches!(made, Made::Link(_)));
+        self.made
+            .retain(|_, made| !matches!(made, Made::Checkout(_)));
+    }
+
+    /// Returns whether the remotes git reads may be as they were, as far as the steps before
+    /// show without placing each path they changed: they ran no git or gh call that may change
+    /// remotes, opened nothing for output, which a symlink in the tree may lead out of where it
+    /// resolved, and made no symlink, which may lead a file git read elsewhere.
+    fn may_keep_remotes(&self) -> bool {
+        !self.everything
+            && self.repositories != Reach::Any
+            && self.written.is_empty()
+            && !self.made.values().any(|made| matches!(made, Made::Link(_)))
     }
 
     /// Returns whether the command may have changed what git reports of any repository: it
@@ -515,8 +551,7 @@ impl Changes {
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
         self.record_name(path);
-        self.made
-            .retain(|made, what| matches!(what, Made::Link(_)) || keeps_checkout(made, path));
+        self.forget_checkouts(path);
     }
 
     /// Records a change through `path` as written, which changes only what it resolves to: a
@@ -527,6 +562,41 @@ impl Changes {
             self.made.retain(|made, what| {
                 matches!(what, Made::Checkout(_)) || !made.is_at_or_below(path)
             });
+            self.forget_emptied(path);
+        }
+    }
+
+    /// Forgets the checkouts whose config a change at `path` may reach.
+    fn forget_checkouts(&mut self, path: &AbsPath) {
+        self.made
+            .retain(|made, what| !matches!(what, Made::Checkout(_)) || keeps_checkout(made, path));
+    }
+
+    /// Forgets what a change at `path` may have put below what the command emptied: a removal
+    /// above it, and that a new directory above it is empty.
+    fn forget_emptied(&mut self, path: &AbsPath) {
+        self.made
+            .retain(|made, what| !matches!(what, Made::Removed) || !path.is_at_or_below(made));
+        for (made, what) in &mut self.made {
+            if let Made::Directory { empty } = what
+                && path.is_at_or_below(made)
+            {
+                *empty = false;
+            }
+        }
+    }
+
+    /// Records that a removal of `path` succeeded: nothing is there or below it.
+    pub(crate) fn remove(&mut self, path: AbsPath) {
+        if !self.everything {
+            self.made.insert(path, Made::Removed);
+        }
+    }
+
+    /// Records a directory a `mkdir` made at `path` where nothing was.
+    pub(crate) fn make_directory(&mut self, path: AbsPath) {
+        if !self.everything {
+            self.made.insert(path, Made::Directory { empty: true });
         }
     }
 
@@ -548,8 +618,8 @@ impl Changes {
 
     /// Records that an open for output may have written `path`.
     pub(crate) fn write(&mut self, path: &AbsPath) {
-        self.made
-            .retain(|made, what| matches!(what, Made::Link(_)) || keeps_checkout(made, path));
+        self.forget_checkouts(path);
+        self.forget_emptied(path);
         if !self.everything {
             self.written.insert(path.clone());
         }
@@ -655,6 +725,39 @@ impl FsView<'_> {
         Some(names)
     }
 
+    /// Returns what the command made at a path, where that says what is there: what it made at
+    /// the path, or nothing below a removal or a new directory, as far as it made nothing on the
+    /// way between them.
+    fn made_entry(&self, path: &AbsPath) -> Option<Entry> {
+        if let Some(made) = self.changes.made.get(path) {
+            return Some(made.entry());
+        }
+        let mut above = path.clone();
+        while above != AbsPath::root() {
+            above = above.parent();
+            if let Some(made) = self.changes.made.get(&above) {
+                return made.empties().then_some(Entry::Missing);
+            }
+        }
+        None
+    }
+
+    /// Returns the directories a `mkdir -p` of `path` makes where it succeeds: the path and those
+    /// above it that are not there.
+    pub(crate) fn new_directories(&self, path: &AbsPath) -> Vec<AbsPath> {
+        let mut made = Vec::new();
+        let mut current = path.clone();
+        loop {
+            if self.entry_of(&current) != Some(Entry::Missing) || current == AbsPath::root() {
+                break;
+            }
+            let parent = current.parent();
+            made.push(current);
+            current = parent;
+        }
+        made
+    }
+
     /// Returns whether the filesystem shows a device at a path, whatever the command changed.
     ///
     /// The lookup is outside the decision's budget, which a large search may have spent: the
@@ -677,7 +780,7 @@ impl FsView<'_> {
     pub(crate) fn made_checkout(&self, path: &AbsPath) -> Option<&Checkout> {
         match self.changes.made.get(path)? {
             Made::Checkout(checkout) => Some(checkout),
-            Made::Link(_) => None,
+            Made::Link(_) | Made::Removed | Made::Directory { .. } => None,
         }
     }
 
@@ -720,39 +823,52 @@ impl FsView<'_> {
     }
 
     /// Returns the repository a git run acts on and the settings a push reads there, for the
-    /// facts its remotes give. They hold while the command ran no git or gh call that may change
-    /// remotes, opened nothing for output, made no symlink, changed nothing in the repository's
-    /// worktree or git
-    /// directory, where its own config and the files it includes from its tree are, and changed
-    /// no file git reads settings from, as git resolves it, nor a directory above one.
+    /// facts its remotes give. They hold while [`Self::remotes_kept`] holds for the repository.
     pub(crate) fn remote_settings(&self, probe: &Probe) -> Option<(Arc<Repo>, Arc<PushState>)> {
-        let changes = self.changes;
-        if changes.everything || changes.repositories == Reach::Any {
+        if !self.changes.may_keep_remotes() {
             return None;
         }
         let repository = self.lookups.repository(self.fs, probe)?;
-        // git opens each file through its symlinks, a relative one from the top of the worktree.
-        let mut files = Vec::new();
-        for origin in self.lookups.origins(self.fs, probe)?.iter() {
-            let spelled = if origin.starts_with('/') {
-                origin.clone()
-            } else {
-                format!("{}/{origin}", repository.worktree)
-            };
-            files.push(self.resolve(&spelled, true)?);
-        }
-        // An open for output records only where it resolved to, which a symlink in the tree may
-        // lead out of, and a symlink the command made may lead an origin elsewhere than the
-        // file git read.
-        let linked = changes
-            .made
-            .values()
-            .any(|made| matches!(made, Made::Link(_)));
-        if !changes.written.is_empty() || linked {
+        if !self.remotes_kept(probe, Some(&repository)) {
             return None;
         }
-        let trees = [&repository.worktree, &repository.git_dir];
-        let reached = changes
+        let settings = self.lookups.push(self.fs, probe, &[])?;
+        Some((repository, settings))
+    }
+
+    /// Returns whether a repository a `git init` makes has no remotes but those its settings
+    /// give it: [`Self::remotes_kept`] holds at `root`, a directory outside any repository,
+    /// where git reads the settings every repository shares.
+    pub(crate) fn new_remotes_kept(&self, root: &Probe) -> bool {
+        self.changes.may_keep_remotes() && self.remotes_kept(root, None)
+    }
+
+    /// Returns whether the remotes git reads at a probe's directory may not have changed, where
+    /// [`Changes::may_keep_remotes`] holds: no step changed anything in `repository`'s worktree
+    /// or git directory, where its own config and the files it includes from its tree are, nor a
+    /// file git reads settings from there, as git resolves it, nor a directory above one.
+    fn remotes_kept(&self, probe: &Probe, repository: Option<&Repo>) -> bool {
+        let Some(origins) = self.lookups.origins(self.fs, probe) else {
+            return false;
+        };
+        // git opens each file through its symlinks, a relative one from the top of the worktree.
+        let mut files = Vec::new();
+        for origin in origins.iter() {
+            let spelled = match repository {
+                _ if origin.starts_with('/') => origin.clone(),
+                Some(repository) => format!("{}/{origin}", repository.worktree),
+                None => return false,
+            };
+            let Some(file) = self.resolve(&spelled, true) else {
+                return false;
+            };
+            files.push(file);
+        }
+        let trees: Vec<&AbsPath> = repository
+            .map(|repository| vec![&repository.worktree, &repository.git_dir])
+            .unwrap_or_default();
+        let changes = self.changes;
+        !changes
             .paths
             .keys()
             .chain(changes.made.keys())
@@ -761,12 +877,7 @@ impl FsView<'_> {
                     .iter()
                     .any(|tree| changed.is_at_or_below(tree) || tree.is_at_or_below(changed))
                     || files.iter().any(|file| file.is_at_or_below(changed))
-            });
-        if reached {
-            return None;
-        }
-        let settings = self.lookups.push(self.fs, probe, &[])?;
-        Some((repository, settings))
+            })
     }
 
     /// Returns what `git checkout NAME` from a git run's directory finds, under the same
@@ -792,15 +903,15 @@ impl FsView<'_> {
                 changed != directory
                     && changed.is_at_or_below(directory)
                     && changed.components().nth(depth).is_none_or(|name| {
-                        self.entry_of(&directory.child(name))
+                        self.entry(&directory.child(name))
                             .is_none_or(|entry| entry == Entry::Missing)
                     })
             })
     }
 
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
-        if let Some(made) = self.changes.made.get(path) {
-            return Some(made.entry());
+        if let Some(entry) = self.made_entry(path) {
+            return Some(entry);
         }
         if self.changes.path_changed(path) {
             return None;
@@ -887,12 +998,9 @@ impl FsView<'_> {
                 current = next;
                 continue;
             }
-            let made = self.changes.made.get(&next);
-            if made.is_none() && self.changes.path_changed(&next) {
-                return None;
-            }
-            let entry = match made {
-                Some(made) => made.entry(),
+            let entry = match self.made_entry(&next) {
+                Some(entry) => entry,
+                None if self.changes.path_changed(&next) => return None,
                 None => self.entry(&next)?,
             };
             match entry {

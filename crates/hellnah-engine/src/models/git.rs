@@ -246,6 +246,17 @@ const IDENTITY: &[&str] = &[
     "committer.email",
 ];
 
+/// The variables that set a commit's author and committer, which name no program, repository
+/// or config.
+pub(crate) const IDENTITY_VARIABLES: &[&str] = &[
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_AUTHOR_DATE",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_COMMITTER_DATE",
+];
+
 /// Returns whether a git option before the subcommand is a `-c` that sets only an identity.
 fn sets_identity(option: &Opt, value: Option<&Arg>) -> bool {
     option.is("c")
@@ -1385,8 +1396,21 @@ fn config_keys(args: &[Arg]) -> Option<Vec<String>> {
 /// `NAME VALUE` write into the file `--file` names.
 ///
 /// The write forms its options select, such as `--add`, have an effect on an unknown path, as
-/// an argv it cannot read does, and any other form gets the fallback's effects.
+/// an argv it cannot read does, and any other form gets the fallback's effects. A write or
+/// removal of identity keys alone in the repository's own config changes repository state but
+/// none of its remotes.
 fn config(args: &[Arg]) -> Behavior {
+    if !config_elsewhere(args)
+        && config_keys(args).is_some_and(|keys| {
+            !keys.is_empty() && keys.iter().all(|key| IDENTITY.contains(&key.as_str()))
+        })
+    {
+        return Behavior {
+            repository_change: Some(RepositoryChange::Local),
+            other_changes: Truth::Yes,
+            ..Behavior::nothing()
+        };
+    }
     // A word that looks like an option may be the file `--file` names.
     let Some(parsed) =
         config_options(args).filter(|parsed| !CONFIG_WRITES.iter().any(|name| parsed.has(name)))

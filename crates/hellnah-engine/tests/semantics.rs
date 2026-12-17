@@ -1216,15 +1216,15 @@ fn a_cd_into_a_directory_an_earlier_step_may_make_may_work() -> Result<()> {
             .decision,
         not(eq(Decision::Allow))
     );
-    // `mkdir -p` may make the name's directory on its way, so bash may enter it rather than
-    // fall back to `/w/releases/backup`, and where it writes is unknown.
+    // `mkdir -p` makes the name's directory on its way where it succeeds, so bash enters it
+    // rather than fall back to `/w/releases/backup`, and writes there.
     expect_that!(
         policy
             .decide_example(
                 r#"cd ./current && mkdir -p /w/backup/assets && cd ../backup && cp /w/manifest.txt "$PWD/manifest.txt""#
             )
             .decision,
-        eq(Decision::LetHarnessDecide)
+        eq(Decision::AskUser)
     );
     // A descent keeps the name as written, through a link too.
     expect_that!(
@@ -1941,6 +1941,72 @@ fn a_rule_on_every_git_call_reads_the_remotes() -> Result<()> {
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A repository `git init` makes keeps its `[]` across the setup agents do around it: making
+/// or clearing directories before it, an identity set in the call's environment, and an identity
+/// written to its own config. A step that may add a remote, or leave an old repository in place,
+/// still forgets it.
+#[gtest]
+fn a_throwaway_repository_keeps_its_remotes_across_its_setup() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/mkdir", "/usr/bin/rm", "/usr/bin/cp"]
+        paths = ["/data/fx/.git/", "/data/tpl/"]
+        repositories = [
+          { worktree = "/data/fx", head = "refs/heads/main", config = { "remote.origin.url" = "/data/up" }, refs = ["refs/heads/main"] },
+        ]
+
+        [[rule]]
+        command = "git"
+        when = '(git.config.exists(k, k in ["user.name", "user.email"]) || git.env.exists(v, v.startsWith("GIT_AUTHOR_"))) && git.remotes != []'
+        then = "ask"
+        reason = "This overrides the git identity."
+
+        [[rule]]
+        command = "git checkout"
+        when = "git.remotes != []"
+        then = "ask"
+        reason = "This checkout may reach a remote."
+    "#})?;
+    let new = "git -C /data/new -c user.name=t commit -q --allow-empty -m b";
+    let old = "git -C /data/fx -c user.name=t commit -q --allow-empty -m b";
+    let here = "git -c user.name=t commit -q --allow-empty -m b";
+    for (command, expected) in [
+        (format!("git init -q /data/new && {new}"), Defer),
+        (format!("mkdir -p /data/other && git init -q /data/new && {new}"), Defer),
+        (format!("set -e; mkdir -p /data/new/src; cd /data/new; git init -q -b main; git config user.name t; {here}"), Defer),
+        // A removal that succeeded leaves nothing of the old repository.
+        (format!("rm -rf /data/fx && git init -q /data/fx && {old}"), Defer),
+        (format!("D=/data/fx && rm -rf $D && mkdir -p $D && cd $D && git init -q -b main && {here}"), Defer),
+        (format!("rm -rf /data/fx && mkdir -p /data/fx/state /data/fx/work && cd /data/fx/work && git init -q && {here}"), Defer),
+        ("git init -q /data/new && GIT_AUTHOR_NAME=t git -C /data/new commit -q --allow-empty -m b".to_owned(), Defer),
+        ("git init -q /data/new && git -C /data/new config user.email t@t && git -C /data/new checkout -qb x".to_owned(), Defer),
+        // An init keeps the config of a repository that may still be there.
+        (format!("git init -q /data/fx && {old}"), Ask),
+        (format!("rm -rf /data/fx; git init -q /data/fx && {old}"), Ask),
+        (format!("rm -ri /data/fx && git init -q /data/fx && {old}"), Ask),
+        (format!("rm -rf /data/fx/.git/config && git init -q /data/fx && {old}"), Ask),
+        // A git call may rewrite a work tree without naming a path.
+        (format!("rm -rf /data/fx && git switch -q main && git init -q /data/fx && {old}"), Ask),
+        (format!("rm -rf /data/fx && cp -r /data/tpl /data/fx && git init -q /data/fx && {old}"), Ask),
+        // A step that may change what git gives a new repository, or the repository itself.
+        (format!(r#"echo '[remote "o"]' >> ~/.gitconfig && git init -q /data/new && {new}"#), Ask),
+        (format!("git config --global user.name t && git init -q /data/new && {new}"), Ask),
+        ("git init -q /data/new && GIT_DIR=/data/fx/.git git -C /data/new -c user.name=t commit -q --allow-empty -m b".to_owned(), Ask),
+        (format!("git init -q /data/new && git -C /data/new config remote.origin.url /data/up && {new}"), Ask),
+        (format!("git init -q /data/new && git -C /data/new config include.path /data/inc && {new}"), Ask),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(&command)),
             eq(expected),
             "for {command:?}"
         );

@@ -508,6 +508,12 @@ pub(crate) fn declared_facts(program: &str, subcommand: &[String]) -> &'static [
     }
 }
 
+/// Returns whether a program's model knows a variable set for it to change no more than the
+/// model reads of it, as git's identity variables name no program, repository or config.
+pub(crate) fn plain_for(program: &str, variable: &str) -> bool {
+    program == "git" && git::IDENTITY_VARIABLES.contains(&variable)
+}
+
 /// Returns whether a program's model reads its subcommands itself.
 fn reads_own_options(program: &str) -> bool {
     matches!(program, "git" | "gh" | "kubectl" | "tmux")
@@ -534,8 +540,9 @@ pub(crate) enum RepositoryChange {
     /// The branch an unborn `HEAD` names, which a commit makes, and nothing where that branch
     /// is there.
     HeadBranch,
-    /// Its refs, `HEAD`, worktrees, index, work tree and branch settings, and none of its
-    /// remotes, as a switch, a merge or a fetch from a named remote changes them.
+    /// Its refs, `HEAD`, worktrees, index, work tree, branch settings and identity, and none of
+    /// its remotes, as a switch, a merge, a fetch from a named remote or a `git config user.name`
+    /// changes them.
     Local,
     /// Anything.
     Any,

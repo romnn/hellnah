@@ -163,7 +163,24 @@ fn rm(args: &[Arg]) -> Behavior {
         Truth::Unknown => Recursion::Unknown,
         Truth::No => Recursion::No,
     };
-    Behavior::nothing().on_each_link(EffectKind::Delete, &switches.operands, recursion)
+    let mut behavior =
+        Behavior::nothing().on_each_link(EffectKind::Delete, &switches.operands, recursion);
+    // With only these switches, rm succeeds only where it removed each path, or found none.
+    let removes = !switches.unknown
+        && switches
+            .short
+            .iter()
+            .all(|bundle| bundle.chars().all(|c| "rRfv".contains(c)))
+        && switches
+            .long
+            .iter()
+            .all(|name| ["recursive", "force", "verbose"].contains(&name.as_str()));
+    if removes {
+        for effect in &mut behavior.effects {
+            effect.operation = Operation::Remove;
+        }
+    }
+    behavior
 }
 
 /// `cat`, which reads each file and, without switches, passes a lone stdin through.

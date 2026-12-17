@@ -18,6 +18,7 @@ use super::state::{Function, Outcomes, State, Value, dedup, merge_changes};
 use super::words::Mode;
 use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
 use crate::fs::{Filesystem, FsView};
+use crate::models;
 use crate::policy::Evaluator;
 use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
@@ -136,11 +137,18 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         self.evaluator.plain_variables()
     }
 
-    /// Returns the assignments of variables the policy does not call plain.
-    pub(super) fn unplain(&self, assigned: &[(String, Value)]) -> Vec<(String, Value)> {
+    /// Returns the assignments of variables for `program` that neither the policy calls plain
+    /// nor its model knows to be.
+    pub(super) fn unplain(
+        &self,
+        program: &str,
+        assigned: &[(String, Value)],
+    ) -> Vec<(String, Value)> {
         assigned
             .iter()
-            .filter(|(name, _)| !self.plain_variables().contains(name))
+            .filter(|(name, _)| {
+                !self.plain_variables().contains(name) && !models::plain_for(program, name)
+            })
             .cloned()
             .collect()
     }
