@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+## v0.6.1
+
 - **`git SUBCOMMAND --help` is read as `git help SUBCOMMAND` (#317).** git runs it as help, which acts on no checkout, so a rule on the subcommand no longer applies to it and the checkout's names, such as `git.rebasing`, are unknown there. Only a first `--help` switches: `git status -s --help` is still a `git status`.
 - **A rule on every git call can read `git.checkout`, `git.rebasing`, `git.repo` and `git.remotes` (#312).** A rule on `command = "git"`, which also covers aliases and subcommands `hellnah` does not know, failed to load with them; they are now unknown on a call without a checkout, such as `git clone` or `git -c user.name=t ci`, so a rule that asks on an identity outside throwaway repositories, `git.config.exists(k, k in ["user.name", "user.email"]) && git.remotes != []`, still asks there.
+
 ## v0.6.0
 
 - **A path whose last component is not followed resolves after a change above it (#309).** A step that does not follow a path's last component, such as `rm`, `mkdir` or `ln -sfn`, now names it whenever the directory above it resolves, so `rm -f /c/README.md` after `git clone … /c` in the same command no longer makes a path rule ask on a file it does not cover. A path through a component the clone may have made a symlink stays unknown.
