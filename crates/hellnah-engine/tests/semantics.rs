@@ -1959,8 +1959,9 @@ fn a_throwaway_repository_keeps_its_remotes_across_its_setup() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/mkdir", "/usr/bin/rm", "/usr/bin/cp"]
-        paths = ["/data/fx/.git/", "/data/tpl/"]
+        executables = ["/usr/bin/git", "/usr/bin/mkdir", "/usr/bin/rm", "/usr/bin/cp", "/usr/bin/chmod"]
+        paths = ["/data/fx/.git/objects/", "/data/tpl/", "/data/fixtures/"]
+        links = { "/data/current" = "/data/fixtures" }
         repositories = [
           { worktree = "/data/fx", head = "refs/heads/main", config = { "remote.origin.url" = "/data/up" }, refs = ["refs/heads/main"] },
         ]
@@ -1994,6 +1995,10 @@ fn a_throwaway_repository_keeps_its_remotes_across_its_setup() -> Result<()> {
         (format!("rm -rf /data/fx && git init -q /data/fx && cd /data/fx && echo x > a.rs && {here}"), Defer),
         (format!("set -e; mkdir -p /data/new/src; cd /data/new; git init -q -b main; echo x > src/a.rs; {here}"), Defer),
         (format!("rm -rf /data/fx && mkdir -p /data/fx && cd /data/fx && git init -q && mkdir -p src && echo x > src/a.rs && {here}"), Defer),
+        // A removal leaves nothing of what earlier steps changed below it, and `mkdir -p` leaves
+        // a symlink to a directory as it is.
+        (format!("chmod -R u+w /data/fx/.git/objects && rm -rf /data/fx && mkdir -p /data/fx && cd /data/fx && git init -q && {here}"), Defer),
+        ("mkdir -p /data/current && git init -q /data/current/new && git -C /data/current/new -c user.name=t commit -q --allow-empty -m b".to_owned(), Defer),
         // A removal of nothing changes nothing, even where it may fail.
         (format!("S=/data/new; rm -rf $S; mkdir -p $S/state $S/work && cd $S/work && git init -q && {here}"), Defer),
         ("git init -q /data/new && GIT_AUTHOR_NAME=t git -C /data/new commit -q --allow-empty -m b".to_owned(), Defer),
@@ -2036,11 +2041,12 @@ fn made_directories_are_known_where_every_path_made_them() -> Result<()> {
 
         [fixture]
         executables = ["/usr/bin/mkdir", "/usr/bin/rm", "/usr/bin/ln", "/usr/bin/cat", "/usr/bin/test"]
-        paths = ["/data/reference/manifest.json", "/data/old/"]
+        paths = ["/data/reference/manifest.json", "/data/old/", "/data/probe/"]
         links = { "/data/old/lnk" = "/data/reference" }
 
         [let]
         manifest = ["/data/reference/manifest.json"]
+        result = ["/data/result.txt"]
 
         [[rule]]
         command = ["mkdir", "rm", "ln", "cat", "test"]
@@ -2050,6 +2056,11 @@ fn made_directories_are_known_where_every_path_made_them() -> Result<()> {
         access = "read"
         when = "inside(manifest)"
         then = "deny"
+
+        [[rule]]
+        access = "write"
+        when = "inside(result)"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         // `inputs` is a directory on one path only, so where the link lands is unknown.
@@ -2060,6 +2071,11 @@ fn made_directories_are_known_where_every_path_made_them() -> Result<()> {
         (
             "mkdir -p /data/job && ln -s /data/reference /data/job/in && cat /data/job/in/manifest.json",
             Deny,
+        ),
+        // A directory the command made may not be one the user can enter.
+        (
+            "rm -rf /data/probe && mkdir -m 000 /data/probe && (cd /data/probe || printf 'cannot enter' > /data/result.txt)",
+            Ask,
         ),
         // The removal took the old link with it.
         (

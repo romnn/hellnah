@@ -442,8 +442,9 @@ enum Change {
     /// directories on its way, as `mkdir -p a/b/c` makes `a/b`; a name as written may lead
     /// elsewhere.
     Unknown { resolved: bool },
-    /// Nothing, where a removal succeeded.
-    Removed,
+    /// Nothing, where a removal succeeded, with whether an earlier change resolved to the path
+    /// or below it, which may have made the directories above it.
+    Removed { resolved: bool },
     /// A directory a `mkdir` made where nothing was, holding nothing.
     Directory,
 }
@@ -459,9 +460,8 @@ impl Change {
     /// Returns whether a change resolved to the path, and may have made directories on its way.
     const fn resolved(self) -> bool {
         match self {
-            Self::Unknown { resolved } => resolved,
+            Self::Unknown { resolved } | Self::Removed { resolved } => resolved,
             Self::Directory => true,
-            Self::Removed => false,
         }
     }
 }
@@ -595,16 +595,17 @@ impl Changes {
         }
     }
 
-    /// Records that a removal of `path` succeeded: nothing is there or below it, but what an
-    /// earlier change below it may have left unknown.
+    /// Records that a removal of `path` succeeded: nothing is there or below it, whatever an
+    /// earlier change left there.
     pub(crate) fn remove(&mut self, path: AbsPath) {
         if !self.everything {
+            let mut resolved = false;
             self.paths.retain(|changed, change| {
-                !(changed != &path
-                    && changed.is_at_or_below(&path)
-                    && !matches!(change, Change::Unknown { .. }))
+                let below = changed.is_at_or_below(&path);
+                resolved |= below && change.resolved();
+                !below
             });
-            self.paths.insert(path, Change::Removed);
+            self.paths.insert(path, Change::Removed { resolved });
         }
     }
 
@@ -629,7 +630,7 @@ impl Changes {
                 Some(Change::Directory) if left == Left::Snapshot && current == *path => {
                     left = Left::Directory;
                 }
-                Some(Change::Removed | Change::Directory) if left == Left::Snapshot => {
+                Some(Change::Removed { .. } | Change::Directory) if left == Left::Snapshot => {
                     left = Left::Nothing;
                 }
                 Some(_) | None => {}
@@ -687,22 +688,22 @@ impl Changes {
         if other.everything {
             self.record_everything();
         } else if !self.everything {
-            let paths = self
-                .paths
-                .keys()
-                .chain(other.paths.keys())
-                .map(|path| {
-                    let change = match (self.paths.get(path), other.paths.get(path)) {
-                        (Some(mine), Some(theirs)) if mine == theirs => *mine,
-                        (mine, theirs) => Change::Unknown {
-                            resolved: mine.is_some_and(|change| change.resolved())
-                                || theirs.is_some_and(|change| change.resolved()),
-                        },
-                    };
-                    (path.clone(), change)
-                })
-                .collect();
-            self.paths = paths;
+            for (path, mine) in &mut self.paths {
+                match other.paths.get(path) {
+                    Some(theirs) if theirs == mine => {}
+                    Some(theirs) => {
+                        *mine = Change::Unknown {
+                            resolved: mine.resolved() || theirs.resolved(),
+                        };
+                    }
+                    None => *mine = mine.unknown(),
+                }
+            }
+            for (path, theirs) in &other.paths {
+                self.paths
+                    .entry(path.clone())
+                    .or_insert_with(|| theirs.unknown());
+            }
             self.written.extend(other.written.iter().cloned());
             self.made = made;
         }
@@ -1075,7 +1076,9 @@ impl FsView<'_> {
             if let Some(name) = component {
                 prefix = prefix.child(name);
             }
-            if self.entry_of(&prefix) != Some(Entry::Directory) {
+            if self.changes.path_changed(&prefix)
+                || self.entry_of(&prefix) != Some(Entry::Directory)
+            {
                 return false;
             }
         }

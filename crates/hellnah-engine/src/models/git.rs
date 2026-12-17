@@ -353,7 +353,7 @@ fn keys_set(
     }
     let rest = args.get(behavior.leading.words..)?;
     match command.first().map(String::as_str) {
-        Some("config") => keys.extend(config_keys(rest)?),
+        Some("config") => keys.extend(config_keys(&config_options(rest)?, rest)?),
         // A new repository takes the settings `--config` and a template give it, in any
         // spelling git accepts: `-c` in a group of short options, or an abbreviated long one.
         Some("clone" | "init") => {
@@ -396,16 +396,10 @@ pub(crate) fn acts_on_repository(subcommand: &str) -> bool {
         && !matches!(subcommand, "init" | "clone" | "version" | "help")
 }
 
-/// Returns whether a `git config` call may act on a file other than the repository's own: with
-/// `--global`, `--system` or `--file` in any spelling git reads, or options its parse cannot
-/// place, such as `--blob`.
-fn config_elsewhere(rest: &[Arg]) -> bool {
-    config_options(rest).is_none_or(|parsed| {
-        parsed.uncertain()
-            || parsed.has("global")
-            || parsed.has("system")
-            || !parsed.values("file").is_empty()
-    })
+/// Returns whether a `git config` call acts on a file other than the repository's own: with
+/// `--global`, `--system` or `--file` in any spelling git reads.
+fn config_elsewhere(parsed: &Parsed) -> bool {
+    parsed.has("global") || parsed.has("system") || !parsed.values("file").is_empty()
 }
 
 /// What a git call does, its lists aside.
@@ -509,8 +503,10 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
         opaque = Some("git push may run a program from its command line or push submodules");
     }
     let mut behavior = place(behavior, &command, repository_paths, cwd.as_ref());
+    // A `git config` whose options its parse cannot place, such as `--blob`, may act elsewhere.
     let elsewhere = points_elsewhere(&behavior.leading.options.items)
-        || (command == "config" && config_elsewhere(rest));
+        || (command == "config"
+            && config_options(rest).is_none_or(|parsed| config_elsewhere(&parsed)));
     behavior.repository =
         (!elsewhere && acts_on_repository(&command)).then(|| cwd.unwrap_or_else(|| literal(".")));
     if let Some(reason) = opaque {
@@ -1361,11 +1357,10 @@ fn config_options(args: &[Arg]) -> Option<Parsed> {
     (!parsed.uncertain()).then_some(parsed)
 }
 
-/// Returns the key a `git config` call writes or removes, or none for a read, or `None` when
-/// that is unknown: for a form that renames or removes sections or opens an editor, and for an
-/// argv it cannot read.
-fn config_keys(args: &[Arg]) -> Option<Vec<String>> {
-    let parsed = config_options(args)?;
+/// Returns the key a `git config` call with `args`, parsed as `parsed`, writes or removes, or
+/// none for a read, or `None` when that is unknown: for a form that renames or removes sections
+/// or opens an editor.
+fn config_keys(parsed: &Parsed, args: &[Arg]) -> Option<Vec<String>> {
     let operands = parsed.operands();
     // A run of unknown words may leave a name without its value, or add more.
     if !operands.iter().all(|operand| operand.is_one_word()) {
@@ -1400,8 +1395,10 @@ fn config_keys(args: &[Arg]) -> Option<Vec<String>> {
 /// removal of identity keys alone in the repository's own config changes repository state but
 /// none of its remotes.
 fn config(args: &[Arg]) -> Behavior {
-    if !config_elsewhere(args)
-        && config_keys(args).is_some_and(|keys| {
+    let parsed = config_options(args);
+    if let Some(parsed) = &parsed
+        && !config_elsewhere(parsed)
+        && config_keys(parsed, args).is_some_and(|keys| {
             !keys.is_empty() && keys.iter().all(|key| IDENTITY.contains(&key.as_str()))
         })
     {
@@ -1412,8 +1409,7 @@ fn config(args: &[Arg]) -> Behavior {
         };
     }
     // A word that looks like an option may be the file `--file` names.
-    let Some(parsed) =
-        config_options(args).filter(|parsed| !CONFIG_WRITES.iter().any(|name| parsed.has(name)))
+    let Some(parsed) = parsed.filter(|parsed| !CONFIG_WRITES.iter().any(|name| parsed.has(name)))
     else {
         return fallback(args).on_each(EffectKind::Unknown, [&Arg::unknown()], Recursion::No);
     };

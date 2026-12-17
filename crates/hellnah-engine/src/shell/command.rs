@@ -911,7 +911,7 @@ impl Walker<'_, '_> {
             self.settle_revision(&state, revision, trusted, &mut facts, &mut specs);
         }
         self.place_from_top(&state, &behavior.from_top, trusted, &mut specs);
-        let effects = self.resolve_all(&state, &specs);
+        let mut effects = self.resolve_all(&state, &specs);
         let changes_repositories = self.changes_repositories(
             &state,
             repository_change,
@@ -941,9 +941,9 @@ impl Walker<'_, '_> {
             .iter()
             .filter_map(|link| self.new_link(&state, link))
             .collect();
-        let (recorded, mut known) = self.settle_paths(&state, &effects, vouched);
+        let mut known = self.settle_paths(&state, &mut effects, vouched);
         known.checkout = made_checkout;
-        record_changes(&mut state, &recorded, vouched);
+        record_changes(&mut state, &effects, vouched);
         record_repository_change(&mut state, changes_repositories);
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
@@ -963,37 +963,33 @@ impl Walker<'_, '_> {
         ProgramRun::new(state, behavior.stdout, &made, known)
     }
 
-    /// Returns the effects of a program that change what is there, and what is known to be
+    /// Keeps the effects of a program that change what is there, and returns what is known to be
     /// there where it succeeds: the paths a removal leaves empty and the directories a `mkdir`
     /// makes, read before the program changes anything. A removal of nothing and a `mkdir` of a
     /// directory that is there change nothing.
-    fn settle_paths(
-        &self,
-        state: &State,
-        effects: &[Effect],
-        vouched: bool,
-    ) -> (Vec<Effect>, Succeeded) {
+    fn settle_paths(&self, state: &State, effects: &mut Vec<Effect>, vouched: bool) -> Succeeded {
         let view = self.view(state);
-        let mut recorded = Vec::new();
         let mut known = Succeeded::default();
-        for effect in effects {
-            if let (true, Place::Exact(path)) = (vouched, &effect.target.object) {
-                match effect.operation {
-                    Operation::Remove if view.entry_of(path) == Some(Entry::Missing) => continue,
-                    Operation::Remove => known.removed.push(path.clone()),
-                    Operation::MakeDirectory => {
-                        let new = view.new_directories(path);
-                        if new.is_empty() && view.entry_of(path) == Some(Entry::Directory) {
-                            continue;
-                        }
-                        known.directories.extend(new);
-                    }
-                    Operation::Any | Operation::Open | Operation::Touch => {}
+        effects.retain(|effect| {
+            let (true, Place::Exact(path)) = (vouched, &effect.target.object) else {
+                return true;
+            };
+            match effect.operation {
+                Operation::Remove if view.entry_of(path) == Some(Entry::Missing) => false,
+                Operation::Remove => {
+                    known.removed.push(path.clone());
+                    true
                 }
+                // `mkdir -p` leaves a directory, or a symlink to one, as it is.
+                Operation::MakeDirectory if view.is_directory(path) == Truth::Yes => false,
+                Operation::MakeDirectory => {
+                    known.directories.extend(view.new_directories(path));
+                    true
+                }
+                Operation::Any | Operation::Open | Operation::Touch => true,
             }
-            recorded.push(effect.clone());
-        }
-        (recorded, known)
+        });
+        known
     }
 
     /// Places the effects git resolves from the top of the worktree there, as the repository

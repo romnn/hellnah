@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **A throwaway repository keeps `git.remotes == []` across the setup agents do around `git init` (#319).** Clearing or making directories before the init, as `rm -rf $D && mkdir -p $D && cd $D && git init` does, `GIT_AUTHOR_*` and `GIT_COMMITTER_*` set on a call, and `git config user.email x` in the repository no longer leave it unknown, and a successful `rm` or `mkdir` now tells later steps what is at its path.
+- **A throwaway repository keeps `git.remotes == []` across the setup agents do around `git init` (#319).** Clearing the directory first, as `rm -rf $D && mkdir -p $D && cd $D && git init` does, `GIT_AUTHOR_*` and `GIT_COMMITTER_*` on a call, and `git config user.email x` no longer leave it unknown.
 
 ## v0.6.1
 
