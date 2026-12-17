@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A rule on every git call can read `git.checkout`, `git.rebasing`, `git.repo` and `git.remotes` (#312).** A rule on `command = "git"`, which also covers aliases and subcommands `hellnah` does not know, failed to load with them; they are now unknown on a call without a checkout, such as `git clone` or `git -c user.name=t ci`, so a rule that asks on an identity outside throwaway repositories, `git.config.exists(k, k in ["user.name", "user.email"]) && git.remotes != []`, still asks there.
 ## v0.6.0
 
 - **A path whose last component is not followed resolves after a change above it (#309).** A step that does not follow a path's last component, such as `rm`, `mkdir` or `ln -sfn`, now names it whenever the directory above it resolves, so `rm -f /c/README.md` after `git clone … /c` in the same command no longer makes a path rule ask on a file it does not cover. A path through a component the clone may have made a symlink stays unknown.
