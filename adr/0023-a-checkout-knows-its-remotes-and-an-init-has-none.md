@@ -56,7 +56,8 @@ then forgets, a first commit included.
 - A write after the init, as `printf … > a.rs` is, keeps the checkout's remotes, and so does a
   commit with an identity set by `-c` (#304, #305) or by git's identity variables, such as
   `GIT_AUTHOR_NAME`, which name no program, repository or config and so leave the call's facts as
-  they are (#319).
+  they are (#319). They still keep the call from an allow, as G1 says of any variable
+  `plain_variables` does not list.
 
 ## References
 

@@ -388,6 +388,8 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
         // What a call is given stays a fact a rule reads.
         ("RUST_LOG=debug git status", Ask),
         ("git status", Allow),
+        // git's identity variables leave its facts as they are, but no allow holds.
+        ("GIT_AUTHOR_NAME=t git status", Defer),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(

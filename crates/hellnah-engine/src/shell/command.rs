@@ -895,6 +895,7 @@ impl Walker<'_, '_> {
             options: behavior.options,
             leading: behavior.leading,
             identity,
+            assigned: names,
         };
         // Only the program a model describes looks its repository up as the model says.
         let repository = behavior.repository.as_ref().filter(|_| vouched);
@@ -1618,6 +1619,7 @@ impl Walker<'_, '_> {
                 options: Reading::Raw,
                 leading: Leading::default(),
                 identity: Identity::Builtin,
+                assigned: Vec::new(),
             }),
             facts,
             lists: Vec::new(),
