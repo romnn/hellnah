@@ -724,7 +724,8 @@ impl FsView<'_> {
 
     /// Returns the repository a git run acts on and the settings a push reads there, for the
     /// facts its remotes give. They hold while the command ran no git or gh call that may change
-    /// remotes, opened nothing for output, changed nothing in the repository's worktree or git
+    /// remotes, opened nothing for output, made no symlink, changed nothing in the repository's
+    /// worktree or git
     /// directory, where its own config and the files it includes from its tree are, and changed
     /// no file git reads settings from, as git resolves it, nor a directory above one.
     pub(crate) fn remote_settings(&self, probe: &Probe) -> Option<(Arc<Repo>, Arc<PushState>)> {
@@ -744,8 +745,13 @@ impl FsView<'_> {
             files.push(self.resolve(&spelled, true)?);
         }
         // An open for output records only where it resolved to, which a symlink in the tree may
-        // lead out of.
-        if !changes.written.is_empty() {
+        // lead out of, and a symlink the command made may lead an origin elsewhere than the
+        // file git read.
+        let linked = changes
+            .made
+            .values()
+            .any(|made| matches!(made, Made::Link(_)));
+        if !changes.written.is_empty() || linked {
             return None;
         }
         let trees = [&repository.worktree, &repository.git_dir];

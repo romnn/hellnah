@@ -610,7 +610,10 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
             Vec::new(),
         ),
         // A revert merges without the strategy it is given.
-        "revert" => (read_with(rest, REVERT.as_slice()), Vec::new()),
+        "revert" => (
+            local(rest, REVERT.as_slice()).unwrap_or_else(|| read_with(rest, REVERT.as_slice())),
+            Vec::new(),
+        ),
         "am" => (read_with(rest, AM), Vec::new()),
         // These run a program or command their words may name, as `bisect run`, `submodule
         // foreach`, `grep -O` and the `--upload-pack` of a fetch do, which the model does not
@@ -693,23 +696,27 @@ fn fetch(args: &[Arg]) -> Behavior {
     )
 }
 
-/// Returns the local repository or bundle a fetch's source names, as git reads the word: the path
-/// of a `file://` URL, or a word with a `/` and no URL scheme or `host:` before it, or that starts
-/// with `.`; `None` for a remote's name or another URL, and an unknown path for a word of unknown
-/// text.
+/// Returns the local repository or bundle a fetch's source may name: a word git may read as a
+/// path, which a word with no URL scheme or `host:` before a `/` is, even a remote's name, since
+/// git reads one that names no remote as a path, and the path of a `file://` URL, unknown where
+/// it holds an escape; `None` for another URL.
 fn local_source(word: &Arg) -> Option<Arg> {
     let Some(text) = word.literal() else {
         return Some(Arg::unknown());
     };
     if let Some(path) = text.strip_prefix("file://") {
-        return Some(literal(&format!("/{}", path.split_once('/')?.1)));
+        let path = path.split_once('/').map(|(_, path)| path)?;
+        return Some(if path.contains('%') {
+            Arg::unknown()
+        } else {
+            literal(&format!("/{path}"))
+        });
     }
     let scheme = text.contains("://");
     let host = text
         .split_once(':')
         .is_some_and(|(before, _)| !before.contains('/'));
-    let path = text.contains('/') || text.starts_with('.');
-    (path && !scheme && !host).then(|| word.clone())
+    (!scheme && !host).then(|| word.clone())
 }
 
 /// `git worktree remove`, which deletes the linked worktree its operand names and changes no
@@ -2837,17 +2844,16 @@ fn clone(args: &[Arg]) -> Behavior {
 /// for one.
 pub(crate) fn checkout_repository(
     start: &Probe,
-    repository: impl Fn(&Probe) -> Option<Arc<Repo>>,
-    settings: impl Fn(&Probe) -> Option<Arc<PushState>>,
+    lookup: impl Fn(&Probe) -> Option<(Arc<Repo>, Arc<PushState>)>,
 ) -> Option<String> {
     let mut names = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut pending = vec![start.clone()];
     while let Some(probe) = pending.pop() {
-        if !seen.insert(repository(&probe)?.git_dir.clone()) {
+        let (repository, state) = lookup(&probe)?;
+        if !seen.insert(repository.git_dir.clone()) {
             continue;
         }
-        let state = settings(&probe)?;
         // A fetch takes `insteadOf` rewrites, and only a push `pushInsteadOf` ones.
         let rewrites = state
             .config
@@ -2882,7 +2888,7 @@ pub(crate) fn checkout_repository(
                 dir: AbsPath::parse(url)?,
                 ..probe.clone()
             };
-            let source = repository(&next)?;
+            let (source, _) = lookup(&next)?;
             if source.worktree != next.dir && source.git_dir != next.dir {
                 return None;
             }

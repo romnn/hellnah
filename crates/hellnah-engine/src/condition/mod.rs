@@ -669,13 +669,7 @@ fn repository(run: &Run, fs: &FsView<'_>) -> Option<String> {
     let probe = run.repository.as_ref()?;
     fs.made_checkout(&probe.dir)
         .and_then(|checkout| checkout.repository.clone())
-        .or_else(|| {
-            models::git::checkout_repository(
-                probe,
-                |probe| fs.remote_settings(probe).map(|(repository, _)| repository),
-                |probe| fs.remote_settings(probe).map(|(_, settings)| settings),
-            )
-        })
+        .or_else(|| models::git::checkout_repository(probe, |probe| fs.remote_settings(probe)))
 }
 
 /// Returns the names of the remotes of the checkout a git run acts on: those a clone or init in

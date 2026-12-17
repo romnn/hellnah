@@ -1034,11 +1034,9 @@ impl Walker<'_, '_> {
             if source.worktree != probe.dir && source.git_dir != probe.dir {
                 return None;
             }
-            checkout_repository(
-                &probe,
-                |probe| view.repository(probe),
-                |probe| view.push(probe, &[]),
-            )
+            checkout_repository(&probe, |probe| {
+                Some((view.repository(probe)?, view.push(probe, &[])?))
+            })
         });
         let checkout = Checkout {
             repository,

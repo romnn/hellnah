@@ -1730,15 +1730,15 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git"]
-        paths = ["/w/.git/", "/w/sub/", "/w/origin", "/repo-feature/", "/transfer/release.bundle"]
+        executables = ["/usr/bin/git", "/usr/bin/ln"]
+        paths = ["/w/.git/", "/w/sub/", "/w/release.bundle", "/repo-feature/", "/transfer/release.bundle"]
         repositories = [
           { worktree = "/w", head = "refs/heads/feature", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main", "refs/heads/feature", "refs/remotes/origin/main"] },
         ]
 
         [let]
         agent_repos = ["owner/tool"]
-        transfer = ["/transfer/release.bundle", "/w/origin"]
+        transfer = ["/transfer/release.bundle", "/w/release.bundle"]
 
         [[rule]]
         access = "read"
@@ -1755,8 +1755,20 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
         // A fetch reads the repository its first word names, which may be a bundle.
         ("git fetch -q ../transfer/release.bundle main", Ask),
         ("git fetch -q file:///transfer/release.bundle main", Ask),
-        // A word with no `/` names a remote, and a URL a repository elsewhere.
+        // git reads a word that names no remote as a path, and a URL names a repository
+        // elsewhere.
+        ("git fetch -q release.bundle main", Ask),
         ("git fetch -q origin", Defer),
+        (
+            "git fetch -q 'file:///transfer/release%2Ebundle' main",
+            Unknown,
+        ),
+        ("git revert --no-edit HEAD && git branch -D feature", Defer),
+        // A symlink the command makes may lead a config file git reads elsewhere.
+        (
+            "ln -sfn /profiles/shared.inc /h/project.inc && git branch -D feature",
+            Ask,
+        ),
         ("git fetch -q https://github.com/owner/tool.git main", Defer),
         // An open for output may lead out of the tree through a symlink in it.
         ("echo x > /tmp/notes && git branch -D feature", Ask),
