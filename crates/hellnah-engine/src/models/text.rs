@@ -9,7 +9,7 @@
 use super::files::{HELP, VERSION, gnu, informational};
 use super::options::{Opt, Parsed, Takes, both, long, short};
 use super::{Behavior, Invocation, climbs_after_a_name, fallback, unread};
-use crate::execution::{Arg, EffectKind, Recursion};
+use crate::execution::{Arg, EffectKind, Operation, Recursion};
 
 /// Returns the behavior of a text program, or `None` when the name is not one.
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
@@ -367,7 +367,12 @@ fn mkdir(args: &[Arg]) -> Behavior {
                 .collect();
             // mkdir makes nothing through a final symlink: it fails on one, or with `-p` leaves
             // one to a directory as it is.
-            Behavior::nothing().on_each_link(EffectKind::Write, &directories, Recursion::No)
+            let mut behavior =
+                Behavior::nothing().on_each_link(EffectKind::Write, &directories, Recursion::No);
+            for effect in &mut behavior.effects {
+                effect.operation = Operation::MakeDirectory;
+            }
+            behavior
         }
         None => fallback(args),
     }

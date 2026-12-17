@@ -20,7 +20,8 @@ hellnah answers for:
 - **G3 Paths.** A path the command names resolves as the kernel resolves it: working directory,
   `~`, symlinks, `..` and globs.
 - **G4 Named changes.** What a step's words write, delete, move or link is changed, under its
-  resolved name, for the steps written after it.
+  resolved name, for the steps written after it, but for what a removal or a `mkdir` that
+  succeeded leaves (ADR 26).
 - **G5 Made code.** Text the command makes and then runs is `dynamic_code`.
 - **G6 Models.** What a model says of a call is what the documented program does with those
   words, and unknown where the words do not settle it.

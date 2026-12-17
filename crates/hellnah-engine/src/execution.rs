@@ -201,6 +201,12 @@ pub(crate) enum Operation {
     /// Sets the path's times, as `touch` does: what it names keeps its kind and an absent path
     /// may become a regular file, while a device's times change too.
     Touch,
+    /// Removes the path and everything below it, as `rm` does, so where it succeeds nothing is
+    /// there.
+    Remove,
+    /// Makes the path a directory, with the directories above it, as `mkdir -p` does: one that is
+    /// there stays as it is, and where it succeeds one it makes holds nothing.
+    MakeDirectory,
 }
 
 /// Whether an effect also acts on everything below its path.

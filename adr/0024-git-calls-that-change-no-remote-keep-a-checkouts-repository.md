@@ -16,12 +16,14 @@ alone left every repository unknown.
 
 - A git call records how far it may change repository state: nothing, as `git add` does (ADR
   21); the branch an unborn `HEAD` names, as a commit does (ADR 21); its refs, `HEAD`, worktrees,
-  index, work tree and branch settings and none of its remotes; or anything.
+  index, work tree, branch settings and identity and none of its remotes; or anything.
 - The third, a local change, is what a trusted git does in `git switch`, `git checkout`,
   `git branch`, `git merge`, `git rebase`, `git cherry-pick` and `git revert` with options the
-  model reads, `git fetch` with only the options that fetch what its words name, and
-  `git worktree remove`. Any other git call, an untrusted git and every gh call may change
-  anything, as before.
+  model reads, `git fetch` with only the options that fetch what its words name,
+  `git worktree remove`, and a `git config` that writes or removes identity keys alone,
+  `user.name`, `user.email` and their `author.` and `committer.` twins, in the repository's own
+  config (#319). Any other git call, an untrusted git and every gh call may change anything, as
+  before.
 - After a local change, `git.repo` and `git.remotes` stay what the repository's settings give,
   and every other repository fact stays unknown under G7, as a push's.
 - They also need that no step before opened anything for output, since a symlink in the tree

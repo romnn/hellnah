@@ -7,7 +7,7 @@
 //! option, or a word that may be one, leaves the argv to the fallback.
 
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Invocation, Link, fallback, join, literal};
+use super::{Behavior, Invocation, Link, climbs_after_a_name, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::truth::Truth;
 
@@ -163,7 +163,32 @@ fn rm(args: &[Arg]) -> Behavior {
         Truth::Unknown => Recursion::Unknown,
         Truth::No => Recursion::No,
     };
-    Behavior::nothing().on_each_link(EffectKind::Delete, &switches.operands, recursion)
+    let mut behavior =
+        Behavior::nothing().on_each_link(EffectKind::Delete, &switches.operands, recursion);
+    // With `-f` and no switch but these, rm prompts for nothing and succeeds only where it
+    // removed each path or found none, as far as the kernel reaches the path as written: a `..`
+    // after a name may climb out of one that is not there.
+    let removes = !switches.unknown
+        && switches.has(&['f'], "force") == Truth::Yes
+        && switches
+            .short
+            .iter()
+            .all(|bundle| bundle.chars().all(|c| "rRfv".contains(c)))
+        && switches
+            .long
+            .iter()
+            .all(|name| ["recursive", "force", "verbose"].contains(&name.as_str()));
+    for effect in &mut behavior.effects {
+        if removes
+            && effect
+                .path
+                .literal()
+                .is_some_and(|path| !climbs_after_a_name(path))
+        {
+            effect.operation = Operation::Remove;
+        }
+    }
+    behavior
 }
 
 /// `cat`, which reads each file and, without switches, passes a lone stdin through.

@@ -18,7 +18,7 @@ use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::models::{
     self, Child, ChildCwd, Cloned, EffectSpec, Invocation, Link, RepositoryChange, Revision, Shell,
-    Spawn, fallback,
+    Spawn, fallback, literal,
 };
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
@@ -850,8 +850,9 @@ impl Walker<'_, '_> {
     ) -> ProgramRun {
         let name = word.rsplit('/').next().unwrap_or(word);
         // The assignments that may change what the program does: all but those of variables
-        // the policy calls plain, which still reach the models and facts that read them.
-        let unplain = self.unplain(assigned);
+        // the policy or the program's model calls plain, which still reach the models and facts
+        // that read them.
+        let unplain = self.unplain(name, assigned);
         let names: Vec<String> = assigned.iter().map(|(name, _)| name.clone()).collect();
         let behavior = models::behavior(&Invocation {
             name,
@@ -910,7 +911,7 @@ impl Walker<'_, '_> {
             self.settle_revision(&state, revision, trusted, &mut facts, &mut specs);
         }
         self.place_from_top(&state, &behavior.from_top, trusted, &mut specs);
-        let effects = self.resolve_all(&state, &specs);
+        let mut effects = self.resolve_all(&state, &specs);
         let changes_repositories = self.changes_repositories(
             &state,
             repository_change,
@@ -940,16 +941,10 @@ impl Walker<'_, '_> {
             .iter()
             .filter_map(|link| self.new_link(&state, link))
             .collect();
+        let mut known = self.settle_paths(&state, &mut effects, vouched);
+        known.checkout = made_checkout;
         record_changes(&mut state, &effects, vouched);
-        // A git or gh call that may do more than read may change a repository's state beyond
-        // the paths it names, as `git checkout` rewrites the worktree.
-        match changes_repositories {
-            Some(RepositoryChange::HeadBranch | RepositoryChange::Local) => {
-                state.changes.change_refs();
-            }
-            Some(_) => state.changes.change_repositories(),
-            None => {}
-        }
+        record_repository_change(&mut state, changes_repositories);
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
             state.changes.link(path, target);
@@ -965,7 +960,36 @@ impl Walker<'_, '_> {
             );
         }
         self.run_children(&mut state, behavior.children, &unplain);
-        ProgramRun::new(state, behavior.stdout, &made, made_checkout)
+        ProgramRun::new(state, behavior.stdout, &made, known)
+    }
+
+    /// Keeps the effects of a program that change what is there, and returns what is known to be
+    /// there where it succeeds: the paths a removal leaves empty and the directories a `mkdir`
+    /// makes, read before the program changes anything. A removal of nothing and a `mkdir` of a
+    /// directory that is there change nothing.
+    fn settle_paths(&self, state: &State, effects: &mut Vec<Effect>, vouched: bool) -> Succeeded {
+        let view = self.view(state);
+        let mut known = Succeeded::default();
+        effects.retain(|effect| {
+            let (true, Place::Exact(path)) = (vouched, &effect.target.object) else {
+                return true;
+            };
+            match effect.operation {
+                Operation::Remove if view.entry_of(path) == Some(Entry::Missing) => false,
+                Operation::Remove => {
+                    known.removed.push(path.clone());
+                    true
+                }
+                // `mkdir -p` leaves a directory, or a symlink to one, as it is.
+                Operation::MakeDirectory if view.is_directory(path) == Truth::Yes => false,
+                Operation::MakeDirectory => {
+                    known.directories.extend(view.new_directories(path));
+                    true
+                }
+                Operation::Any | Operation::Open | Operation::Touch => true,
+            }
+        });
+        known
     }
 
     /// Places the effects git resolves from the top of the worktree there, as the repository
@@ -1021,20 +1045,26 @@ impl Walker<'_, '_> {
     }
 
     /// Returns the checkout a `git clone` or `git init` makes, with what git reports of it, unless
-    /// a step before may have changed what git reports of any repository.
+    /// a step before may have changed what git gives it.
     fn made_checkout(
         &self,
         state: &State,
         (cloned, initialized): (Option<Cloned>, Option<Arg>),
         git: &Identity,
     ) -> Option<(AbsPath, Checkout)> {
-        // An earlier step may have changed what git gives a new repository, as a `git config`
-        // or a write to a config file or template may.
-        if !self.view(state).repositories_unchanged() {
-            return None;
+        if cloned.is_some() {
+            // An earlier step may have changed what git gives a new repository, as a
+            // `git config` or a write to a config file or template may.
+            if !self.view(state).repositories_unchanged() {
+                return None;
+            }
+            return self.clone_checkout(state, cloned, git);
         }
-        self.clone_checkout(state, cloned, git)
-            .or_else(|| self.init_checkout(state, initialized.as_ref()))
+        let checkout = self.init_checkout(state, initialized.as_ref())?;
+        // An earlier step may have changed the settings git gives every repository, those it
+        // reads outside any.
+        let root = self.repository_lookup(state, Some(&literal("/")), git)?;
+        self.view(state).new_remotes_kept(&root).then_some(checkout)
     }
 
     /// Returns the checkout a `git clone` makes, with the remote it gives the source and the
@@ -1738,24 +1768,35 @@ fn words<'a>(values: impl Iterator<Item = &'a Value>) -> Vec<Arg> {
         .collect()
 }
 
+/// What is at the paths a program changed only once it succeeded.
+#[derive(Default)]
+struct Succeeded {
+    /// The checkout a clone or init made, with what git reports of it.
+    checkout: Option<(AbsPath, Checkout)>,
+    /// The paths a removal left with nothing at or below them.
+    removed: Vec<AbsPath>,
+    /// The directories a `mkdir` made where nothing was.
+    directories: Vec<AbsPath>,
+}
+
 impl ProgramRun {
-    /// Returns the run that ended in `state`, where the links at `made`, and the checkout a
-    /// clone or init made with what git reports of it, are there only once the program succeeded: after
-    /// a failure what their paths name is unknown, since the program may have removed what was
-    /// there before.
-    fn new(
-        state: State,
-        stdout: Stream,
-        made: &[AbsPath],
-        checkout: Option<(AbsPath, Checkout)>,
-    ) -> Self {
+    /// Returns the run that ended in `state`, where the links at `made`, and what `known` holds,
+    /// are there only once the program succeeded: after a failure what their paths name is
+    /// unknown, since the program may have removed what was there before, or stopped halfway.
+    fn new(state: State, stdout: Stream, made: &[AbsPath], known: Succeeded) -> Self {
         let mut failed = state.clone();
         for path in made {
             failed.changes.record(path);
         }
         let mut succeeded = state;
-        if let Some((path, checkout)) = checkout {
+        if let Some((path, checkout)) = known.checkout {
             succeeded.changes.add_checkout(path, checkout);
+        }
+        for path in known.removed {
+            succeeded.changes.remove(path);
+        }
+        for path in known.directories {
+            succeeded.changes.make_directory(path);
         }
         Self {
             succeeded,
@@ -1818,7 +1859,7 @@ fn opens(paths: Vec<Arg>, kinds: &[EffectKind]) -> Vec<Vec<EffectSpec>> {
 fn record_changes(state: &mut State, effects: &[Effect], vouched: bool) {
     for effect in effects.iter().filter(|effect| effect.kind.changes()) {
         if vouched
-            && effect.operation != Operation::Any
+            && matches!(effect.operation, Operation::Open | Operation::Touch)
             && let Place::Exact(path) = &effect.target.object
         {
             state.changes.write(path);
@@ -1836,6 +1877,16 @@ fn record_changes(state: &mut State, effects: &[Effect], vouched: bool) {
             Place::Exact(path) | Place::Below(path) => state.changes.record(path),
             Place::Unknown => state.changes.record_everything(),
         }
+    }
+}
+
+/// Records how far a git or gh call that may do more than read may have changed a repository's
+/// state beyond the paths it names, as `git checkout` rewrites the worktree.
+fn record_repository_change(state: &mut State, change: Option<RepositoryChange>) {
+    match change {
+        Some(RepositoryChange::HeadBranch | RepositoryChange::Local) => state.changes.change_refs(),
+        Some(_) => state.changes.change_repositories(),
+        None => {}
     }
 }
 
