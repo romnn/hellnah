@@ -743,17 +743,23 @@ impl FsView<'_> {
     }
 
     /// Returns the directories a `mkdir -p` of `path` makes where it succeeds: the path and those
-    /// above it that are not there.
+    /// above it that are not there, and the empty directory the command made that holds them,
+    /// which holds nothing else after.
     pub(crate) fn new_directories(&self, path: &AbsPath) -> Vec<AbsPath> {
         let mut made = Vec::new();
         let mut current = path.clone();
-        loop {
-            if self.entry_of(&current) != Some(Entry::Missing) || current == AbsPath::root() {
-                break;
-            }
+        while current != AbsPath::root() && self.entry_of(&current) == Some(Entry::Missing) {
             let parent = current.parent();
             made.push(current);
             current = parent;
+        }
+        if !made.is_empty()
+            && matches!(
+                self.changes.made.get(&current),
+                Some(Made::Directory { empty: true })
+            )
+        {
+            made.push(current);
         }
         made
     }
@@ -864,9 +870,9 @@ impl FsView<'_> {
             };
             files.push(file);
         }
-        let trees: Vec<&AbsPath> = repository
-            .map(|repository| vec![&repository.worktree, &repository.git_dir])
-            .unwrap_or_default();
+        let trees = repository
+            .into_iter()
+            .flat_map(|repository| [&repository.worktree, &repository.git_dir]);
         let changes = self.changes;
         !changes
             .paths
@@ -874,7 +880,7 @@ impl FsView<'_> {
             .chain(changes.made.keys())
             .any(|changed| {
                 trees
-                    .iter()
+                    .clone()
                     .any(|tree| changed.is_at_or_below(tree) || tree.is_at_or_below(changed))
                     || files.iter().any(|file| file.is_at_or_below(changed))
             })

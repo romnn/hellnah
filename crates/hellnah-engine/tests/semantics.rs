@@ -1988,12 +1988,17 @@ fn a_throwaway_repository_keeps_its_remotes_across_its_setup() -> Result<()> {
         (format!("rm -rf /data/fx && git init -q /data/fx && {old}"), Defer),
         (format!("D=/data/fx && rm -rf $D && mkdir -p $D && cd $D && git init -q -b main && {here}"), Defer),
         (format!("rm -rf /data/fx && mkdir -p /data/fx/state /data/fx/work && cd /data/fx/work && git init -q && {here}"), Defer),
+        (format!("rm -rf /data/fx && mkdir -p /data/fx && mkdir -p /data/fx/src && cd /data/fx && git init -q && {here}"), Defer),
         ("git init -q /data/new && GIT_AUTHOR_NAME=t git -C /data/new commit -q --allow-empty -m b".to_owned(), Defer),
         ("git init -q /data/new && git -C /data/new config user.email t@t && git -C /data/new checkout -qb x".to_owned(), Defer),
         // An init keeps the config of a repository that may still be there.
         (format!("git init -q /data/fx && {old}"), Ask),
         (format!("rm -rf /data/fx; git init -q /data/fx && {old}"), Ask),
         (format!("rm -ri /data/fx && git init -q /data/fx && {old}"), Ask),
+        // Without `-f`, rm may prompt and skip the tree, and a `..` may climb out of a name that
+        // is not there.
+        (format!("rm -r /data/fx && git init -q /data/fx && {old}"), Ask),
+        (format!("rm -rf /data/build/../fx && git init -q /data/fx && {old}"), Ask),
         (format!("rm -rf /data/fx/.git/config && git init -q /data/fx && {old}"), Ask),
         // A git call may rewrite a work tree without naming a path.
         (format!("rm -rf /data/fx && git switch -q main && git init -q /data/fx && {old}"), Ask),
