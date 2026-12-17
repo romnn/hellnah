@@ -1948,6 +1948,40 @@ fn a_rule_on_every_git_call_reads_the_remotes() -> Result<()> {
     Ok(())
 }
 
+/// git runs `git SUBCOMMAND --help` as `git help SUBCOMMAND`, which acts on no checkout, so
+/// the checkout's facts are unknown there as they are for `git help`.
+#[gtest]
+fn a_help_flag_first_is_git_help() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        paths = ["/w/.git/rebase-merge/"]
+        repositories = [{ worktree = "/w", head = "refs/heads/main", refs = ["refs/heads/main"] }]
+
+        [[rule]]
+        command = "git status"
+        when = "git.rebasing"
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        ("git status", Deny),
+        ("git status --help", Defer),
+        ("git help status", Defer),
+        // Only a first `--help` switches to help.
+        ("git status -s --help", Deny),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A path whose last component a step does not follow names that component wherever the
 /// directory above it is known, even one a clone in the command just filled, while a path through
 /// a component the clone may have made a symlink stays unknown.
