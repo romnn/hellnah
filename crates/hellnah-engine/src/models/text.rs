@@ -365,7 +365,9 @@ fn mkdir(args: &[Arg]) -> Behavior {
                     Some(_) | None => operand.clone(),
                 })
                 .collect();
-            Behavior::nothing().on_each(EffectKind::Write, &directories, Recursion::No)
+            // mkdir makes nothing through a final symlink: it fails on one, or with `-p` leaves
+            // one to a directory as it is.
+            Behavior::nothing().on_each_link(EffectKind::Write, &directories, Recursion::No)
         }
         None => fallback(args),
     }

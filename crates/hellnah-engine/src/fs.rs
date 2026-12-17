@@ -929,13 +929,14 @@ impl FsView<'_> {
                 _ => {}
             }
             let next = current.child(&component);
-            let made = self.changes.made.get(&next);
-            if made.is_none() && self.changes.path_changed(&next) {
-                return None;
-            }
+            // A last component that is not followed is itself, whatever it is now.
             if pending.is_empty() && !follow_final {
                 current = next;
                 continue;
+            }
+            let made = self.changes.made.get(&next);
+            if made.is_none() && self.changes.path_changed(&next) {
+                return None;
             }
             let entry = match made {
                 Some(made) => made.entry(),

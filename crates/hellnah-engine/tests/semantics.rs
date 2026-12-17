@@ -1886,6 +1886,50 @@ fn a_failed_redirection_opens_none_after_it() -> Result<()> {
     Ok(())
 }
 
+/// A path whose last component a step does not follow names that component wherever the
+/// directory above it is known, even one a clone in the command just filled, while a path through
+/// a component the clone may have made a symlink stays unknown.
+#[gtest]
+fn a_path_in_a_new_clone_resolves_up_to_its_last_component() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        protected = ["/c/README.md", "/c/docs/guide.md"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/rm", "/usr/bin/mkdir"]
+        paths = ["/w/.git/"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/main", refs = ["refs/heads/main"] },
+        ]
+
+        [[rule]]
+        command = ["git clone", "rm", "mkdir"]
+        then = "allow"
+
+        [[rule]]
+        access = ["delete", "write"]
+        when = "inside(protected)"
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        ("git clone -q /w /c && rm -f /c/README.md", Deny),
+        ("git clone -q /w /c && rm -f /c/LICENSE", Allow),
+        ("git clone -q /w /c && mkdir /c/build", Allow),
+        ("git clone -q /w /c && rm -f /c/docs/guide.md", Deny),
+        ("git clone -q /w /c && rm -f /c/docs/notes.md", Unknown),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `git.remotes` names a checkout's remotes, `[]` for a repository without any, as the snapshot
 /// shows them, and as a `git init` or a clone in the same command leaves them, until a later step
 /// but a commit may change them.
@@ -1896,7 +1940,7 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/opt/git", "/usr/bin/mkdir"]
+        executables = ["/usr/bin/git", "/opt/git", "/usr/bin/mkdir", "/usr/bin/rm"]
         paths = ["/w/.git/", "/n/.git/", "/t/a.rs", "/d/"]
         links = { "/s" = "/d" }
         repositories = [
@@ -1905,7 +1949,7 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         ]
 
         [[rule]]
-        command = ["git init", "git clone", "git remote", "git add", "git commit", "git config"]
+        command = ["git init", "git clone", "git remote", "git add", "git commit", "git config", "rm"]
         then = "allow"
 
         [[rule]]
@@ -1986,6 +2030,11 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         // A clone names its source's remote.
         (
             "git clone -q /w /c && git -C /c checkout -qb feature",
+            Allow,
+        ),
+        // A file removed from the clone leaves its remotes alone.
+        (
+            "git clone -q /w /c && rm -f /c/README.md && git -C /c checkout -qb feature",
             Allow,
         ),
         (
