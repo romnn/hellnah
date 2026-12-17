@@ -7,7 +7,8 @@
 //! filesystem, runs the command under `strace`, and compares what happened with what was
 //! predicted.
 //! A command never runs on the host, and the host test runs only in nextest's `integration` and
-//! `ci` profiles, as `task test:integration` runs it, so a plain test run starts no container.
+//! `ci` profiles, as `task test:integration` runs it, so neither `task test` nor plain
+//! `cargo test` starts a container.
 #![cfg(target_os = "linux")]
 
 mod cases;
@@ -111,6 +112,14 @@ mod integration_tests {
     /// effect the engine did not predict or any observation that broke.
     #[test]
     fn replayed_effects_were_predicted() {
+        // Plain `cargo test` knows no nextest profile, so the replay leaves it alone and runs only
+        // under nextest, whose default profile filters it out.
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!(
+                "skipped: the effect replay runs under nextest; `task test:integration` runs it"
+            );
+            return;
+        }
         let context = concat!(env!("CARGO_MANIFEST_DIR"), "/replay");
         let build = run(Command::new("docker").args(["build", "--quiet", "--tag", IMAGE, context]));
         assert!(build.status.success(), "the image did not build");

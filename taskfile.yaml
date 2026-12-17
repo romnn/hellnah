@@ -322,7 +322,7 @@ tasks:
         cmds:
             - cargo clean {{.CLI_ARGS}}
             # A nested workspace keeps its own target directory.
-            - cargo clean --manifest-path research/parser-spike/Cargo.toml {{.CLI_ARGS}}
+            - cargo clean --manifest-path research/parser-spike/Cargo.toml
             # The dist directory that .goreleaser.yaml names.
             - rm -rf goreleaser-dist
             - rm -rf docs/public docs/resources docs/.hugo_build.lock

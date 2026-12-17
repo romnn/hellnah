@@ -2015,12 +2015,10 @@ fn the_reference_lists_every_name_with_its_providers() {
                     {table}"
             )),
         eq(true),
-        "{}",
-        indoc::formatdoc!(
-            "
+        indoc! {"
             docs/content/docs/reference.md differs from `hellnah reference`; its table is:
-            {table}"
-        )
+            {}"},
+        table
     );
     let docs = [
         include_str!("../../../../docs/content/docs/policy.md"),

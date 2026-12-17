@@ -25,6 +25,7 @@ use indoc::formatdoc;
 /// Rules whose unknown match tells what was unknown: a path in no location, or an effect of
 /// unknown kind, which matches every kind.
 const PROBES: &str = indoc::indoc! {r#"
+
     [let]
     nowhere = ["/nonexistent-replay-probe/**"]
     everywhere = ["/**"]

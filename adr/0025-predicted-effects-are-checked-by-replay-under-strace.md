@@ -13,8 +13,13 @@ predictions it was written to make, so they cannot find one it was never written
 ## Decision
 
 - A test replays commands for real and fails on any effect the engine did not predict: a few
-  cases that each check one effect, and every shell case of the example corpus in each dialect
-  it names, bash and zsh.
+  cases that each check one effect, and the shell cases of the example corpus in each dialect
+  they name, bash and zsh.
+- Two lists in the replay say where it falls short, each entry with its reason, so a green run
+  means only what they leave:
+  - corpus cases that cannot run faithfully in the container, which it skips;
+  - effects a case is known to leave unpredicted, which it counts against, failing on one more
+    and on one fewer than listed.
 - Each replay runs offline (`--network=none`) in a fresh container built from
   `crates/hellnah-engine/replay/`. Inside, the test binary lays out the case's files, records the
   engine's predictions against that real filesystem, runs the command under `strace`, and takes
@@ -31,8 +36,9 @@ predictions it was written to make, so they cannot find one it was never written
 
 - A model change that drops an effect fails CI on the corpus case that has it, before an agent's
   command does.
-- The replay covers only what the corpus and its own cases run, and only on Linux, where strace
-  and the container exist. A program's effects in commands the corpus lacks stay unchecked.
+- The replay covers only what the corpus and its own cases run, minus the skipped cases, and only
+  on Linux, where strace and the container exist. A program's effects in commands the corpus
+  lacks stay unchecked.
 - Effects outside the container's view, such as the network, are out of reach, as they are out of
   scope under X1 of ADR 20.
 

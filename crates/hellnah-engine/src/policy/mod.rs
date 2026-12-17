@@ -1271,12 +1271,11 @@ mod tests {
             let error = refused(&text);
             assert!(
                 error.contains(problem),
-                "{}",
-                indoc::formatdoc!(
-                    "
-                    {text}
-                    {error}"
-                )
+                indoc! {"
+                    {}
+                    {}"},
+                text,
+                error
             );
         }
     }

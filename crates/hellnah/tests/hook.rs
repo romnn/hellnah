@@ -556,6 +556,7 @@ fn tests_policies() -> Result<()> {
     let broken = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("broken-policy.toml");
     // The example is not surely a force push, so the rule asks rather than denies.
     let text = indoc! {r#"
+
         [[rule]]
         command = "git push"
         when = "git.force"

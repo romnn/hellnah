@@ -11,6 +11,7 @@ use indoc::{formatdoc, indoc};
 
 /// A policy with one rule per kind of protection the tests below exercise.
 const POLICY: &str = indoc! {r#"
+
     [settings]
     programs = ["/usr/bin/*"]
 
@@ -473,6 +474,7 @@ fn prefix_assignments_keep_the_run() -> Result<()> {
         ("FOO=1 timeout 5 ls", Unknown),
     ])?;
     let policy = Policy::parse(indoc! {r#"
+
             [[rule]]
             command = "*"
             when = "dynamic_code"
@@ -585,6 +587,7 @@ fn a_listed_option_matches_its_value() -> Result<()> {
 #[gtest]
 fn unread_programs_may_run_made_code() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
+
             [settings]
             programs = ["/usr/bin/*"]
 
@@ -3015,6 +3018,7 @@ fn unread_forms_are_unknown() -> Result<()> {
 #[gtest]
 fn identity_is_the_file_that_runs() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
+
             [settings]
             programs = ["/usr/bin/*"]
 
@@ -4370,6 +4374,7 @@ fn files_combine_in_any_order() -> Result<()> {
     let locations = (
         "locations.toml",
         indoc! {r#"
+
             [settings]
             programs = ["/usr/bin/*"]
 
@@ -4382,6 +4387,7 @@ fn files_combine_in_any_order() -> Result<()> {
     let ask = (
         "ask.toml",
         indoc! {r#"
+
             [[rule]]
             access = "read"
             when = "inside(secrets)"
@@ -4391,6 +4397,7 @@ fn files_combine_in_any_order() -> Result<()> {
     let rules = (
         "rules.toml",
         indoc! {r#"
+
             [[rule]]
             command = "cat"
             then = "allow"
@@ -4441,6 +4448,7 @@ fn rg_reads_its_configuration() -> Result<()> {
 #[gtest]
 fn dynamic_code_is_a_fact() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
+
             [[rule]]
             command = "*"
             when = "dynamic_code"
@@ -4520,6 +4528,7 @@ fn moves_tees_and_links() -> Result<()> {
 #[gtest]
 fn rules_read_programs_options_and_facts() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
+
             [let]
             scripts = ["/w/bin/**"]
 
@@ -4921,6 +4930,7 @@ fn tmux_default_server() -> Result<()> {
 /// A policy that denies `git clean`, deleting `kept` and reading `~/note.txt`, asks on `sudo`,
 /// and allows `cargo build` and tmux, for the launchers of #163.
 const LAUNCHERS: &str = indoc! {r#"
+
     [settings]
     programs = ["/usr/bin/*"]
 
@@ -5812,7 +5822,7 @@ fn explain_says_why() -> Result<()> {
     );
     expect_that!(
         allowed,
-        contains_substring("rule at line 33 (ls): then yes")
+        contains_substring("rule at line 34 (ls): then yes")
     );
     expect_that!(
         explain("ls | tail -3")?,
@@ -6122,6 +6132,7 @@ fn unknown_asks_only_for_named_commands() -> Result<()> {
 #[gtest]
 fn examples_see_the_trust_in_programs() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
+
             [settings]
             programs = ["/usr/bin/*"]
 
@@ -6150,6 +6161,7 @@ fn examples_see_the_trust_in_programs() -> Result<()> {
 #[gtest]
 fn broken_examples_are_reported() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
+
             [[rule]]
             command = "git push"
             when = "git.force"
@@ -6177,6 +6189,7 @@ fn broken_examples_are_reported() -> Result<()> {
 #[gtest]
 fn every_branch_needs_an_example() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
+
             [settings]
             programs = ["/usr/bin/*"]
 

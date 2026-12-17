@@ -59,13 +59,11 @@ fn replay_in_container() {
     let (problems, counts) = run(&replay);
     assert!(
         problems.is_empty(),
-        "{}",
-        indoc::formatdoc!(
-            "
-            {label}:
-            {}",
-            problems.join("\n")
-        )
+        indoc::indoc! {"
+            {}:
+            {}"},
+        label,
+        problems.join("\n")
     );
     // The token, which the command never sees, shows the host that this is the harness's own
     // report of a replay that ran to its end.

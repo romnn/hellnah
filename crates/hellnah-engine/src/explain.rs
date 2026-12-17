@@ -42,14 +42,9 @@ pub fn explain(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> Strin
     }
     for (readings, block) in merged {
         let names: Vec<&str> = readings.into_iter().map(name).collect();
-        let _ = indoc::writedoc!(
-            text,
-            "
-
-            {}:
-            {block}",
-            names.join(" and ")
-        );
+        text.push('\n');
+        let _ = writeln!(text, "{}:", names.join(" and "));
+        text.push_str(&block);
     }
     text
 }
