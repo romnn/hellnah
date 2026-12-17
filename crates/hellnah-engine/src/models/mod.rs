@@ -96,6 +96,9 @@ pub(crate) struct Behavior {
     /// The directory a `git init` makes a new repository in, when its words leave it no
     /// remotes.
     pub(crate) initialized: Option<Arg>,
+    /// Effects on paths git resolves from the top of the worktree, wherever it runs, as a fetch
+    /// reads a relative source; the walk places them there.
+    pub(crate) from_top: Vec<EffectSpec>,
     /// The one word `git checkout` reads as a revision where git resolves one of that name, and
     /// as a pathspec otherwise, which leaves whether it discards changes to the repository.
     pub(crate) revision: Option<Revision>,
@@ -163,6 +166,7 @@ impl Behavior {
             cloned: None,
             revision: None,
             initialized: None,
+            from_top: Vec::new(),
         }
     }
 

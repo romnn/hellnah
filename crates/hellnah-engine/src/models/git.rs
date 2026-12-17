@@ -689,11 +689,16 @@ fn fetch(args: &[Arg]) -> Behavior {
             .and_then(|parsed| parsed.operands().first().map(|&word| local_source(word))),
         _ => None,
     };
-    behavior.on_each(
+    // git reads a relative source from the top of the worktree, which the walk knows.
+    let read = Behavior::nothing().on_each(
         EffectKind::Read,
         source.flatten().as_slice(),
         Recursion::Unknown,
-    )
+    );
+    Behavior {
+        from_top: read.effects,
+        ..behavior
+    }
 }
 
 /// Returns the local repository or bundle a fetch's source may name: a word git may read as a
@@ -2848,9 +2853,8 @@ pub(crate) fn checkout_repository(
 ) -> Option<String> {
     let mut names = BTreeSet::new();
     let mut seen = BTreeSet::new();
-    let mut pending = vec![start.clone()];
-    while let Some(probe) = pending.pop() {
-        let (repository, state) = lookup(&probe)?;
+    let mut pending = vec![(start.clone(), lookup(start)?)];
+    while let Some((probe, (repository, state))) = pending.pop() {
         if !seen.insert(repository.git_dir.clone()) {
             continue;
         }
@@ -2888,11 +2892,11 @@ pub(crate) fn checkout_repository(
                 dir: AbsPath::parse(url)?,
                 ..probe.clone()
             };
-            let (source, _) = lookup(&next)?;
-            if source.worktree != next.dir && source.git_dir != next.dir {
+            let found = lookup(&next)?;
+            if found.0.worktree != next.dir && found.0.git_dir != next.dir {
                 return None;
             }
-            pending.push(next);
+            pending.push((next, found));
         }
     }
     names.pop_first()

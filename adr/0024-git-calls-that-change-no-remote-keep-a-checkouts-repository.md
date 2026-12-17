@@ -35,7 +35,9 @@ alone left every repository unknown.
   so they have no path effects; `merge -F` reads its file; a fetch reads the local repository or
   bundle its first operand may name, since git reads a word that names no remote as a path: any
   word with no URL scheme or `host:` before a `/`, a remote's name included, and a `file://`
-  URL's path, unknown where it holds an escape, but not another URL; and `worktree remove`
+  URL's path, unknown where it holds an escape, but not another URL, a relative one from the top
+  of the worktree, where git reads it, or at an unknown place where an earlier step may have
+  moved that; and `worktree remove`
   deletes the directory it names when the operand is a path git cannot take for the end of a
   worktree's, one that is absolute or starts with `./` or `../`, and a directory of unknown place
   otherwise.

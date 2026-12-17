@@ -906,6 +906,7 @@ impl Walker<'_, '_> {
         if let Some(revision) = &behavior.revision {
             self.settle_revision(&state, revision, trusted, &mut facts, &mut specs);
         }
+        self.place_from_top(&state, &behavior.from_top, trusted, &mut specs);
         let effects = self.resolve_all(&state, &specs);
         let changes_repositories = self.changes_repositories(
             &state,
@@ -962,6 +963,30 @@ impl Walker<'_, '_> {
         }
         self.run_children(&mut state, behavior.children, &unplain);
         ProgramRun::new(state, behavior.stdout, &made, made_checkout)
+    }
+
+    /// Places the effects git resolves from the top of the worktree there, as the repository
+    /// the `probe` of a git the model describes reaches shows it, and a relative one at a path
+    /// of unknown place where it does not.
+    fn place_from_top(
+        &self,
+        state: &State,
+        effects: &[EffectSpec],
+        probe: Option<&Probe>,
+        specs: &mut Vec<EffectSpec>,
+    ) {
+        let top = probe.and_then(|probe| self.view(state).worktree(probe));
+        for effect in effects {
+            let path = match (effect.path.literal(), &top) {
+                (Some(path), _) if path.starts_with('/') => effect.path.clone(),
+                (Some(path), Some(top)) => Arg::Literal(format!("{top}/{path}")),
+                _ => Arg::unknown(),
+            };
+            specs.push(EffectSpec {
+                path,
+                ..effect.clone()
+            });
+        }
     }
 
     /// Settles a `git checkout` of one word that may be a revision or a pathspec: where the

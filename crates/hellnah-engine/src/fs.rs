@@ -722,6 +722,25 @@ impl FsView<'_> {
         self.lookups.push(self.fs, probe, names)
     }
 
+    /// Returns the top of the worktree a git run acts on, which holds while the command ran no
+    /// git or gh call that may change anything and changed neither the worktree's `.git` nor a
+    /// directory above it.
+    pub(crate) fn worktree(&self, probe: &Probe) -> Option<AbsPath> {
+        let changes = self.changes;
+        if changes.everything || changes.repositories == Reach::Any {
+            return None;
+        }
+        let repository = self.lookups.repository(self.fs, probe)?;
+        let marker = repository.worktree.child(".git");
+        let moved = changes
+            .paths
+            .keys()
+            .chain(&changes.written)
+            .chain(changes.made.keys())
+            .any(|changed| marker.is_at_or_below(changed));
+        (!moved).then(|| repository.worktree.clone())
+    }
+
     /// Returns the repository a git run acts on and the settings a push reads there, for the
     /// facts its remotes give. They hold while the command ran no git or gh call that may change
     /// remotes, opened nothing for output, made no symlink, changed nothing in the repository's

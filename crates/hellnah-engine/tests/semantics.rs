@@ -1758,6 +1758,17 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
         // git reads a word that names no remote as a path, and a URL names a repository
         // elsewhere.
         ("git fetch -q release.bundle main", Ask),
+        // git reads a relative source from the top of the worktree, after a switch too.
+        (
+            "cd sub && git fetch -q ../transfer/release.bundle main",
+            Ask,
+        ),
+        ("git -C sub fetch -q ../transfer/release.bundle main", Ask),
+        (
+            "git switch -q main && git fetch -q release.bundle main",
+            Ask,
+        ),
+        ("git switch -q main && git fetch -q origin", Defer),
         ("git fetch -q origin", Defer),
         (
             "git fetch -q 'file:///transfer/release%2Ebundle' main",
@@ -1801,10 +1812,6 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
         // place.
         (
             "git worktree remove repo-feature && git branch -D feature",
-            Ask,
-        ),
-        (
-            "git fetch -q ../transfer/release.bundle main && git branch -D feature",
             Ask,
         ),
     ] {
