@@ -318,7 +318,8 @@ git joins repeated `-m`s into paragraphs with an empty line between them and cle
 as it does by default: it drops whitespace at the ends of lines and extra empty lines, and for a tag
 the comment lines too. A tag message with a line starting with `#` is unknown, since the comment
 character is your configuration. Settings the command gives git itself, through `-c`,
-`--config-env` or a variable set for git alone, are not, so they leave the message unknown. gh
+`--config-env` or a variable set for git alone, are not, so they leave the message unknown; an
+identity such as `-c user.name=…` does not. gh
 publishes the last `--title`, `--body` or `--notes` as given.
 gh has no terminal, so it prompts for nothing, and a field the call does not give is `""`: an edit
 leaves it alone, so `gh pr edit 12 --body-file b.md` has `gh.title` `""`, and
@@ -422,10 +423,12 @@ with `access = ["unknown"]` covers.
   allowed wherever `ls` is and `programs` holds `timeout`, while the access rules judge its own
   output and lock files;
 - git: `log`, `show`, `diff`, `status`, `rev-parse` and `ls-files` with the options that shape
-  what they print, `branch` when it lists, `remote` alone or with `-v`, and the `config` reads.
-  `--output`, `--ext-diff`, `--textconv`, `--show-signature`, a format other than a built-in one
-  such as `oneline`, `branch --format`, a `branch --sort` key other than a name, date or object
-  id, and `git -p` leave it unknown, and so does `-c`, which makes the call opaque. A partial
+  what they print, `branch` when it lists, `remote` alone or with `-v`, `remote get-url`,
+  `remote show` with `-n` or without a name, and the `config` reads. `--output`, `--ext-diff`,
+  `--textconv`, `--show-signature`, a format with a `%G` placeholder or a name the configuration
+  defines, `branch --format`, a `branch --sort` key other than a name, date or object id, and
+  `git -p` leave it unknown, and so does `-c`, which makes the call opaque, unless it only sets an
+  identity such as `user.name` or `user.email`. A partial
   clone's lazy fetch is trusted as bookkeeping;
 - gh: `pr view`, `pr list`, `pr status`, `pr checks`, `pr diff`, `issue view`, `issue list`,
   `run view`, `run list` and `repo view`, without `--web`, and `gh api` with a request it proves

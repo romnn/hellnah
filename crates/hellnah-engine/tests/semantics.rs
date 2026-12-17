@@ -1927,6 +1927,15 @@ fn a_checkout_names_its_remotes() -> Result<()> {
             Deny,
         ),
         ("git init -q /t && git -C /t checkout -qb feature", Deny),
+        // An identity set for one commit names no program.
+        (
+            "git init -q /t && git -C /t -c user.name=t -c user.email=t@t commit -q --allow-empty -m base && git -C /t checkout -qb feature",
+            Deny,
+        ),
+        (
+            "git init -q /t && git -C /t -c core.pager=less commit -q --allow-empty -m base && git -C /t checkout -qb feature",
+            Ask,
+        ),
         // git enters a directory through a symlink to it.
         ("git init -q /s && git -C /d checkout -qb feature", Deny),
         ("git init -q /s && git -C /s checkout -qb feature", Deny),

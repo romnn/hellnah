@@ -226,11 +226,31 @@ const COMMANDS: &str = "\
 /// one it finds.
 fn points_elsewhere(globals: &[Item]) -> bool {
     globals.iter().any(|item| {
-        matches!(item, Item::Flag { option, .. }
+        matches!(item, Item::Flag { option, value, .. }
             if ["git-dir", "work-tree", "namespace", "bare", "c", "config-env"]
                 .iter()
-                .any(|name| option.is(name)))
+                .any(|name| option.is(name))
+                && !sets_identity(option, value.as_ref()))
     })
+}
+
+/// The settings of the identity commits carry, which name no program and point git at no other
+/// repository or config.
+const IDENTITY: &[&str] = &[
+    "user.name",
+    "user.email",
+    "author.name",
+    "author.email",
+    "committer.name",
+    "committer.email",
+];
+
+/// Returns whether a git option before the subcommand is a `-c` that sets only an identity.
+fn sets_identity(option: &Opt, value: Option<&Arg>) -> bool {
+    option.is("c")
+        && value
+            .and_then(Arg::literal)
+            .is_some_and(|setting| IDENTITY.contains(&setting_key(option, setting).as_str()))
 }
 
 /// git's own options before the subcommand that the model reads, which git reads by their exact
@@ -438,8 +458,11 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
                     None => directory.clone(),
                 });
             }
-            // Configuration from the command line can name programs to run, such as a pager.
-            ("-c" | "--config-env" | "--exec-path", Some(_)) => {
+            // Configuration from the command line can name programs to run, such as a pager,
+            // though an identity names none.
+            ("-c" | "--config-env" | "--exec-path", Some(value))
+                if !sets_identity(option, Some(value)) =>
+            {
                 opaque = Some("git runs with configuration or programs from its command line");
             }
             ("--git-dir" | "--work-tree", Some(path)) => {
@@ -528,9 +551,10 @@ fn message_field(
         return Vec::new();
     };
     // Settings the command line gives git are not the user's own, and may change the message as
-    // `commit.cleanup` does.
+    // `commit.cleanup` does, though an identity does not.
     let configured = globals.iter().any(|item| {
-        matches!(item, Item::Flag { option, .. } if option.is("c") || option.is("config-env"))
+        matches!(item, Item::Flag { option, value, .. }
+            if (option.is("c") || option.is("config-env")) && !sets_identity(option, value.as_ref()))
     });
     let message = message(command, parsed, stdin).filter(|_| !configured);
     vec![(published::MESSAGE, message)]
