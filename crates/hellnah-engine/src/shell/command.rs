@@ -1825,7 +1825,7 @@ fn record_changes(state: &mut State, effects: &[Effect], vouched: bool) {
             continue;
         }
         match &effect.target.name {
-            Place::Exact(path) | Place::Below(path) => state.changes.record(path),
+            Place::Exact(path) | Place::Below(path) => state.changes.record_name(path),
             Place::Unknown => state.changes.record_everything(),
         }
         match &effect.target.object {

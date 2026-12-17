@@ -1896,7 +1896,7 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/opt/git"]
+        executables = ["/usr/bin/git", "/opt/git", "/usr/bin/mkdir"]
         paths = ["/w/.git/", "/n/.git/", "/t/a.rs", "/d/"]
         links = { "/s" = "/d" }
         repositories = [
@@ -1949,6 +1949,11 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         (
             "git init -q /t && echo >> /h/.gitconfig && git -C /t checkout -qb feature",
             Ask,
+        ),
+        // A change through a symlink is judged where it lands.
+        (
+            "git init -q /d && mkdir /s/src && git -C /d checkout -qb feature",
+            Deny,
         ),
         // git enters a directory through a symlink to it.
         ("git init -q /s && git -C /d checkout -qb feature", Deny),

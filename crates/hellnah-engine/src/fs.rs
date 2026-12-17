@@ -561,11 +561,18 @@ impl Changes {
 
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
+        self.record_name(path);
+        self.made
+            .retain(|made, what| matches!(what, Made::Link(_)) || keeps_checkout(made, path));
+    }
+
+    /// Records a change through `path` as written, which changes only what it resolves to: a
+    /// checkout keeps what git reports of it unless that place may reach its config.
+    pub(crate) fn record_name(&mut self, path: &AbsPath) {
         if !self.everything {
             self.paths.entry(path.clone()).or_insert(false);
-            self.made.retain(|made, what| match what {
-                Made::Link(_) => !made.is_at_or_below(path),
-                Made::Checkout(_) => keeps_checkout(made, path),
+            self.made.retain(|made, what| {
+                matches!(what, Made::Checkout(_)) || !made.is_at_or_below(path)
             });
         }
     }
