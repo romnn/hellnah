@@ -590,7 +590,16 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "reset" => (read_with(rest, RESET), reset(rest)),
         "checkout" => checkout(rest),
         "restore" => restore(rest),
-        "switch" => (read_with(rest, SWITCH), switch(rest)),
+        "switch" => (
+            local(rest, SWITCH).unwrap_or_else(|| read_with(rest, SWITCH)),
+            switch(rest),
+        ),
+        // A fetch's other options may name a program it runs.
+        "fetch" => (
+            local(rest, FETCH).unwrap_or_else(|| super::unread(rest)),
+            Vec::new(),
+        ),
+        "worktree" => (worktree(rest), Vec::new()),
         "clean" => clean(rest),
         "rm" => (rm(rest), Vec::new()),
         "add" => (add(rest), Vec::new()),
@@ -610,7 +619,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         // These run a program or command their words may name, as `bisect run`, `submodule
         // foreach`, `grep -O` and the `--upload-pack` of a fetch do, which the model does not
         // read.
-        "archive" | "bisect" | "fetch" | "grep" | "ls-remote" | "pull" | "submodule" => {
+        "archive" | "bisect" | "grep" | "ls-remote" | "pull" | "submodule" => {
             (super::unread(rest), Vec::new())
         }
         "clone" => (clone(rest), Vec::new()),
@@ -637,9 +646,63 @@ fn read_with(args: &[Arg], options: &'static [Opt]) -> Behavior {
     }
 }
 
-/// [`read_with`]'s behavior for a subcommand that runs the command each `--exec` names and the
-/// program `git-merge-NAME` a `--strategy` other than git's own names, both at the top of the
-/// worktree, which the walk does not know. git runs a merge with each strategy it gives, and a
+/// The behavior of a subcommand whose operands name no path, as branches, commits and remotes
+/// do, and that changes no remote when it has only `options`; `None` where it has another.
+fn local(args: &[Arg], options: &'static [Opt]) -> Option<Behavior> {
+    let parsed = git_options(args, options)?;
+    Some(Behavior {
+        options: Reading::Known(vec![parsed]),
+        repository_change: Some(RepositoryChange::Local),
+        ..Behavior::nothing()
+    })
+}
+
+/// The options of `git fetch` that fetch only what its words name, into the repository's own
+/// refs; any other may run a program, as `--upload-pack` does, write a branch's settings, as
+/// `--set-upstream` does, or fetch other repositories.
+const FETCH: &[Opt] = &[
+    QUIET,
+    both('v', "verbose", Takes::Nothing),
+    long("progress", Takes::Nothing),
+    both('p', "prune", Takes::Nothing),
+    both('P', "prune-tags", Takes::Nothing),
+    both('t', "tags", Takes::Nothing),
+    both('n', "no-tags", Takes::Nothing),
+    both('f', "force", Takes::Nothing),
+    long("all", Takes::Nothing),
+    long("atomic", Takes::Nothing),
+    long("depth", Takes::Value),
+    long("deepen", Takes::Value),
+    long("unshallow", Takes::Nothing),
+    long("dry-run", Takes::Nothing),
+];
+
+/// `git worktree remove`, which deletes the linked worktree its operand names and changes no
+/// remote; any other `git worktree` gets the fallback's effects.
+fn worktree(args: &[Arg]) -> Behavior {
+    const REMOVE: &[Opt] = &[both('f', "force", Takes::Nothing)];
+    let Some((command, rest)) = args.split_first() else {
+        return fallback(args);
+    };
+    let parsed = git_parse(rest, REMOVE);
+    match (command.literal(), parsed.operands().as_slice()) {
+        (Some("remove"), [path]) if !parsed.uncertain() => {
+            let path = (*path).clone();
+            Behavior {
+                options: Reading::Known(vec![parsed]),
+                repository_change: Some(RepositoryChange::Local),
+                ..Behavior::nothing()
+            }
+            .on_each(EffectKind::Delete, [&path], Recursion::Physical)
+        }
+        _ => fallback(args),
+    }
+}
+
+/// The behavior of a subcommand that integrates commits, which changes no remote, and runs the
+/// command each `--exec` names and the program `git-merge-NAME` a `--strategy` other than git's
+/// own names, both at the top of the worktree, which the walk does not know; [`read_with`]'s
+/// where it cannot read the options. git runs a merge with each strategy it gives, and a
 /// rebase or cherry-pick with the last.
 fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: bool) -> Behavior {
     let parsed = git_parse(args, options);
@@ -694,11 +757,15 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
             None => children.push(Child::Opaque("a merge strategy of unknown name")),
         }
     }
+    // Its operands name commits, and only `-F` a file, the message a merge reads.
+    let messages: Vec<Arg> = parsed.values("file").into_iter().cloned().collect();
     Behavior {
         children,
         options: Reading::Known(vec![parsed]),
-        ..fallback(args)
+        repository_change: Some(RepositoryChange::Local),
+        ..Behavior::nothing()
     }
+    .on_each(EffectKind::Read, &messages, Recursion::No)
 }
 
 /// Returns the child an `--exec` value runs: git runs a word without shell syntax as a program
@@ -1027,9 +1094,11 @@ fn checkout(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         unsettled,
         Recursion::Unknown,
     );
+    // A checkout of paths writes them, which its effects name.
     (
         Behavior {
             revision,
+            repository_change: Some(RepositoryChange::Local),
             ..behavior
         },
         facts,
@@ -1535,12 +1604,25 @@ fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
             key.literal()
                 .is_none_or(|key| !SORTS.contains(&key.strip_prefix('-').unwrap_or(key)))
         });
+    // Its operands name branches and commits, never paths, and it changes no remote.
     let base = if other_changes == Truth::No && !verifies {
         Behavior::complete()
-    } else {
+    } else if parsed.uncertain() {
         Behavior {
             other_changes,
             ..fallback(args)
+        }
+    } else {
+        // gpg verifies what a format or sort key may ask for.
+        let other_changes = if verifies {
+            other_changes.or(Truth::Unknown)
+        } else {
+            other_changes
+        };
+        Behavior {
+            other_changes,
+            repository_change: Some(RepositoryChange::Local),
+            ..Behavior::nothing()
         }
     };
     let behavior = Behavior {

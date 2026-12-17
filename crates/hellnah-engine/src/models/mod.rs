@@ -530,9 +530,13 @@ pub(crate) enum RepositoryChange {
     /// The branch an unborn `HEAD` names, which a commit makes, and nothing where that branch
     /// is there.
     HeadBranch,
+    /// Its refs, `HEAD`, worktrees, index, work tree and branch settings, and none of its
+    /// remotes, as a switch, a merge or a fetch from a named remote changes them.
+    Local,
     /// Anything.
     Any,
 }
+
 /// The effects of a program the model cannot read: an unknown effect on every path its words
 /// may name, and on that path alone, since only a model knows that a program walks a tree.
 ///

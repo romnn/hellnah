@@ -647,6 +647,7 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
             config: repository.config.clone().into_iter().collect(),
             refs,
             id_length: 40,
+            origins: vec![git_dir.child("config")],
         };
         fixture.add_repository(
             Repo {

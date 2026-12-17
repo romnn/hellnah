@@ -38,6 +38,8 @@ pub struct PushState {
     pub(crate) refs: Vec<(String, Option<String>)>,
     /// How many hex digits a full object id has in the repository's storage format.
     pub(crate) id_length: usize,
+    /// The files git read settings from, includes among them, each once.
+    pub(crate) origins: Vec<AbsPath>,
 }
 
 /// What `git checkout NAME` reads to tell whether NAME is a revision or a pathspec, from one
@@ -376,6 +378,14 @@ pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option
             ))
         })
         .collect::<Option<_>>()?;
+    let origins = origins(
+        &query(
+            probe,
+            &["config", "--list", "--show-origin", "--name-only", "-z"],
+            deadline,
+        )?,
+        &probe.dir,
+    )?;
     let id_length = match line(&query(
         probe,
         &["rev-parse", "--show-object-format"],
@@ -392,7 +402,26 @@ pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option
         config,
         refs,
         id_length,
+        origins,
     }))
+}
+
+/// Reads the files `git config --list --show-origin --name-only -z` names, each origin and key
+/// ending in a NUL, a relative one from `dir`. The command line holds only the settings the
+/// lookup gives git itself; `None` for any other origin that is no file, such as a blob.
+fn origins(output: &[u8], dir: &AbsPath) -> Option<Vec<AbsPath>> {
+    let mut files = Vec::new();
+    for origin in output.split(|&byte| byte == 0).step_by(2) {
+        if origin.is_empty() || origin == b"command line:" {
+            continue;
+        }
+        let path = std::str::from_utf8(origin).ok()?.strip_prefix("file:")?;
+        let file = AbsPath::parse(path).unwrap_or_else(|| dir.join_lexically(path));
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
+    Some(files)
 }
 
 /// Returns the one line of git's output, without its newline.
@@ -623,6 +652,11 @@ mod tests {
                 .is_some_and(|head| head.starts_with("refs/heads/"))
         );
         assert_eq!(full.value("remote.origin.url"), Some("o"));
+        assert!(
+            full.origins
+                .iter()
+                .any(|origin| origin.as_str().ends_with("/.git/config"))
+        );
         assert_eq!(full.id_length, 40);
         assert_eq!(full.refs, tag);
         assert_eq!(short.expect("push state").refs, tag);

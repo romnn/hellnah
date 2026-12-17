@@ -1,0 +1,46 @@
+# 24. Git calls that change no remote keep a checkout's repository and remotes
+
+**Status:** accepted · **Date:** 2026-12-17
+
+## Context
+
+`git.repo` (ADR 22) and `git.remotes` (ADR 23) come from a repository's remotes, read under G7,
+which leaves every repository unknown after a git call that may do more than read. Agents clean
+up after a merge in one command, `git switch -q main && git merge -q --ff-only origin/main &&
+git branch -D feature`, and a policy that loosens a rule in the repositories it lists then asks
+there, although no step touched a remote (#298). The models of these calls also gave their
+operands, branch names, commits and remotes, the fallback's unknown path effects, each of which
+alone left every repository unknown.
+
+## Decision
+
+- A git call records how far it may change repository state: nothing, as `git add` does (ADR
+  21); the branch an unborn `HEAD` names, as a commit does (ADR 21); its refs, `HEAD`, worktrees,
+  index, work tree and branch settings and none of its remotes; or anything.
+- The third, a local change, is what a trusted git does in `git switch`, `git checkout`,
+  `git branch`, `git merge`, `git rebase`, `git cherry-pick` and `git revert` with options the
+  model reads, `git fetch` with only the options that fetch what its words name, and
+  `git worktree remove`. Any other git call, an untrusted git and every gh call may change
+  anything, as before.
+- After a local change, `git.repo` and `git.remotes` stay what the repository's settings give,
+  and every other repository fact stays unknown under G7, as a push's.
+- They also need that no step before changed a file git read settings from, as
+  `git config --list --show-origin` names them, includes among them, nor the repository's `.git`,
+  nor a directory above one. A step that may change anything, or that the walk cannot place,
+  leaves them unknown.
+- The operands of `switch`, `merge`, `rebase`, `cherry-pick`, `fetch` and `branch` name no path,
+  so they have no path effects; `merge -F` reads its file, and `worktree remove` deletes the
+  directory it names.
+
+## Consequences
+
+- A policy can loosen a rule in the repositories it lists for the commands agents run to clean
+  up after a merge, and `git.remotes` holds across them too.
+- An `includeIf.onbranch` that adds a remote on another branch is the user's configuration,
+  taken as given (ADR 20, X6), as ADR 22 takes an `includeIf` for a new checkout's path.
+- A config file that contributes no setting yet is no origin git names, so a write that adds a
+  remote to an empty include is missed; such a command is one agents do not write (X7).
+
+## References
+
+- #298, #278; ADR 16, ADR 20 (amends G7), ADR 21, ADR 22, ADR 23.

@@ -1720,6 +1720,64 @@ fn a_checkout_of_a_ref_keeps_changes() -> Result<()> {
     Ok(())
 }
 
+/// A git call that changes no remote, as a switch, a merge, a fetch from a named remote, a
+/// worktree removal or a branch deletion, leaves `git.repo` known for the steps after it, while
+/// one that may change remotes, or a write to a file git reads its settings from, does not.
+#[gtest]
+fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        paths = ["/w/.git/", "/repo-feature/"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feature", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main", "refs/heads/feature", "refs/remotes/origin/main"] },
+        ]
+
+        [let]
+        agent_repos = ["owner/tool"]
+
+        [[rule]]
+        command = "git branch"
+        when = "git.changes_branches && !(git.repo in agent_repos)"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("git branch -D feature", Defer),
+        (
+            "git switch -q main && git merge -q --ff-only origin/main && git branch -D feature",
+            Defer,
+        ),
+        (
+            "git fetch -q origin && git worktree remove ../repo-feature && git branch -D feature",
+            Defer,
+        ),
+        // A step that may change the remotes, or the file git reads them from.
+        (
+            "git remote set-url origin git@github.com:other/tool.git && git branch -D feature",
+            Ask,
+        ),
+        (
+            "git config remote.origin.url git@github.com:other/tool.git && git branch -D feature",
+            Ask,
+        ),
+        ("echo >> .git/config && git branch -D feature", Ask),
+        (
+            "git fetch --upload-pack=x origin && git branch -D feature",
+            Ask,
+        ),
+    ] {
+        expect_that!(
+            outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// The shell performs a command's redirections in order and stops at one that fails, so the
 /// path where it failed writes none of those after it.
 #[gtest]
@@ -4843,9 +4901,8 @@ fn git_runs_what_exec_and_strategies_name() -> Result<()> {
         ("git revert --strategy=custom abc", Allow),
         // `-s` is `--signoff` to `git revert`.
         ("git revert -s custom abc", Allow),
-        // git runs a word without shell syntax as a program; a path it names is also one git's
-        // own words may change, as the fallback reads them.
-        ("git rebase --exec /usr/bin/check-commit origin/main", Defer),
+        // git runs a word without shell syntax as a program.
+        ("git rebase --exec /usr/bin/check-commit origin/main", Allow),
         ("git rebase -x check-commit origin/main", Allow),
         // An option the table does not hold leaves what git runs unread.
         ("git rebase -x check-commit --frob origin/main", Unknown),

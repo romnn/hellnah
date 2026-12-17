@@ -940,7 +940,9 @@ impl Walker<'_, '_> {
         // A git or gh call that may do more than read may change a repository's state beyond
         // the paths it names, as `git checkout` rewrites the worktree.
         match changes_repositories {
-            Some(RepositoryChange::HeadBranch) => state.changes.change_refs(),
+            Some(RepositoryChange::HeadBranch | RepositoryChange::Local) => {
+                state.changes.change_refs();
+            }
             Some(_) => state.changes.change_repositories(),
             None => {}
         }
@@ -1086,7 +1088,7 @@ impl Walker<'_, '_> {
         let changes = match change {
             _ if read_only == Truth::Yes => false,
             RepositoryChange::Nothing => false,
-            RepositoryChange::Any => true,
+            RepositoryChange::Local | RepositoryChange::Any => true,
             RepositoryChange::HeadBranch => !probe
                 .and_then(|probe| self.view(state).push(probe, &[]))
                 .is_some_and(|push| {
