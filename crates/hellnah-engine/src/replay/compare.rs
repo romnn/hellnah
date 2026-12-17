@@ -165,6 +165,7 @@ mod tests {
                 options: Reading::Raw,
                 leading: Leading::default(),
                 identity: Identity::File(Place::Exact(absolute("/usr/bin/rm"))),
+                assigned: Vec::new(),
             }),
             tool: None,
             facts: Vec::new(),

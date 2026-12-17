@@ -226,6 +226,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 options: crate::models::options::Reading::Raw,
                 leading: crate::models::options::Leading::default(),
                 identity: Identity::Builtin,
+                assigned: Vec::new(),
             }),
             facts: vec![(crate::models::DYNAMIC_CODE, crate::truth::Truth::Yes)],
             lists: Vec::new(),

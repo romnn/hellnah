@@ -156,6 +156,9 @@ pub(crate) struct Program {
     pub(crate) leading: Leading,
     /// What actually runs under that name.
     pub(crate) identity: Identity,
+    /// The variables the command line sets for it, which keep the call from an allow unless the
+    /// policy calls them plain.
+    pub(crate) assigned: Vec<String>,
 }
 
 /// What actually runs when a command names a program.

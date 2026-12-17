@@ -14,7 +14,7 @@
 use super::{Locations, Named, Policy, Rule};
 use crate::condition::{Origin, Subject, View};
 use crate::decision::{Decision, Reason, Verdict};
-use crate::execution::{EffectKind, Execution, Identity, Run, Subcommand};
+use crate::execution::{EffectKind, Execution, Identity, Program, Run, Subcommand};
 use crate::fs::FsView;
 use crate::models;
 use crate::path::Place;
@@ -270,19 +270,31 @@ impl<'policy> Evaluator<'policy> {
                 }
             }
         }
-        // Even a wrapper that needs no allow of its own must be the program it claims to be.
-        let trusted = run
-            .program
-            .as_ref()
-            .is_none_or(|program| self.trusted(&program.identity));
         if !run.transparent {
             self.count(run, allowed);
         }
-        if let Some(program) = run.program.as_ref().filter(|_| !trusted) {
+        if let Some(program) = &run.program {
+            self.vouch(program);
+        }
+    }
+
+    /// Notes why a program keeps the call from an allow, even as a wrapper that needs no allow of
+    /// its own: it may run a file outside `programs`, or the command sets a variable for it that
+    /// the policy does not call plain, even one its model knows to leave what it does alone.
+    fn vouch(&mut self, program: &Program) {
+        if !self.trusted(&program.identity) {
             self.all_allowed = false;
             add(
                 &mut self.undecided,
                 format!("`{}` may run a file outside `programs`", program.name),
+            );
+        }
+        let plain = self.plain_variables();
+        if let Some(name) = program.assigned.iter().find(|name| !plain.contains(*name)) {
+            self.all_allowed = false;
+            add(
+                &mut self.undecided,
+                format!("the command sets `{name}` for `{}`", program.name),
             );
         }
     }
