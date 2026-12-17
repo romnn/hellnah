@@ -28,7 +28,7 @@ hook, which fires then, and approves the call when the policy allows it, so the 
 prompt are skipped. The hook also fires for an MCP call that Codex would ask you to approve, which
 an allow of its tool then approves. Any other escalation goes to them as before.
 
-```toml {title="~/.config/hellnah/default.toml"}
+```hellnah {title="~/.config/hellnah/default.toml"}
 [settings.codex]
 approve_escalations = true
 ```

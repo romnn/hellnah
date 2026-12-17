@@ -26,7 +26,7 @@ hellnah test
 Then put a harness in log-only mode, where the hook answers nothing and writes what `hellnah` would
 have answered, so your sessions run as before:
 
-```toml {title="~/.config/hellnah/rules.toml"}
+```hellnah {title="~/.config/hellnah/rules.toml"}
 [settings]
 log = "~/.local/state/hellnah/decisions.jsonl"
 

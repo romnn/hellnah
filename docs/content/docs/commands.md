@@ -72,7 +72,7 @@ them:
 
 A rule against setting the identity commits carry can then read:
 
-```toml
+```hellnah
 [[rule]]
 command = "git"
 when = '"user.name" in git.config || git.env.exists(v, v.startsWith("GIT_AUTHOR_"))'
@@ -140,7 +140,7 @@ hellnah trusts it not to. Each is unknown wherever the command and the repositor
 `git push` follows `push.default` and the branch's upstream, so with `simple` it pushes the current
 branch to the same name. A policy can then allow pull request branches positively:
 
-```toml
+```hellnah
 [[rule]]
 command = "git push"
 when = '!git.force && git.deleted == [] && git.pushed.all(r, r.startsWith("refs/heads/") && r != git.remote_default)'
@@ -195,7 +195,7 @@ git or gh call leaves it unknown again.
 
 A policy can then be looser in the repositories agents work alone:
 
-```toml
+```hellnah
 [let]
 agent_repos = ["owner/helm-schema"]
 
@@ -209,7 +209,7 @@ reason = "A checkout switches branches or overwrites uncommitted changes."
 Each call reads the remotes as it finds them, so a call that changes them can point any checkout at
 a listed repository for the calls after it. Guard that too:
 
-```toml
+```hellnah
 [[rule]]
 command = "git remote"
 when = 'args.exists(a, a in ["add", "set-url", "rename", "remove", "rm"])'
@@ -244,7 +244,7 @@ unknown.
 
 A policy can then leave identities in throwaway repositories to the harness:
 
-```toml
+```hellnah
 [[rule]]
 command = ["git commit", "git config"]
 when = 'git.remotes != [] && git.config.exists(k, k in ["user.name", "user.email"])'
@@ -284,7 +284,7 @@ names no remote leaves it unknown.
 The hook reports the values of `GH_REPO`, `GH_HOST` and `GH_PROMPT_DISABLED`, and the log records
 them. A rule can then allow squash merges in the repositories it lists:
 
-```toml
+```hellnah
 [let]
 squash_merge_repos = ["me/cooldown", "me/agentmux"]
 
@@ -344,7 +344,7 @@ A field is unknown where the program may take its text from elsewhere:
 Your own configuration is trusted, as a pager is: git's `prepare-commit-msg` and `commit-msg`
 hooks, `commit.template`, `commit.cleanup` and `trailer.*` may still change the message.
 
-```toml
+```hellnah
 [[rule]]
 command = ["gh pr create", "gh pr edit", "gh pr comment", "gh issue comment"]
 when = 'gh.body.matches("gh[pousr]_[A-Za-z0-9]{36}")'

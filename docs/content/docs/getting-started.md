@@ -78,7 +78,7 @@ can compare it with what your sessions did. The mode and the file are settings i
 hook's command never changes: turning log-only mode on or off is an edit to the policy, not to the
 harness. Add them to the policy's one `[settings]` table, which the example policy already has:
 
-```toml {title="~/.config/hellnah/default.toml", hl_lines=["2-5"]}
+```hellnah {title="~/.config/hellnah/default.toml", hl_lines=["2-5"]}
 [settings]
 log = "~/.local/state/hellnah/decisions.jsonl"
 
@@ -188,7 +188,7 @@ what each line holds and how to find the calls where `hellnah` would have answer
 Once the log looks right, let `hellnah` answer: remove the harness's `mode` line, or set it to
 `"answer"`. The next call is answered, with no change to the hook.
 
-```toml {title="~/.config/hellnah/default.toml", hl_lines=[5]}
+```hellnah {title="~/.config/hellnah/default.toml", hl_lines=[5]}
 [settings]
 log = "~/.local/state/hellnah/decisions.jsonl"
 

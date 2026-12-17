@@ -49,7 +49,7 @@ every rule sees the lists of all of them, so you can keep git rules in `git.toml
 
 One file of the policy holds a `[settings]` table: how the hook runs, rather than what it decides.
 
-```toml {title="~/.config/hellnah/default.toml"}
+```hellnah {title="~/.config/hellnah/default.toml"}
 [settings]
 # The only files an allow may run. A program matches by the file a symlink to it leads to.
 programs = ["/bin/*", "/usr/bin/*", "/usr/local/bin/*", "/opt/homebrew/Cellar/*/*/bin/*"]
@@ -102,7 +102,7 @@ answers is left to the harness, whose own rules decide.
 
 `[let]` names lists that rules read, such as the paths of secrets:
 
-```toml {title="~/.config/hellnah/common.toml"}
+```hellnah {title="~/.config/hellnah/common.toml"}
 [let]
 secrets = ["~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.netrc", "**/.env", "**/.env.*"]
 
@@ -133,7 +133,7 @@ until then, name them in a list of your own.
 A `[[rule]]` with `command` covers a program and its subcommand, or a list of them, and answers
 `then` where its `when` holds:
 
-```toml
+```hellnah
 [[rule]]
 command = "git reset"
 when = "git.hard"
@@ -172,7 +172,7 @@ call, and `flag()`, `value()` and `flags` are unknown for any word with a dash i
 `[options]` table says which options take a value, so the reading goes past them and finds the
 options listed, which `flags` names as the table spells them:
 
-```toml
+```hellnah
 [options]
 "docker compose" = { "-f" = 1, "--file" = 1 }
 ```
@@ -184,7 +184,7 @@ command.
 
 A `[[rule]]` with `access` covers what a call does to files, whatever program does it:
 
-```toml
+```hellnah
 [[rule]]
 access = ["write", "delete"]
 when = "outside(workspace, tmp, writable_roots)"
@@ -217,7 +217,7 @@ and a patch writes or deletes each file it changes.
 
 A `[[rule]]` with `tool` covers calls of a harness's own tools, by name:
 
-```toml
+```hellnah
 [[rule]]
 tool = ["read", "search", "list", "mcp:github/*"]
 then = "allow"
@@ -230,7 +230,7 @@ examples = [
 
 A check decides a tool by its input, such as the pages it may fetch:
 
-```toml
+```hellnah
 [checks.docs_only]
 run = ["python3", "checks/docs_only.py"]
 
@@ -279,7 +279,7 @@ such as PowerShell. It reads the command only
 through [checks](#checks), and answers only `deny` or `ask`, since an allow needs a rule for every
 program the command runs:
 
-```toml
+```hellnah
 [[rule]]
 call = "shell"
 when = 'check("python3", "checks/ci_wait.py")'
@@ -293,7 +293,7 @@ reason = "Wait for CI with the wait-ci script, alone, as a background command."
 bookkeeping. One rule then allows every call that only reads, a chain of readers included, and
 leaves the rest to your other rules and the harness:
 
-```toml
+```hellnah
 [[rule]]
 command = "*"
 when = "read_only"
@@ -423,7 +423,7 @@ lists every name and predicate it may use, with its type and the calls that prov
 
 So a rule can deny a commit whose message credits a model, wherever the message's lines say so:
 
-```toml
+```hellnah
 [[rule]]
 command = "git commit"
 when = 'git.message.matches("(?im)^co-authored-by: .*(claude|codex)")'
@@ -454,7 +454,7 @@ in the index is or how a command's pipeline is built. It takes the program and i
 strings, passed as written, without a shell, and is true when the program answers `yes`, false
 when it answers `no` and unknown when it answers `unknown`:
 
-```toml
+```hellnah
 [[rule]]
 command = ["git checkout", "git restore"]
 when = 'git.rebasing && check("python3", "checks/rebase_files.py")'
@@ -466,7 +466,7 @@ reason = "Outside a rebase, this overwrites uncommitted work."
 That is the shorthand. To use a check in several rules, or to give it a time of its own, name it
 in a `[checks]` table and call it by its name alone:
 
-```toml
+```hellnah
 [checks.ci_wait]
 run = ["python3", "checks/ci_wait.py"]
 timeout = "1s"
@@ -557,7 +557,7 @@ run `hellnah test`, in a fixed context: working directory and workspace `/w`, ho
 set to `/usr/bin:/bin`, `SHELL` to `/bin/bash`, and an empty filesystem unless the policy declares
 a `[fixture]`:
 
-```toml
+```hellnah
 [fixture]
 paths = ["/w/README.md", "/w/.env"]
 executables = ["/usr/bin/git", "/usr/bin/gh"]
