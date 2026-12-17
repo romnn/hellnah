@@ -17,7 +17,9 @@ Every `*.toml` file directly in `~/.config/hellnah/` is part of one policy; subd
 read, except `corpus/` for [testing]({{< ref "testing.md" >}}). `--policy` names another directory,
 or a single file:
 
-{{< command "hellnah --policy ./policy test" >}}
+```sh
+hellnah --policy ./policy test
+```
 
 A run with a temporary `HOME`, as tests of agent tooling start one, has no policy there, so every
 call is denied. For such a run, `HELLNAH_POLICY` names the policy instead, as an absolute path. Set
@@ -28,7 +30,8 @@ policy or at a test one:
 (
   export HELLNAH_POLICY="$HOME/.config/hellnah"
   export HOME="$(mktemp -d)"
-  # Register the hook in the harness's settings under the new HOME, then start the harness.
+  # Register the hook in the harness's settings under the new HOME,
+  # then start the harness.
 )
 ```
 

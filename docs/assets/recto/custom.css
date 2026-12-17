@@ -45,8 +45,8 @@
   font-weight: 600;
 }
 
-/* Shell commands as plain rows with a copy button: the install commands, with a column naming
-   each way to install, and the one-line commands of the pages (the `command` shortcode). */
+/* The install commands as plain rows with a copy button, with a column naming each way to
+   install. */
 .commands {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

@@ -11,11 +11,10 @@ weight: 5
 - every rule's `examples`, which prove one rule each, run against that rule alone;
 - every example in the corpus, which proves the whole policy on real calls.
 
-{{< command "hellnah test" >}}
+For a policy with three corpus cases in two files:
 
-For a policy with three corpus cases in two files, it prints:
-
-```text
+```console
+$ hellnah test
 the policy's examples and 3 corpus cases in 2 files hold
 ```
 

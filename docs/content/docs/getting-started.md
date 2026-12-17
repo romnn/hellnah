@@ -62,7 +62,9 @@ secrets in a command with made-up values. Ask me where you are unsure.
 
 ## 3. Check it
 
-{{< command "hellnah test" >}}
+```sh
+hellnah test
+```
 
 `hellnah test` runs every rule's examples and every corpus case. Run it after each change to the
 policy, and before you deploy one: a policy that fails to load denies every call `hellnah` decides,

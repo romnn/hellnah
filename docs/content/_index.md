@@ -19,7 +19,9 @@ Write your rules in `~/.config/hellnah/`:
 
 An empty `rules.toml` is enough to start. Then check that every case holds:
 
-{{< command "hellnah test" >}}
+```sh
+hellnah test
+```
 
 Then put a harness in log-only mode, where the hook answers nothing and writes what `hellnah` would
 have answered, so your sessions run as before:
