@@ -29,7 +29,11 @@ then forgets, a first commit included.
   template may change it.
 - A clone that ADR 22 lets give its checkout a repository gives it its remote too: the one `-o`
   names, or `origin`, whatever the source's repository is.
-- What an init or a clone gives its checkout holds until a later step that may change it. A commit
+- What an init or a clone gives its checkout holds until a later step that may change it. A
+  change in its worktree outside its `.git`, where the file a command writes resolves to, keeps
+  it: git keeps a new repository's config in its `.git`. A change there, to the checkout's
+  directory or above it, or anywhere outside it, where the user's config may set a remote for
+  every repository, forgets it. A commit
   by a trusted git that makes its branch, ADR 21's `HeadBranch` change, changes refs and no config,
   so the checkout keeps its remotes and its repository across it; any other change, an untrusted
   git's included, forgets both, as ADR 22 says.
@@ -40,9 +44,8 @@ then forgets, a first commit included.
   one made by an earlier call and in one `git init` makes in the same command.
 - `clone.defaultRemoteName` and an `includeIf` for a new checkout's path are the user's
   configuration, taken as given (ADR 20, X6).
-- A write after the init, as `printf … > a.rs` is, forgets the checkout's remotes, as any named
-  change forgets what a clone gave (ADR 22), and so does a call with `-c`, which hellnah does not
-  read through.
+- A write after the init, as `printf … > a.rs` is, keeps the checkout's remotes, and so does a
+  commit with an identity set by `-c` (#304, #305).
 
 ## References
 

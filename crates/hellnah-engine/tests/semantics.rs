@@ -1896,7 +1896,7 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/opt/git"]
+        executables = ["/usr/bin/git", "/opt/git", "/usr/bin/mkdir"]
         paths = ["/w/.git/", "/n/.git/", "/t/a.rs", "/d/"]
         links = { "/s" = "/d" }
         repositories = [
@@ -1935,6 +1935,25 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         (
             "git init -q /t && git -C /t -c core.pager=less commit -q --allow-empty -m base && git -C /t checkout -qb feature",
             Ask,
+        ),
+        // A write in its worktree outside its `.git` leaves a new repository's remotes alone,
+        // and one to its config or the user's does not.
+        (
+            "git init -q /t && printf 'x\\n' > /t/b.rs && git -C /t add . && git -C /t commit -qm base && git -C /t checkout -qb feature",
+            Deny,
+        ),
+        (
+            "git init -q /t && echo >> /t/.git/config && git -C /t checkout -qb feature",
+            Ask,
+        ),
+        (
+            "git init -q /t && echo >> /h/.gitconfig && git -C /t checkout -qb feature",
+            Ask,
+        ),
+        // A change through a symlink is judged where it lands.
+        (
+            "git init -q /d && mkdir /s/src && git -C /d checkout -qb feature",
+            Deny,
         ),
         // git enters a directory through a symlink to it.
         ("git init -q /s && git -C /d checkout -qb feature", Deny),

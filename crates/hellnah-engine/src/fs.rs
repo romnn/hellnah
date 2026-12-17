@@ -484,6 +484,16 @@ enum Reach {
     Any,
 }
 
+/// Returns whether a change at `path` leaves what git reports of the checkout the command made
+/// at `checkout` as it was: a change in its worktree outside its `.git`, where git keeps the
+/// config of a repository it just made. Any other may change its config or the user's, where a
+/// remote may be set for every repository.
+fn keeps_checkout(checkout: &AbsPath, path: &AbsPath) -> bool {
+    path != checkout
+        && path.is_at_or_below(checkout)
+        && !path.is_at_or_below(&checkout.child(".git"))
+}
+
 /// What the command made at a path it changed.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Made {
@@ -551,10 +561,19 @@ impl Changes {
 
     /// Records a change to `path` and everything below it.
     pub(crate) fn record(&mut self, path: &AbsPath) {
+        self.record_name(path);
+        self.made
+            .retain(|made, what| matches!(what, Made::Link(_)) || keeps_checkout(made, path));
+    }
+
+    /// Records a change through `path` as written, which changes only what it resolves to: a
+    /// checkout keeps what git reports of it unless that place may reach its config.
+    pub(crate) fn record_name(&mut self, path: &AbsPath) {
         if !self.everything {
             self.paths.entry(path.clone()).or_insert(false);
-            self.made
-                .retain(|made, what| matches!(what, Made::Link(_)) && !made.is_at_or_below(path));
+            self.made.retain(|made, what| {
+                matches!(what, Made::Checkout(_)) || !made.is_at_or_below(path)
+            });
         }
     }
 
@@ -576,7 +595,8 @@ impl Changes {
 
     /// Records that an open for output may have written `path`.
     pub(crate) fn write(&mut self, path: &AbsPath) {
-        self.forget_clones();
+        self.made
+            .retain(|made, what| matches!(what, Made::Link(_)) || keeps_checkout(made, path));
         if !self.everything {
             self.written.insert(path.clone());
         }
