@@ -319,12 +319,13 @@ tasks:
     clean:
         desc: "remove all build output: the cargo target directories, goreleaser's dist and the docs site"
         dir: "{{.ROOT_DIR}}"
-        # It cleans more than one workspace, so an argument meant for one, such as `-p` or
-        # `--dry-run`, would widen or fake what the others lose.
-        preconditions:
-            - sh: test -z "{{.CLI_ARGS}}"
-              msg: "clean takes no arguments: run `cargo clean …` for less, or `task --dry clean` to preview"
         cmds:
+            # It cleans more than one workspace, so an argument meant for one, such as `-p` or
+            # `--dry-run`, would widen or fake what the others lose. A command, unlike a
+            # precondition, also runs under `--force`.
+            - >-
+              test -z {{shellQuote .CLI_ARGS}} || { echo "clean takes no arguments: run
+              \`cargo clean …\` for less, or \`task --dry clean\` to preview" >&2; exit 1; }
             - cargo clean
             # A nested workspace keeps its own target directory.
             - cargo clean --manifest-path research/parser-spike/Cargo.toml
