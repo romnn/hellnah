@@ -32,7 +32,7 @@ the same list, and `hellnah reference git` only the names every call has and git
 | `root` | a location | inside() and outside() |
 | `programs` | a location | inside() and outside() |
 | `git.changes_branches` | a boolean | git branch |
-| `git.checkout` | a string | every git command hellnah knows but clone, help, init, version |
+| `git.checkout` | a string | `git` alone, and every git command hellnah knows but clone, help, init, version |
 | `git.clean_deletes` | a boolean | git clean |
 | `git.config` | a list of strings | every git call |
 | `git.deleted` | a list of strings | git push |
@@ -44,12 +44,12 @@ the same list, and `hellnah reference git` only the names every call has and git
 | `git.pinned_lease` | a boolean | git push |
 | `git.push_repo` | a string | git push |
 | `git.pushed` | a list of strings | git push |
-| `git.rebasing` | a boolean | every git command hellnah knows but clone, help, init, version |
+| `git.rebasing` | a boolean | `git` alone, and every git command hellnah knows but clone, help, init, version |
 | `git.remote_default` | a string | git push |
-| `git.remotes` | a list of strings | every git command hellnah knows but clone, help, init, version |
-| `git.repo` | a string | every git command hellnah knows but clone, help, init, version |
+| `git.remotes` | a list of strings | `git` alone, and every git command hellnah knows but clone, help, init, version |
+| `git.repo` | a string | `git` alone, and every git command hellnah knows but clone, help, init, version |
 | `gh.body` | a string | gh issue comment, gh issue create, gh issue edit, gh pr comment, gh pr create, gh pr edit, gh pr review |
 | `gh.notes` | a string | gh release create |
 | `gh.repo` | a string | gh pr merge |
 | `gh.title` | a string | gh issue create, gh issue edit, gh pr create, gh pr edit, gh release create |
-| `kubectl.reads_secrets` | a boolean | every kubectl command hellnah knows, and `kubectl` alone |
+| `kubectl.reads_secrets` | a boolean | `kubectl` alone, and every kubectl command hellnah knows |

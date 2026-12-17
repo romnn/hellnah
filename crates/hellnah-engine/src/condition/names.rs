@@ -600,12 +600,13 @@ pub fn reference(program: Option<&str>) -> Vec<Reference> {
             .map(|(name, _)| name)
             .collect();
         for (name, (kind, given)) in providers {
-            let mut text = described(namespace, &commands, &given, other.contains(&name));
-            if alone.contains(&name) && !other.contains(&name) {
-                text.push_str(", and `");
-                text.push_str(namespace);
-                text.push_str("` alone");
-            }
+            let text = described(namespace, &commands, &given, other.contains(&name));
+            // First, so that the exceptions after "but" do not read as excluding it.
+            let text = if alone.contains(&name) && !other.contains(&name) {
+                format!("`{namespace}` alone, and {text}")
+            } else {
+                text
+            };
             lines.push(line(&name, kind.describe(), &text));
         }
     }

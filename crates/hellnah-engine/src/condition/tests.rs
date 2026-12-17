@@ -565,16 +565,16 @@ fn names_load_only_where_they_are_provided() {
         ("git.checkout", "git status", "git co"),
         ("git.rebasing", "git checkout", "git version"),
         ("git.rebasing", "git push", "git help"),
-        // A rule on `git` itself covers `git clone` too.
-        ("git.checkout", "git push", "git"),
+        // A rule on every git call reads the checkout's names, unknown where a call has none; a
+        // rule on a subcommand that has no checkout cannot.
+        ("git.checkout", "git", "git init"),
         ("git.pushed", "git push", "git fetch"),
         ("git.deleted", "git push", "git fetch"),
         ("git.remote_default", "git push", "git fetch"),
         ("git.pinned_lease", "git push", "git fetch"),
         ("git.push_repo", "git push", "git fetch"),
-        // A rule on `git` itself covers `git clone`, which acts on no checkout.
-        ("git.repo", "git checkout", "git"),
-        ("git.remotes", "git commit", "git"),
+        ("git.repo", "git", "git clone"),
+        ("git.remotes", "git", "git help"),
         ("gh.repo", "gh pr merge", "gh issue list"),
         ("gh.repo", "gh pr merge 7", "gh pr"),
         // Each published field loads only on the commands that publish it.
@@ -1977,14 +1977,14 @@ fn the_reference_lists_every_name_with_its_providers() {
     expect_that!(
         providers("git.checkout"),
         some(eq(
-            "every git command hellnah knows but clone, help, init, version"
+            "`git` alone, and every git command hellnah knows but clone, help, init, version"
         ))
     );
     expect_that!(providers("gh.repo"), some(eq("gh pr merge")));
     expect_that!(
         providers("kubectl.reads_secrets"),
         some(eq(
-            "every kubectl command hellnah knows, and `kubectl` alone"
+            "`kubectl` alone, and every kubectl command hellnah knows"
         ))
     );
     expect_that!(providers("read_only"), some(contains_substring(r#""*""#)));

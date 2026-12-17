@@ -354,8 +354,9 @@ lists every name and predicate it may use, with its type and the calls that prov
   command it names provides it, and `read_only` only when `hellnah` models each program it names;
 - `git.checkout`, the main checkout of the repository a git call acts on, a linked worktree's
   included, and `git.rebasing`, whether a rebase is in progress in its worktree, for every git
-  subcommand but `init`, `clone`, `version` and `help`, which act on no repository they find. git
-  itself reports them, read-only, and only a git that `programs` covers is asked. They are unknown
+  subcommand but `init`, `clone`, `version` and `help`, which act on no repository they find. A
+  rule on `git` alone may read them too, and finds them unknown on those and on a subcommand
+  `hellnah` does not know, such as an alias. git itself reports them, read-only, and only a git that `programs` covers is asked. They are unknown
   after a change an earlier step's words name, or a git or gh call earlier in the command that
   does more than read, as in `git checkout main && git push`, but not after `git add` or
   `git commit`, which change none of it, and when an option or a `GIT_*` variable points git
