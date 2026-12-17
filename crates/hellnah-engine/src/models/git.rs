@@ -590,7 +590,12 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "reset" => (read_with(rest, RESET), reset(rest)),
         "checkout" => checkout(rest),
         "restore" => restore(rest),
-        "switch" => (read_with(rest, SWITCH), switch(rest)),
+        "switch" => (
+            local(rest, SWITCH).unwrap_or_else(|| read_with(rest, SWITCH)),
+            switch(rest),
+        ),
+        "fetch" => (fetch(rest), Vec::new()),
+        "worktree" => (worktree(rest), Vec::new()),
         "clean" => clean(rest),
         "rm" => (rm(rest), Vec::new()),
         "add" => (add(rest), Vec::new()),
@@ -605,12 +610,15 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
             Vec::new(),
         ),
         // A revert merges without the strategy it is given.
-        "revert" => (read_with(rest, REVERT.as_slice()), Vec::new()),
+        "revert" => (
+            local(rest, REVERT.as_slice()).unwrap_or_else(|| read_with(rest, REVERT.as_slice())),
+            Vec::new(),
+        ),
         "am" => (read_with(rest, AM), Vec::new()),
         // These run a program or command their words may name, as `bisect run`, `submodule
         // foreach`, `grep -O` and the `--upload-pack` of a fetch do, which the model does not
         // read.
-        "archive" | "bisect" | "fetch" | "grep" | "ls-remote" | "pull" | "submodule" => {
+        "archive" | "bisect" | "grep" | "ls-remote" | "pull" | "submodule" => {
             (super::unread(rest), Vec::new())
         }
         "clone" => (clone(rest), Vec::new()),
@@ -637,9 +645,127 @@ fn read_with(args: &[Arg], options: &'static [Opt]) -> Behavior {
     }
 }
 
-/// [`read_with`]'s behavior for a subcommand that runs the command each `--exec` names and the
-/// program `git-merge-NAME` a `--strategy` other than git's own names, both at the top of the
-/// worktree, which the walk does not know. git runs a merge with each strategy it gives, and a
+/// The behavior of a subcommand whose operands name no path, as branches, commits and remotes
+/// do, and that changes no remote when it has only `options`; `None` where it has another.
+fn local(args: &[Arg], options: &'static [Opt]) -> Option<Behavior> {
+    let parsed = git_options(args, options)?;
+    Some(Behavior {
+        options: Reading::Known(vec![parsed]),
+        repository_change: Some(RepositoryChange::Local),
+        ..Behavior::nothing()
+    })
+}
+
+/// The options of `git fetch` that fetch only what its words name, into the repository's own
+/// refs; any other may run a program, as `--upload-pack` does, write a branch's settings, as
+/// `--set-upstream` does, or fetch other repositories.
+const FETCH: &[Opt] = &[
+    QUIET,
+    both('v', "verbose", Takes::Nothing),
+    long("progress", Takes::Nothing),
+    both('p', "prune", Takes::Nothing),
+    both('P', "prune-tags", Takes::Nothing),
+    both('t', "tags", Takes::Nothing),
+    both('n', "no-tags", Takes::Nothing),
+    both('f', "force", Takes::Nothing),
+    long("all", Takes::Nothing),
+    long("atomic", Takes::Nothing),
+    long("depth", Takes::Value),
+    long("deepen", Takes::Value),
+    long("unshallow", Takes::Nothing),
+    long("dry-run", Takes::Nothing),
+];
+
+/// `git fetch`, which reads the repository its first operand names, which may be a path or a
+/// bundle as well as a remote, and changes no remote with only [`FETCH`]'s options; any other may
+/// name a program it runs.
+fn fetch(args: &[Arg]) -> Behavior {
+    let Some(behavior) = local(args, FETCH) else {
+        return super::unread(args);
+    };
+    let source = match &behavior.options {
+        Reading::Known(readings) => readings
+            .first()
+            .and_then(|parsed| parsed.operands().first().map(|&word| local_source(word))),
+        _ => None,
+    };
+    // git reads a relative source from the top of the worktree, which the walk knows.
+    let read = Behavior::nothing().on_each(
+        EffectKind::Read,
+        source.flatten().as_slice(),
+        Recursion::Unknown,
+    );
+    Behavior {
+        from_top: read.effects,
+        ..behavior
+    }
+}
+
+/// Returns the local repository or bundle a fetch's source may name: a word git may read as a
+/// path, which a word with no URL scheme or `host:` before a `/` is, even a remote's name, since
+/// git reads one that names no remote as a path, and the path of a `file://` URL, unknown where
+/// it holds an escape; `None` for another URL.
+fn local_source(word: &Arg) -> Option<Arg> {
+    let Some(text) = word.literal() else {
+        return Some(Arg::unknown());
+    };
+    if let Some(path) = text.strip_prefix("file://") {
+        let path = path.split_once('/').map(|(_, path)| path)?;
+        return Some(if path.contains('%') {
+            Arg::unknown()
+        } else {
+            literal(&format!("/{path}"))
+        });
+    }
+    let scheme = text.contains("://");
+    let host = text
+        .split_once(':')
+        .is_some_and(|(before, _)| !before.contains('/'));
+    (!scheme && !host).then(|| word.clone())
+}
+
+/// `git worktree remove`, which deletes the linked worktree its operand names and changes no
+/// remote; any other `git worktree` gets the fallback's effects.
+///
+/// git takes an operand first for the end of a worktree's path, so only one that cannot be
+/// one, an absolute path or one that starts with `./` or `../`, surely names the path it spells.
+fn worktree(args: &[Arg]) -> Behavior {
+    const REMOVE: &[Opt] = &[both('f', "force", Takes::Nothing)];
+    let Some((command, rest)) = args.split_first() else {
+        return fallback(args);
+    };
+    let parsed = git_parse(rest, REMOVE);
+    let spelled = |path: &Arg| {
+        path.literal().is_some_and(|path| {
+            ["/", "./", "../"]
+                .iter()
+                .any(|start| path.starts_with(start))
+        })
+    };
+    match (command.literal(), parsed.operands().as_slice()) {
+        (Some("remove"), [path]) if !parsed.uncertain() && spelled(path) => {
+            let path = (*path).clone();
+            Behavior {
+                options: Reading::Known(vec![parsed]),
+                repository_change: Some(RepositoryChange::Local),
+                ..Behavior::nothing()
+            }
+            .on_each(EffectKind::Delete, [&path], Recursion::Physical)
+        }
+        // It deletes a worktree, wherever git finds the one whose path ends so.
+        (Some("remove"), [_]) if !parsed.uncertain() => Behavior {
+            options: Reading::Known(vec![parsed]),
+            ..Behavior::nothing()
+        }
+        .on_each(EffectKind::Delete, [&Arg::unknown()], Recursion::Physical),
+        _ => fallback(args),
+    }
+}
+
+/// The behavior of a subcommand that integrates commits, which changes no remote, and runs the
+/// command each `--exec` names and the program `git-merge-NAME` a `--strategy` other than git's
+/// own names, both at the top of the worktree, which the walk does not know; [`read_with`]'s
+/// where it cannot read the options. git runs a merge with each strategy it gives, and a
 /// rebase or cherry-pick with the last.
 fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: bool) -> Behavior {
     let parsed = git_parse(args, options);
@@ -694,11 +820,15 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
             None => children.push(Child::Opaque("a merge strategy of unknown name")),
         }
     }
+    // Its operands name commits, and only `-F` a file, the message a merge reads.
+    let messages: Vec<Arg> = parsed.values("file").into_iter().cloned().collect();
     Behavior {
         children,
         options: Reading::Known(vec![parsed]),
-        ..fallback(args)
+        repository_change: Some(RepositoryChange::Local),
+        ..Behavior::nothing()
     }
+    .on_each(EffectKind::Read, &messages, Recursion::No)
 }
 
 /// Returns the child an `--exec` value runs: git runs a word without shell syntax as a program
@@ -1027,9 +1157,11 @@ fn checkout(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         unsettled,
         Recursion::Unknown,
     );
+    // A checkout of paths writes them, which its effects name.
     (
         Behavior {
             revision,
+            repository_change: Some(RepositoryChange::Local),
             ..behavior
         },
         facts,
@@ -1535,12 +1667,25 @@ fn branch(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
             key.literal()
                 .is_none_or(|key| !SORTS.contains(&key.strip_prefix('-').unwrap_or(key)))
         });
+    // Its operands name branches and commits, never paths, and it changes no remote.
     let base = if other_changes == Truth::No && !verifies {
         Behavior::complete()
-    } else {
+    } else if parsed.uncertain() {
         Behavior {
             other_changes,
             ..fallback(args)
+        }
+    } else {
+        // gpg verifies what a format or sort key may ask for.
+        let other_changes = if verifies {
+            other_changes.or(Truth::Unknown)
+        } else {
+            other_changes
+        };
+        Behavior {
+            other_changes,
+            repository_change: Some(RepositoryChange::Local),
+            ..Behavior::nothing()
         }
     };
     let behavior = Behavior {
@@ -2704,17 +2849,15 @@ fn clone(args: &[Arg]) -> Behavior {
 /// for one.
 pub(crate) fn checkout_repository(
     start: &Probe,
-    repository: impl Fn(&Probe) -> Option<Arc<Repo>>,
-    settings: impl Fn(&Probe) -> Option<Arc<PushState>>,
+    lookup: impl Fn(&Probe) -> Option<(Arc<Repo>, Arc<PushState>)>,
 ) -> Option<String> {
     let mut names = BTreeSet::new();
     let mut seen = BTreeSet::new();
-    let mut pending = vec![start.clone()];
-    while let Some(probe) = pending.pop() {
-        if !seen.insert(repository(&probe)?.git_dir.clone()) {
+    let mut pending = vec![(start.clone(), lookup(start)?)];
+    while let Some((probe, (repository, state))) = pending.pop() {
+        if !seen.insert(repository.git_dir.clone()) {
             continue;
         }
-        let state = settings(&probe)?;
         // A fetch takes `insteadOf` rewrites, and only a push `pushInsteadOf` ones.
         let rewrites = state
             .config
@@ -2749,11 +2892,11 @@ pub(crate) fn checkout_repository(
                 dir: AbsPath::parse(url)?,
                 ..probe.clone()
             };
-            let source = repository(&next)?;
-            if source.worktree != next.dir && source.git_dir != next.dir {
+            let found = lookup(&next)?;
+            if found.0.worktree != next.dir && found.0.git_dir != next.dir {
                 return None;
             }
-            pending.push(next);
+            pending.push((next, found));
         }
     }
     names.pop_first()

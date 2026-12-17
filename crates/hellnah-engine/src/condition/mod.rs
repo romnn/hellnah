@@ -663,18 +663,13 @@ fn value(name: Name, view: &View<'_>) -> Option<Value> {
 }
 
 /// Returns the github.com repository of the checkout a git run acts on: the one a clone in the
-/// command gave the checkout it made there, or the one the repository's remotes name.
+/// command gave the checkout it made there, or the one the repository's remotes name, which
+/// earlier git calls that change no remote leave as it was.
 fn repository(run: &Run, fs: &FsView<'_>) -> Option<String> {
     let probe = run.repository.as_ref()?;
     fs.made_checkout(&probe.dir)
         .and_then(|checkout| checkout.repository.clone())
-        .or_else(|| {
-            models::git::checkout_repository(
-                probe,
-                |probe| fs.repository(probe),
-                |probe| fs.push(probe, &[]),
-            )
-        })
+        .or_else(|| models::git::checkout_repository(probe, |probe| fs.remote_settings(probe)))
 }
 
 /// Returns the names of the remotes of the checkout a git run acts on: those a clone or init in
@@ -684,7 +679,7 @@ fn remotes(run: &Run, fs: &FsView<'_>) -> Option<Vec<String>> {
     if let Some(checkout) = fs.made_checkout(&probe.dir) {
         return checkout.remotes.clone();
     }
-    let state = fs.push(probe, &[])?;
+    let (_, state) = fs.remote_settings(probe)?;
     Some(
         models::git::remotes(&state)
             .into_iter()

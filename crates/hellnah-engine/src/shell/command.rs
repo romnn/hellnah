@@ -906,6 +906,7 @@ impl Walker<'_, '_> {
         if let Some(revision) = &behavior.revision {
             self.settle_revision(&state, revision, trusted, &mut facts, &mut specs);
         }
+        self.place_from_top(&state, &behavior.from_top, trusted, &mut specs);
         let effects = self.resolve_all(&state, &specs);
         let changes_repositories = self.changes_repositories(
             &state,
@@ -940,7 +941,9 @@ impl Walker<'_, '_> {
         // A git or gh call that may do more than read may change a repository's state beyond
         // the paths it names, as `git checkout` rewrites the worktree.
         match changes_repositories {
-            Some(RepositoryChange::HeadBranch) => state.changes.change_refs(),
+            Some(RepositoryChange::HeadBranch | RepositoryChange::Local) => {
+                state.changes.change_refs();
+            }
             Some(_) => state.changes.change_repositories(),
             None => {}
         }
@@ -960,6 +963,32 @@ impl Walker<'_, '_> {
         }
         self.run_children(&mut state, behavior.children, &unplain);
         ProgramRun::new(state, behavior.stdout, &made, made_checkout)
+    }
+
+    /// Places the effects git resolves from the top of the worktree there, as the repository
+    /// the `probe` of a git the model describes reaches shows it, and a relative one at a path
+    /// of unknown place where it does not.
+    fn place_from_top(
+        &self,
+        state: &State,
+        effects: &[EffectSpec],
+        probe: Option<&Probe>,
+        specs: &mut Vec<EffectSpec>,
+    ) {
+        let top = || probe.and_then(|probe| self.view(state).worktree(probe));
+        for effect in effects {
+            let path = match effect.path.literal() {
+                Some(path) if path.starts_with('/') => effect.path.clone(),
+                Some(path) => {
+                    top().map_or_else(Arg::unknown, |top| Arg::Literal(format!("{top}/{path}")))
+                }
+                None => Arg::unknown(),
+            };
+            specs.push(EffectSpec {
+                path,
+                ..effect.clone()
+            });
+        }
     }
 
     /// Settles a `git checkout` of one word that may be a revision or a pathspec: where the
@@ -1032,11 +1061,9 @@ impl Walker<'_, '_> {
             if source.worktree != probe.dir && source.git_dir != probe.dir {
                 return None;
             }
-            checkout_repository(
-                &probe,
-                |probe| view.repository(probe),
-                |probe| view.push(probe, &[]),
-            )
+            checkout_repository(&probe, |probe| {
+                Some((view.repository(probe)?, view.push(probe, &[])?))
+            })
         });
         let checkout = Checkout {
             repository,
@@ -1086,7 +1113,7 @@ impl Walker<'_, '_> {
         let changes = match change {
             _ if read_only == Truth::Yes => false,
             RepositoryChange::Nothing => false,
-            RepositoryChange::Any => true,
+            RepositoryChange::Local | RepositoryChange::Any => true,
             RepositoryChange::HeadBranch => !probe
                 .and_then(|probe| self.view(state).push(probe, &[]))
                 .is_some_and(|push| {

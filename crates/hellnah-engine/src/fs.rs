@@ -72,6 +72,12 @@ pub trait Filesystem {
         None
     }
 
+    /// Returns the files git reads settings from in a git run's directory, as git spells them,
+    /// giving up at `deadline`: unknown unless the filesystem can tell.
+    fn origins(&self, _probe: &Probe, _deadline: Instant) -> Option<Arc<Vec<String>>> {
+        None
+    }
+
     /// Returns what `git checkout NAME` from a git run's directory finds of `name`, giving up
     /// at `deadline`: unknown unless the filesystem can tell.
     fn checkout(
@@ -107,6 +113,10 @@ impl Filesystem for RealFilesystem {
 
     fn checkout(&self, probe: &Probe, name: &str, deadline: Instant) -> Option<Arc<CheckoutState>> {
         repo::checkout(probe, name, deadline)
+    }
+
+    fn origins(&self, probe: &Probe, deadline: Instant) -> Option<Arc<Vec<String>>> {
+        repo::origins(probe, deadline)
     }
 
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
@@ -368,6 +378,14 @@ impl Filesystem for Fixture {
         self.declared(probe).map(|(_, push)| Arc::clone(push))
     }
 
+    /// The repository's own config file.
+    fn origins(&self, probe: &Probe, _deadline: Instant) -> Option<Arc<Vec<String>>> {
+        let (repository, _) = self.declared(probe)?;
+        Some(Arc::new(vec![
+            repository.git_dir.child("config").to_string(),
+        ]))
+    }
+
     /// The refs and fetch mappings the repository declares, with `checkout.guess` as git reads a
     /// boolean.
     fn checkout(
@@ -449,9 +467,21 @@ pub(crate) struct Changes {
     written: BTreeSet<AbsPath>,
     /// What the command made at paths it changed, which is all that is known there.
     made: BTreeMap<AbsPath, Made>,
-    /// Whether a git or gh call ran that may have changed a repository's state beyond the paths
-    /// recorded, as a `git checkout` may.
-    repositories: bool,
+    /// How far the git and gh calls that ran may have changed a repository's state beyond the
+    /// paths recorded, as a `git checkout` may.
+    repositories: Reach,
+}
+
+/// How far earlier git and gh calls may have changed a repository's state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Reach {
+    /// Not at all.
+    #[default]
+    Nothing,
+    /// Its refs, `HEAD`, worktrees and branch settings, and none of its remotes.
+    Local,
+    /// Anything.
+    Any,
 }
 
 /// What the command made at a path it changed.
@@ -485,15 +515,15 @@ impl Made {
 impl Changes {
     /// Records that a git or gh call may have changed a repository's state.
     pub(crate) fn change_repositories(&mut self) {
-        self.repositories = true;
+        self.repositories = Reach::Any;
         self.forget_clones();
     }
 
-    /// Records that a git call may have changed the refs of a repository, and not its config,
-    /// as a commit that makes its branch does: the checkouts the command made keep their
-    /// remotes and repository.
+    /// Records that a git call may have changed a repository's refs, `HEAD`, worktrees and
+    /// branch settings, and none of its remotes, as a commit or a switch does: the checkouts the
+    /// command made keep their remotes and repository, and so does every other repository.
     pub(crate) fn change_refs(&mut self) {
-        self.repositories = true;
+        self.repositories = self.repositories.max(Reach::Local);
     }
 
     /// Records the checkout a clone or init made at `path`, and what git reports of it.
@@ -513,7 +543,7 @@ impl Changes {
     /// not shown to only read.
     fn reach_repositories(&self) -> bool {
         self.everything
-            || self.repositories
+            || self.repositories != Reach::Nothing
             || !self.paths.is_empty()
             || !self.written.is_empty()
             || !self.made.is_empty()
@@ -576,7 +606,7 @@ impl Changes {
             .filter(|&(path, made)| other.made.get(path) == Some(made))
             .map(|(path, made)| (path.clone(), made.clone()))
             .collect();
-        self.repositories |= other.repositories;
+        self.repositories = self.repositories.max(other.repositories);
         if other.everything {
             self.record_everything();
         } else {
@@ -690,6 +720,80 @@ impl FsView<'_> {
             return None;
         }
         self.lookups.push(self.fs, probe, names)
+    }
+
+    /// Returns the top of the worktree a git run acts on: the checkout a clone or init in the
+    /// command made at its directory, or the one the snapshot shows, which holds while the
+    /// command ran no git or gh call that may change anything and changed neither the worktree's
+    /// `.git` nor a directory above it.
+    pub(crate) fn worktree(&self, probe: &Probe) -> Option<AbsPath> {
+        // A clone or init in the command made a checkout there.
+        if self.made_checkout(&probe.dir).is_some() {
+            return Some(probe.dir.clone());
+        }
+        let changes = self.changes;
+        if changes.everything || changes.repositories == Reach::Any {
+            return None;
+        }
+        let repository = self.lookups.repository(self.fs, probe)?;
+        let marker = repository.worktree.child(".git");
+        let moved = changes
+            .paths
+            .keys()
+            .chain(&changes.written)
+            .chain(changes.made.keys())
+            .any(|changed| marker.is_at_or_below(changed));
+        (!moved).then(|| repository.worktree.clone())
+    }
+
+    /// Returns the repository a git run acts on and the settings a push reads there, for the
+    /// facts its remotes give. They hold while the command ran no git or gh call that may change
+    /// remotes, opened nothing for output, made no symlink, changed nothing in the repository's
+    /// worktree or git
+    /// directory, where its own config and the files it includes from its tree are, and changed
+    /// no file git reads settings from, as git resolves it, nor a directory above one.
+    pub(crate) fn remote_settings(&self, probe: &Probe) -> Option<(Arc<Repo>, Arc<PushState>)> {
+        let changes = self.changes;
+        if changes.everything || changes.repositories == Reach::Any {
+            return None;
+        }
+        let repository = self.lookups.repository(self.fs, probe)?;
+        // git opens each file through its symlinks, a relative one from the top of the worktree.
+        let mut files = Vec::new();
+        for origin in self.lookups.origins(self.fs, probe)?.iter() {
+            let spelled = if origin.starts_with('/') {
+                origin.clone()
+            } else {
+                format!("{}/{origin}", repository.worktree)
+            };
+            files.push(self.resolve(&spelled, true)?);
+        }
+        // An open for output records only where it resolved to, which a symlink in the tree may
+        // lead out of, and a symlink the command made may lead an origin elsewhere than the
+        // file git read.
+        let linked = changes
+            .made
+            .values()
+            .any(|made| matches!(made, Made::Link(_)));
+        if !changes.written.is_empty() || linked {
+            return None;
+        }
+        let trees = [&repository.worktree, &repository.git_dir];
+        let reached = changes
+            .paths
+            .keys()
+            .chain(changes.made.keys())
+            .any(|changed| {
+                trees
+                    .iter()
+                    .any(|tree| changed.is_at_or_below(tree) || tree.is_at_or_below(changed))
+                    || files.iter().any(|file| file.is_at_or_below(changed))
+            });
+        if reached {
+            return None;
+        }
+        let settings = self.lookups.push(self.fs, probe, &[])?;
+        Some((repository, settings))
     }
 
     /// Returns what `git checkout NAME` from a git run's directory finds, under the same
