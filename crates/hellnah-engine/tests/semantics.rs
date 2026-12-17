@@ -1730,7 +1730,7 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/ln"]
+        executables = ["/usr/bin/git", "/usr/bin/ln", "/usr/bin/rm"]
         paths = ["/w/.git/", "/w/sub/", "/w/release.bundle", "/repo-feature/", "/transfer/release.bundle"]
         repositories = [
           { worktree = "/w", head = "refs/heads/feature", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main", "refs/heads/feature", "refs/remotes/origin/main"] },
@@ -1762,6 +1762,16 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
         (
             "cd sub && git fetch -q ../transfer/release.bundle main",
             Ask,
+        ),
+        // A repository the command makes is the top a fetch in it reads from, and a top an
+        // earlier step may have moved leaves the source's place unknown.
+        (
+            "git init -q /scratch && git -C /scratch fetch -q ../transfer/release.bundle main",
+            Ask,
+        ),
+        (
+            "git config x.y z && git fetch -q ../transfer/release.bundle main",
+            Unknown,
         ),
         ("git -C sub fetch -q ../transfer/release.bundle main", Ask),
         (
@@ -1806,7 +1816,7 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
             Ask,
         ),
         // A write in the worktree may change an included config file, and from below its top.
-        ("echo >> config.inc && git branch -D feature", Ask),
+        ("rm -f config.inc && git branch -D feature", Ask),
         ("echo >> .git/config && git -C sub branch -D feature", Ask),
         // A worktree git may take by the end of its path removes a directory the walk cannot
         // place.

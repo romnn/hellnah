@@ -722,10 +722,15 @@ impl FsView<'_> {
         self.lookups.push(self.fs, probe, names)
     }
 
-    /// Returns the top of the worktree a git run acts on, which holds while the command ran no
-    /// git or gh call that may change anything and changed neither the worktree's `.git` nor a
-    /// directory above it.
+    /// Returns the top of the worktree a git run acts on: the checkout a clone or init in the
+    /// command made at its directory, or the one the snapshot shows, which holds while the
+    /// command ran no git or gh call that may change anything and changed neither the worktree's
+    /// `.git` nor a directory above it.
     pub(crate) fn worktree(&self, probe: &Probe) -> Option<AbsPath> {
+        // A clone or init in the command made a checkout there.
+        if self.made_checkout(&probe.dir).is_some() {
+            return Some(probe.dir.clone());
+        }
         let changes = self.changes;
         if changes.everything || changes.repositories == Reach::Any {
             return None;

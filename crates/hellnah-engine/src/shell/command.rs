@@ -975,12 +975,14 @@ impl Walker<'_, '_> {
         probe: Option<&Probe>,
         specs: &mut Vec<EffectSpec>,
     ) {
-        let top = probe.and_then(|probe| self.view(state).worktree(probe));
+        let top = || probe.and_then(|probe| self.view(state).worktree(probe));
         for effect in effects {
-            let path = match (effect.path.literal(), &top) {
-                (Some(path), _) if path.starts_with('/') => effect.path.clone(),
-                (Some(path), Some(top)) => Arg::Literal(format!("{top}/{path}")),
-                _ => Arg::unknown(),
+            let path = match effect.path.literal() {
+                Some(path) if path.starts_with('/') => effect.path.clone(),
+                Some(path) => {
+                    top().map_or_else(Arg::unknown, |top| Arg::Literal(format!("{top}/{path}")))
+                }
+                None => Arg::unknown(),
             };
             specs.push(EffectSpec {
                 path,
