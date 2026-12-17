@@ -24,13 +24,16 @@ alone left every repository unknown.
   anything, as before.
 - After a local change, `git.repo` and `git.remotes` stay what the repository's settings give,
   and every other repository fact stays unknown under G7, as a push's.
-- They also need that no step before changed a file git read settings from, as
-  `git config --list --show-origin` names them, includes among them, nor the repository's `.git`,
-  nor a directory above one. A step that may change anything, or that the walk cannot place,
-  leaves them unknown.
+- They also need that no step before changed anything in the repository's worktree or git
+  directory, where its own config and the files it includes from its tree are, nor a file git
+  read settings from, as `git config --list --show-origin` names them, includes among them, under
+  the name git gives and the file it resolves to, nor a directory above one. A step that may
+  change anything, or that the walk cannot place, leaves them unknown.
 - The operands of `switch`, `merge`, `rebase`, `cherry-pick`, `fetch` and `branch` name no path,
-  so they have no path effects; `merge -F` reads its file, and `worktree remove` deletes the
-  directory it names.
+  so they have no path effects; `merge -F` reads its file, a fetch reads the repository its first
+  operand names, which may be a path or a bundle, and `worktree remove` deletes the directory it
+  names when the operand is a path git cannot take for the end of a worktree's, one that is
+  absolute or starts with `./` or `../`.
 
 ## Consequences
 
@@ -38,8 +41,9 @@ alone left every repository unknown.
   up after a merge, and `git.remotes` holds across them too.
 - An `includeIf.onbranch` that adds a remote on another branch is the user's configuration,
   taken as given (ADR 20, X6), as ADR 22 takes an `includeIf` for a new checkout's path.
-- A config file that contributes no setting yet is no origin git names, so a write that adds a
-  remote to an empty include is missed; such a command is one agents do not write (X7).
+- A config file outside the worktree that contributes no setting yet is no origin git names, so
+  a write that adds a remote to such an include is missed; such a command is one agents do not
+  write (X7). Inside the worktree, every write leaves the facts unknown.
 
 ## References
 

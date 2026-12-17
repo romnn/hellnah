@@ -38,8 +38,6 @@ pub struct PushState {
     pub(crate) refs: Vec<(String, Option<String>)>,
     /// How many hex digits a full object id has in the repository's storage format.
     pub(crate) id_length: usize,
-    /// The files git read settings from, includes among them, each once.
-    pub(crate) origins: Vec<AbsPath>,
 }
 
 /// What `git checkout NAME` reads to tell whether NAME is a revision or a pathspec, from one
@@ -236,6 +234,8 @@ pub(crate) struct Lookups {
     answers: RefCell<BTreeMap<Probe, Option<Arc<Repo>>>>,
     /// What a push reads, by probe and the names its sources give.
     pushes: RefCell<BTreeMap<PushQuery, Option<Arc<PushState>>>>,
+    /// The files git reads settings from, by probe.
+    origins: RefCell<BTreeMap<Probe, Option<Arc<Vec<String>>>>>,
     /// What a checkout of a name finds, by probe and name.
     checkouts: RefCell<BTreeMap<CheckoutQuery, Option<Arc<CheckoutState>>>>,
     /// The text of each file read, by its resolved path.
@@ -273,6 +273,19 @@ impl Lookups {
         }
         let answer = fs.push(probe, names, self.deadline());
         self.pushes.borrow_mut().insert(key, answer.clone());
+        answer
+    }
+
+    /// Returns the files git reads settings from in a probe's directory, asking `fs` the first
+    /// time.
+    pub(crate) fn origins(&self, fs: &dyn Filesystem, probe: &Probe) -> Option<Arc<Vec<String>>> {
+        if let Some(answer) = self.origins.borrow().get(probe) {
+            return answer.clone();
+        }
+        let answer = fs.origins(probe, self.deadline());
+        self.origins
+            .borrow_mut()
+            .insert(probe.clone(), answer.clone());
         answer
     }
 
@@ -378,14 +391,6 @@ pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option
             ))
         })
         .collect::<Option<_>>()?;
-    let origins = origins(
-        &query(
-            probe,
-            &["config", "--list", "--show-origin", "--name-only", "-z"],
-            deadline,
-        )?,
-        &probe.dir,
-    )?;
     let id_length = match line(&query(
         probe,
         &["rev-parse", "--show-object-format"],
@@ -402,26 +407,30 @@ pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option
         config,
         refs,
         id_length,
-        origins,
     }))
 }
 
-/// Reads the files `git config --list --show-origin --name-only -z` names, each origin and key
-/// ending in a NUL, a relative one from `dir`. The command line holds only the settings the
-/// lookup gives git itself; `None` for any other origin that is no file, such as a blob.
-fn origins(output: &[u8], dir: &AbsPath) -> Option<Vec<AbsPath>> {
+/// Asks git which files it reads settings from in a probe's directory, includes among them,
+/// each once and as git spells it, which may be relative to the top of the worktree, and gives
+/// up at `deadline`. The command line holds only the settings the lookup gives git itself; an
+/// origin that is no file, such as a blob, gives no answer.
+pub(crate) fn origins(probe: &Probe, deadline: Instant) -> Option<Arc<Vec<String>>> {
+    let output = query(
+        probe,
+        &["config", "--list", "--show-origin", "--name-only", "-z"],
+        deadline,
+    )?;
     let mut files = Vec::new();
     for origin in output.split(|&byte| byte == 0).step_by(2) {
         if origin.is_empty() || origin == b"command line:" {
             continue;
         }
-        let path = std::str::from_utf8(origin).ok()?.strip_prefix("file:")?;
-        let file = AbsPath::parse(path).unwrap_or_else(|| dir.join_lexically(path));
-        if !files.contains(&file) {
-            files.push(file);
+        let file = std::str::from_utf8(origin).ok()?.strip_prefix("file:")?;
+        if !files.iter().any(|known| known == file) {
+            files.push(file.to_owned());
         }
     }
-    Some(files)
+    Some(Arc::new(files))
 }
 
 /// Returns the one line of git's output, without its newline.
@@ -643,6 +652,7 @@ mod tests {
         let full = super::push(&at, &["refs/tags/t".to_owned()], later);
         let short = super::push(&at, &["t".to_owned()], later);
         let unplain = super::push(&at, &["-x".to_owned()], later);
+        let origins = super::origins(&at, later).expect("origins");
         std::fs::remove_dir_all(&root).ok();
         let tag = vec![("refs/tags/t".to_owned(), None)];
         let full = full.expect("push state");
@@ -652,11 +662,7 @@ mod tests {
                 .is_some_and(|head| head.starts_with("refs/heads/"))
         );
         assert_eq!(full.value("remote.origin.url"), Some("o"));
-        assert!(
-            full.origins
-                .iter()
-                .any(|origin| origin.as_str().ends_with("/.git/config"))
-        );
+        assert!(origins.iter().any(|origin| origin.ends_with(".git/config")));
         assert_eq!(full.id_length, 40);
         assert_eq!(full.refs, tag);
         assert_eq!(short.expect("push state").refs, tag);

@@ -188,8 +188,9 @@ Unlike `git.checkout`, the name holds across earlier git calls that change no re
 checkout, branch, merge, rebase, cherry-pick or revert with options hellnah reads, a fetch from a
 named remote, and `git worktree remove`. So
 `git switch -q main && git merge -q --ff-only origin/main && git branch -D feature` has it in every
-step. A `git remote` or `git config` write, a write to a file git reads its settings from, as
-`git config --show-origin` names them, or any other git or gh call leaves it unknown again.
+step. A `git remote` or `git config` write, any write in the checkout's worktree or `.git`, a write
+to another file git reads its settings from, as `git config --show-origin` names them, or any other
+git or gh call leaves it unknown again.
 `git.remotes` holds across the same calls.
 
 A policy can then be looser in the repositories agents work alone:

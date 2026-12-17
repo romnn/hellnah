@@ -594,11 +594,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
             local(rest, SWITCH).unwrap_or_else(|| read_with(rest, SWITCH)),
             switch(rest),
         ),
-        // A fetch's other options may name a program it runs.
-        "fetch" => (
-            local(rest, FETCH).unwrap_or_else(|| super::unread(rest)),
-            Vec::new(),
-        ),
+        "fetch" => (fetch(rest), Vec::new()),
         "worktree" => (worktree(rest), Vec::new()),
         "clean" => clean(rest),
         "rm" => (rm(rest), Vec::new()),
@@ -677,16 +673,44 @@ const FETCH: &[Opt] = &[
     long("dry-run", Takes::Nothing),
 ];
 
+/// `git fetch`, which reads the repository its first operand names, which may be a path or a
+/// bundle as well as a remote, and changes no remote with only [`FETCH`]'s options; any other may
+/// name a program it runs.
+fn fetch(args: &[Arg]) -> Behavior {
+    let Some(behavior) = local(args, FETCH) else {
+        return super::unread(args);
+    };
+    let source: Vec<Arg> = match &behavior.options {
+        Reading::Known(readings) => readings
+            .first()
+            .and_then(|parsed| parsed.operands().first().map(|&word| word.clone()))
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    };
+    behavior.on_each(EffectKind::Read, &source, Recursion::Unknown)
+}
+
 /// `git worktree remove`, which deletes the linked worktree its operand names and changes no
 /// remote; any other `git worktree` gets the fallback's effects.
+///
+/// git takes an operand first for the end of a worktree's path, so only one that cannot be
+/// one, an absolute path or one that starts with `./` or `../`, surely names the path it spells.
 fn worktree(args: &[Arg]) -> Behavior {
     const REMOVE: &[Opt] = &[both('f', "force", Takes::Nothing)];
     let Some((command, rest)) = args.split_first() else {
         return fallback(args);
     };
     let parsed = git_parse(rest, REMOVE);
+    let spelled = |path: &Arg| {
+        path.literal().is_some_and(|path| {
+            ["/", "./", "../"]
+                .iter()
+                .any(|start| path.starts_with(start))
+        })
+    };
     match (command.literal(), parsed.operands().as_slice()) {
-        (Some("remove"), [path]) if !parsed.uncertain() => {
+        (Some("remove"), [path]) if !parsed.uncertain() && spelled(path) => {
             let path = (*path).clone();
             Behavior {
                 options: Reading::Known(vec![parsed]),

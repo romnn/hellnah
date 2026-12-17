@@ -1731,13 +1731,19 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
 
         [fixture]
         executables = ["/usr/bin/git"]
-        paths = ["/w/.git/", "/repo-feature/"]
+        paths = ["/w/.git/", "/w/sub/", "/repo-feature/", "/transfer/release.bundle"]
         repositories = [
           { worktree = "/w", head = "refs/heads/feature", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main", "refs/heads/feature", "refs/remotes/origin/main"] },
         ]
 
         [let]
         agent_repos = ["owner/tool"]
+        transfer = ["/transfer/release.bundle"]
+
+        [[rule]]
+        access = "read"
+        when = "inside(transfer)"
+        then = "ask"
 
         [[rule]]
         command = "git branch"
@@ -1746,6 +1752,8 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
     "#})?;
     for (command, expected) in [
         ("git branch -D feature", Defer),
+        // A fetch reads the repository its first word names, which may be a bundle.
+        ("git fetch -q ../transfer/release.bundle main", Ask),
         (
             "git switch -q main && git merge -q --ff-only origin/main && git branch -D feature",
             Defer,
@@ -1766,6 +1774,19 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
         ("echo >> .git/config && git branch -D feature", Ask),
         (
             "git fetch --upload-pack=x origin && git branch -D feature",
+            Ask,
+        ),
+        // A write in the worktree may change an included config file, and from below its top.
+        ("echo >> config.inc && git branch -D feature", Ask),
+        ("echo >> .git/config && git -C sub branch -D feature", Ask),
+        // A worktree git may take by the end of its path removes a directory the walk cannot
+        // place.
+        (
+            "git worktree remove repo-feature && git branch -D feature",
+            Ask,
+        ),
+        (
+            "git fetch -q ../transfer/release.bundle main && git branch -D feature",
             Ask,
         ),
     ] {
