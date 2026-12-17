@@ -691,6 +691,14 @@ impl Changes {
             for (path, mine) in &mut self.paths {
                 match other.paths.get(path) {
                     Some(theirs) if theirs == mine => {}
+                    // Both removed it; either may have made the directories above it first.
+                    Some(Change::Removed { resolved })
+                        if matches!(mine, Change::Removed { .. }) =>
+                    {
+                        *mine = Change::Removed {
+                            resolved: mine.resolved() || *resolved,
+                        };
+                    }
                     Some(theirs) => {
                         *mine = Change::Unknown {
                             resolved: mine.resolved() || theirs.resolved(),
@@ -1071,14 +1079,15 @@ impl FsView<'_> {
     /// them a link or changed by the command, so that the kernel follows the path as written;
     /// and the user may search it. Any other answer is unknown, since a shell may still enter it another way.
     pub(crate) fn enters(&self, path: &AbsPath) -> bool {
+        if self.changes.path_changed(path) {
+            return false;
+        }
         let mut prefix = AbsPath::root();
         for component in std::iter::once(None).chain(path.components().map(Some)) {
             if let Some(name) = component {
                 prefix = prefix.child(name);
             }
-            if self.changes.path_changed(&prefix)
-                || self.entry_of(&prefix) != Some(Entry::Directory)
-            {
+            if self.entry_of(&prefix) != Some(Entry::Directory) {
                 return false;
             }
         }

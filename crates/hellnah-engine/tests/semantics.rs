@@ -1959,8 +1959,8 @@ fn a_throwaway_repository_keeps_its_remotes_across_its_setup() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/mkdir", "/usr/bin/rm", "/usr/bin/cp", "/usr/bin/chmod"]
-        paths = ["/data/fx/.git/objects/", "/data/tpl/", "/data/fixtures/"]
+        executables = ["/usr/bin/git", "/usr/bin/mkdir", "/usr/bin/rm", "/usr/bin/cp", "/usr/bin/chmod", "/usr/bin/test"]
+        paths = ["/data/fx/.git/objects/", "/data/fx/cache/", "/data/tpl/", "/data/fixtures/"]
         links = { "/data/current" = "/data/fixtures" }
         repositories = [
           { worktree = "/data/fx", head = "refs/heads/main", config = { "remote.origin.url" = "/data/up" }, refs = ["refs/heads/main"] },
@@ -1999,6 +1999,7 @@ fn a_throwaway_repository_keeps_its_remotes_across_its_setup() -> Result<()> {
         // a symlink to a directory as it is.
         (format!("chmod -R u+w /data/fx/.git/objects && rm -rf /data/fx && mkdir -p /data/fx && cd /data/fx && git init -q && {here}"), Defer),
         ("mkdir -p /data/current && git init -q /data/current/new && git -C /data/current/new -c user.name=t commit -q --allow-empty -m b".to_owned(), Defer),
+        (format!("(if test -d /data/fx/cache; then chmod -R u+w /data/fx/cache; fi && rm -rf /data/fx) && mkdir -p /data/fx && cd /data/fx && git init -q && {here}"), Defer),
         // A removal of nothing changes nothing, even where it may fail.
         (format!("S=/data/new; rm -rf $S; mkdir -p $S/state $S/work && cd $S/work && git init -q && {here}"), Defer),
         ("git init -q /data/new && GIT_AUTHOR_NAME=t git -C /data/new commit -q --allow-empty -m b".to_owned(), Defer),
