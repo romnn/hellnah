@@ -18,8 +18,9 @@ predictions it was written to make, so they cannot find one it was never written
 - Two lists in the replay say where it falls short, each entry with its reason, so a green run
   means only what they leave:
   - corpus cases that cannot run faithfully in the container, which it skips;
-  - effects a case is known to leave unpredicted, which it counts against, failing on one more
-    and on one fewer than listed.
+  - effects a case is known to leave unpredicted, which it counts against: an unpredicted
+    effect beyond the list fails, and so does a listed one that must occur but does not, while
+    one listed as optional may be absent.
 - Each replay runs offline (`--network=none`) in a fresh container built from
   `crates/hellnah-engine/replay/`. Inside, the test binary lays out the case's files, records the
   engine's predictions against that real filesystem, runs the command under `strace`, and takes

@@ -53,10 +53,6 @@
   border-top: 1px solid var(--gray-200);
 }
 
-.intro__install {
-  margin: 0;
-}
-
 .command {
   display: contents;
 }

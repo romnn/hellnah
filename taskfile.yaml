@@ -317,10 +317,11 @@ tasks:
                 "$(pwd)"; goreleaser {{.GORELEASER_ARGS}}'
 
     clean:
-        desc: "remove all build output: the cargo target directory, goreleaser's dist and the docs site"
+        desc: "remove all build output: the cargo target directories, goreleaser's dist and the docs site"
         dir: "{{.ROOT_DIR}}"
+        # It cleans more than one workspace, so it takes no arguments; run `cargo clean` for less.
         cmds:
-            - cargo clean {{.CLI_ARGS}}
+            - cargo clean
             # A nested workspace keeps its own target directory.
             - cargo clean --manifest-path research/parser-spike/Cargo.toml
             # The dist directory that .goreleaser.yaml names.
