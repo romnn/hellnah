@@ -258,7 +258,7 @@ impl Walker<'_, '_> {
                 // any other.
                 let value = match escaped {
                     "\n" => String::new(),
-                    _ if !quoted || matches!(escaped, "$" | "`" | "\"" | "\\") => {
+                    _ if !quoted || matches!(escaped, "$" | "`" | r#"""# | r"\") => {
                         escaped.to_owned()
                     }
                     _ => sequence.clone(),

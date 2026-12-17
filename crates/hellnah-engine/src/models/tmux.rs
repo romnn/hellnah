@@ -804,7 +804,7 @@ mod tests {
             known("send-keys")
         );
         assert_eq!(
-            subcommand(&["display-message", "ready\\;", "kill-server"]),
+            subcommand(&["display-message", r"ready\;", "kill-server"]),
             known("display-message")
         );
         // A word after a separator that is no command

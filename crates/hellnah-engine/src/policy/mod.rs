@@ -268,11 +268,8 @@ const REPLACED_FIELDS: &[(&str, &str)] = &[
          `args != [\"--help\"]` in it",
     ),
     ("effect", "`effect` is `access` now"),
-    ("inside", "`inside = \"x\"` is `when = \"inside(x)\"` now"),
-    (
-        "outside",
-        "`outside = \"x\"` is `when = \"outside(x)\"` now",
-    ),
+    ("inside", r#"`inside = "x"` is `when = "inside(x)"` now"#),
+    ("outside", r#"`outside = "x"` is `when = "outside(x)"` now"#),
     (
         "match",
         "`match` and `not_match` are `examples` now: write each `match` entry as `{ command = \"…\", \
@@ -433,7 +430,7 @@ impl PolicyFiles {
         if let (Some(name), Some(patterns)) = (&self.settings_file, self.settings.programs) {
             for pattern in &patterns {
                 check_pattern(pattern).map_err(|problem| {
-                    invalid("setting \"programs\"".to_owned(), problem).in_file(name)
+                    invalid(r#"setting "programs""#.to_owned(), problem).in_file(name)
                 })?;
             }
             locations.insert(locations::PROGRAMS.to_owned(), patterns);
@@ -452,7 +449,7 @@ impl PolicyFiles {
                         .and_then(|table| table.get(locations::PROGRAMS))
                         .is_some()
                     {
-                        "location \"programs\" is a setting now: move it to `programs` under [settings]"
+                        r#"location "programs" is a setting now: move it to `programs` under [settings]"#
                     } else {
                         "[locations] is [let] now, and `inside(name)` reads its lists"
                     },
@@ -836,7 +833,7 @@ fn call_subject(at: &str, call: &str) -> Result<(Subject, String), Problem> {
     } else {
         Err(invalid(
             at.to_owned(),
-            format!("`call` is {call:?}; a `call` rule is about a shell command, `\"shell\"`"),
+            format!(r#"`call` is {call:?}; a `call` rule is about a shell command, `"shell"`"#),
         ))
     }
 }
@@ -866,7 +863,7 @@ fn command_subject(label: &str, commands: &[String]) -> Result<Subject, Problem>
         } else {
             Err(invalid(
                 label.to_owned(),
-                "`\"*\"` names every command, so it stands alone",
+                r#"`"*"` names every command, so it stands alone"#,
             ))
         };
     }
@@ -935,210 +932,351 @@ mod tests {
             Ok(_) => "loaded".to_owned(),
             Err(error) => error.to_string(),
         };
-        let rule = |body: &str| format!("\n\n[[rule]]\n{body}\n");
+        let rule = |body: &str| {
+            indoc::formatdoc!(
+                "
+
+
+            [[rule]]
+            {body}
+        "
+            )
+        };
         for (text, problem) in [
             (
-                rule("command = \"git push\"\nwhen = \"git.forced\"\nthen = \"deny\""),
+                rule(indoc! {r#"
+                    command = "git push"
+                    when = "git.forced"
+                    then = "deny""#}),
                 "p.toml: rule at line 3 (git push): `when`, line 1 column 1",
             ),
             // Every command a rule names must provide every name it reads.
             (
-                rule(
-                    "command = [\"git push\", \"git status\"]\nwhen = \"git.force\"\nthen = \"deny\"",
-                ),
+                rule(indoc! {r#"
+                        command = ["git push", "git status"]
+                        when = "git.force"
+                        then = "deny""#}),
                 "git status",
             ),
             // git's model reads one subcommand word, so a rule naming more would never match.
             (
-                rule("command = \"git reset HEAD\"\nthen = \"deny\""),
-                "\"git reset HEAD\" names words after git's subcommand; test them with `arg()`",
+                rule(indoc! {r#"
+                    command = "git reset HEAD"
+                    then = "deny""#}),
+                r#""git reset HEAD" names words after git's subcommand; test them with `arg()`"#,
             ),
             (
-                rule("command = [\"git status\", \"git push origin\"]\nthen = \"deny\""),
-                "\"git push origin\" names words after git's subcommand",
+                rule(indoc! {r#"
+                    command = ["git status", "git push origin"]
+                    then = "deny""#}),
+                r#""git push origin" names words after git's subcommand"#,
             ),
             (
-                "[let]\nworkspace = [\"/w/**\"]\n".to_owned(),
+                indoc! {r#"
+                    [let]
+                    workspace = ["/w/**"]
+                "#}
+                .to_owned(),
                 "is a built-in name",
             ),
             // A spelling `flag()` can never find would leave the rule silent.
             (
-                rule(
-                    "command = \"git reset\"\nwhen = 'flag(\"hard\") || flag(\"--soft\")'\nthen = \"deny\"",
-                ),
-                "\"hard\" is not an option spelling",
+                rule(indoc! {r#"
+                        command = "git reset"
+                        when = 'flag("hard") || flag("--soft")'
+                        then = "deny""#}),
+                r#""hard" is not an option spelling"#,
             ),
             (
-                format!(
-                    "[let]\nopts = [\"force\"]\n{}",
-                    rule("command = \"git push\"\nwhen = \"flag(opts)\"\nthen = \"deny\"")
+                indoc::formatdoc!(
+                    r#"
+                        [let]
+                        opts = ["force"]
+                        {}"#,
+                    rule(indoc! {r#"
+                        command = "git push"
+                        when = "flag(opts)"
+                        then = "deny""#})
                 ),
                 "`opts` holds options here",
             ),
             // The parser folds `--x` into `x`, so the minus is refused before it parses.
             (
-                rule("command = \"git reset\"\nwhen = \"--git.hard\"\nthen = \"deny\""),
+                rule(indoc! {r#"
+                    command = "git reset"
+                    when = "--git.hard"
+                    then = "deny""#}),
                 "arithmetic is not part of a condition",
             ),
             // Neither a comment nor a raw string hides it, as CEL reads them.
             (
-                rule(
-                    "command = \"git reset\"\nwhen = '''\ngit.hard || // \"\n--git.hard\n'''\nthen = \"deny\"",
-                ),
+                rule(indoc! {r#"
+                        command = "git reset"
+                        when = '''
+                        git.hard || // "
+                        --git.hard
+                        '''
+                        then = "deny""#}),
                 "arithmetic is not part of a condition",
             ),
             (
-                rule(
-                    "command = \"git reset\"\nwhen = '''args == [r\"\\\"] || --git.hard'''\nthen = \"deny\"",
-                ),
+                rule(indoc! {r#"
+                        command = "git reset"
+                        when = '''args == [r"\"] || --git.hard'''
+                        then = "deny""#}),
                 "arithmetic is not part of a condition",
             ),
             // A value after `=` may hold anything, as `flag()` matches the literal value.
             (
-                rule(
-                    "command = \"git\"\nwhen = 'flag(\"--git-dir=/tmp/repo one\")'\nthen = \"deny\"",
-                ),
+                rule(indoc! {r#"
+                        command = "git"
+                        when = 'flag("--git-dir=/tmp/repo one")'
+                        then = "deny""#}),
                 "loaded",
             ),
             (
-                format!(
-                    "[let]\nbad = [\"relative/**\"]\n{}",
-                    rule("access = \"write\"\nwhen = \"outside(bad)\"\nthen = \"ask\"")
+                indoc::formatdoc!(
+                    r#"
+                        [let]
+                        bad = ["relative/**"]
+                        {}"#,
+                    rule(indoc! {r#"
+                        access = "write"
+                        when = "outside(bad)"
+                        then = "ask""#})
                 ),
                 "must start with `/`, `~` or `**`",
             ),
             (
-                format!(
-                    "[let]\nbad = [\"~/./release/**\"]\n{}",
-                    rule("access = \"write\"\nwhen = \"inside(bad)\"\nthen = \"ask\"")
+                indoc::formatdoc!(
+                    r#"
+                        [let]
+                        bad = ["~/./release/**"]
+                        {}"#,
+                    rule(indoc! {r#"
+                        access = "write"
+                        when = "inside(bad)"
+                        then = "ask""#})
                 ),
                 "pattern \"~/./release/**\" holds a `.` component, which no path matches; leave \
                  it out",
             ),
             (
-                format!(
-                    "[let]\nbad = [\"~/a/../b/**\"]\n{}",
-                    rule("access = \"write\"\nwhen = \"inside(bad)\"\nthen = \"ask\"")
+                indoc::formatdoc!(
+                    r#"
+                        [let]
+                        bad = ["~/a/../b/**"]
+                        {}"#,
+                    rule(indoc! {r#"
+                        access = "write"
+                        when = "inside(bad)"
+                        then = "ask""#})
                 ),
                 "pattern \"~/a/../b/**\" holds a `..` component, which no path matches; write \
                  the directory it means without it",
             ),
             (
-                "[settings]\nprograms = [\"/usr/./bin/*\"]".to_owned(),
+                indoc! {r#"
+                    [settings]
+                    programs = ["/usr/./bin/*"]"#}
+                .to_owned(),
                 "holds a `.` component",
             ),
             // A doubled slash matches as one, as the pattern tests show.
             (
-                format!(
-                    "[let]\nfine = [\"~/c//d/**\"]\n{}",
-                    rule("access = \"write\"\nwhen = \"inside(fine)\"\nthen = \"ask\"")
+                indoc::formatdoc!(
+                    r#"
+                        [let]
+                        fine = ["~/c//d/**"]
+                        {}"#,
+                    rule(indoc! {r#"
+                        access = "write"
+                        when = "inside(fine)"
+                        then = "ask""#})
                 ),
                 "loaded",
             ),
             (
-                rule("then = \"deny\""),
+                rule(r#"then = "deny""#),
                 "exactly one of `command`, `access`, `tool` and `call`",
             ),
             (
-                rule("command = \"rm\"\naccess = \"delete\"\nthen = \"deny\""),
+                rule(indoc! {r#"
+                    command = "rm"
+                    access = "delete"
+                    then = "deny""#}),
                 "exactly one of `command`, `access`, `tool` and `call`",
             ),
-            (rule("tool = \"web:fetch\"\nthen = \"allow\""), "loaded"),
             (
-                rule("tool = [\"read\", \"mcp:github/*\"]\nthen = \"ask\""),
+                rule(indoc! {r#"
+                tool = "web:fetch"
+                then = "allow""#}),
                 "loaded",
             ),
             (
-                rule("tool = \"edit\"\nwhen = \"read_only\"\nthen = \"ask\""),
+                rule(indoc! {r#"
+                    tool = ["read", "mcp:github/*"]
+                    then = "ask""#}),
+                "loaded",
+            ),
+            (
+                rule(indoc! {r#"
+                    tool = "edit"
+                    when = "read_only"
+                    then = "ask""#}),
                 "whose input only `check()` reads",
             ),
             (
-                rule(
-                    "tool = \"web:fetch\"\nwhen = 'check(\"./url.py\")'\nthen = \"allow\"\nelse = \"ask\"",
-                ),
+                rule(indoc! {r#"
+                        tool = "web:fetch"
+                        when = 'check("./url.py")'
+                        then = "allow"
+                        else = "ask""#}),
                 "loaded",
             ),
-            (rule("tool = \"\"\nthen = \"ask\""), "is no tool name"),
             (
-                rule("command = [\"*\", \"git\"]\nthen = \"ask\""),
+                rule(indoc! {r#"
+                tool = ""
+                then = "ask""#}),
+                "is no tool name",
+            ),
+            (
+                rule(indoc! {r#"
+                    command = ["*", "git"]
+                    then = "ask""#}),
                 "stands alone",
             ),
             (
-                rule("command = \"* branch\"\nthen = \"ask\""),
+                rule(indoc! {r#"
+                    command = "* branch"
+                    then = "ask""#}),
                 "stands alone",
             ),
-            (rule("command = \"git push -f\"\nthen = \"deny\""), "flag()"),
             (
-                rule("access = \"read\"\nthen = \"ask\"\nelse = \"allow\""),
+                rule(indoc! {r#"
+                command = "git push -f"
+                then = "deny""#}),
+                "flag()",
+            ),
+            (
+                rule(indoc! {r#"
+                    access = "read"
+                    then = "ask"
+                    else = "allow""#}),
                 "an allow needs a `command` rule",
             ),
             (
-                rule("access = \"chmod\"\nthen = \"ask\""),
+                rule(indoc! {r#"
+                    access = "chmod"
+                    then = "ask""#}),
                 "must be read, write",
             ),
             (
-                rule("command = \"rm\"\nthen = \"harness\""),
+                rule(indoc! {r#"
+                    command = "rm"
+                    then = "harness""#}),
                 "left to the harness",
             ),
             (
-                rule("command = \"rm\"\nthen = \"always_deny\""),
-                "`then = \"deny\"` now",
+                rule(indoc! {r#"
+                    command = "rm"
+                    then = "always_deny""#}),
+                r#"`then = "deny"` now"#,
             ),
             (
-                rule("command = \"rm\"\nthen = \"deny\"\nunless = \"x\""),
+                rule(indoc! {r#"
+                    command = "rm"
+                    then = "deny"
+                    unless = "x""#}),
                 "unknown field `unless`",
             ),
             (
-                rule("run = \"rm\"\ndecision = \"ask_user\""),
+                rule(indoc! {r#"
+                    run = "rm"
+                    decision = "ask_user""#}),
                 "`run` is `command` now",
             ),
             (
-                rule("command = \"git push\"\nif_any = [\"force\"]\nthen = \"deny\""),
-                "`when = \"a || b\"`",
+                rule(indoc! {r#"
+                    command = "git push"
+                    if_any = ["force"]
+                    then = "deny""#}),
+                r#"`when = "a || b"`"#,
             ),
             (
-                rule("command = \"rm\"\nthen = \"deny\"\nmatch = [\"rm x\"]"),
-                "write each `match` entry as `{ command = \"…\", expect = \"…\" }` with the rule's own answer",
+                rule(indoc! {r#"
+                    command = "rm"
+                    then = "deny"
+                    match = ["rm x"]"#}),
+                r#"write each `match` entry as `{ command = "…", expect = "…" }` with the rule's own answer"#,
             ),
             (
-                rule("access = \"read\"\ninside = \"secrets\"\nthen = \"ask\""),
+                rule(indoc! {r#"
+                    access = "read"
+                    inside = "secrets"
+                    then = "ask""#}),
                 "inside(x)",
             ),
             (
-                rule("effect = \"read\"\nthen = \"ask\""),
+                rule(indoc! {r#"
+                    effect = "read"
+                    then = "ask""#}),
                 "`effect` is `access` now",
             ),
             (
-                "[locations]\nsecrets = [\"~/.ssh/**\"]\n".to_owned(),
+                indoc! {r#"
+                    [locations]
+                    secrets = ["~/.ssh/**"]
+                "#}
+                .to_owned(),
                 "[locations] is [let] now",
             ),
             (
-                "[repositories]\nsquash = [\"me/x\"]\n".to_owned(),
+                indoc! {r#"
+                    [repositories]
+                    squash = ["me/x"]
+                "#}
+                .to_owned(),
                 "[repositories] is [let] now",
             ),
             (
-                "[[path]]\ndecision = \"ask_user\"\n".to_owned(),
+                indoc! {r#"
+                    [[path]]
+                    decision = "ask_user"
+                "#}
+                .to_owned(),
                 "[[path]] is [[rule]]",
             ),
             (
-                rule(
-                    "command = \"rm\"\nthen = \"deny\"\nexamples = [{ read = \"/x\", expect = \"deny\" }]",
-                ),
-                "`access = \"read\", path = \"…\"` now",
+                rule(indoc! {r#"
+                        command = "rm"
+                        then = "deny"
+                        examples = [{ read = "/x", expect = "deny" }]"#}),
+                r#"`access = "read", path = "…"` now"#,
             ),
             (
-                rule(
-                    "command = \"rm\"\nthen = \"deny\"\nexamples = [{ command = \"rm x\", expect = \"always_deny\" }]",
-                ),
+                rule(indoc! {r#"
+                        command = "rm"
+                        then = "deny"
+                        examples = [{ command = "rm x", expect = "always_deny" }]"#}),
                 "must be deny, ask, allow or harness",
             ),
             (
-                rule("command = \"ls\"\nthen = \"allow\""),
+                rule(indoc! {r#"
+                    command = "ls"
+                    then = "allow""#}),
                 "an allow needs `programs`",
             ),
         ] {
             let error = refused(&text);
-            assert!(error.contains(problem), "{text}\n{error}");
+            assert!(
+                error.contains(problem),
+                indoc! {"
+                    {}
+                    {}"},
+                text,
+                error
+            );
         }
     }
 

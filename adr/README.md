@@ -26,3 +26,4 @@
 | [22](0022-a-checkout-is-the-github-repository-its-remotes-name.md) | A checkout is the github.com repository its remotes name, and a clone passes its source's on |
 | [23](0023-a-checkout-knows-its-remotes-and-an-init-has-none.md) | A checkout knows its remotes, and a repository `git init` makes in the command has none |
 | [24](0024-git-calls-that-change-no-remote-keep-a-checkouts-repository.md) | Git calls that change no remote keep a checkout's repository and remotes |
+| [25](0025-predicted-effects-are-checked-by-replay-under-strace.md) | Predicted effects are checked by replaying the corpus under strace |

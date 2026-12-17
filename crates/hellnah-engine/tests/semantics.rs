@@ -10,67 +10,68 @@ use hellnah_engine::{
 use indoc::{formatdoc, indoc};
 
 /// A policy with one rule per kind of protection the tests below exercise.
-const POLICY: &str = r#"
-[settings]
-programs = ["/usr/bin/*"]
+const POLICY: &str = indoc! {r#"
 
-[let]
-git_dirs = ["**/.git", "**/.git/**"]
-secrets = ["**/.env"]
-irreplaceable = ["/", "~"]
+    [settings]
+    programs = ["/usr/bin/*"]
 
-[fixture]
-paths = ["/w/.git/HEAD", "/w/build/out.o", "/w/settings", "/w/config/", "/etc/hosts"]
-executables = [
-    "/usr/bin/ls",
-    "/usr/bin/git",
-    "/usr/bin/timeout",
-    "/usr/bin/touch",
-    "/usr/bin/tee",
-    "/usr/bin/nohup",
-    "/w/tee",
-]
-links = { "/w/.env" = "settings", "/w/out" = "/etc" }
-devices = ["/dev/null"]
+    [let]
+    git_dirs = ["**/.git", "**/.git/**"]
+    secrets = ["**/.env"]
+    irreplaceable = ["/", "~"]
 
-[[rule]]
-command = "git push"
-when = "git.force"
-then = "deny"
+    [fixture]
+    paths = ["/w/.git/HEAD", "/w/build/out.o", "/w/settings", "/w/config/", "/etc/hosts"]
+    executables = [
+        "/usr/bin/ls",
+        "/usr/bin/git",
+        "/usr/bin/timeout",
+        "/usr/bin/touch",
+        "/usr/bin/tee",
+        "/usr/bin/nohup",
+        "/w/tee",
+    ]
+    links = { "/w/.env" = "settings", "/w/out" = "/etc" }
+    devices = ["/dev/null"]
 
-[[rule]]
-command = "git clean"
-when = "git.clean_deletes"
-then = "deny"
+    [[rule]]
+    command = "git push"
+    when = "git.force"
+    then = "deny"
 
-[[rule]]
-command = "ls"
-then = "allow"
+    [[rule]]
+    command = "git clean"
+    when = "git.clean_deletes"
+    then = "deny"
 
-[[rule]]
-command = "git status"
-then = "allow"
+    [[rule]]
+    command = "ls"
+    then = "allow"
 
-[[rule]]
-access = ["write", "delete"]
-when = "inside(git_dirs)"
-then = "ask"
+    [[rule]]
+    command = "git status"
+    then = "allow"
 
-[[rule]]
-access = "read"
-when = "inside(secrets)"
-then = "ask"
+    [[rule]]
+    access = ["write", "delete"]
+    when = "inside(git_dirs)"
+    then = "ask"
 
-[[rule]]
-access = ["write", "delete"]
-when = "outside(workspace, tmp)"
-then = "ask"
+    [[rule]]
+    access = "read"
+    when = "inside(secrets)"
+    then = "ask"
 
-[[rule]]
-access = "delete"
-when = "inside(irreplaceable)"
-then = "deny"
-"#;
+    [[rule]]
+    access = ["write", "delete"]
+    when = "outside(workspace, tmp)"
+    then = "ask"
+
+    [[rule]]
+    access = "delete"
+    when = "inside(irreplaceable)"
+    then = "deny"
+"#};
 
 fn policy() -> Result<Policy> {
     Ok(Policy::parse(POLICY)?)
@@ -130,12 +131,12 @@ fn assert_decisions(cases: &[(&str, Expect)]) -> Result<()> {
 #[gtest]
 fn forks_keep_choices_together() -> Result<()> {
     assert_decisions(&[
-        ("if p; then t=build; else t=.git; fi; rm -rf \"$t\"", Ask),
+        (r#"if p; then t=build; else t=.git; fi; rm -rf "$t""#, Ask),
         // The shell writes a redirection itself, so the assignment reaches no program.
-        ("t=build; : > \"$t/x\"", Defer),
-        ("t=.git; : > \"$t/x\"", Ask),
+        (r#"t=build; : > "$t/x""#, Defer),
+        (r#"t=.git; : > "$t/x""#, Ask),
         (
-            "case $x in a) t=.git;; *) t=build;; esac; rm -rf \"$t\"",
+            r#"case $x in a) t=.git;; *) t=build;; esac; rm -rf "$t""#,
             Ask,
         ),
     ])?;
@@ -268,7 +269,7 @@ fn functions_run_at_their_calls() -> Result<()> {
         ("f() { rm -rf /; }", Defer),
         ("f() { rm -rf /; }; f", Deny),
         ("$f", Unknown),
-        ("d=build; f() { local d=.git; }; f; : > \"$d/x\"", Defer),
+        (r#"d=build; f() { local d=.git; }; f; : > "$d/x""#, Defer),
         ("f() { f; }; f", Unknown),
         // Two definitions that print alike are still two functions.
         (
@@ -283,11 +284,14 @@ fn functions_run_at_their_calls() -> Result<()> {
 #[gtest]
 fn loops_follow_literal_lists() -> Result<()> {
     assert_decisions(&[
-        ("for d in build .git; do rm -rf \"$d\"; done", Ask),
-        ("for x in .git build; do :; done; : > \"$x/y\"", Defer),
-        ("for x in build .git; do :; done; : > \"$x/y\"", Ask),
+        (r#"for d in build .git; do rm -rf "$d"; done"#, Ask),
+        (r#"for x in .git build; do :; done; : > "$x/y""#, Defer),
+        (r#"for x in build .git; do :; done; : > "$x/y""#, Ask),
         // A jump out of the loop leaves `x` at a value the walk did not follow to the end.
-        ("for x in .git build; do break; done; : > \"$x/y\"", Unknown),
+        (
+            r#"for x in .git build; do break; done; : > "$x/y""#,
+            Unknown,
+        ),
         ("while true; do rm -rf build; done", Unknown),
         // The walk does not know whether the body runs, so it stops at the loop.
         ("while p; do git push -f; done", Unknown),
@@ -300,14 +304,14 @@ fn loops_follow_literal_lists() -> Result<()> {
 #[gtest]
 fn conditional_expansions_run_in_order() -> Result<()> {
     assert_decisions(&[
-        ("case $x in a) rm -rf \"$d\";; ${d:=/}) ;; esac", Unknown),
+        (r#"case $x in a) rm -rf "$d";; ${d:=/}) ;; esac"#, Unknown),
         (
-            "unset d; [[ -n $x && ${d:=build} ]]; rm -rf \"${d:-.git}\"",
+            r#"unset d; [[ -n $x && ${d:=build} ]]; rm -rf "${d:-.git}""#,
             Ask,
         ),
         // Each path's here-string feeds its own shell.
         (
-            "if p; then c='git push -f'; else c=true; fi; { sh; } <<< \"$c\"",
+            r#"if p; then c='git push -f'; else c=true; fi; { sh; } <<< "$c""#,
             Deny,
         ),
     ])?;
@@ -324,7 +328,7 @@ fn redirections_act_on_their_own() -> Result<()> {
         ("echo hi > /dev/null", Defer),
         ("echo hi > /dev/nul*", Defer),
         // Only root may replace a node in `/dev`, so opaque code before does not reach it.
-        ("eval \"$x\"; ls 2>/dev/null", Unknown),
+        (r#"eval "$x"; ls 2>/dev/null"#, Unknown),
     ])?;
     Ok(())
 }
@@ -377,10 +381,10 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
         // Not before a builtin, which may read any variable.
         ("RUST_LOG=debug printf ok", Unknown),
         // A plain variable carries no code, however it gets its value.
-        ("RUST_LOG=\"$(cat color.txt)\" ls", Allow),
-        ("export RUST_LOG=\"$(cat color.txt)\"; ls", Allow),
-        ("export RUST_LOG+=\"$(cat color.txt)\"; ls", Allow),
-        ("FOO=\"$(cat color.txt)\" ls", Defer),
+        (r#"RUST_LOG="$(cat color.txt)" ls"#, Allow),
+        (r#"export RUST_LOG="$(cat color.txt)"; ls"#, Allow),
+        (r#"export RUST_LOG+="$(cat color.txt)"; ls"#, Allow),
+        (r#"FOO="$(cat color.txt)" ls"#, Defer),
         // What a call is given stays a fact a rule reads.
         ("RUST_LOG=debug git status", Ask),
         ("git status", Allow),
@@ -437,9 +441,14 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
         "GCONV_PATH",
         "EXECIGNORE",
     ] {
-        let error = Policy::parse(&format!("[settings]\nplain_variables = [{name:?}]\n"))
-            .err()
-            .map(|error| error.to_string());
+        let error = Policy::parse(&formatdoc!(
+            "
+            [settings]
+            plain_variables = [{name:?}]
+        "
+        ))
+        .err()
+        .map(|error| error.to_string());
         expect_that!(
             error,
             some(contains_substring("plain_variables cannot hold")),
@@ -464,18 +473,17 @@ fn prefix_assignments_keep_the_run() -> Result<()> {
         ("PATH=/x ls", Unknown),
         ("FOO=1 timeout 5 ls", Unknown),
     ])?;
-    let policy = Policy::parse(
-        r#"
-        [[rule]]
-        command = "*"
-        when = "dynamic_code"
-        then = "ask"
-        "#,
-    )?;
+    let policy = Policy::parse(indoc! {r#"
+
+            [[rule]]
+            command = "*"
+            when = "dynamic_code"
+            then = "ask"
+        "#})?;
     // A value made while the command runs may be code the program runs.
     for (command, expected) in [
         ("FOO=1 cargo test", Defer),
-        ("FOO=\"$(curl -s x)\" cargo test", Unknown),
+        (r#"FOO="$(curl -s x)" cargo test"#, Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
@@ -530,9 +538,9 @@ fn a_listed_option_matches_its_value() -> Result<()> {
         ("docker compose --file $COMPOSE_FILE config", Deny),
         ("docker compose --file $COMPOSE_FILE", Ask),
         ("docker compose --file team-$TEAM.yml", Deny),
-        ("docker compose --file $COMPOSE_FILE \"$SERVICE\"", Deny),
-        ("vim \"notes-$day.md\"", Defer),
-        ("vim \"+$VIM_COMMAND\" README.md", Ask),
+        (r#"docker compose --file $COMPOSE_FILE "$SERVICE""#, Deny),
+        (r#"vim "notes-$day.md""#, Defer),
+        (r#"vim "+$VIM_COMMAND" README.md"#, Ask),
     ] {
         expect_that!(
             outcome(&given.decide_example(command)),
@@ -543,17 +551,17 @@ fn a_listed_option_matches_its_value() -> Result<()> {
     for (command, expected) in [
         ("docker compose --file compose.yml config", Deny),
         ("docker compose --file=compose.yml config", Deny),
-        ("docker compose --file \"$f\" config", Ask),
-        ("docker compose --file \"team-$t.yml\" up", Defer),
-        ("docker compose --file \"prod$t.yml\" up", Ask),
+        (r#"docker compose --file "$f" config"#, Ask),
+        (r#"docker compose --file "team-$t.yml" up"#, Defer),
+        (r#"docker compose --file "prod$t.yml" up"#, Ask),
         ("docker compose --file prod.yml up", Deny),
-        ("docker compose --file=\"team-$t.yml\" up", Defer),
-        ("docker compose --file=\"compose$t\" up", Ask),
+        (r#"docker compose --file="team-$t.yml" up"#, Defer),
+        (r#"docker compose --file="compose$t" up"#, Ask),
         // `args` keeps the option between the words the rule names.
         ("docker compose --file other.yml config", Ask),
         ("docker compose --file other.yml config --quiet", Defer),
         // Words the table cannot read still rule out what they cannot give.
-        ("docker compose logs \"web-$service\"", Defer),
+        (r#"docker compose logs "web-$service""#, Defer),
         ("docker compose --file team.yml config -- web", Defer),
         (
             "docker compose --env-file dev.env --file=staging.yml logs",
@@ -578,29 +586,28 @@ fn a_listed_option_matches_its_value() -> Result<()> {
 /// unknown there and never `no`.
 #[gtest]
 fn unread_programs_may_run_made_code() -> Result<()> {
-    let policy = Policy::parse(
-        r#"
-        [settings]
-        programs = ["/usr/bin/*"]
+    let policy = Policy::parse(indoc! {r#"
 
-        [fixture]
-        executables = ["/usr/bin/cat"]
+            [settings]
+            programs = ["/usr/bin/*"]
 
-        [[rule]]
-        command = "*"
-        when = "dynamic_code"
-        then = "ask"
-        "#,
-    )?;
+            [fixture]
+            executables = ["/usr/bin/cat"]
+
+            [[rule]]
+            command = "*"
+            when = "dynamic_code"
+            then = "ask"
+        "#})?;
     for (command, expected) in [
-        ("sh -c \"$script\"", Ask),
-        ("tmux run-shell \"$script\"", Unknown),
+        (r#"sh -c "$script""#, Ask),
+        (r#"tmux run-shell "$script""#, Unknown),
         ("curl -s x | node", Ask),
         ("curl -s x | mytool", Unknown),
         ("node build.js", Defer),
         ("cargo test", Defer),
-        ("cat \"$file\"", Defer),
-        ("./cat \"$file\"", Unknown),
+        (r#"cat "$file""#, Defer),
+        (r#"./cat "$file""#, Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
@@ -639,7 +646,7 @@ fn gh_extensions_are_opaque() -> Result<()> {
         ("gh extension exec my-extension", Unknown),
         ("gh extension '' exec my-extension", Unknown),
         ("gh extension --help exec my-extension", Unknown),
-        ("gh extension \"$verb\" my-extension", Unknown),
+        (r#"gh extension "$verb" my-extension"#, Unknown),
         // `create`, `install` and `upgrade` run or fetch code no model reads.
         ("gh extension create --precompiled=go my-extension", Unknown),
         ("gh extension install owner/gh-x", Unknown),
@@ -652,7 +659,7 @@ fn gh_extensions_are_opaque() -> Result<()> {
         ("gh repo license mine", Unknown),
         ("gh repo deploy-key", Allow),
         // A command gh may not read as its own.
-        ("gh \"$verb\"", Unknown),
+        (r#"gh "$verb""#, Unknown),
         ("gh --help my-extension", Unknown),
         ("gh --version", Allow),
         // Browsing extensions can install one.
@@ -819,7 +826,7 @@ fn a_child_shell_starts_where_pwd_says() -> Result<()> {
             Deny,
         ),
         (
-            "cd /run && export PWD=/var/run && sh -c \"sh -c 'cd .. && rm -rf x'\"",
+            r#"cd /run && export PWD=/var/run && sh -c "sh -c 'cd .. && rm -rf x'""#,
             Deny,
         ),
         // A program itself resolves `..` from the directory, whatever `PWD` says.
@@ -842,7 +849,7 @@ fn a_child_shell_starts_where_pwd_says() -> Result<()> {
             Unknown,
         ),
         (
-            "cd /run && export PWD=\"$p\" && sh -c 'cd .. && rm -rf x'",
+            r#"cd /run && export PWD="$p" && sh -c 'cd .. && rm -rf x'"#,
             Unknown,
         ),
         // A temporary assignment for a function call leaves `PWD` as `unset` left it after it.
@@ -876,7 +883,7 @@ fn hidden_code_is_opaque() -> Result<()> {
         ("f() { ls; }; CDPATH=x f", Unknown),
         ("f() { CDPATH=y; }; CDPATH=x f; ls", Allow),
         ("trap 'rm -rf build' EXIT", Unknown),
-        ("readonly d=build; d=/; rm -rf \"$d\"", Unknown),
+        (r#"readonly d=build; d=/; rm -rf "$d""#, Unknown),
     ])?;
     Ok(())
 }
@@ -899,10 +906,10 @@ fn parser_misreads_are_opaque() -> Result<()> {
 #[gtest]
 fn variables_are_literal_or_unknown() -> Result<()> {
     assert_decisions(&[
-        ("d=/; rm -rf \"$d\"", Deny),
-        ("rm -rf \"$d\"", Unknown),
-        ("rm -rf \"$HOME\"", Deny),
-        ("d=${d:-/}; rm -rf \"$d\"", Deny),
+        (r#"d=/; rm -rf "$d""#, Deny),
+        (r#"rm -rf "$d""#, Unknown),
+        (r#"rm -rf "$HOME""#, Deny),
+        (r#"d=${d:-/}; rm -rf "$d""#, Deny),
     ])?;
     Ok(())
 }
@@ -913,9 +920,9 @@ fn variables_are_literal_or_unknown() -> Result<()> {
 #[gtest]
 fn plain_variables_stay_in_the_shell() -> Result<()> {
     assert_decisions(&[
-        ("x=build; rm -rf \"$x\"", Defer),
-        ("x=../o; rm -rf \"$x\"", Ask),
-        ("for f in a b; do wc -l \"$f\"; done", Defer),
+        (r#"x=build; rm -rf "$x""#, Defer),
+        (r#"x=../o; rm -rf "$x""#, Ask),
+        (r#"for f in a b; do wc -l "$f"; done"#, Defer),
         ("x=1; ls", Allow),
         ("export x=1; ls", Unknown),
         ("PATH=/w; ls", Unknown),
@@ -958,7 +965,7 @@ fn sed_reads_both_ways() -> Result<()> {
         ("sed -i s/a/b/ ../x", Ask),
         ("sed -i.bak s/a/b/ build/out.o", Defer),
         ("sed -i '' 's/a/b/w ../x' settings", Ask),
-        ("sed -n '1i\\header' settings", Defer),
+        (r"sed -n '1i\header' settings", Defer),
         ("sed 'r ../x' settings", Defer),
         ("sed -f script.sed settings", Unknown),
         ("sed 'v' settings", Unknown),
@@ -996,7 +1003,7 @@ fn names_and_objects_both_match() -> Result<()> {
         // anywhere.
         ("cp settings copy", Defer),
         ("cp -b settings copy", Unknown),
-        ("cp --backup=simple --suffix \"$s\" settings copy", Unknown),
+        (r#"cp --backup=simple --suffix "$s" settings copy"#, Unknown),
         ("cp --backup=none settings copy", Defer),
         // `--cache` writes the response into gh's cache directory.
         ("gh api user --cache 1h", Unknown),
@@ -1503,11 +1510,26 @@ fn writes_keep_what_a_path_names() -> Result<()> {
 #[gtest]
 fn parse_errors_and_parser_state() -> Result<()> {
     assert_decisions(&[
-        ("git push -f\nif", Deny),
+        (
+            indoc! {"
+            git push -f
+            if"},
+            Deny,
+        ),
         ("echo ok; if", Unknown),
         // bash's reading is opaque after the change, while zsh has no `shopt` and pushes.
-        ("shopt -s extglob\nrm -rf build", Unknown),
-        ("shopt -s extglob\ngit push -f", Deny),
+        (
+            indoc! {"
+            shopt -s extglob
+            rm -rf build"},
+            Unknown,
+        ),
+        (
+            indoc! {"
+            shopt -s extglob
+            git push -f"},
+            Deny,
+        ),
         // `*` matches `.env` once dotglob is on, from the next command in the same list.
         ("shopt -s dotglob; cat *", Unknown),
         ("set -f; rm *", Unknown),
@@ -1529,15 +1551,15 @@ fn words_and_arithmetic_run_code() -> Result<()> {
         ("(( n + 1 ))", Unknown),
         ("n=2; (( n + 1 ))", Defer),
         // The subscript runs before bash looks at the operand, whatever the operand.
-        ("echo \"${a[$(git push -f)]:-$(printf x)}\"", Deny),
-        ("echo \"${a[$(git push -f)]:+$(printf x)}\"", Deny),
-        ("echo \"${a[$(git push -f)]:?$(printf x)}\"", Deny),
-        ("echo \"${a[$(git push -f)]:=x}\"", Deny),
+        (r#"echo "${a[$(git push -f)]:-$(printf x)}""#, Deny),
+        (r#"echo "${a[$(git push -f)]:+$(printf x)}""#, Deny),
+        (r#"echo "${a[$(git push -f)]:?$(printf x)}""#, Deny),
+        (r#"echo "${a[$(git push -f)]:=x}""#, Deny),
         // An indirect expansion may evaluate a subscript the value names.
-        ("echo \"${!x}\"", Unknown),
+        (r#"echo "${!x}""#, Unknown),
         // A plain-text operand is followed exactly, and any other is an unknown word.
-        (": > \"${CDPATH-build}/x\"", Defer),
-        (": > \"${CDPATH-$PWD}/x\"", Unknown),
+        (r#": > "${CDPATH-build}/x""#, Defer),
+        (r#": > "${CDPATH-$PWD}/x""#, Unknown),
     ])?;
     Ok(())
 }
@@ -1983,7 +2005,7 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         // A write in its worktree outside its `.git` leaves a new repository's remotes alone,
         // and one to its config or the user's does not.
         (
-            "git init -q /t && printf 'x\\n' > /t/b.rs && git -C /t add . && git -C /t commit -qm base && git -C /t checkout -qb feature",
+            r"git init -q /t && printf 'x\n' > /t/b.rs && git -C /t add . && git -C /t commit -qm base && git -C /t checkout -qb feature",
             Deny,
         ),
         (
@@ -2004,7 +2026,7 @@ fn a_checkout_names_its_remotes() -> Result<()> {
         ("git init -q /s && git -C /s checkout -qb feature", Deny),
         // A working directory the walk cannot place changes nothing.
         (
-            "cd \"$(git rev-parse --show-toplevel)\" && git init -q /t && git -C /t checkout -qb feature",
+            r#"cd "$(git rev-parse --show-toplevel)" && git init -q /t && git -C /t checkout -qb feature"#,
             Deny,
         ),
         // A git the policy does not trust may change anything, and an earlier step may have
@@ -2233,7 +2255,7 @@ fn arg_matches_arguments() -> Result<()> {
         ("gh workflow run ci.yml", Decision::Allow),
         ("gh workflow run lint-go.yml", Decision::Allow),
         ("gh workflow run release.yml", Decision::LetHarnessDecide),
-        ("gh workflow run \"$workflow\"", Decision::LetHarnessDecide),
+        (r#"gh workflow run "$workflow""#, Decision::LetHarnessDecide),
         ("gh workflow run --ref main ci.yml", Decision::Allow),
         (
             "gh workflow run --ref ci.yml release.yml",
@@ -2270,7 +2292,7 @@ fn arg_matches_arguments() -> Result<()> {
         ("git push push main", Decision::AskUser),
         ("git -C push push origin feat", Decision::LetHarnessDecide),
         // An unknown word may make `main` an option's value, and the rule asks on doubt.
-        ("git push \"$remote\" main", Decision::AskUser),
+        (r#"git push "$remote" main"#, Decision::AskUser),
     ] {
         expect_that!(
             policy.decide_example(command).decision,
@@ -2936,7 +2958,7 @@ fn nesting_within_the_bounds_fits_the_stack() -> Result<()> {
     let half = depth / 2;
     let inner = format!("{}ls{}", "( ".repeat(half), " )".repeat(half));
     let combined = format!(
-        "x='{inner}'; {}eval \"$x\"{}",
+        r#"x='{inner}'; {}eval "$x"{}"#,
         "( ".repeat(half),
         " )".repeat(half)
     );
@@ -2959,16 +2981,16 @@ fn unread_forms_are_unknown() -> Result<()> {
         ("rm -rf [[:alpha:]]*", Unknown),
         ("rm -rf [b]uild", Defer),
         // A relative path from a directory `find` picks may lead anywhere through a symlink.
-        ("find . -name x -execdir cat .env \\;", Unknown),
+        (r"find . -name x -execdir cat .env \;", Unknown),
         // A value attached to a short option, or after `=`, may be a path.
         ("tool -o/etc/passwd", Unknown),
         ("make DESTDIR=/usr install", Unknown),
         // An unknown `-mindepth` may be zero, which deletes the start point too.
-        ("find ~ -mindepth \"$n\" -delete", Ask),
+        (r#"find ~ -mindepth "$n" -delete"#, Ask),
         ("find ~ -mindepth 0 -delete", Deny),
         // The message of `${HOME:?…}` is not expanded, so `y` may or may not be assigned.
         (
-            "unset y; : \"${HOME:?${y:=build}}\"; : > \"${y-.git}/x\"",
+            r#"unset y; : "${HOME:?${y:=build}}"; : > "${y-.git}/x""#,
             Ask,
         ),
         // An unknown word may be several, and so may hold the wrapper's command.
@@ -2977,8 +2999,8 @@ fn unread_forms_are_unknown() -> Result<()> {
         ("env - git push -f", Deny),
         ("env - ls", Unknown),
         // Assignments before a builtin may stay after it, as in POSIX `sh`, or not.
-        ("CDPATH=.git :; : > \"${CDPATH-build}/y\"", Unknown),
-        (": > \"${CDPATH-build}/y\"", Defer),
+        (r#"CDPATH=.git :; : > "${CDPATH-build}/y""#, Unknown),
+        (r#": > "${CDPATH-build}/y""#, Defer),
         ("IFS=, read -r a b <<< x", Unknown),
         // zsh forms brush reads as text or as something else.
         ("rm -rf $PWD:h:h", Ask),
@@ -2987,7 +3009,7 @@ fn unread_forms_are_unknown() -> Result<()> {
         ("repeat 1 git push -f", Unknown),
         ("ls <1-3> x", Unknown),
         // brush keeps the escapes of a backquoted body in double quotes.
-        ("echo \"`rm -rf \\\"$HOME\\\"`\"", Unknown),
+        (r#"echo "`rm -rf \"$HOME\"`""#, Unknown),
     ])
 }
 
@@ -2995,27 +3017,26 @@ fn unread_forms_are_unknown() -> Result<()> {
 /// in an earlier `PATH` directory that nobody may execute.
 #[gtest]
 fn identity_is_the_file_that_runs() -> Result<()> {
-    let policy = Policy::parse(
-        r#"
-        [settings]
-        programs = ["/usr/bin/*"]
+    let policy = Policy::parse(indoc! {r#"
 
-        [let]
-        [fixture]
-        paths = ["/usr/bin/cat"]
-        executables = ["/bin/cat", "/w/ls", "/usr/bin/tool"]
-        links = { "/usr/bin/ls" = "/w/ls" }
-        [[rule]]
-        command = "ls"
-        then = "allow"
-        [[rule]]
-        command = "cat"
-        then = "allow"
-        [[rule]]
-        command = "tool"
-        then = "allow"
-        "#,
-    )?;
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [let]
+            [fixture]
+            paths = ["/usr/bin/cat"]
+            executables = ["/bin/cat", "/w/ls", "/usr/bin/tool"]
+            links = { "/usr/bin/ls" = "/w/ls" }
+            [[rule]]
+            command = "ls"
+            then = "allow"
+            [[rule]]
+            command = "cat"
+            then = "allow"
+            [[rule]]
+            command = "tool"
+            then = "allow"
+        "#})?;
     for (command, expected) in [
         ("tool", Decision::Allow),
         ("ls", Decision::LetHarnessDecide),
@@ -3273,7 +3294,7 @@ fn readers_change_nothing() -> Result<()> {
     "#})?;
     for (command, expected) in [
         ("awk '{print}' README.md", Allow),
-        ("awk '{print}' \"$f\"", Unknown),
+        (r#"awk '{print}' "$f""#, Unknown),
     ] {
         expect_that!(
             outcome(&writes.decide_example(command)),
@@ -3743,17 +3764,20 @@ fn upper_case_variables_stay_in_the_shell() -> Result<()> {
     // A match sets the variables it reports in, whatever the command assigned before.
     expect_that!(decide("[[ $v =~ ^v ]] && ls", Dialect::Bash), eq(Allow));
     expect_that!(
-        decide("MATCH=build; rm -rf \"$MATCH\"", Dialect::Zsh),
+        decide(r#"MATCH=build; rm -rf "$MATCH""#, Dialect::Zsh),
         eq(Defer)
     );
     expect_that!(
-        decide("MATCH=build; [[ b =~ . ]]; rm -rf \"$MATCH\"", Dialect::Zsh),
+        decide(
+            r#"MATCH=build; [[ b =~ . ]]; rm -rf "$MATCH""#,
+            Dialect::Zsh
+        ),
         eq(Unknown)
     );
     // bash never sets it.
     expect_that!(
         decide(
-            "MATCH=build; [[ $MATCH =~ . ]] && rm -rf \"$MATCH\"",
+            r#"MATCH=build; [[ $MATCH =~ . ]] && rm -rf "$MATCH""#,
             Dialect::Bash
         ),
         eq(Defer)
@@ -3801,27 +3825,27 @@ fn options_that_name_an_output_write_it() -> Result<()> {
     assert_decisions_under(
         &policy,
         &[
-            ("git diff --output=\"$HOME/review.patch\" HEAD", Ask),
+            (r#"git diff --output="$HOME/review.patch" HEAD"#, Ask),
             ("git diff --output ~/review.patch", Ask),
             ("git log -p --output=../log.patch", Ask),
             ("git diff --output=review.patch HEAD", Allow),
             (
-                "git show --format='%h %s' --output=\"$HOME/review.patch\" HEAD",
+                r#"git show --format='%h %s' --output="$HOME/review.patch" HEAD"#,
                 Ask,
             ),
-            ("git diff --output=\"$x\" HEAD", Unknown),
+            (r#"git diff --output="$x" HEAD"#, Unknown),
             ("git format-patch -o ~/patches HEAD~1", Ask),
             ("git format-patch --output-directory=patches -3", Allow),
             // git writes the patches into the directory, not into `.git` below it.
             ("git format-patch -o . -1", Allow),
-            ("git format-patch -o \"$dir\" -1", Unknown),
+            (r#"git format-patch -o "$dir" -1"#, Unknown),
             ("git format-patch --binary -p -o ~/patches -1", Ask),
             // `--stdout` prints the patches, and `-s` signs them off.
             ("git format-patch --stdout -s -1", Allow),
-            ("gh release download v1.0.0 --dir \"$HOME/Downloads\"", Ask),
+            (r#"gh release download v1.0.0 --dir "$HOME/Downloads""#, Ask),
             ("gh release download v1.0.0 -O ~/app.zip", Ask),
             ("gh release download v1.0.0 -O - -p app.zip", Allow),
-            ("gh release download v1.0.0 -D \"$dir\"", Unknown),
+            (r#"gh release download v1.0.0 -D "$dir""#, Unknown),
             ("gh run download 123 --dir ~/artifacts", Ask),
             ("gh run download 123 -D artifacts -n dist", Allow),
             // gh may write anywhere below the directory, under names GitHub gives.
@@ -3954,39 +3978,39 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
         ("f() { exit 1; }; f; git push --force", Defer),
         ("(exit); git push --force", Deny),
         // `exit 0` ends the subshell with success, so the read after `||` never runs.
-        ("(exit 0; eval \"$x\") || : </w/.env", Defer),
+        (r#"(exit 0; eval "$x") || : </w/.env"#, Defer),
         ("(exit 1) || : </w/.env", Ask),
         // dash fails an `exit` beyond 255, while bash exits, so the status is unknown.
         ("(exit 2147483648) || git push --force", Unknown),
         // A child the walk stopped following gives neither `&&` nor `||` its status, while
         // the command after `;` runs either way.
-        ("(eval \"$x\") || git push --force", Unknown),
+        (r#"(eval "$x") || git push --force"#, Unknown),
         (
-            "(while cd \"$PWD/.env\"; do :; done) || git push --force",
+            r#"(while cd "$PWD/.env"; do :; done) || git push --force"#,
             Unknown,
         ),
-        ("if (eval \"$x\"); then git push --force; fi", Unknown),
-        ("(eval \"$x\"); git push --force", Deny),
+        (r#"if (eval "$x"); then git push --force; fi"#, Unknown),
+        (r#"(eval "$x"); git push --force"#, Deny),
         (
-            "dst=/var/marker; (eval \"$x\") && dst=/tmp/marker || dst=/tmp/marker; : > \"$dst\"",
+            r#"dst=/var/marker; (eval "$x") && dst=/tmp/marker || dst=/tmp/marker; : > "$dst""#,
             Unknown,
         ),
         // A loop over values the walk does not know stops it, whatever the body does.
         (
-            "for i in \"$x\" \"$(git push --force)\"; do exec ls; done; ls",
+            r#"for i in "$x" "$(git push --force)"; do exec ls; done; ls"#,
             Unknown,
         ),
         (
-            "dst=/var/marker; while false; do : > \"$dst\"; done",
+            r#"dst=/var/marker; while false; do : > "$dst"; done"#,
             Unknown,
         ),
         ("for (( ; 0; )); do : > /var/marker; done", Unknown),
         (
-            "dst=/var/marker; for i in {1..33}; do dst=/tmp/marker; done; : > \"$dst\"",
+            r#"dst=/var/marker; for i in {1..33}; do dst=/tmp/marker; done; : > "$dst""#,
             Unknown,
         ),
         // The opaque step may have made `.env` a directory, or never reach the `cd`.
-        ("eval \"$x\"; cd \"$PWD/.env\" && git push --force", Unknown),
+        (r#"eval "$x"; cd "$PWD/.env" && git push --force"#, Unknown),
         ("source ./x; git push --force", Unknown),
     ]
     .map(|(command, expected)| {
@@ -4004,7 +4028,7 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
         ("ls | exec ls; git push --force", Deny),
         ("x=ls; : | x=rm; $x foo", Unknown),
         (
-            "demo=before; : | demo=after; printf '%s\\n' \"$demo\"",
+            r#"demo=before; : | demo=after; printf '%s\n' "$demo""#,
             Unknown,
         ),
     ]
@@ -4017,7 +4041,7 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
     let bash = [
         (
             Dialect::Bash,
-            "shopt -s lastpipe; : | { exit 0; eval \"$x\"; }; : </w/.env",
+            r#"shopt -s lastpipe; : | { exit 0; eval "$x"; }; : </w/.env"#,
             Unknown,
         ),
         // With `execfail`, a failed `exec` leaves the shell running.
@@ -4034,7 +4058,7 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
         (Dialect::Zsh, "exec cd /; : > /marker", Unknown),
         (
             Dialect::Zsh,
-            "builtin -- :; cd \"$PWD/.env\" && git push --force",
+            r#"builtin -- :; cd "$PWD/.env" && git push --force"#,
             Unknown,
         ),
     ];
@@ -4076,7 +4100,7 @@ fn receive_pack_runs_a_program() -> Result<()> {
         ("git push --receive-p x origin HEAD:refs/heads/x", Unknown),
         // Pushing submodules runs pushes under their own configuration.
         (
-            "git push --recurse-submodules \"$mode\" origin HEAD:refs/heads/x",
+            r#"git push --recurse-submodules "$mode" origin HEAD:refs/heads/x"#,
             Unknown,
         ),
         (
@@ -4323,11 +4347,11 @@ fn file_tools_use_path_rules() -> Result<()> {
 fn definite_facts_win_over_unknown_ones() -> Result<()> {
     assert_decisions(&[
         // After `--` the unknown word can only be a refspec, so the force stands.
-        ("git push -f -- origin \"$target\"", Deny),
+        (r#"git push -f -- origin "$target""#, Deny),
         // Before it, the word may be `--no-force`.
-        ("git push -f \"$target\"", Ask),
-        ("git push \"$target\"", Ask),
-        ("git \"$sub\" --force", Unknown),
+        (r#"git push -f "$target""#, Ask),
+        (r#"git push "$target""#, Ask),
+        (r#"git "$sub" --force"#, Unknown),
         // Configuration decides what a push without a refspec does, or with one without a
         // colon, which goes through the remote's push mapping, whether a push also pushes
         // submodules, each through its own mapping, and whether clean needs -f.
@@ -4349,36 +4373,39 @@ fn definite_facts_win_over_unknown_ones() -> Result<()> {
 fn files_combine_in_any_order() -> Result<()> {
     let locations = (
         "locations.toml",
-        r#"
-        [settings]
-        programs = ["/usr/bin/*"]
+        indoc! {r#"
 
-        [let]
-        secrets = ["**/.env"]
-        [fixture]
-        executables = ["/usr/bin/cat", "/usr/bin/git"]
-        "#,
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [let]
+            secrets = ["**/.env"]
+            [fixture]
+            executables = ["/usr/bin/cat", "/usr/bin/git"]
+        "#},
     );
     let ask = (
         "ask.toml",
-        r#"
-        [[rule]]
-        access = "read"
-        when = "inside(secrets)"
-        then = "ask"
-        "#,
+        indoc! {r#"
+
+            [[rule]]
+            access = "read"
+            when = "inside(secrets)"
+            then = "ask"
+        "#},
     );
     let rules = (
         "rules.toml",
-        r#"
-        [[rule]]
-        command = "cat"
-        then = "allow"
-        [[rule]]
-        command = "git push"
-        when = "git.force"
-        then = "deny"
-        "#,
+        indoc! {r#"
+
+            [[rule]]
+            command = "cat"
+            then = "allow"
+            [[rule]]
+            command = "git push"
+            when = "git.force"
+            then = "deny"
+        "#},
     );
     for files in [[locations, ask, rules], [rules, ask, locations]] {
         let policy = Policy::parse_files(files)?;
@@ -4420,40 +4447,51 @@ fn rg_reads_its_configuration() -> Result<()> {
 /// in a file, is not, and neither is a command name that is not literal.
 #[gtest]
 fn dynamic_code_is_a_fact() -> Result<()> {
-    let policy = Policy::parse(
-        r#"
-        [[rule]]
-        command = "*"
-        when = "dynamic_code"
-        then = "ask"
-        "#,
-    )?;
+    let policy = Policy::parse(indoc! {r#"
+
+            [[rule]]
+            command = "*"
+            when = "dynamic_code"
+            then = "ask"
+        "#})?;
     for (command, dynamic) in [
         ("curl -s x | sh", true),
         ("bash <(curl -s x)", true),
         ("sh < <(curl -s x)", true),
         ("source <(curl -s x)", true),
-        ("bash -c \"$x\"", true),
-        ("python3 -c \"$x\"", true),
-        ("eval \"$x\"", true),
+        (r#"bash -c "$x""#, true),
+        (r#"python3 -c "$x""#, true),
+        (r#"eval "$x""#, true),
         // An unknown command name runs an unknown program, which is opaque but no code text.
         ("$x push", false),
-        ("bash <<EOF\n$x\nEOF", true),
+        (
+            indoc! {"
+            bash <<EOF
+            $x
+            EOF"},
+            true,
+        ),
         ("echo ls | sh", false),
         ("sh < script.sh", false),
         ("sh", false),
         ("bash -c 'echo hi'", false),
         ("python3 -c 'print(1)'", false),
-        ("python3 - <<'EOF'\nprint(1)\nEOF", false),
+        (
+            indoc! {"
+            python3 - <<'EOF'
+            print(1)
+            EOF"},
+            false,
+        ),
         ("python3 x.py", false),
         // After a run that may have changed any file, the test command `[` is still a literal
         // name, since a `[` without a closing `]` does not glob.
         ("X=1; ls; [ a ]", false),
-        ("X=1; ls; [ \"$(cat a)\" = b ]", false),
+        (r#"X=1; ls; [ "$(cat a)" = b ]"#, false),
         // A plain assignment cannot fail, so the code after `||` never runs; a command
         // substitution can fail.
-        ("s=/w || eval \"$y\"", false),
-        ("s=$(ls) || eval \"$y\"", true),
+        (r#"s=/w || eval "$y""#, false),
+        (r#"s=$(ls) || eval "$y""#, true),
     ] {
         let decision = policy.decide_example(command).decision;
         expect_that!(
@@ -4489,89 +4527,88 @@ fn moves_tees_and_links() -> Result<()> {
 /// models read the facts below.
 #[gtest]
 fn rules_read_programs_options_and_facts() -> Result<()> {
-    let policy = Policy::parse(
-        r#"
-        [let]
-        scripts = ["/w/bin/**"]
+    let policy = Policy::parse(indoc! {r#"
 
-        [[rule]]
-        command = ["sudo", "doas"]
-        then = "ask"
+            [let]
+            scripts = ["/w/bin/**"]
 
-        [[rule]]
-        command = "docker volume rm"
-        then = "ask"
+            [[rule]]
+            command = ["sudo", "doas"]
+            then = "ask"
 
-        [[rule]]
-        command = "sed"
-        when = 'flag("-i", "--in-place")'
-        then = "ask"
+            [[rule]]
+            command = "docker volume rm"
+            then = "ask"
 
-        [[rule]]
-        command = ["node", "agentmux start"]
-        when = 'args != ["-h"] && args != ["--help"]'
-        then = "ask"
+            [[rule]]
+            command = "sed"
+            when = 'flag("-i", "--in-place")'
+            then = "ask"
 
-        [[rule]]
-        command = "gh pr merge"
-        when = 'flag("--delete-branch")'
-        then = "ask"
+            [[rule]]
+            command = ["node", "agentmux start"]
+            when = 'args != ["-h"] && args != ["--help"]'
+            then = "ask"
 
-        [[rule]]
-        command = "gh pr checks"
-        when = 'flag("--watch")'
-        then = "ask"
+            [[rule]]
+            command = "gh pr merge"
+            when = 'flag("--delete-branch")'
+            then = "ask"
 
-        [[rule]]
-        command = "gh run watch"
-        then = "ask"
+            [[rule]]
+            command = "gh pr checks"
+            when = 'flag("--watch")'
+            then = "ask"
 
-        [[rule]]
-        command = ["git add", "git commit", "git stash", "git checkout"]
-        when = 'flag("--interactive", "--patch")'
-        then = "ask"
+            [[rule]]
+            command = "gh run watch"
+            then = "ask"
 
-        [[rule]]
-        command = "git checkout"
-        when = "git.discards_changes"
-        then = "ask"
+            [[rule]]
+            command = ["git add", "git commit", "git stash", "git checkout"]
+            when = 'flag("--interactive", "--patch")'
+            then = "ask"
 
-        [[rule]]
-        command = ["git rebase", "git merge"]
-        when = 'flag("--abort")'
-        then = "ask"
+            [[rule]]
+            command = "git checkout"
+            when = "git.discards_changes"
+            then = "ask"
 
-        [[rule]]
-        command = "git branch"
-        when = "git.changes_branches"
-        then = "ask"
+            [[rule]]
+            command = ["git rebase", "git merge"]
+            when = 'flag("--abort")'
+            then = "ask"
 
-        [[rule]]
-        command = "git"
-        when = 'git.config.exists(k, k.startsWith("user.")) || git.env.exists(v, v.startsWith("GIT_AUTHOR_") || v.startsWith("GIT_COMMITTER_"))'
-        then = "ask"
+            [[rule]]
+            command = "git branch"
+            when = "git.changes_branches"
+            then = "ask"
 
-        [[rule]]
-        command = "git commit"
-        when = 'flag("--author")'
-        then = "ask"
+            [[rule]]
+            command = "git"
+            when = 'git.config.exists(k, k.startsWith("user.")) || git.env.exists(v, v.startsWith("GIT_AUTHOR_") || v.startsWith("GIT_COMMITTER_"))'
+            then = "ask"
 
-        [[rule]]
-        command = "kubectl"
-        when = "!read_only"
-        then = "ask"
+            [[rule]]
+            command = "git commit"
+            when = 'flag("--author")'
+            then = "ask"
 
-        [[rule]]
-        command = "kubectl"
-        when = "kubectl.reads_secrets"
-        then = "ask"
+            [[rule]]
+            command = "kubectl"
+            when = "!read_only"
+            then = "ask"
 
-        [[rule]]
-        access = "execute"
-        when = "inside(scripts)"
-        then = "ask"
-        "#,
-    )?;
+            [[rule]]
+            command = "kubectl"
+            when = "kubectl.reads_secrets"
+            then = "ask"
+
+            [[rule]]
+            access = "execute"
+            when = "inside(scripts)"
+            then = "ask"
+        "#})?;
     for (command, expected) in [
         ("doas ls", Ask),
         ("docker volume rm v", Ask),
@@ -4582,9 +4619,9 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("sed -ni p f", Ask),
         ("sed -n p f", Defer),
         // `$x` may be `--`, which would make `-i` the script.
-        ("sed \"$x\" -i s/a/b/ f", Ask),
+        (r#"sed "$x" -i s/a/b/ f"#, Ask),
         // `find` passes a path below `.`, which is no option, so `-p` still counts.
-        ("find . -type f -exec git add {} -p \\;", Ask),
+        (r"find . -type f -exec git add {} -p \;", Ask),
         ("agentmux start --delegate codex x", Ask),
         ("timeout 5 agentmux start --help > /dev/null", Defer),
         ("agentmux start -h", Defer),
@@ -4593,7 +4630,7 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("agentmux start --file --help", Ask),
         ("agentmux start --help x", Ask),
         ("agentmux --json start --help", Unknown),
-        ("agentmux start \"$x\"", Ask),
+        (r#"agentmux start "$x""#, Ask),
         // Another entry's words never excuse a program: node runs the script `start`.
         ("node start --help", Ask),
         ("gh pr merge 5 --squash -d", Ask),
@@ -4615,7 +4652,7 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("git stash save --pat", Ask),
         ("git commit -am x", Defer),
         // `"$msg"` is one word, which `-m` takes, so the option after it still counts.
-        ("git commit -m \"$msg\" --author=x", Ask),
+        (r#"git commit -m "$msg" --author=x"#, Ask),
         ("git commit -m $msg --author=x", Ask),
         ("git commit -m --end-of-options --author=x", Ask),
         ("git config --file f --end-of-options user.email a", Ask),
@@ -4632,13 +4669,13 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("git checkout --end-of-options HEAD --", Defer),
         ("git checkout --end-of-options HEAD -- f", Ask),
         // An empty pathspec file name reads no pathspecs.
-        ("git checkout --pathspec-from-file \"$f\"", Ask),
+        (r#"git checkout --pathspec-from-file "$f""#, Ask),
         // `$rev` may be the first `--`, which makes the last one a path.
-        ("git checkout --end-of-options \"$rev\" --", Ask),
-        ("git checkout --end-of-options \"refs/heads/$b\" -- f", Ask),
+        (r#"git checkout --end-of-options "$rev" --"#, Ask),
+        (r#"git checkout --end-of-options "refs/heads/$b" -- f"#, Ask),
         // A reference may make `"$ref"` several words, and declaring one is opaque.
         (
-            "declare -n ref='a[@]'; git commit -m \"$ref\" --author=x",
+            r#"declare -n ref='a[@]'; git commit -m "$ref" --author=x"#,
             Unknown,
         ),
         ("git stash -p", Ask),
@@ -4663,18 +4700,18 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
         ("kubectl -A get pods", Ask),
         ("kubectl config view", Defer),
         ("kubectl config view --raw", Ask),
-        ("kubectl config view --kubeconfig \"$cfg\" --raw", Ask),
+        (r#"kubectl config view --kubeconfig "$cfg" --raw"#, Ask),
         ("kubectl config view --kubeconfig $cfg --raw", Ask),
         ("kubectl config view --raw --raw=false", Defer),
         // `--flatten` skips the redaction too.
         ("kubectl config view --flatten", Ask),
-        ("kubectl get --context \"$ctx\" --raw /api", Ask),
+        (r#"kubectl get --context "$ctx" --raw /api"#, Ask),
         // An empty `--raw` leaves the ordinary output, whose format is unknown here.
-        ("kubectl get secret x -o \"$fmt\" --raw=''", Ask),
+        (r#"kubectl get secret x -o "$fmt" --raw=''"#, Ask),
         // cobra hands options before the verb to the command too.
-        ("kubectl --output \"$fmt\" get secret x", Ask),
+        (r#"kubectl --output "$fmt" get secret x"#, Ask),
         // An empty `--raw` is an ordinary read, so one of unknown text may be.
-        ("kubectl get pods --raw \"$route\"", Ask),
+        (r#"kubectl get pods --raw "$route""#, Ask),
         ("kubectl get secret,cm x -o yaml", Ask),
         ("kubectl get secret x --template '{{.data}}'", Ask),
         ("kubectl get secrets", Defer),
@@ -4745,7 +4782,7 @@ fn kubectl_named_kubeconfig() -> Result<()> {
             Unknown,
             true,
         ),
-        ("kubectl get pods --kubeconfig \"$cfg\"", Unknown, true),
+        (r#"kubectl get pods --kubeconfig "$cfg""#, Unknown, true),
         // `-n` takes `--kubeconfig`, and `--watch` is an option of `get`.
         ("kubectl get pods -n --kubeconfig", Allow, false),
         ("kubectl get pods -n ns --watch", Allow, false),
@@ -4775,8 +4812,8 @@ fn kubectl_named_kubeconfig() -> Result<()> {
         ),
         // kubectl looks for `--kuberc=` in every word before `--`, values included, so a word
         // of unknown text may name a kuberc, which can choose the kubeconfig.
-        ("kubectl get pods -n \"$ns\"", Unknown, true),
-        ("kubectl logs \"deployment/$app\" --tail=50", Unknown, true),
+        (r#"kubectl get pods -n "$ns""#, Unknown, true),
+        (r#"kubectl logs "deployment/$app" --tail=50"#, Unknown, true),
         ("kubectl --kuberc ./x get pods", Unknown, true),
         ("kubectl get pods --kuberc=./x", Unknown, true),
         ("kubectl get pods -l app=--kuberc=./x", Unknown, true),
@@ -4859,8 +4896,8 @@ fn tmux_default_server() -> Result<()> {
         ("tmux -L default kill-server", Deny),
         // A unique prefix names its command.
         ("tmux -NLdefault -- kill-ser", Deny),
-        ("tmux display-message ready \\; kill-server", Unknown),
-        ("tmux \"$x\" kill-server", Unknown),
+        (r"tmux display-message ready \; kill-server", Unknown),
+        (r#"tmux "$x" kill-server"#, Unknown),
         ("tmux -L agent-fix kill-server", Defer),
         // A label attached as unknown text starts with `agent-`, while `-L"$label"` may be
         // `-L` alone, taking `kill-server` as its label.
@@ -4871,13 +4908,13 @@ fn tmux_default_server() -> Result<()> {
         ("tmux ls", Defer),
         // A command that runs other tmux commands, or types into a pane, is opaque, while a
         // shell command is read.
-        ("tmux send-keys -t x \"$cmd\" Enter", Unknown),
+        (r#"tmux send-keys -t x "$cmd" Enter"#, Unknown),
         ("tmux run-shell 'tmux kill-server'", Deny),
         ("tmux source-file /tmp/x.conf", Unknown),
         ("tmux if-shell true kill-server", Unknown),
-        ("tmux -L agent-x \"$subcommand\"", Unknown),
+        (r#"tmux -L agent-x "$subcommand""#, Unknown),
         (
-            "tmux -L agent-x display-message ready \\; run-shell 'tmux kill-server'",
+            r"tmux -L agent-x display-message ready \; run-shell 'tmux kill-server'",
             Deny,
         ),
     ] {
@@ -4892,7 +4929,8 @@ fn tmux_default_server() -> Result<()> {
 
 /// A policy that denies `git clean`, deleting `kept` and reading `~/note.txt`, asks on `sudo`,
 /// and allows `cargo build` and tmux, for the launchers of #163.
-const LAUNCHERS: &str = r#"
+const LAUNCHERS: &str = indoc! {r#"
+
     [settings]
     programs = ["/usr/bin/*"]
 
@@ -4931,7 +4969,7 @@ const LAUNCHERS: &str = r#"
     access = "read"
     when = "inside(notes)"
     then = "deny"
-"#;
+"#};
 
 /// Asserts what each command gets under [`LAUNCHERS`] with a rule that asks before a write or
 /// delete outside the workspace.
@@ -4964,7 +5002,7 @@ fn screen_commands_keep_two_words() -> Result<()> {
         policy,
         &[
             ("screen -dm true x", Allow),
-            ("screen -dm true \"$extra\"", Allow),
+            (r#"screen -dm true "$extra""#, Allow),
             ("screen -dm true $extra", Unknown),
         ],
     )
@@ -5187,7 +5225,7 @@ fn launchers_run_their_command() -> Result<()> {
 #[gtest]
 fn unread_launches_are_unknown() -> Result<()> {
     assert_launched(&[
-        ("tmux -L agent-x new-window \"$cmd\"", Unknown),
+        (r#"tmux -L agent-x new-window "$cmd""#, Unknown),
         ("tmux send-keys -t x 'git clean -fd' Enter", Unknown),
         ("tmux -L agent-x paste-buffer -t x", Unknown),
         ("tmux -L agent-x run-shell -C 'kill-server'", Unknown),
@@ -5214,7 +5252,7 @@ fn unread_launches_are_unknown() -> Result<()> {
             "tmux -L agent-x if-shell -F 'git clean -fd' 'display-message x'",
             Unknown,
         ),
-        ("tmux -L agent-x kill-session -t \"$name\"", Unknown),
+        (r#"tmux -L agent-x kill-session -t "$name""#, Unknown),
         ("tmux -L agent-x -C attach", Unknown),
         (
             "tmux -L agent-x set-hook -g session-created 'kill-server'",
@@ -5229,9 +5267,9 @@ fn unread_launches_are_unknown() -> Result<()> {
         // runs is unknown.
         ("tmux -L agent-x new-window ls", Unknown),
         ("tmux -L agent-x new-window ls -la", Unknown),
-        ("cat \"$HOME/note.txt\"", Deny),
+        (r#"cat "$HOME/note.txt""#, Deny),
         (
-            "tmux -L agent-x run-shell 'cat \"$HOME/note.txt\"'",
+            r#"tmux -L agent-x run-shell 'cat "$HOME/note.txt"'"#,
             Unknown,
         ),
         ("tmux -L agent-x run-shell 'cat /h/note.txt'", Deny),
@@ -5253,20 +5291,20 @@ fn unread_launches_are_unknown() -> Result<()> {
         ("screen -dDm git clean -fd", Unknown),
         // An expansion may give none or several words, which moves the command.
         ("screen -dmS $name cat a", Unknown),
-        ("screen -dmS \"$name\" cat a", Allow),
+        (r#"screen -dmS "$name" cat a"#, Allow),
         ("screen -dmSS x git clean -fd", Unknown),
         ("screen -S build", Unknown),
         ("screen -dm build", Unknown),
         ("screen -dm", Unknown),
         ("script -q /dev/null", Unknown),
         ("script -q /dev/null -- cargo build", Unknown),
-        ("flock /tmp/l \"$x\"", Unknown),
+        (r#"flock /tmp/l "$x""#, Unknown),
         ("flock $lock 'git clean -fd'", Unknown),
         // flock refuses more than one word after `-c`.
         ("flock /tmp/l -c 'git clean -fd' x", Defer),
         ("flock -c 'cargo build' /tmp/l", Unknown),
         ("micromux exec -- cargo build", Unknown),
-        ("micromux \"$x\" -- git clean -fd", Unknown),
+        (r#"micromux "$x" -- git clean -fd"#, Unknown),
     ])
 }
 
@@ -5279,7 +5317,7 @@ fn unread_launches_stay_unknown_under_a_broad_allow() -> Result<()> {
         LAUNCHERS,
         &[
             ("tmux -L agent-x kill-session -t x", Allow),
-            ("tmux -L agent-x kill-session -t \"$name\"", Unknown),
+            (r#"tmux -L agent-x kill-session -t "$name""#, Unknown),
             (
                 "tmux -L agent-x display-message '#(git clean -fd)'",
                 Unknown,
@@ -5287,7 +5325,7 @@ fn unread_launches_stay_unknown_under_a_broad_allow() -> Result<()> {
             ("tmux -L agent-x display-message '#{E:@x}'", Unknown),
             ("tmux -L agent-x display-message '#{T:@x}'", Unknown),
             ("tmux -L agent-x display-message '#{session_name}'", Allow),
-            ("tmux -L agent-x new-window \"$cmd\"", Unknown),
+            (r#"tmux -L agent-x new-window "$cmd""#, Unknown),
             ("tmux -L agent-x display-message '#{q;E:@x}'", Unknown),
             (
                 "tmux -L agent-x display-message '#{b;q:session_name}'",
@@ -5304,7 +5342,7 @@ fn unread_launches_stay_unknown_under_a_broad_allow() -> Result<()> {
             ),
             ("tmux -L agent-x display-message '#{}'", Unknown),
             // A config file other than the user's runs what it holds.
-            ("tmux -f \"$cfg\" start-server", Unknown),
+            (r#"tmux -f "$cfg" start-server"#, Unknown),
             ("tmux -f ./other.conf start-server", Unknown),
             ("tmux -L agent-x display-panes 'kill-server'", Unknown),
             // A pane or job runs with the server's environment, which the walk does not know.
@@ -5315,7 +5353,7 @@ fn unread_launches_stay_unknown_under_a_broad_allow() -> Result<()> {
             ("systemd-run --user cargo build", Unknown),
             ("flock $lock 'git clean -fd'", Unknown),
             ("micromux serve", Defer),
-            ("micromux \"$x\" -- git clean -fd", Unknown),
+            (r#"micromux "$x" -- git clean -fd"#, Unknown),
             ("micromux exec --bogus git clean -fd", Unknown),
             ("script -qc 'cargo build' -- log", Unknown),
         ],
@@ -5352,7 +5390,7 @@ fn user_shell_code_reads_as_every_shell() -> Result<()> {
     "#};
     let scenario = |shell: Option<&str>, examples: &str| {
         let environment = shell.map_or_else(String::new, |shell| {
-            format!("environment = {{ SHELL = \"{shell}\" }}")
+            format!(r#"environment = {{ SHELL = "{shell}" }}"#)
         });
         formatdoc! {r#"
             [[scenario]]
@@ -5461,17 +5499,17 @@ fn options_before_the_subcommand() -> Result<()> {
         ("codex -m model exec x", Ask),
         ("codex --version", Allow),
         // `"$m"` is one word, which `-m` takes; `$m` may be none or several.
-        ("codex -m \"$m\" exec x", Ask),
+        (r#"codex -m "$m" exec x"#, Ask),
         ("codex -m $m exec x", Unknown),
-        ("codex -m \"$(cat f)\" exec x", Ask),
-        ("codex -m \"${m%.x}\" exec x", Ask),
-        ("codex -m \"x$m\" exec x", Ask),
+        (r#"codex -m "$(cat f)" exec x"#, Ask),
+        (r#"codex -m "${m%.x}" exec x"#, Ask),
+        (r#"codex -m "x$m" exec x"#, Ask),
         // `"$@"`, every element of an array, and an indirect name can each be several words,
         // and an unquoted pattern character can glob.
-        ("codex -m \"$@\" exec x", Unknown),
-        ("codex -m \"${a[@]}\" exec x", Unknown),
-        ("codex -m \"${!m}\" exec x", Unknown),
-        ("codex -m \"$m\"* exec x", Unknown),
+        (r#"codex -m "$@" exec x"#, Unknown),
+        (r#"codex -m "${a[@]}" exec x"#, Unknown),
+        (r#"codex -m "${!m}" exec x"#, Unknown),
+        (r#"codex -m "$m"* exec x"#, Unknown),
         ("agentmux --json start x", Ask),
         // Only the exact argument list `start --help` is excused.
         ("agentmux start --help", Defer),
@@ -5692,7 +5730,7 @@ fn models_read_their_own_options() -> Result<()> {
         ("git branch -f topic", Ask),
         ("git branch -D topic --list", Ask),
         // `"$@"` may be no operand or several, which decides whether git creates a branch.
-        ("git branch -fv -- \"$@\"", Ask),
+        (r#"git branch -fv -- "$@""#, Ask),
     ] {
         expect_that!(
             outcome(&options.decide_example(command)),
@@ -5774,7 +5812,13 @@ fn explain_says_why() -> Result<()> {
     let allowed = explain("ls; ls /w")?;
     expect_that!(
         allowed,
-        starts_with("allow\n\nbash and zsh:\n  ls\n    runs /usr/bin/ls\n")
+        starts_with(indoc! {"
+            allow
+
+            bash and zsh:
+              ls
+                runs /usr/bin/ls
+        "})
     );
     expect_that!(
         allowed,
@@ -5782,7 +5826,10 @@ fn explain_says_why() -> Result<()> {
     );
     expect_that!(
         explain("ls | tail -3")?,
-        starts_with("harness\n  no rule allows `tail -3`\n")
+        starts_with(indoc! {"
+            harness
+              no rule allows `tail -3`
+        "})
     );
     let asked = explain("cat .env")?;
     expect_that!(asked, starts_with("ask\n"));
@@ -5887,7 +5934,7 @@ fn triggers_say_what_matched() -> Result<()> {
     "#})?;
     for (command, triggers) in [
         ("git -C /w push --force", vec!["git push"]),
-        ("eval \"$x\"", vec!["eval"]),
+        (r#"eval "$x""#, vec!["eval"]),
         ("echo hi > /etc/hosts", vec!["write /etc/hosts"]),
         ("echo hi > /w/hosts", vec!["write /w/hosts -> /etc/hosts"]),
         (
@@ -5960,7 +6007,7 @@ fn options_give_values_and_lists() -> Result<()> {
         ("tmux -L default kill-server", Decision::AlwaysDeny),
         ("tmux -L agent-x kill-server", Decision::Allow),
         ("tmux -S /tmp/s kill-server", Decision::Allow),
-        ("tmux -L \"$l\" kill-server", Decision::AskUser),
+        (r#"tmux -L "$l" kill-server"#, Decision::AskUser),
         // An unknown word may hold the label and the command, so the deny may apply, and the
         // allow does not.
         ("tmux -L $words", Decision::LetHarnessDecide),
@@ -5973,8 +6020,8 @@ fn options_give_values_and_lists() -> Result<()> {
         // git's global options are part of the call.
         ("git -C . branch --list", Decision::LetHarnessDecide),
         // An option placed before a word that may be `--` stays given.
-        ("git add -p \"$f\"", Decision::AlwaysDeny),
-        ("git add \"$f\" -p", Decision::AskUser),
+        (r#"git add -p "$f""#, Decision::AlwaysDeny),
+        (r#"git add "$f" -p"#, Decision::AskUser),
         ("mytool --output /etc/x", Decision::AlwaysDeny),
         ("mytool --output /tmp/x", Decision::LetHarnessDecide),
         ("mytool --mystery --output /etc/x", Decision::AskUser),
@@ -6064,13 +6111,13 @@ fn unknown_asks_only_for_named_commands() -> Result<()> {
         then = "ask"
     "#})?;
     for (command, expected) in [
-        ("git push origin \"$branch\" $FLAGS", Ask),
+        (r#"git push origin "$branch" $FLAGS"#, Ask),
         // tar has no model, so `-cf` may hold `-z`.
         ("tar -cf x.tar src", Ask),
-        ("gh api \"$endpoint\"", Unknown),
+        (r#"gh api "$endpoint""#, Unknown),
         // `$flags` may be `-c` and the next word code, so whether it runs dynamic code is unknown.
-        ("bash \"$flags\"", Unknown),
-        ("cat \"$f\"", Unknown),
+        (r#"bash "$flags""#, Unknown),
+        (r#"cat "$f""#, Unknown),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
@@ -6084,24 +6131,23 @@ fn unknown_asks_only_for_named_commands() -> Result<()> {
 /// An example gets the rule's answer, which an allow gives only to a trusted program.
 #[gtest]
 fn examples_see_the_trust_in_programs() -> Result<()> {
-    let policy = Policy::parse(
-        r#"
-        [settings]
-        programs = ["/usr/bin/*"]
+    let policy = Policy::parse(indoc! {r#"
 
-        [fixture]
-        executables = ["/usr/bin/ls"]
+            [settings]
+            programs = ["/usr/bin/*"]
 
-        [[rule]]
-        command = "ls"
-        then = "allow"
-        examples = [
-          { command = "ls", expect = "allow" },
-          { command = "./ls", expect = "allow" },
-          { command = "cat x", expect = "harness" },
-        ]
-        "#,
-    )?;
+            [fixture]
+            executables = ["/usr/bin/ls"]
+
+            [[rule]]
+            command = "ls"
+            then = "allow"
+            examples = [
+              { command = "ls", expect = "allow" },
+              { command = "./ls", expect = "allow" },
+              { command = "cat x", expect = "harness" },
+            ]
+        "#})?;
     let failures: Vec<Option<String>> = policy
         .check_examples()
         .into_iter()
@@ -6114,19 +6160,18 @@ fn examples_see_the_trust_in_programs() -> Result<()> {
 /// Examples catch a rule that does not decide what it claims.
 #[gtest]
 fn broken_examples_are_reported() -> Result<()> {
-    let policy = Policy::parse(
-        r#"
-        [[rule]]
-        command = "git push"
-        when = "git.force"
-        then = "deny"
-        examples = [
-          { command = "git push origin main", expect = "deny" },
-          { command = "git push $FLAGS", expect = "ask" },
-          { command = "git push -f", expect = "harness" },
-        ]
-        "#,
-    )?;
+    let policy = Policy::parse(indoc! {r#"
+
+            [[rule]]
+            command = "git push"
+            when = "git.force"
+            then = "deny"
+            examples = [
+              { command = "git push origin main", expect = "deny" },
+              { command = "git push $FLAGS", expect = "ask" },
+              { command = "git push -f", expect = "harness" },
+            ]
+        "#})?;
     let failures: Vec<Option<String>> = policy
         .check_examples()
         .into_iter()
@@ -6143,19 +6188,18 @@ fn broken_examples_are_reported() -> Result<()> {
 /// it has one; an example that asks only because hellnah cannot tell reaches neither.
 #[gtest]
 fn every_branch_needs_an_example() -> Result<()> {
-    let policy = Policy::parse(
-        r#"
-        [settings]
-        programs = ["/usr/bin/*"]
+    let policy = Policy::parse(indoc! {r#"
 
-        [[rule]]
-        command = "gh api"
-        when = "read_only"
-        then = "allow"
-        else = "ask"
-        examples = [{ command = "gh api \"$endpoint\"", expect = "ask" }]
-        "#,
-    )?;
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [[rule]]
+            command = "gh api"
+            when = "read_only"
+            then = "allow"
+            else = "ask"
+            examples = [{ command = "gh api \"$endpoint\"", expect = "ask" }]
+        "#})?;
     let failures = policy.check_examples();
     expect_that!(
         failures
@@ -6170,7 +6214,7 @@ fn every_branch_needs_an_example() -> Result<()> {
     // A branch no example reaches names no call.
     expect_that!(
         failures.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        each(not(contains_substring("\"\"")))
+        each(not(contains_substring(r#""""#)))
     );
     Ok(())
 }
@@ -6190,36 +6234,84 @@ fn settings_are_checked_as_the_policy_loads() -> Result<()> {
         (
             &[
                 ("a", "[settings]\n"),
-                ("b", "[settings.codex]\nmode = \"answer\"\n"),
+                (
+                    "b",
+                    indoc! {r#"
+                    [settings.codex]
+                    mode = "answer"
+                "#},
+                ),
             ][..],
             "are given in a too",
         ),
         (
-            &[("a", "[settings.cursor]\nmode = \"answer\"\n")][..],
+            &[(
+                "a",
+                indoc! {r#"
+                [settings.cursor]
+                mode = "answer"
+            "#},
+            )][..],
             "unknown field",
         ),
         (
-            &[("a", "[settings.pi]\nmode = \"quiet\"\n")][..],
+            &[(
+                "a",
+                indoc! {r#"
+                [settings.pi]
+                mode = "quiet"
+            "#},
+            )][..],
             "unknown variant",
         ),
         (
-            &[("a", "[settings]\nlog = \"logs/x.jsonl\"\n")][..],
+            &[(
+                "a",
+                indoc! {r#"
+                [settings]
+                log = "logs/x.jsonl"
+            "#},
+            )][..],
             "must be absolute",
         ),
         (
-            &[("a", "[settings]\nlog = \"~/hellnah/x.toml\"\n")][..],
+            &[(
+                "a",
+                indoc! {r#"
+                [settings]
+                log = "~/hellnah/x.toml"
+            "#},
+            )][..],
             "must not be a `*.toml`",
         ),
         (
-            &[("a", "[settings.agy]\nmode = \"log_only\"\n")][..],
+            &[(
+                "a",
+                indoc! {r#"
+                [settings.agy]
+                mode = "log_only"
+            "#},
+            )][..],
             "needs a `log` file",
         ),
         (
-            &[("a", "[settings.claude]\napprove_escalations = false\n")][..],
+            &[(
+                "a",
+                indoc! {"
+                [settings.claude]
+                approve_escalations = false
+            "},
+            )][..],
             "unknown field",
         ),
         (
-            &[("a", "[locations]\nprograms = [\"/usr/bin/*\"]\n")][..],
+            &[(
+                "a",
+                indoc! {r#"
+                [locations]
+                programs = ["/usr/bin/*"]
+            "#},
+            )][..],
             "move it to `programs` under [settings]",
         ),
     ] {
@@ -6358,13 +6450,13 @@ fn read_only_allows_only_readers() -> Result<()> {
         // `-v` before the subcommand is no option of the subcommand's.
         ("git remote -v show -n origin", Defer),
         (
-            "git remote get-url \"$(git config --get branch.feature.remote)\"",
+            r#"git remote get-url "$(git config --get branch.feature.remote)""#,
             Allow,
         ),
         ("git remote show", Allow),
         ("git remote show origin", Defer),
         ("git remote --help", Defer),
-        ("git remote show \"$r\" -n", Unknown),
+        (r#"git remote show "$r" -n"#, Unknown),
         ("git remote set-url origin /w/b", Defer),
         ("git branch --sort=-committerdate", Allow),
         ("git branch --sort=signature", Defer),
@@ -6451,7 +6543,7 @@ fn git_message_is_the_whole_message() -> Result<()> {
             // exactly the message the second rule names.
             ("git commit -m 'feat: x' -m body", Ask),
             ("git commit -m 'feat: x  ' -m '' -m body", Ask),
-            ("git commit -m $'\\nfeat: x\\n\\n\\n' -m body", Ask),
+            (r"git commit -m $'\nfeat: x\n\n\n' -m body", Ask),
             ("git tag -a v1 -m 'feat: x' -m body", Ask),
             ("git tag v1 -m 'Co-authored-by: Codex'", Deny),
             ("git commit --amend -m 'fix: y'", Defer),
@@ -6475,14 +6567,26 @@ fn git_message_is_the_whole_message() -> Result<()> {
             ("git commit -F link", Deny),
             ("git tag -a v1 -F credited", Deny),
             // A heredoc on stdin, and one in a substitution, arrive as text.
-            ("git commit -F - <<'EOF'\nCo-authored-by: Codex\nEOF", Deny),
             (
-                "git commit -m \"$(cat <<'EOF'\nfeat: x\n\nCo-authored-by: Claude <c@x>\nEOF\n)\"",
+                indoc! {"
+                git commit -F - <<'EOF'
+                Co-authored-by: Codex
+                EOF"},
+                Deny,
+            ),
+            (
+                indoc! {r#"
+                    git commit -m "$(cat <<'EOF'
+                    feat: x
+
+                    Co-authored-by: Claude <c@x>
+                    EOF
+                    )""#},
                 Deny,
             ),
             // A part hellnah cannot read
-            ("git commit -m \"$msg\"", Ask),
-            ("git commit -m 'fix: y' -m \"$(date)\"", Ask),
+            (r#"git commit -m "$msg""#, Ask),
+            (r#"git commit -m 'fix: y' -m "$(date)""#, Ask),
             ("git commit -F -", Ask),
             ("git commit -F ''", Ask),
             ("git commit $flags -m 'fix: y'", Ask),
@@ -6491,11 +6595,17 @@ fn git_message_is_the_whole_message() -> Result<()> {
             ("git commit -F big", Ask),
             // git reads the pathspecs from stdin first.
             (
-                "git commit --pathspec-from-file=- -F - <<'EOF'\nfix: y\nEOF",
+                indoc! {"
+                    git commit --pathspec-from-file=- -F - <<'EOF'
+                    fix: y
+                    EOF"},
                 Ask,
             ),
             (
-                "git commit --pathspec-from-file=list -F - <<'EOF'\nfix: y\nEOF",
+                indoc! {"
+                    git commit --pathspec-from-file=list -F - <<'EOF'
+                    fix: y
+                    EOF"},
                 Defer,
             ),
             // A program changes only the files its words name (ADR 20, X1).
@@ -6507,7 +6617,7 @@ fn git_message_is_the_whole_message() -> Result<()> {
             ("git commit -F plain | tee commit.log", Defer),
             ("git commit -F plain & git switch preview", Defer),
             // A file the same command writes first.
-            ("printf 'fix: y\\n' > plain; git commit -F plain", Ask),
+            (r"printf 'fix: y\n' > plain; git commit -F plain", Ask),
             ("echo x >> plain && git commit -F plain", Ask),
             ("mv credited plain && git commit -F plain", Ask),
             ("printf x > plain | git commit -F plain", Ask),
@@ -6642,18 +6752,28 @@ fn gh_fields_are_whole() -> Result<()> {
             ("gh pr create -t x -F clean", Defer),
             ("gh issue comment 5 --body-file token", Deny),
             ("gh release create v1 -t v1 --notes-file clean", Defer),
-            ("gh pr comment 5 -F - <<'EOF'\nghp_abcdefgh\nEOF", Deny),
             (
-                "gh pr create -t x -b \"$(cat <<'EOF'\nsee ghp_abcdefgh\nEOF\n)\"",
+                indoc! {"
+                gh pr comment 5 -F - <<'EOF'
+                ghp_abcdefgh
+                EOF"},
+                Deny,
+            ),
+            (
+                indoc! {r#"
+                    gh pr create -t x -b "$(cat <<'EOF'
+                    see ghp_abcdefgh
+                    EOF
+                    )""#},
                 Deny,
             ),
             // An edit publishes nothing of a field it leaves alone.
             ("gh pr edit 5 -b fine", Defer),
             ("gh issue edit 5 -t 'fix: y'", Defer),
             ("gh pr edit 5 --add-label x", Defer),
-            ("gh pr edit 5 -t fine -b \"$body\"", Ask),
+            (r#"gh pr edit 5 -t fine -b "$body""#, Ask),
             // A part hellnah cannot read
-            ("gh pr create -t x -b \"$body\"", Ask),
+            (r#"gh pr create -t x -b "$body""#, Ask),
             ("gh pr create $flags -t x -b fine", Ask),
             ("gh pr create -t x --body-file -", Ask),
             ("gh pr create -t x -F missing", Ask),

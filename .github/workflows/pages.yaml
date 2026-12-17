@@ -53,9 +53,7 @@ jobs:
             # The README's diagram is drawn from the site's data; a change to one without the
             # other fails here.
             - name: Check the README's decision diagram
-              run: |
-                  task docs:diagram
-                  git diff --exit-code -- docs/screenshots
+              run: task docs:diagram:check
             # A pull request only checks that the site builds, so it needs no Pages settings.
             - name: Configure Pages
               if: github.event_name != 'pull_request'

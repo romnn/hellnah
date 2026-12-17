@@ -140,7 +140,18 @@ mod tests {
     #[test]
     fn strips_space_as_git_does() {
         assert_eq!(strip_space("a"), "a\n");
-        assert_eq!(strip_space("\n\na  \t\r\n\n\n\nb\n\n"), "a\n\nb\n");
+        assert_eq!(
+            // The input is the whitespace git strips, which only escapes show.
+            // ast-grep-ignore: rust-multiline-string-needs-indoc
+            strip_space("\n\na  \t\r\n\n\n\nb\n\n"),
+            indoc::indoc! {"
+                a
+
+                b
+            "}
+        );
+        // A tab and a line of spaces, which only escapes show.
+        // ast-grep-ignore: rust-multiline-string-needs-indoc
         assert_eq!(strip_space("  a\n \n\tb"), "  a\n\n\tb\n");
         assert_eq!(strip_space("a\x0b\n"), "a\x0b\n");
         assert_eq!(strip_space(" \n"), "");

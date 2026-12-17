@@ -191,7 +191,7 @@ pub(crate) fn timeout(text: &str) -> Result<Duration, String> {
     };
     match parsed {
         None => Err(format!(
-            "`timeout` is {text:?}; write it in milliseconds or seconds, such as \"200ms\" or \"1s\""
+            r#"`timeout` is {text:?}; write it in milliseconds or seconds, such as "200ms" or "1s""#
         )),
         Some(timeout) if timeout.is_zero() => {
             Err("`timeout` is zero, which leaves the check no time to answer".to_owned())
@@ -412,17 +412,17 @@ mod tests {
         let sh = |text: &str| script(text, SECONDS);
         assert_eq!(sh(r#"grep -q '"version":1' && echo no"#), Ok(Truth::No));
         assert_eq!(sh("pwd | grep -qx / && echo yes"), Ok(Truth::Yes));
-        assert_eq!(sh("printf 'yes\\r\\n'"), Ok(Truth::Yes));
+        assert_eq!(sh(r"printf 'yes\r\n'"), Ok(Truth::Yes));
         assert_eq!(sh("printf yes"), Ok(Truth::Yes));
-        for wrong in ["echo Yes", "printf 'yes\\nno\\n'", "true"] {
+        for wrong in ["echo Yes", r"printf 'yes\nno\n'", "true"] {
             assert!(sh(wrong).is_err(), "{wrong}");
         }
         // A check may print as much as it likes on stderr, and a failure quotes the end.
         assert_eq!(
-            sh("head -c 100000 /dev/zero | tr '\\0' x >&2; echo no"),
+            sh(r"head -c 100000 /dev/zero | tr '\0' x >&2; echo no"),
             Ok(Truth::No)
         );
-        let crash = sh("head -c 100000 /dev/zero | tr '\\0' x >&2; echo last >&2; exit 1");
+        let crash = sh(r"head -c 100000 /dev/zero | tr '\0' x >&2; echo last >&2; exit 1");
         let crash = crash.unwrap_err();
         assert!(crash.ends_with("xlast") && crash.len() < 700, "{crash}");
         let missing = check(&["./missing-check"], Path::new("/nonexistent"));

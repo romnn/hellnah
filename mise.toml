@@ -6,6 +6,8 @@ lockfile_platforms = ["linux-x64", "macos-arm64", "windows-x64"]
 # Developer tools
 task = "latest"
 typos = "latest"
+# ast-grep runs in the lint tasks with the shared rule packs below.
+ast-grep = "latest"
 # actionlint runs locally only, so CI never installs it.
 actionlint = "latest"
 # romnn's tools opt out of the global 24-hour release delay, which guards third-party releases.
@@ -34,3 +36,10 @@ uv = "latest"
 # Editor support (editors/tree-sitter): tree-sitter checks that the queries inject every `when`
 # as CEL, with uv running the check.
 tree-sitter = "latest"
+
+[tools."github:romnn/ast-grep-rules"]
+version = "latest"
+minimum_release_age = "0"
+# Copies the named packs into .ast-grep/shared on every `mise install` and `mise upgrade`.
+postinstall.when = "always"
+postinstall.run = 'sh "$MISE_TOOL_INSTALL_PATH/install" rust typescript'

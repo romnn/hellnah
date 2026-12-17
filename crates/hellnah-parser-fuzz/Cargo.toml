@@ -13,6 +13,7 @@ publish = false
 brush-parser.workspace = true
 clap = { version = "4", features = ["derive"] }
 color-eyre = "0.6"
+indoc = "2"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 toml = "1.2.3"

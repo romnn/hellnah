@@ -274,7 +274,7 @@ mod tests {
             .map(|word| {
                 if word == "$x" {
                     Arg::unknown()
-                } else if word == "\"$y\"" {
+                } else if word == r#""$y""# {
                     Arg::Unknown {
                         prefix: String::new(),
                         one_word: true,
@@ -322,7 +322,7 @@ mod tests {
         );
         assert_eq!(words("docker -H h compose up", "compose down"), Truth::No);
         assert_eq!(words("codex -m $x exec", "exec"), Truth::Unknown);
-        assert_eq!(words("codex -m \"$y\" exec", "exec"), Truth::Yes);
+        assert_eq!(words(r#"codex -m "$y" exec"#, "exec"), Truth::Yes);
         assert_eq!(words("codex -- exec", "exec"), Truth::Unknown);
         assert_eq!(words("docker compose rm -f x", "compose rm"), Truth::Yes);
         assert_eq!(

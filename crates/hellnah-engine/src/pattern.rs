@@ -433,8 +433,8 @@ mod tests {
         assert!(glob("[]a]").matches("]", false));
         assert!(glob("[a").matches("[a", false));
         assert!(glob(".env.*").matches(".env.local", false));
-        assert!(glob("\\*").matches("*", false));
-        assert!(!glob("\\*").matches("x", false));
+        assert!(glob(r"\*").matches("*", false));
+        assert!(!glob(r"\*").matches("x", false));
         assert_eq!(glob("plain").literal().as_deref(), Some("plain"));
     }
 
@@ -445,9 +445,9 @@ mod tests {
             "[[:alpha:]]",
             "[[=a=]]",
             "[[.a.]]",
-            "[a\\]]",
+            r"[a\]]",
             "[z-a]",
-            "[a-\\z]",
+            r"[a-\z]",
         ] {
             assert_eq!(Glob::parse(text), None, "{text}");
         }
@@ -494,7 +494,7 @@ mod tests {
         for (text, dots) in [
             ("/./release/**", Some(".")),
             ("/a/../b/**", Some("..")),
-            ("/srv/\\./shared/**", Some(".")),
+            (r"/srv/\./shared/**", Some(".")),
             ("/a/.env/**", None),
             ("/a/..b", None),
         ] {

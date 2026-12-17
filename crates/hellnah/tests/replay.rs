@@ -24,23 +24,24 @@ use indoc::formatdoc;
 
 /// Rules whose unknown match tells what was unknown: a path in no location, or an effect of
 /// unknown kind, which matches every kind.
-const PROBES: &str = r#"
-[let]
-nowhere = ["/nonexistent-replay-probe/**"]
-everywhere = ["/**"]
+const PROBES: &str = indoc::indoc! {r#"
 
-[[rule]]
-access = ["read", "write", "delete", "execute", "list"]
-when = "inside(nowhere)"
-then = "ask"
-reason = "path"
+    [let]
+    nowhere = ["/nonexistent-replay-probe/**"]
+    everywhere = ["/**"]
 
-[[rule]]
-access = "list"
-when = "inside(everywhere)"
-then = "ask"
-reason = "kind"
-"#;
+    [[rule]]
+    access = ["read", "write", "delete", "execute", "list"]
+    when = "inside(nowhere)"
+    then = "ask"
+    reason = "path"
+
+    [[rule]]
+    access = "list"
+    when = "inside(everywhere)"
+    then = "ask"
+    reason = "kind"
+"#};
 
 /// How the engine words a reason for opaque code, and for a rule that matched as unknown.
 const OPAQUE: &str = "part of the command cannot be analyzed: ";
@@ -327,7 +328,7 @@ fn calls<'a>(roots: impl Iterator<Item = &'a Path>) -> Result<Vec<Call>, Box<dyn
     for file in files {
         let mut workspace: Option<String> = None;
         for line in std::fs::read_to_string(&file)?.lines() {
-            if workspace.is_some() && !line.contains("\"Bash\"") {
+            if workspace.is_some() && !line.contains(r#""Bash""#) {
                 continue;
             }
             let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {

@@ -503,13 +503,13 @@ mod tests {
             "s/a/b/g",
             "1,5p",
             "/x/d",
-            "$!N;s/\\n/ /",
-            ":x;N;$!bx;s/\\n/ /g",
+            r"$!N;s/\n/ /",
+            r":x;N;$!bx;s/\n/ /g",
             "0,/re/{s/[/]/x/2g;p}",
             "1~2 ! p # comment",
             "y/abc/xyz/",
             "1a w text, not a command",
-            "\\,a/b,Ip",
+            r"\,a/b,Ip",
             "q5",
         ] {
             assert_eq!(
@@ -524,7 +524,12 @@ mod tests {
     #[test]
     fn names_files() {
         assert_eq!(
-            read_script("w out; p\nr in", false),
+            read_script(
+                indoc::indoc! {"
+                w out; p
+                r in"},
+                false
+            ),
             Some(files(&["in"], &["out; p"]))
         );
         assert_eq!(
@@ -543,10 +548,18 @@ mod tests {
         // BSD sed has no `e`, and a backslash in a bracket does not escape its `]`.
         assert_eq!(read_script("example.txt", true), Some(stopped(&[], &[])));
         assert_eq!(
-            read_script("s/[x\\]/y/w out", false),
+            read_script(r"s/[x\]/y/w out", false),
             Some(files(&[], &["out"]))
         );
-        assert_eq!(read_script("w out\nf", false), Some(stopped(&[], &["out"])));
+        assert_eq!(
+            read_script(
+                indoc::indoc! {"
+            w out
+            f"},
+                false
+            ),
+            Some(stopped(&[], &["out"]))
+        );
         assert_eq!(read_script("s/a/b", false), Some(stopped(&[], &[])));
     }
 }

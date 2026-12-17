@@ -529,7 +529,7 @@ pub fn reference(program: Option<&str>) -> Vec<Reference> {
         .iter()
         .map(|&(name, _, kind)| {
             let providers = if name == models::READ_ONLY {
-                "a \"*\" rule, and a rule on a program hellnah has a model for"
+                r#"a "*" rule, and a rule on a program hellnah has a model for"#
             } else {
                 "every call"
             };

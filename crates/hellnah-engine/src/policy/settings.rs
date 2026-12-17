@@ -99,7 +99,7 @@ impl Settings {
             && let Some((name, _)) = harnesses.iter().find(|(_, mode)| *mode == Mode::LogOnly)
         {
             return Err(format!(
-                "{name}.mode = \"log_only\" needs a `log` file to write to"
+                r#"{name}.mode = "log_only" needs a `log` file to write to"#
             ));
         }
         Ok(())

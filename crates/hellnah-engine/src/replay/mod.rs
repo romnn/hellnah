@@ -6,8 +6,9 @@
 //! Inside, it lays out the case's files, records the engine's predictions against that real
 //! filesystem, runs the command under `strace`, and compares what happened with what was
 //! predicted.
-//! A command never runs on the host, and the host test runs only with `HELLNAH_EFFECTS=1`, as
-//! `task test:effects` sets it, so a plain test run starts no container.
+//! A command never runs on the host, and the host test runs only in nextest's `integration` and
+//! `ci` profiles, as `task test:integration` runs it, so neither `task test` nor plain
+//! `cargo test` starts a container.
 #![cfg(target_os = "linux")]
 
 mod cases;
@@ -15,11 +16,10 @@ mod compare;
 mod container;
 mod observe;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::process::{Command, Output};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cases::Replay;
@@ -100,31 +100,45 @@ enum Outcome {
     Ran(Option<Counts>),
 }
 
-/// Replays every case in each of its dialects, each in a fresh container, and fails on any
-/// effect the engine did not predict or any observation that broke.
-#[test]
-fn replayed_effects_were_predicted() {
-    if std::env::var_os("HELLNAH_EFFECTS").is_none() {
-        eprintln!("skipped: the effect replay needs docker; `task test:effects` runs it");
-        return;
+/// The replay itself, which needs docker and minutes, so only nextest's `integration` and `ci`
+/// profiles run it.
+mod integration_tests {
+    use std::collections::BTreeSet;
+    use std::process::Command;
+
+    use super::{CORPUS, IMAGE, cases, in_parallel, launch, run, summarize};
+
+    /// Replays every case in each of its dialects, each in a fresh container, and fails on any
+    /// effect the engine did not predict or any observation that broke.
+    #[test]
+    fn replayed_effects_were_predicted() {
+        // Plain `cargo test` knows no nextest profile, so the replay leaves it alone and runs only
+        // under nextest, whose default profile filters it out.
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!(
+                "skipped: the effect replay runs under nextest; `task test:integration` runs it"
+            );
+            return;
+        }
+        let context = concat!(env!("CARGO_MANIFEST_DIR"), "/replay");
+        let build = run(Command::new("docker").args(["build", "--quiet", "--tag", IMAGE, context]));
+        assert!(build.status.success(), "the image did not build");
+        let corpus =
+            std::fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../../policy/corpus"))
+                .unwrap();
+        let replays = cases::replays(&corpus);
+        let labels: BTreeSet<&str> = replays.iter().map(|replay| replay.label.as_str()).collect();
+        assert_eq!(labels.len(), replays.len(), "two replays share a label");
+        let mounts = [
+            format!(
+                "--volume={}:/harness:ro",
+                std::env::current_exe().unwrap().display()
+            ),
+            format!("--volume={}:{CORPUS}:ro", corpus.display()),
+        ];
+        let outcomes = in_parallel(&replays, |replay| launch(replay, &mounts));
+        summarize(&replays, &outcomes);
     }
-    let context = concat!(env!("CARGO_MANIFEST_DIR"), "/replay");
-    let build = run(Command::new("docker").args(["build", "--quiet", "--tag", IMAGE, context]));
-    assert!(build.status.success(), "the image did not build");
-    let corpus =
-        std::fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../../policy/corpus")).unwrap();
-    let replays = cases::replays(&corpus);
-    let labels: BTreeSet<&str> = replays.iter().map(|replay| replay.label.as_str()).collect();
-    assert_eq!(labels.len(), replays.len(), "two replays share a label");
-    let mounts = [
-        format!(
-            "--volume={}:/harness:ro",
-            std::env::current_exe().unwrap().display()
-        ),
-        format!("--volume={}:{CORPUS}:ro", corpus.display()),
-    ];
-    let outcomes = in_parallel(&replays, |replay| launch(replay, &mounts));
-    summarize(&replays, &outcomes);
 }
 
 /// Runs one replay in its container and reads what came of it.
@@ -162,21 +176,24 @@ fn launch(replay: &Replay, mounts: &[String]) -> Outcome {
 /// Runs `work` on every replay, a few at a time, and returns the outcomes in order.
 fn in_parallel(replays: &[Replay], work: impl Fn(&Replay) -> Outcome + Sync) -> Vec<Outcome> {
     let next = AtomicUsize::new(0);
-    let outcomes = Mutex::new(BTreeMap::new());
-    std::thread::scope(|scope| {
-        for _ in 0..WORKERS {
-            scope.spawn(|| {
-                while let Some(replay) = replays.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let outcome = work(replay);
-                    outcomes
-                        .lock()
-                        .unwrap()
-                        .insert(replay.label.clone(), outcome);
-                }
-            });
-        }
+    // Each worker keeps its own outcomes, merged once every worker is done.
+    let mut outcomes: BTreeMap<String, Outcome> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..WORKERS)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    while let Some(replay) = replays.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        done.push((replay.label.clone(), work(replay)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect()
     });
-    let mut outcomes = outcomes.into_inner().unwrap();
     replays
         .iter()
         .map(|replay| outcomes.remove(&replay.label).unwrap())
@@ -211,7 +228,13 @@ fn summarize(replays: &[Replay], outcomes: &[Outcome]) {
     for (file, (ran, skipped, counts)) in &files {
         println!("  {file}: {ran} replayed, {skipped} skipped, {counts}");
     }
-    assert!(failed.is_empty(), "failed replays:\n{}", failed.join("\n"));
+    assert!(
+        failed.is_empty(),
+        indoc::indoc! {"
+        failed replays:
+        {}"},
+        failed.join("\n")
+    );
 }
 
 /// Returns the `docker run` options that keep a replay from reaching the host: no network, no

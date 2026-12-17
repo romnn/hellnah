@@ -17,7 +17,13 @@ fn policy_with(name: &str, harness: &str, mode: &str, log: &std::path::Path) -> 
     // The header starts a line; a checkout on Windows may end lines with CRLF.
     let text = std::fs::read_to_string(default_policy())?.replacen(
         "\n[settings]",
-        &format!("\n[settings]\nlog = {:?}", log.to_str().or_fail()?),
+        &indoc::formatdoc!(
+            "
+
+            [settings]
+            log = {:?}",
+            log.to_str().or_fail()?
+        ),
         1,
     );
     if !text.contains("log = ") {
@@ -27,7 +33,13 @@ fn policy_with(name: &str, harness: &str, mode: &str, log: &std::path::Path) -> 
     std::fs::create_dir_all(path.parent().or_fail()?)?;
     std::fs::write(
         &path,
-        format!("{text}\n[settings.{harness}]\nmode = {mode:?}\n"),
+        indoc::formatdoc!(
+            "
+            {text}
+            [settings.{harness}]
+            mode = {mode:?}
+        "
+        ),
     )?;
     Ok(path)
 }
@@ -118,8 +130,13 @@ fn reads_the_policy_named_by_the_environment() -> Result<()> {
     std::fs::create_dir_all(temporary.join(".config/hellnah"))?;
     std::fs::write(
         temporary.join(".config/hellnah/policy.toml"),
-        "[[rule]]\ncommand = \"git push\"\nthen = \"ask\"\nreason = \"From home.\"\n\
-         examples = [{ command = \"git push\", expect = \"ask\" }]\n",
+        indoc! {r#"
+            [[rule]]
+            command = "git push"
+            then = "ask"
+            reason = "From home."
+            examples = [{ command = "git push", expect = "ask" }]
+        "#},
     )?;
     let named = run_with_policy_variable(&temporary, policy.as_os_str(), &[])?;
     expect_that!(named.status.code(), some(eq(0)));
@@ -144,8 +161,13 @@ fn reads_the_policy_named_by_the_environment() -> Result<()> {
     let variable = temporary.join("variable.toml");
     std::fs::write(
         &variable,
-        "[[rule]]\ncommand = \"git push\"\nthen = \"ask\"\nreason = \"From the variable.\"\n\
-         examples = [{ command = \"git push\", expect = \"ask\" }]\n",
+        indoc! {r#"
+            [[rule]]
+            command = "git push"
+            then = "ask"
+            reason = "From the variable."
+            examples = [{ command = "git push", expect = "ask" }]
+        "#},
     )?;
     let account = nix::unistd::User::from_uid(nix::unistd::getuid())?
         .or_fail()?
@@ -296,7 +318,7 @@ fn broken_policies_deny() -> Result<()> {
 fn malformed_payloads_are_denied() -> Result<()> {
     let hook = ["hook", "claude"];
     for input in [
-        "{\"hookSpecificOutput\":".to_owned(),
+        r#"{"hookSpecificOutput":"#.to_owned(),
         payload("Bash", &serde_json::json!({})),
     ] {
         let output = run(&hook, &default_policy(), &input)?;
@@ -411,11 +433,17 @@ fn replays_a_log() -> Result<()> {
     expect_that!(changed.status.code(), some(eq(1)));
     expect_that!(
         String::from_utf8_lossy(&changed.stdout),
-        contains_substring("line 1: deny -> harness: \"git push --force\"")
+        contains_substring(r#"line 1: deny -> harness: "git push --force""#)
     );
 
     let broken = directory.join("broken.toml");
-    std::fs::write(&broken, "[[rule]]\nbogus = 1\n")?;
+    std::fs::write(
+        &broken,
+        indoc! {"
+        [[rule]]
+        bogus = 1
+    "},
+    )?;
     expect_that!(replay(&broken, &log)?.status.code(), some(eq(2)));
     expect_that!(replay(&policy, &old)?.status.code(), some(eq(2)));
     expect_that!(
@@ -511,8 +539,9 @@ fn logs_instead_of_answering() -> Result<()> {
         expect_that!(std::fs::read_to_string(&log)?, eq(&text));
     }
     // Answering never reads the ids, so a repeated one of another type changes nothing.
-    let numbered = r#"{"tool_use_id": 7, "tool_use_id": {"x": 1}, "cwd": "/w",
-        "tool_name": "Bash", "tool_input": {"command": "git push --force"}}"#;
+    let numbered = indoc! {r#"
+        {"tool_use_id": 7, "tool_use_id": {"x": 1}, "cwd": "/w",
+                "tool_name": "Bash", "tool_input": {"command": "git push --force"}}"#};
     let output = run(&["hook", "claude"], &default_policy(), numbered)?;
     expect_that!(decision(&output)?, eq("deny"));
     Ok(())
@@ -526,13 +555,14 @@ fn tests_policies() -> Result<()> {
 
     let broken = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("broken-policy.toml");
     // The example is not surely a force push, so the rule asks rather than denies.
-    let text = r#"
+    let text = indoc! {r#"
+
         [[rule]]
         command = "git push"
         when = "git.force"
         then = "deny"
         examples = [{ command = "git push origin main", expect = "deny" }]
-    "#;
+    "#};
     std::fs::write(&broken, text)?;
     let failed = run(&["test"], &broken, "")?;
     expect_that!(failed.status.code(), some(eq(1)));
@@ -653,7 +683,7 @@ fn tests_the_corpus() -> Result<()> {
     expect_that!(
         report,
         contains_substring(
-            "reads.toml:6: the read tool \"/w/README.md\": expected ask, got harness"
+            r#"reads.toml:6: the read tool "/w/README.md": expected ask, got harness"#
         )
     );
     expect_that!(report, not(contains_substring("Config")));
@@ -833,11 +863,12 @@ fn start(harness: &str) -> Result<std::process::Child> {
 #[gtest]
 fn a_hook_that_cannot_finish_denies_in_time() -> Result<()> {
     let mut child = start("claude")?;
-    // The payload never ends while this end of the pipe stays open.
-    let stdin = child.stdin.take().or_fail()?;
     let started = std::time::Instant::now();
-    let output = finish(child, std::time::Duration::from_secs(15))?;
-    drop(stdin);
+    let output = {
+        // The payload never ends while this end of the pipe stays open.
+        let _stdin = child.stdin.take().or_fail()?;
+        finish(child, std::time::Duration::from_secs(15))?
+    };
     // The OpenCode and pi shims, the shortest to wait, give up after 10 seconds.
     expect_that!(started.elapsed().as_secs(), lt(9));
     expect_that!(output.status.code(), some(eq(0)));
@@ -897,8 +928,8 @@ impl Seeded {
     fn command(&mut self) -> String {
         const WORDS: &[&str] = &[
             "echo", "cat", "rm", "-rf", "git", "push", "--force", "ls", "cd", "..", "~", "/", "x",
-            "*", "$(", ")", "`", "'", "\"", "${", "}", "|", "||", "&&", ";", "&", "\n", "(", "{",
-            "[[", "]]", "$((", "))", ">", ">>", "<", "2>&1", "<<EOF\n", "EOF", "\\", "eval",
+            "*", "$(", ")", "`", "'", r#"""#, "${", "}", "|", "||", "&&", ";", "&", "\n", "(", "{",
+            "[[", "]]", "$((", "))", ">", ">>", "<", "2>&1", "<<EOF\n", "EOF", r"\", "eval",
             "bash", "-c", "sh", "sudo", "env", "for", "in", "do", "done", "if", "then", "fi",
             "case", "esac", "<(", ">(", "$", "#", "!", "=", "x=1", "\u{0}", "é", "\t",
         ];
@@ -974,7 +1005,7 @@ fn every_payload_gets_an_answer_in_time() -> Result<()> {
         let (payload, broken) = match seeded.below(4) {
             0 => (
                 (0..seeded.below(64))
-                    .map(|_| seeded.pick(&["{", "\"", "x", "\u{0}", "]"]))
+                    .map(|_| seeded.pick(&["{", r#"""#, "x", "\u{0}", "]"]))
                     .collect(),
                 true,
             ),
@@ -1086,11 +1117,11 @@ fn logs_while_answering() -> Result<()> {
     )?;
     expect_that!(
         String::from_utf8_lossy(&output.stdout).into_owned(),
-        contains_substring("\"permissionDecision\":\"deny\"")
+        contains_substring(r#""permissionDecision":"deny""#)
     );
     expect_that!(
         std::fs::read_to_string(&log)?,
-        contains_substring("\"decision\":\"deny\"")
+        contains_substring(r#""decision":"deny""#)
     );
     Ok(())
 }
@@ -1123,10 +1154,24 @@ fn a_broken_rule_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
     let text = std::fs::read_to_string(&policy)?;
     // An answer the engine does not know, and a rule without the subject every rule needs.
     for rule in [
-        "command = \"git\"\nthen = \"nope\"\nreason = \"x\"",
-        "then = \"deny\"\nreason = \"x\"",
+        indoc! {r#"
+            command = "git"
+            then = "nope"
+            reason = "x""#},
+        indoc! {r#"
+            then = "deny"
+            reason = "x""#},
     ] {
-        std::fs::write(&policy, format!("{text}\n[[rule]]\n{rule}\n"))?;
+        std::fs::write(
+            &policy,
+            indoc::formatdoc!(
+                "
+            {text}
+            [[rule]]
+            {rule}
+        "
+            ),
+        )?;
         let output = run(&["hook", "claude"], &policy, &bash_payload("git status"))?;
         expect_that!(output.status.code(), some(eq(0)));
         expect_that!(output.stdout, is_empty());
@@ -1152,10 +1197,11 @@ fn a_hang_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    // The payload never ends, so the decision waits for it until the deadline.
-    let stdin = child.stdin.take().or_fail()?;
-    let output = finish(child, std::time::Duration::from_secs(9))?;
-    drop(stdin);
+    let output = {
+        // The payload never ends, so the decision waits for it until the deadline.
+        let _stdin = child.stdin.take().or_fail()?;
+        finish(child, std::time::Duration::from_secs(9))?
+    };
     expect_that!(output.status.code(), some(eq(0)));
     expect_that!(output.stdout, is_empty());
     Ok(())
@@ -1168,7 +1214,13 @@ fn the_policy_is_never_the_log() -> Result<()> {
     std::fs::create_dir_all(policy.parent().or_fail()?)?;
     let text = std::fs::read_to_string(default_policy())?.replacen(
         "\n[settings]",
-        &format!("\n[settings]\nlog = {:?}", policy.to_str().or_fail()?),
+        &indoc::formatdoc!(
+            "
+
+            [settings]
+            log = {:?}",
+            policy.to_str().or_fail()?
+        ),
         1,
     );
     std::fs::write(&policy, &text)?;
@@ -1200,7 +1252,13 @@ fn a_policy_directory_file_is_never_the_log() -> Result<()> {
     std::os::unix::fs::symlink(&rules, &log)?;
     let text = std::fs::read_to_string(default_policy())?.replacen(
         "\n[settings]",
-        &format!("\n[settings]\nlog = {:?}", log.to_str().or_fail()?),
+        &indoc::formatdoc!(
+            "
+
+            [settings]
+            log = {:?}",
+            log.to_str().or_fail()?
+        ),
         1,
     );
     std::fs::write(&rules, &text)?;
@@ -1227,10 +1285,18 @@ fn approves_codex_escalations_when_asked() -> Result<()> {
         let path = directory.join(format!("{name}.toml"));
         std::fs::write(
             &path,
-            format!(
-                "[settings]\nprograms = [\"/usr/bin/*\"]\n[settings.codex]\napprove_escalations = \
-                 {approve}\n\n[[rule]]\ncommand = \"true\"\nthen = \"allow\"\nexamples = \
-                 [{{ command = \"true\", expect = \"allow\" }}]\n"
+            indoc::formatdoc!(
+                r#"
+                    [settings]
+                    programs = ["/usr/bin/*"]
+                    [settings.codex]
+                    approve_escalations = {approve}
+
+                    [[rule]]
+                    command = "true"
+                    then = "allow"
+                    examples = [{{ command = "true", expect = "allow" }}]
+                "#
             ),
         )?;
         Ok(path)
@@ -1264,7 +1330,13 @@ fn approves_codex_escalations_when_asked() -> Result<()> {
     expect_that!(output.stdout, is_empty());
     // A policy that does not load denies an escalation as it denies any call.
     let broken = directory.join("broken-escalations.toml");
-    std::fs::write(&broken, "[[rule]]\ncommand = \"true\"\n")?;
+    std::fs::write(
+        &broken,
+        indoc! {r#"
+        [[rule]]
+        command = "true"
+    "#},
+    )?;
     let output = run(&["hook", "codex"], &broken, &payload("PermissionRequest"))?;
     expect_that!(output.status.code(), some(eq(2)));
     expect_that!(output.stdout, is_empty());
@@ -1297,6 +1369,11 @@ fn a_check_runs_beside_its_policy_file() -> Result<()> {
         .current_dir(&root)
         .output()?;
     let text = String::from_utf8(output.stdout)?;
-    expect_that!(text, starts_with("deny\n  [git push] The check said yes."));
+    expect_that!(
+        text,
+        starts_with(indoc! {"
+        deny
+          [git push] The check said yes."})
+    );
     Ok(())
 }
