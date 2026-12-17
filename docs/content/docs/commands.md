@@ -236,9 +236,11 @@ directory whose `.git` is not there yet, with no option but `-q`, `-b`, `--objec
 hold remotes. A clone in the same command gives its checkout the remote it names the source,
 `origin` or the one `-o` names. Either needs that no earlier step in the command may have changed
 what git reports of a repository, such as a `git config --global` or any write, holds for the
-directory the checkout is in, and lasts until a later step but a commit may change it, so `git init -q -b main && git add . && git commit -qm base &&
-git checkout -qb feature` has `[]` on each call after the init, while a `git remote add` or any write
-before the checkout leaves it unknown.
+directory the checkout is in, and lasts until a later step may change it. A commit, and a write in
+the checkout outside its `.git`, do not, so `git init -q -b main && printf 'x\n' > a.rs &&
+git add . && git commit -qm base && git checkout -qb feature` has `[]` on each call after the init,
+while a `git remote add`, or a write to the checkout's `.git` or outside the checkout, leaves it
+unknown.
 
 A policy can then leave identities in throwaway repositories to the harness:
 
