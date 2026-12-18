@@ -68,8 +68,8 @@ One JSON object per call of a tool `hellnah` reads:
   because it had no answer within 5 seconds, so the hook denied the call, or in log-only mode let it
   go on. `stage` is the last step the decision finished within those 5 seconds, `null` for none, and
   `ms` when it reached each step, in milliseconds since the hook started: `started`, `settings`,
-  `payload`, `call`, `policy` and `decided`. The line is written when the decision ends, up to 15
-  seconds after the hook started, and its `decision` is still what `hellnah` decided, so `replay`
+  `payload`, `call`, `policy` and `decided`. The line is written when the decision ends, at most 15
+  seconds after it started, and its `decision` is still what `hellnah` decided, so `replay`
   reads it like any other.
 
 A hook that the harness stops while it writes, such as one past the 10 seconds the OpenCode plugin
