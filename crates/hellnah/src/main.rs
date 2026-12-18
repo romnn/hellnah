@@ -208,6 +208,17 @@ fn main() -> ExitCode {
             decide: Some(started),
             ..
         } => {
+            // The hook does not stop a decision it gave up on, which logs what it got to and
+            // then ends; this bounds one that never would, from before anything it looks up.
+            let lifetime = u64::try_from(LIFETIME.as_millis()).unwrap_or(u64::MAX);
+            let left = (*started + lifetime).saturating_sub(now_ms());
+            let watchdog = std::thread::Builder::new().spawn(move || {
+                std::thread::sleep(Duration::from_millis(left));
+                std::process::exit(i32::from(BLOCKED));
+            });
+            if watchdog.is_err() {
+                return ExitCode::from(BLOCKED);
+            }
             let steps = Steps::new(*started);
             // The checks' time starts with the hook, so finding the policy and loading it
             // cannot push them past the hook's own deadline.
@@ -783,15 +794,6 @@ fn hook(
 ) -> ExitCode {
     // A panic is reported once, below, instead of by the default hook.
     std::panic::set_hook(Box::new(|_| {}));
-    // The hook does not stop a decision it gave up on, which logs what it got to and then
-    // ends; this bounds one that never would.
-    let watchdog = std::thread::Builder::new().spawn(|| {
-        std::thread::sleep(LIFETIME);
-        std::process::exit(i32::from(BLOCKED));
-    });
-    if watchdog.is_err() {
-        return ExitCode::from(BLOCKED);
-    }
     let files = parsed(path);
     steps.mark("settings");
     let settings = files.as_ref().ok().map(|files| files.settings().clone());
@@ -998,8 +1000,8 @@ fn answer(harness: Harness, told: Told) -> Option<String> {
 /// the OpenCode and pi shims.
 const DEADLINE: Duration = Duration::from_secs(5);
 
-/// How long a decision runs at most: three times the hook's deadline, so that one the hook gave
-/// up on can still log what it got to.
+/// How long a decision runs at most from the hook's start: three times the hook's deadline, so
+/// that one the hook gave up on can still log what it got to.
 const LIFETIME: Duration = Duration::from_secs(15);
 
 /// The byte the hook sends the decision once it answered from the decision's outcome.
@@ -1021,6 +1023,10 @@ const TOO_SLOW: &str = "did not decide within 5 seconds; the call is blocked. A 
 /// the hook did not wait for, and ends. A failure before the mode arrives is a deny.
 fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
     let deadline = std::time::Instant::now() + DEADLINE;
+    let started = now_ms();
+    // A decision that outlives this process must not hold the harness's pipes, which Windows
+    // would hand it with every other handle this process may pass on.
+    keep_standard_handles();
     let mut command = std::process::Command::new(match std::env::current_exe() {
         Ok(program) => program,
         Err(err) => return fail(harness, false, &format!("cannot find itself: {err}")),
@@ -1036,7 +1042,7 @@ fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
     }
     command.arg("hook").arg(harness.name());
     let spawned = command
-        .arg(format!("--decide={}", now_ms()))
+        .arg(format!("--decide={started}"))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -1064,7 +1070,7 @@ fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
         Ok(line) => line.as_deref().and_then(printed_mode),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return too_slow(harness, false),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            return ended(harness, false, &mut child, deadline);
+            return ended(harness, false, &mut child);
         }
     };
     let Some(mode) = mode else {
@@ -1075,7 +1081,7 @@ fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
         Ok(line) => line.as_deref().and_then(printed_outcome),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return too_slow(harness, log_only),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            return ended(harness, log_only, &mut child, deadline);
+            return ended(harness, log_only, &mut child);
         }
     };
     let answered = match outcome {
@@ -1090,31 +1096,57 @@ fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
         None => return fail(harness, log_only, "gave a verdict the hook cannot read"),
     };
     taken.send(()).ok();
-    // The decision logs the call and ends; what it reports, such as a log it could not write,
-    // passes on as far as stderr takes it.
-    if matches!(next(), Err(std::sync::mpsc::RecvTimeoutError::Disconnected))
-        && let Ok(Ok(report)) = report.join()
-    {
-        std::io::stderr().write_all(&report).ok();
+    // The decision logs the call and ends, closing its pipes as it exits; what it reports, such
+    // as a log it could not write, passes on as far as stderr takes it.
+    if matches!(next(), Err(std::sync::mpsc::RecvTimeoutError::Disconnected)) {
+        child.wait().ok();
+        if let Ok(Ok(report)) = report.join() {
+            std::io::stderr().write_all(&report).ok();
+        }
     }
     answered
 }
 
-/// Answers a call whose decision ended before its outcome: with how it ended, once it has
-/// ended within the deadline.
-fn ended(
-    harness: Harness,
-    log_only: bool,
-    child: &mut std::process::Child,
-    deadline: std::time::Instant,
-) -> ExitCode {
-    while std::time::Instant::now() < deadline {
-        if let Ok(Some(status)) = child.try_wait() {
-            return fail(harness, log_only, &format!("failed: {status}"));
+/// Answers a call whose decision closed its output, so ended, before its outcome: with how it
+/// ended.
+fn ended(harness: Harness, log_only: bool, child: &mut std::process::Child) -> ExitCode {
+    let ended = child.wait().map_or_else(
+        |err| format!("cannot tell how: {err}"),
+        |status| status.to_string(),
+    );
+    fail(harness, log_only, &format!("failed: {ended}"))
+}
+
+/// Stops the handles this process got for its standard streams from passing to the processes
+/// it starts, which Windows does with every handle that allows it, as a harness's pipes do; a
+/// child given its own pipes needs none of them. Elsewhere a child gets only the descriptors it
+/// is given.
+fn keep_standard_handles() {
+    cfg_select! {
+        windows => {
+            use std::os::windows::io::{AsHandle as _, AsRawHandle as _};
+            let handles = [
+                std::io::stdin().as_handle().as_raw_handle(),
+                std::io::stdout().as_handle().as_raw_handle(),
+                std::io::stderr().as_handle().as_raw_handle(),
+            ];
+            for handle in handles {
+                // A handle that is missing or cannot change stays as it is, which only lets a
+                // decision that outlives the hook hold it.
+                #[expect(unsafe_code, reason = "std has no stable way to clear a handle's inheritance")]
+                // SAFETY: the handle is this process's own standard handle, which stays open,
+                // and the call changes only its flags.
+                let _changed = unsafe {
+                    windows_sys::Win32::Foundation::SetHandleInformation(
+                        handle,
+                        windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT,
+                        0,
+                    )
+                };
+            }
         }
-        std::thread::sleep(Duration::from_millis(5));
+        _ => {}
     }
-    too_slow(harness, log_only)
 }
 
 /// Answers a call whose decision did not give its outcome within the deadline.
@@ -1138,23 +1170,22 @@ fn relay(
     std::thread::Builder::new().spawn(move || {
         let mut input = input;
         let mut payload = Vec::new();
-        if std::io::stdin()
+        let read = std::io::stdin()
             .take(MAX_PAYLOAD_BYTES + 1)
-            .read_to_end(&mut payload)
-            .is_err()
-        {
-            return;
-        }
+            .read_to_end(&mut payload);
         let length = u64::try_from(payload.len()).unwrap_or(u64::MAX);
         let body: &[u8] = if length > MAX_PAYLOAD_BYTES {
             &[]
         } else {
             &payload
         };
-        if input.write_all(&length.to_le_bytes()).is_err() || input.write_all(body).is_err() {
-            return;
-        }
-        if taken.recv().is_ok() {
+        let sent = read.is_ok()
+            && input
+                .write_all(&length.to_le_bytes())
+                .and_then(|()| input.write_all(body))
+                .is_ok();
+        drop(payload);
+        if sent && taken.recv().is_ok() {
             input.write_all(&[TAKEN]).ok();
         }
     })?;
@@ -1743,8 +1774,8 @@ fn stdout_handle() -> std::io::Result<std::os::windows::io::OwnedHandle> {
 mod tests {
     use super::{
         Asked, Call, Context, Decided, Decision, Environment, MAX_PAYLOAD_BYTES, MAX_REASONS_BYTES,
-        MAX_VERDICT_BYTES, Mode, Outcome, Reason, Steps, TOO_SLOW, Told, Verdict, bounded,
-        log_line, printed_mode, printed_outcome, printed_told, read_payload,
+        MAX_VERDICT_BYTES, Mode, Outcome, Reason, Steps, Told, Verdict, bounded, log_line,
+        printed_mode, printed_outcome, printed_told, read_payload,
     };
 
     /// The log reads a call's ids from its raw payload, and records a non-string id as null.
@@ -1987,15 +2018,6 @@ mod tests {
             serde_json::from_str(&log_line(&failed, 0, Some(&late)).unwrap()).unwrap();
         assert_eq!(line["error"], "broken");
         assert_eq!(line["timeout"]["stage"], "settings");
-    }
-
-    /// A call that took too long is blocked with the deadline and the likely cause, without
-    /// asking for the command.
-    #[test]
-    fn says_what_a_timeout_means() {
-        assert!(TOO_SLOW.contains("within 5 seconds"));
-        assert!(TOO_SLOW.contains("short of memory"));
-        assert!(!TOO_SLOW.contains("Report the command"));
     }
 
     /// An answer starts with what the deciding rules matched, then the first of their reasons,

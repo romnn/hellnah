@@ -846,10 +846,10 @@ fn finish(mut child: std::process::Child, limit: std::time::Duration) -> Result<
 }
 
 /// Starts `hellnah hook HARNESS` with the default policy, in a session whose project is `/w`.
-fn start(harness: &str) -> Result<std::process::Child> {
+fn start(harness: &str, policy: &std::path::Path) -> Result<std::process::Child> {
     Ok(Command::new(env!("CARGO_BIN_EXE_hellnah"))
         .args(["hook", harness, "--policy"])
-        .arg(default_policy())
+        .arg(policy)
         .env("HOME", "/h")
         .env("CLAUDE_PROJECT_DIR", "/w")
         .stdin(Stdio::piped())
@@ -866,14 +866,7 @@ fn start(harness: &str) -> Result<std::process::Child> {
 fn a_hook_that_cannot_finish_denies_in_time() -> Result<()> {
     let log = fresh_log("timeout/endless.jsonl")?;
     let policy = policy_with("endless", "claude", "answer", &log)?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
-        .args(["hook", "claude", "--policy"])
-        .arg(&policy)
-        .env("HOME", "/h")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let mut child = start("claude", &policy)?;
     let started = std::time::Instant::now();
     let output = {
         // The payload never ends while this end of the pipe stays open.
@@ -890,6 +883,7 @@ fn a_hook_that_cannot_finish_denies_in_time() -> Result<()> {
         answer,
         contains_substring("did not decide within 5 seconds")
     );
+    expect_that!(answer, contains_substring("short of memory"));
     expect_that!(answer, not(contains_substring("Report the command")));
     let line = only_line(&log)?;
     expect_that!(line.get("decision"), none());
@@ -910,11 +904,10 @@ fn fresh_log(name: &str) -> Result<PathBuf> {
 /// Returns the one line a log holds, once a decision that runs on has written it.
 fn only_line(log: &std::path::Path) -> Result<serde_json::Value> {
     let started = std::time::Instant::now();
-    while !log.exists() && started.elapsed() < std::time::Duration::from_secs(20) {
+    let whole = || std::fs::read_to_string(log).is_ok_and(|text| text.ends_with('\n'));
+    while !whole() && started.elapsed() < std::time::Duration::from_secs(20) {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    // A second line, if any, would follow at once.
-    std::thread::sleep(std::time::Duration::from_millis(500));
     let text = std::fs::read_to_string(log)?;
     let lines: Vec<&str> = text.lines().collect();
     verify_that!(lines.len(), eq(1))?;
@@ -963,7 +956,7 @@ fn a_late_decision_logs_what_it_decided() -> Result<()> {
 /// A payload too long to read safely is denied before it is parsed.
 #[gtest]
 fn an_oversized_payload_is_denied() -> Result<()> {
-    let mut child = start("claude")?;
+    let mut child = start("claude", &default_policy())?;
     let mut stdin = child.stdin.take().or_fail()?;
     // The hook stops reading at its limit, so the rest of the write may fail.
     let writer = std::thread::spawn(move || {
@@ -1068,7 +1061,7 @@ fn answered(harness: &str, output: &Output) -> Result<Option<String>> {
 #[gtest]
 fn every_payload_gets_an_answer_in_time() -> Result<()> {
     for harness in ["claude", "codex", "agy", "opencode", "pi"] {
-        let mut child = start(harness)?;
+        let mut child = start(harness, &default_policy())?;
         let call = shell_call(harness, "git push --force").to_string();
         child.stdin.take().or_fail()?.write_all(call.as_bytes())?;
         let output = finish(child, std::time::Duration::from_secs(15))?;
@@ -1095,7 +1088,7 @@ fn every_payload_gets_an_answer_in_time() -> Result<()> {
             }
             _ => (call, false),
         };
-        let mut child = start(harness)?;
+        let mut child = start(harness, &default_policy())?;
         child
             .stdin
             .take()
@@ -1269,14 +1262,7 @@ fn a_broken_rule_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
 fn a_hang_in_log_only_mode_lets_the_call_go_on() -> Result<()> {
     let log = fresh_log("log-only/hang.jsonl")?;
     let policy = policy_with("hang", "claude", "log_only", &log)?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hellnah"))
-        .args(["hook", "claude", "--policy"])
-        .arg(&policy)
-        .env("HOME", "/h")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let mut child = start("claude", &policy)?;
     let output = {
         // The payload never ends, so the decision waits for it until the deadline.
         let _stdin = child.stdin.take().or_fail()?;
