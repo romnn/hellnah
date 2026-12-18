@@ -210,10 +210,8 @@ fn main() -> ExitCode {
         } => {
             // The hook does not stop a decision it gave up on, which logs what it got to and
             // then ends; this bounds one that never would, from before anything it looks up.
-            let lifetime = u64::try_from(LIFETIME.as_millis()).unwrap_or(u64::MAX);
-            let left = (*started + lifetime).saturating_sub(now_ms());
-            let watchdog = std::thread::Builder::new().spawn(move || {
-                std::thread::sleep(Duration::from_millis(left));
+            let watchdog = std::thread::Builder::new().spawn(|| {
+                std::thread::sleep(LIFETIME);
                 std::process::exit(i32::from(BLOCKED));
             });
             if watchdog.is_err() {
@@ -1000,8 +998,8 @@ fn answer(harness: Harness, told: Told) -> Option<String> {
 /// the OpenCode and pi shims.
 const DEADLINE: Duration = Duration::from_secs(5);
 
-/// How long a decision runs at most from the hook's start: three times the hook's deadline, so
-/// that one the hook gave up on can still log what it got to.
+/// How long a decision runs at most: three times the hook's deadline, so that one the hook gave
+/// up on can still log what it got to.
 const LIFETIME: Duration = Duration::from_secs(15);
 
 /// The byte the hook sends the decision once it answered from the decision's outcome.
@@ -1070,7 +1068,7 @@ fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
         Ok(line) => line.as_deref().and_then(printed_mode),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return too_slow(harness, false),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            return ended(harness, false, &mut child);
+            return ended(harness, false, &mut child, deadline);
         }
     };
     let Some(mode) = mode else {
@@ -1081,7 +1079,7 @@ fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
         Ok(line) => line.as_deref().and_then(printed_outcome),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return too_slow(harness, log_only),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            return ended(harness, log_only, &mut child);
+            return ended(harness, log_only, &mut child, deadline);
         }
     };
     let answered = match outcome {
@@ -1098,23 +1096,44 @@ fn supervise(harness: Harness, policy: Option<&Path>) -> ExitCode {
     taken.send(()).ok();
     // The decision logs the call and ends, closing its pipes as it exits; what it reports, such
     // as a log it could not write, passes on as far as stderr takes it.
-    if matches!(next(), Err(std::sync::mpsc::RecvTimeoutError::Disconnected)) {
-        child.wait().ok();
-        if let Ok(Ok(report)) = report.join() {
-            std::io::stderr().write_all(&report).ok();
-        }
+    if matches!(next(), Err(std::sync::mpsc::RecvTimeoutError::Disconnected))
+        && reaped(&mut child, deadline).is_some()
+        && let Ok(Ok(report)) = report.join()
+    {
+        std::io::stderr().write_all(&report).ok();
     }
     answered
 }
 
-/// Answers a call whose decision closed its output, so ended, before its outcome: with how it
-/// ended.
-fn ended(harness: Harness, log_only: bool, child: &mut std::process::Child) -> ExitCode {
-    let ended = child.wait().map_or_else(
-        |err| format!("cannot tell how: {err}"),
-        |status| status.to_string(),
-    );
-    fail(harness, log_only, &format!("failed: {ended}"))
+/// Answers a call whose decision stopped its output before its outcome: with how it ended,
+/// once it has ended within the deadline.
+fn ended(
+    harness: Harness,
+    log_only: bool,
+    child: &mut std::process::Child,
+    deadline: std::time::Instant,
+) -> ExitCode {
+    match reaped(child, deadline) {
+        Some(status) => fail(harness, log_only, &format!("failed: {status}")),
+        None => too_slow(harness, log_only),
+    }
+}
+
+/// Waits for the decision to end, which it does as its output ends unless reading that failed,
+/// until the deadline, and returns how it ended.
+fn reaped(
+    child: &mut std::process::Child,
+    deadline: std::time::Instant,
+) -> Option<std::process::ExitStatus> {
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(status);
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Stops the handles this process got for its standard streams from passing to the processes
