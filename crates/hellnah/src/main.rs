@@ -1188,22 +1188,23 @@ fn relay(
 ) -> std::io::Result<()> {
     std::thread::Builder::new().spawn(move || {
         let mut input = input;
-        let mut payload = Vec::new();
-        let read = std::io::stdin()
-            .take(MAX_PAYLOAD_BYTES + 1)
-            .read_to_end(&mut payload);
-        let length = u64::try_from(payload.len()).unwrap_or(u64::MAX);
-        let body: &[u8] = if length > MAX_PAYLOAD_BYTES {
-            &[]
-        } else {
-            &payload
+        let sent = {
+            let mut payload = Vec::new();
+            let read = std::io::stdin()
+                .take(MAX_PAYLOAD_BYTES + 1)
+                .read_to_end(&mut payload);
+            let length = u64::try_from(payload.len()).unwrap_or(u64::MAX);
+            let body: &[u8] = if length > MAX_PAYLOAD_BYTES {
+                &[]
+            } else {
+                &payload
+            };
+            read.is_ok()
+                && input
+                    .write_all(&length.to_le_bytes())
+                    .and_then(|()| input.write_all(body))
+                    .is_ok()
         };
-        let sent = read.is_ok()
-            && input
-                .write_all(&length.to_le_bytes())
-                .and_then(|()| input.write_all(body))
-                .is_ok();
-        drop(payload);
         if sent && taken.recv().is_ok() {
             input.write_all(&[TAKEN]).ok();
         }
