@@ -210,24 +210,24 @@ url = "https://github.com/romnn/cooldown/releases/download/v0.1.5/cooldown_0.1.5
 url_api = "https://api.github.com/repos/romnn/cooldown/releases/assets/892064751"
 
 [[tools."github:romnn/illumine"]]
-version = "0.4.0"
+version = "0.4.1"
 backend = "github:romnn/illumine"
 specifiers = ["latest"]
 
 [tools."github:romnn/illumine"."platforms.linux-x64"]
-checksum = "sha256:e10c8dc1245f21eb8fba932606e1fd61fccf0342bb60b39d5fc61816677ec1c5"
-url = "https://github.com/romnn/illumine/releases/download/v0.4.0/illumine_0.4.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/romnn/illumine/releases/assets/896220534"
+checksum = "sha256:f13556ae88f2a8d96079628a553a116c405b0fc7f6cc34b1f8b3e628e978c091"
+url = "https://github.com/romnn/illumine/releases/download/v0.4.1/illumine_0.4.1_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/romnn/illumine/releases/assets/898948466"
 
 [tools."github:romnn/illumine"."platforms.macos-arm64"]
-checksum = "sha256:917ae9ade944b7e4fb1b7e472ce0ecbb0c4b0e3ad39050e86fa23e1eab08f86f"
-url = "https://github.com/romnn/illumine/releases/download/v0.4.0/illumine_0.4.0_darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/romnn/illumine/releases/assets/896220635"
+checksum = "sha256:d5559c524b8c7c5875806bbb9dbdf769a2ae27a6783629cf6a532181823fa84e"
+url = "https://github.com/romnn/illumine/releases/download/v0.4.1/illumine_0.4.1_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/romnn/illumine/releases/assets/898948347"
 
 [tools."github:romnn/illumine"."platforms.windows-x64"]
-checksum = "sha256:d327b5153c65b232c9e4591e5a67e1b08715e5decc06b91496e7d110572398a3"
-url = "https://github.com/romnn/illumine/releases/download/v0.4.0/illumine_0.4.0_windows_amd64.zip"
-url_api = "https://api.github.com/repos/romnn/illumine/releases/assets/896220643"
+checksum = "sha256:7cc4a66f90c9b04c73973eb5f04d19bbcf4d026da620b2199357356140c8aab4"
+url = "https://github.com/romnn/illumine/releases/download/v0.4.1/illumine_0.4.1_windows_amd64.zip"
+url_api = "https://api.github.com/repos/romnn/illumine/releases/assets/898948355"
 
 [[tools."github:rust-cross/cargo-zigbuild"]]
 version = "0.25.0"
@@ -350,26 +350,26 @@ url = "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0
 url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/815616739"
 
 [[tools.uv]]
-version = "0.13.16"
+version = "0.14.0"
 backend = "aqua:astral-sh/uv"
 specifiers = ["latest"]
 
 [tools.uv."platforms.linux-x64"]
-checksum = "sha256:26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.16/uv-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/888527844"
+checksum = "sha256:5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/898258101"
 provenance = "github-attestations"
 
 [tools.uv."platforms.macos-arm64"]
-checksum = "sha256:6705a3fdf9d789910aeb02bcd0b5aa865c62e7a524c5ef997599f263d98ec94c"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.16/uv-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/888527435"
+checksum = "sha256:9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/898257654"
 provenance = "github-attestations"
 
 [tools.uv."platforms.windows-x64"]
-checksum = "sha256:340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.16/uv-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/888527828"
+checksum = "sha256:4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f"
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/898258082"
 provenance = "github-attestations"
 
 [[tools.zig]]
