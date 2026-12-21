@@ -1,14 +1,15 @@
-//! Models for the package managers' queries of the local package database: `dpkg` and
-//! `dpkg-query` with a query action, and `apt-cache show`, `policy` and `depends`.
+//! Models for the package managers' queries of the local package database: `dpkg -l` and
+//! `-S`, `dpkg-query -l`, `-S` and `-W`, and `apt-cache show`, `policy` and `depends`.
 //!
 //! A query names packages and patterns, not files, and reads only the database, so it is
-//! complete with no effects. Any other action, option or word leaves the argv to the fallback,
-//! since the same programs install and remove packages, and apt's `-o` and `-c` can point it at
-//! other programs. `dpkg -l` starts a pager only when its output is a terminal, as git does.
+//! complete with no effects. `dpkg -l` starts a pager only when its output is a terminal, as git
+//! does. Any other action, option or word leaves the argv unread, since the same programs
+//! install and remove packages, and options such as dpkg's `--pre-invoke` and apt's `-o` can
+//! make them run other programs.
 
-use super::files::{HELP, VERSION, gnu, informational};
+use super::files::gnu;
 use super::options::{Opt, Takes, both};
-use super::{Behavior, fallback};
+use super::{Behavior, unread};
 use crate::execution::Arg;
 
 /// Returns the behavior of a package manager's query, or `None` when the name is not one.
@@ -26,50 +27,43 @@ pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
 /// package file.
 const DPKG: &[Opt] = &[
     both('l', "list", Takes::Nothing),
-    both('s', "status", Takes::Nothing),
-    both('L', "listfiles", Takes::Nothing),
     both('S', "search", Takes::Nothing),
-    HELP,
-    VERSION,
 ];
 
 const DPKG_QUERY: &[Opt] = &[
     both('l', "list", Takes::Nothing),
-    both('s', "status", Takes::Nothing),
-    both('L', "listfiles", Takes::Nothing),
     both('S', "search", Takes::Nothing),
     both('W', "show", Takes::Nothing),
     both('f', "showformat", Takes::Value),
-    HELP,
-    VERSION,
 ];
 
-/// The actions that query the database.
-const ACTIONS: &[&str] = &["list", "status", "listfiles", "search", "show"];
-
-/// `dpkg` or `dpkg-query` with a query action.
 fn query(args: &[Arg], options: &'static [Opt]) -> Behavior {
     match gnu(args, options) {
-        Some(parsed) if informational(&parsed) => Behavior::nothing(),
-        Some(parsed) if ACTIONS.iter().any(|action| parsed.has(action)) => Behavior::complete(),
-        Some(_) | None => fallback(args),
+        Some(parsed)
+            if ["list", "search", "show"]
+                .iter()
+                .any(|action| parsed.has(action)) =>
+        {
+            Behavior::complete()
+        }
+        Some(_) | None => unread(args),
     }
 }
 
-/// `apt-cache` with a query that reads only the local cache, and no option.
+/// `apt-cache` with a query and package names; a word with a `/` may name a package file, which
+/// apt reads.
 fn apt_cache(args: &[Arg]) -> Behavior {
-    const QUERIES: &[&str] = &["show", "policy", "depends"];
-    let queries = args
+    let query = args
         .first()
         .and_then(Arg::literal)
-        .is_some_and(|word| QUERIES.contains(&word));
+        .is_some_and(|word| matches!(word, "show" | "policy" | "depends"));
     let packages = args.iter().skip(1).all(|word| {
         word.literal()
-            .is_some_and(|word| !word.is_empty() && !word.starts_with('-'))
+            .is_some_and(|word| !word.is_empty() && !word.starts_with('-') && !word.contains('/'))
     });
-    if queries && packages {
+    if query && packages {
         Behavior::complete()
     } else {
-        fallback(args)
+        unread(args)
     }
 }

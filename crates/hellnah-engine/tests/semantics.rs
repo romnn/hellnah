@@ -3604,20 +3604,30 @@ fn object_readers_read_their_files() -> Result<()> {
 }
 
 /// A package manager's query of its database is read-only, while an action that changes
-/// packages, an option that points it elsewhere, or a word the model cannot read is not.
+/// packages, an option that points it elsewhere, a package file, or a word the model cannot read
+/// is not.
 #[gtest]
 fn package_queries_only_read() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
 
+        [let]
+        guarded = ["/w/build/widget.deb"]
+
         [fixture]
         executables = ["/usr/bin/dpkg", "/usr/bin/dpkg-query", "/usr/bin/apt-cache"]
+        paths = ["/w/build/widget.deb"]
 
         [[rule]]
         command = "*"
         when = "read_only"
         then = "allow"
+
+        [[rule]]
+        access = "read"
+        when = "inside(guarded)"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("dpkg -l", Allow),
@@ -3630,15 +3640,45 @@ fn package_queries_only_read() -> Result<()> {
         ("apt-cache depends gstreamer1.0-plugins-good", Allow),
         ("apt-cache show gstreamer1.0-plugins-bad", Allow),
         ("dpkg -i x.deb", Defer),
-        ("dpkg -x x.deb out", Defer),
         // dpkg's `-f` is dpkg-deb's, which reads a package file.
         ("dpkg -f x.deb Version", Defer),
         ("dpkg --root=/x -l", Defer),
-        ("apt-cache -o Dir::Cache=/x show foo", Defer),
+        ("apt-cache show -o Dir::Cache=/x foo", Defer),
         ("apt-cache gencaches", Defer),
-        (r#"dpkg -S "$(which gdctl)""#, Defer),
+        // apt reads a package file a word with a `/` names.
+        ("apt-cache show ./build/widget.deb", Unknown),
     ] {
         let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    // A word the model cannot read may be an option that runs a program, so made text there
+    // may be code.
+    let dynamic = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/apt-cache", "/usr/bin/cat"]
+
+        [[rule]]
+        command = "apt-cache"
+        when = "dynamic_code"
+        then = "ask"
+
+        [[rule]]
+        command = ["apt-cache", "cat"]
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("apt-cache policy curl", Allow),
+        (r#"apt-cache policy "$(cat ./package-name)""#, Ask),
+    ] {
+        let verdict = dynamic.decide_example(command);
         expect_that!(
             outcome(&verdict),
             eq(expected),

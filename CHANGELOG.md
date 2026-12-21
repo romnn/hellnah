@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Package queries are `read_only` (#327).** `dpkg -l`, `-s`, `-L` and `-S`, `dpkg-query -W`, and `apt-cache show`, `policy` and `depends` only read the package database; installs, removals and options such as `apt-cache -o` are left to the fallback.
+- **Package queries are `read_only` (#327).** `dpkg -l` and `-S`, `dpkg-query -W`, and `apt-cache show`, `policy` and `depends` of package names only read the package database; installs, removals, package files and options such as `apt-cache -o` are left unread.
 - **`eval "$(mise env -s bash)"` is no longer `dynamic_code` (#332).** A trusted `mise env -s bash` or `-s zsh` prints only variable edits, so `eval` of it alone in a quoted substitution sets unknown variables: the steps after it go to the harness instead of a `dynamic_code` rule (ADR 28).
 - **`rg` without `-L`, and `grep -r` with `--include` or `--exclude`, no longer walk through symlinks below their operands (#329).** A location rule now rules them out over a tree that holds none of its paths, as it does for a plain `grep -rn`, while a tree that holds one still keeps the call from an allow. `grep -rI` reads every file, as `grep -r` does.
 - **A search is decided over a tree of up to 4,096 names, however many patterns check it (#330).** A decision lists each directory once, for every pattern, shell reading and name, so `grep -rn x src` over 4,000 files is no longer left to the harness with a policy that has `**/` patterns.
