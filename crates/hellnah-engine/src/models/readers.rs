@@ -1,7 +1,7 @@
 //! Models for programs that only read what they name and print what they find: `nl`, `comm`,
 //! `column`, `od`, `stat`, `readlink`, `df`, the checksum programs, `file`, `realpath`, `du`,
-//! `which`, `awk` with a program the model reads, which is opaque otherwise, and `basename` and
-//! `dirname`, which read nothing.
+//! `which`, `readelf` and `nm`, `awk` with a program the model reads, which is opaque otherwise,
+//! and `basename` and `dirname`, which read nothing.
 //!
 //! GNU, BSD and uutils builds share these names but not their syntax, so each table holds only
 //! the options every build reads alike or rejects, and any other option leaves the argv to the
@@ -32,6 +32,8 @@ pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
         "du" => du(args),
         "which" => which(args),
         "awk" | "gawk" | "mawk" | "nawk" => awk(args),
+        "readelf" | "llvm-readelf" => binutils(args, READELF, None),
+        "nm" | "llvm-nm" => binutils(args, NM, Some("a.out")),
         // They print what they compute from their words.
         "basename" | "dirname" => Behavior::complete(),
         _ => return None,
@@ -209,6 +211,71 @@ const REALPATH: &[Opt] = &[
     HELP,
     VERSION,
 ];
+
+/// The options of GNU readelf that agents use, which llvm-readelf reads alike.
+const READELF: &[Opt] = &[
+    both('d', "dynamic", Takes::Nothing),
+    both('h', "file-header", Takes::Nothing),
+    both('l', "program-headers", Takes::Nothing),
+    both('n', "notes", Takes::Nothing),
+    both('r', "relocs", Takes::Nothing),
+    both('S', "section-headers", Takes::Nothing),
+    both('s', "syms", Takes::Nothing),
+    both('V', "version-info", Takes::Nothing),
+    both('W', "wide", Takes::Nothing),
+    long("dyn-syms", Takes::Nothing),
+    both('p', "string-dump", Takes::Value),
+    HELP,
+    VERSION,
+];
+
+/// The options of nm that agents use, which GNU, LLVM and macOS read alike; `--plugin`, which
+/// loads code, is not among them.
+const NM: &[Opt] = &[
+    both('A', "print-file-name", Takes::Nothing),
+    both('C', "demangle", Takes::Nothing),
+    both('D', "dynamic", Takes::Nothing),
+    long("defined-only", Takes::Nothing),
+    long("undefined-only", Takes::Nothing),
+    HELP,
+    VERSION,
+];
+
+/// `readelf` and `nm`, which read the object files they name, or `default` when they name
+/// none.
+fn binutils(args: &[Arg], options: &'static [Opt], default: Option<&str>) -> Behavior {
+    // GNU and LLVM expand a word such as `@args` into the options a file holds, even after
+    // `--`.
+    let Some(reading) = reading(args, options).filter(|_| !args.iter().any(may_name_options))
+    else {
+        return fallback(args);
+    };
+    if reading.informational {
+        return Behavior::nothing();
+    }
+    // LLVM skips an empty word and reads options after it.
+    let names_none = reading
+        .flags
+        .operands()
+        .into_iter()
+        .all(|file| file.literal() == Some(""));
+    let mut files = reading.files;
+    if let Some(default) = default
+        && names_none
+    {
+        files.push(Arg::Literal(default.to_owned()));
+    }
+    Behavior::complete().on_each(EffectKind::Read, &files, Recursion::No)
+}
+
+/// Returns whether a word may start with `@`.
+fn may_name_options(arg: &Arg) -> bool {
+    match arg {
+        Arg::Literal(text) | Arg::Below { root: text } => text.starts_with('@'),
+        Arg::Unknown { prefix, .. } => prefix.is_empty() || prefix.starts_with('@'),
+        Arg::Pipe(_) => false,
+    }
+}
 
 /// `md5sum` and the other checksum programs, which with `--check` read the files a checksum
 /// file lists, whatever they are.

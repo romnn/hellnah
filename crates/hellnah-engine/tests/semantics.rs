@@ -3429,6 +3429,71 @@ fn repository_paths_follow_the_c_directory() -> Result<()> {
     Ok(())
 }
 
+/// `readelf` and `nm` read the object files they name, or `nm` its `a.out`, and are read-only,
+/// while an option that loads code or a file of options leaves the argv to the fallback.
+#[gtest]
+fn object_readers_read_their_files() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        guarded = ["/w/x.o", "/w/a.out", "/w/-x.o"]
+
+        [fixture]
+        executables = ["/usr/bin/readelf", "/usr/bin/nm", "/usr/bin/llvm-nm"]
+        paths = ["/usr/lib/x86_64-linux-gnu/libz.so.1", "/w/x.o", "/w/a.out", "/w/-x.o"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
+
+        [[rule]]
+        access = "read"
+        when = "inside(guarded)"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("readelf -d /usr/lib/x86_64-linux-gnu/libz.so.1", Allow),
+        (
+            "nm -D --undefined-only /usr/lib/x86_64-linux-gnu/libz.so.1",
+            Allow,
+        ),
+        ("readelf -Ws --dyn-syms x.o", Ask),
+        ("llvm-nm -C x.o", Ask),
+        ("nm -- -x.o", Ask),
+        // nm reads `a.out` when it names no file.
+        ("nm -D", Ask),
+        (r#"f=; llvm-nm "$f""#, Ask),
+        (r#"f=; llvm-nm "$f" --undefined-only"#, Ask),
+        // `--plugin` loads code, and `@args` is a file of more options.
+        (
+            "nm --plugin p.so /usr/lib/x86_64-linux-gnu/libz.so.1",
+            Unknown,
+        ),
+        ("readelf -d -- @args", Defer),
+        (
+            r#"readelf -p "@$s" /usr/lib/x86_64-linux-gnu/libz.so.1"#,
+            Unknown,
+        ),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// Programs that only read what they name read it and change nothing, so a step after them
 /// is decided on the same files, while the forms that read more, write or run code are left to
 /// the fallback or are opaque.
