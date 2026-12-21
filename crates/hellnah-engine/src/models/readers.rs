@@ -253,11 +253,15 @@ fn binutils(args: &[Arg], options: &'static [Opt], default: Option<&str>) -> Beh
     if reading.informational {
         return Behavior::nothing();
     }
-    // An empty word names no file, and LLVM skips it.
+    // LLVM skips an empty word and reads options after it.
+    let names_none = reading
+        .flags
+        .operands()
+        .into_iter()
+        .all(|file| file.literal() == Some(""));
     let mut files = reading.files;
-    files.retain(|file| file.literal() != Some(""));
     if let Some(default) = default
-        && files.is_empty()
+        && names_none
     {
         files.push(Arg::Literal(default.to_owned()));
     }

@@ -3471,13 +3471,17 @@ fn object_readers_read_their_files() -> Result<()> {
         // nm reads `a.out` when it names no file.
         ("nm -D", Ask),
         (r#"f=; llvm-nm "$f""#, Ask),
+        (r#"f=; llvm-nm "$f" --undefined-only"#, Ask),
         // `--plugin` loads code, and `@args` is a file of more options.
         (
             "nm --plugin p.so /usr/lib/x86_64-linux-gnu/libz.so.1",
             Unknown,
         ),
         ("readelf -d -- @args", Defer),
-        (r#"nm -- "$f""#, Unknown),
+        (
+            r#"readelf -p "@$s" /usr/lib/x86_64-linux-gnu/libz.so.1"#,
+            Unknown,
+        ),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(
