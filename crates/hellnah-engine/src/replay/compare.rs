@@ -8,6 +8,7 @@
 use super::observe::Event;
 use crate::execution::{Effect, EffectKind, Execution, Identity, Recursion, Run};
 use crate::path::{AbsPath, Place};
+use crate::truth::Truth;
 
 /// How the predictions account for one event, from the strongest answer to the weakest.
 #[derive(Debug, PartialEq, Eq)]
@@ -136,7 +137,7 @@ fn change(effect: &Effect, kind: EffectKind, path: &AbsPath) -> Verdict {
     };
     if !reached {
         Verdict::Unpredicted
-    } else if exact && effect.kind == kind && effect.recursion != Recursion::Unknown {
+    } else if exact && effect.kind == kind && effect.recursion.reaches_below() != Truth::Unknown {
         Verdict::Exact
     } else {
         Verdict::Loose

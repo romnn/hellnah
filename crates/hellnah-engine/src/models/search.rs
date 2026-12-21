@@ -22,8 +22,8 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
 /// `grep`, which reads its files, recursively with `-r` or `-R`, hidden files included, and
 /// its pattern and exclude files.
 ///
-/// `--include`, the `--exclude` options and `-I` may skip any file below, so with them no
-/// file there is read for certain.
+/// `--include` and the `--exclude` options may skip any file below, so with them no
+/// file there is read for certain; `-r` still follows no symlink below its operands.
 /// With `POSIXLY_CORRECT` set, GNU grep's options end at the first operand.
 fn grep(invocation: &Invocation<'_>) -> Behavior {
     const OPTIONS: &[Opt] = &[
@@ -112,17 +112,15 @@ fn grep(invocation: &Invocation<'_>) -> Behavior {
 
 /// Returns what `grep` reads, given its argv as it reads it.
 fn grep_reads(parsed: &Parsed) -> Behavior {
-    let narrowed = ["include", "exclude", "exclude-from", "exclude-dir", "I"]
+    let narrowed = ["include", "exclude", "exclude-from", "exclude-dir"]
         .iter()
         .any(|name| parsed.has(name));
-    let recursion = if !parsed.has("R") && !parsed.has("r") {
-        Recursion::No
-    } else if narrowed {
-        Recursion::Unknown
-    } else if parsed.has("R") {
-        Recursion::Following
-    } else {
-        Recursion::Physical
+    let recursion = match (parsed.has("R"), parsed.has("r"), narrowed) {
+        (false, false, _) => Recursion::No,
+        (true, _, true) => Recursion::Unknown,
+        (true, _, false) => Recursion::Following,
+        (false, true, true) => Recursion::Skipping,
+        (false, true, false) => Recursion::Physical,
     };
     let operands = parsed.operands();
     // The first operand is the pattern, unless `-e` or `-f` gave one.
@@ -241,7 +239,8 @@ const RG_OPTIONS: &[Opt] = &[
 ///
 /// rg skips hidden files unless an ignore file lets it search one, as `!.env` in `.ignore`
 /// does, so a file below is read for certain only when `--hidden`, `-.` or `-uu` makes rg
-/// search hidden files and no glob, type or depth option narrows the search.
+/// search hidden files and no glob, type or depth option narrows the search. It follows a
+/// symlink below only with `-L`.
 /// `--pre` runs its command on every file searched.
 /// The last of `--files`, `--type-list` and the options that pick a kind of search, such as
 /// `--count`, sets rg's mode, so with both it may search.
@@ -300,12 +299,11 @@ fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
     ]
     .iter()
     .any(|name| parsed.has(name));
-    let recursion = if !hidden || narrowed {
-        Recursion::Unknown
-    } else if parsed.has("follow") {
-        Recursion::Following
-    } else {
-        Recursion::Physical
+    let recursion = match (parsed.has("follow"), hidden && !narrowed) {
+        (true, true) => Recursion::Following,
+        (true, false) => Recursion::Unknown,
+        (false, true) => Recursion::Physical,
+        (false, false) => Recursion::Skipping,
     };
     let mut read_files = parsed.values("file");
     read_files.extend(parsed.values("ignore-file"));
