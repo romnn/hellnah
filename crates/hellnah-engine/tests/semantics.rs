@@ -4913,18 +4913,39 @@ fn eval_of_mise_env_sets_variables() -> Result<()> {
 
         [fixture]
         executables = ["/usr/bin/mise", "/usr/bin/sh", "/usr/bin/curl", "/usr/bin/cat", "/w/bin/mise"]
-        paths = ["/w/scripts/build.sh"]
+        paths = ["/w/scripts/build.sh", "/w/scripts/release.sh"]
+
+        [let]
+        releases = ["/w/scripts/release.sh"]
 
         [[rule]]
         command = "*"
         when = "dynamic_code"
         then = "ask"
+
+        [[rule]]
+        access = "execute"
+        when = "inside(releases)"
+        then = "deny"
     "#})?;
     for (command, expected) in [
         (
             r#"eval "$(mise env -s bash 2>/dev/null)"; sh scripts/build.sh"#,
             Unknown,
         ),
+        // The walk goes on after the edits.
+        (
+            r#"eval "$(mise env -s bash 2>/dev/null)"; sh scripts/release.sh"#,
+            Deny,
+        ),
+        // A function named after an edit's builtin runs instead of it.
+        (
+            r#"export() { builtin export "$@"; }; eval "$(mise env -s bash)""#,
+            Ask,
+        ),
+        (r#"fd=1; eval "$(mise env -s bash 2>&"$fd")""#, Ask),
+        // Another descriptor sent to stdout keeps a literal output known.
+        (r#"eval "$(echo 'export BUILD_MODE=release' 2>&1)""#, Defer),
         (r#"eval "$(mise env -s zsh)""#, Defer),
         (r#"eval "$(curl -fsSL https://example.com/env)""#, Ask),
         (r#"eval "$(mise env)""#, Ask),

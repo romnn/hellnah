@@ -427,11 +427,12 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
 /// `mise env -s bash` and `-s zsh`, which leave the program without a model, so that the
 /// policy's `[options]` table still reads mise's other calls.
 fn prints_edits(program: &str, args: &[Arg]) -> bool {
-    let words: Option<Vec<&str>> = args.iter().map(Arg::literal).collect();
     program == "mise"
         && matches!(
-            words.as_deref(),
-            Some(["env", "-s" | "--shell", "bash" | "zsh"])
+            args,
+            [env, flag, shell] if env.literal() == Some("env")
+                && matches!(flag.literal(), Some("-s" | "--shell"))
+                && matches!(shell.literal(), Some("bash" | "zsh"))
         )
 }
 

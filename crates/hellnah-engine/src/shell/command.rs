@@ -38,6 +38,8 @@ pub(super) struct Redirected {
     pub(super) stdin: Option<Stream>,
     /// Whether stdout no longer reaches a pipe as the command wrote it.
     pub(super) stdout_moved: bool,
+    /// Whether another descriptor writes where stdout goes.
+    pub(super) stdout_shared: bool,
 }
 
 impl Redirected {
@@ -256,10 +258,11 @@ impl Walker<'_, '_> {
             .iter()
             .flatten()
             .any(|effect| effect.path.literal() != Some("/dev/null"));
-        let stdout = if redirected.stdout_moved || may_fail {
-            Stream::Unknown
-        } else {
-            merge_streams(streams)
+        let stdout = match merge_streams(streams) {
+            _ if redirected.stdout_moved || may_fail => Stream::Unknown,
+            // What else goes there is no edit.
+            Stream::Edits if redirected.stdout_shared => Stream::Unknown,
+            stdout => stdout,
         };
         Ran { outcomes, stdout }
     }
@@ -383,6 +386,10 @@ impl Walker<'_, '_> {
                         // `>&word` with a word that is not a number writes to that file.
                         ast::IoFileRedirectTarget::Duplicate(word) => {
                             let arg = self.single_arg(state, &word.value);
+                            // Another descriptor sent where stdout goes, as `2>&1` sends stderr,
+                            // writes there too.
+                            redirected.stdout_shared |=
+                                fd != 1 && arg.literal().is_none_or(|text| text == "1");
                             match arg.literal() {
                                 Some(text)
                                     if text == "-"
@@ -400,13 +407,6 @@ impl Walker<'_, '_> {
                             Vec::new()
                         }
                     };
-                    // Another descriptor sent where stdout goes adds to what the command writes
-                    // there, as `2>&1` does.
-                    if fd != 1
-                        && matches!(target, ast::IoFileRedirectTarget::Duplicate(word) if word.value == "1")
-                    {
-                        redirected.stdout_moved = true;
-                    }
                     // Whatever the target, the descriptor no longer carries what it did, but for
                     // stdin read from itself.
                     let itself = fd == 0
