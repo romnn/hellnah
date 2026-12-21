@@ -38,6 +38,8 @@ pub(super) struct Redirected {
     pub(super) stdin: Option<Stream>,
     /// Whether stdout no longer reaches a pipe as the command wrote it.
     pub(super) stdout_moved: bool,
+    /// Whether another descriptor writes where stdout goes.
+    pub(super) stdout_shared: bool,
 }
 
 impl Redirected {
@@ -256,10 +258,11 @@ impl Walker<'_, '_> {
             .iter()
             .flatten()
             .any(|effect| effect.path.literal() != Some("/dev/null"));
-        let stdout = if redirected.stdout_moved || may_fail {
-            Stream::Unknown
-        } else {
-            merge_streams(streams)
+        let stdout = match merge_streams(streams) {
+            _ if redirected.stdout_moved || may_fail => Stream::Unknown,
+            // What else goes there is no edit.
+            Stream::Edits if redirected.stdout_shared => Stream::Unknown,
+            stdout => stdout,
         };
         Ran { outcomes, stdout }
     }
@@ -383,6 +386,10 @@ impl Walker<'_, '_> {
                         // `>&word` with a word that is not a number writes to that file.
                         ast::IoFileRedirectTarget::Duplicate(word) => {
                             let arg = self.single_arg(state, &word.value);
+                            // Another descriptor sent where stdout goes, as `2>&1` sends stderr,
+                            // writes there too.
+                            redirected.stdout_shared |=
+                                fd != 1 && arg.literal().is_none_or(|text| text == "1");
                             match arg.literal() {
                                 Some(text)
                                     if text == "-"
@@ -961,7 +968,8 @@ impl Walker<'_, '_> {
             );
         }
         self.run_children(&mut state, behavior.children, &unplain);
-        ProgramRun::new(state, behavior.stdout, &made, known)
+        let stdout = printed(behavior.stdout, vouched && plain);
+        ProgramRun::new(state, stdout, &made, known)
     }
 
     /// Keeps the effects of a program that change what is there, and returns what is known to be
@@ -1989,6 +1997,15 @@ fn product<T: Clone>(items: Vec<Vec<Vec<T>>>) -> Option<Vec<Vec<T>>> {
         readings = next;
     }
     Some(readings)
+}
+
+/// Returns what a program prints, where edits hold only for the trusted program a model
+/// describes, run with the environment the shell started with.
+fn printed(stdout: Stream, trusted: bool) -> Stream {
+    match stdout {
+        Stream::Edits if !trusted => Stream::Unknown,
+        stdout => stdout,
+    }
 }
 
 #[cfg(test)]

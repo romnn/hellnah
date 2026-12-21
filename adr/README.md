@@ -29,3 +29,4 @@
 | [25](0025-predicted-effects-are-checked-by-replay-under-strace.md) | Predicted effects are checked by replaying the corpus under strace |
 | [26](0026-a-removal-leaves-nothing-and-a-mkdir-an-empty-directory.md) | A removal that succeeds leaves nothing, and a `mkdir` an empty directory |
 | [27](0027-the-decision-logs-the-call-the-hook-answered.md) | The decision logs the call as the hook answered it, and the hook never stops it |
+| [28](0028-eval-of-a-programs-environment-edits-sets-variables.md) | `eval` of a program's environment edits sets variables, and is no dynamic code |

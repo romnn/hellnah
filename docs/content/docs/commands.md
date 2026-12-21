@@ -30,7 +30,9 @@ Every program has two facts:
   A program without a model, a call its model does not read, such as `uv pip install` or
   `tmux send-keys`, one that runs a command its model does not spell out, such as
   `tmux run-shell`, and a file the policy does not trust in `programs` are unknown when they get
-  text the command makes.
+  text the command makes. `eval "$(mise env -s bash)"` and `-s zsh` of a trusted `mise`, alone in
+  the quotes, only set variables, so they are no dynamic code, but the steps after them run with
+  variables `hellnah` does not know and are never allowed.
 - `read_only`: the call changes nothing, on this machine or on a service, apart from bookkeeping,
   as [Allowing what only reads]({{< ref "policy.md#allowing-what-only-reads" >}}) explains. It is
   `yes` only for the forms [below](#what-only-reads), and unknown for a program without a model.

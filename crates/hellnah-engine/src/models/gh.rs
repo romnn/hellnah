@@ -295,6 +295,7 @@ fn repository_option(args: &[Arg]) -> usize {
             Arg::Unknown {
                 prefix,
                 one_word: true,
+                ..
             },
             ..,
         ] if prefix.starts_with("--repo=") || (prefix.starts_with("-R") && prefix.len() > 2) => 1,

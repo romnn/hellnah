@@ -150,6 +150,19 @@ impl Walker<'_, '_> {
                 self.emit_builtin(&state, name, args, &[], Vec::new());
                 self.cd(state, name, args)
             }
+            // Text that only sets and unsets variables, of names the walk does not know, where
+            // `export` and `unset` are the builtins.
+            "eval"
+                if matches!(self.dialect, Dialect::Bash | Dialect::Zsh)
+                    && matches!(args, [Arg::Unknown { edits: true, .. }])
+                    && ["export", "unset"].iter().all(|name| {
+                        !state.functions.contains_key(*name) && !state.aliases.contains(*name)
+                    }) =>
+            {
+                self.emit_builtin(&state, name, args, &[], Vec::new());
+                state.clobber_vars();
+                Outcomes::both(vec![state])
+            }
             "eval" => {
                 let words: Option<Vec<&str>> = args.iter().map(Arg::literal).collect();
                 match words {

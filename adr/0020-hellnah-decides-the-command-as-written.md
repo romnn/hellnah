@@ -70,7 +70,8 @@ what a program will do.
   name any path, so every path is unknown after them.
 - **G5. Text the command makes and then runs is `dynamic_code`.** hellnah follows such text
   through pipes, substitutions, variables, the environment and descriptors. Text that reaches a
-  program through a file is the run of that file, which the `execute` rules and G4 judge.
+  program through a file is the run of that file, which the `execute` rules and G4 judge. Text a
+  model shows to be only environment edits is read as edits where `eval` runs it (ADR 28).
 - **G6. A model is true to the words.** What a model reports of a call, its options, operands,
   path effects, facts, `read_only`, the text it publishes, the refs it pushes and the repository
   it requests, is what the documented program does with those words, and is unknown wherever the

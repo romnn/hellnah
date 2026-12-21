@@ -15,8 +15,13 @@ pub(crate) enum Arg {
     /// double-quoted `"$x"` always is.
     ///
     /// When `prefix` is not empty, the first of them exists and starts with it, which is
-    /// enough to recognize `--force-with-lease=$ref` as that flag.
-    Unknown { prefix: String, one_word: bool },
+    /// enough to recognize `--force-with-lease=$ref` as that flag. `edits` marks one word that
+    /// holds only [`Stream::Edits`], as `"$(mise env -s bash)"` does.
+    Unknown {
+        prefix: String,
+        one_word: bool,
+        edits: bool,
+    },
     /// One path at or below `root`, written starting with `root`, such as a match `find` passes
     /// to `-exec`.
     Below { root: String },
@@ -38,6 +43,7 @@ impl Arg {
         Self::Unknown {
             prefix: String::new(),
             one_word: false,
+            edits: false,
         }
     }
 
@@ -46,7 +52,9 @@ impl Arg {
     /// known text.
     pub(crate) fn surely_a_word(&self) -> bool {
         match self {
-            Self::Unknown { prefix, one_word } => *one_word || !prefix.is_empty(),
+            Self::Unknown {
+                prefix, one_word, ..
+            } => *one_word || !prefix.is_empty(),
             Self::Literal(_) | Self::Below { .. } | Self::Pipe(_) => true,
         }
     }
@@ -72,13 +80,19 @@ pub(crate) enum Stream {
     /// Anything the command itself makes while it runs: an earlier program's output, or an
     /// expansion.
     Produced,
+    /// Output the command makes that only sets and unsets environment variables, quoted so that
+    /// bash and zsh read it alike, as `mise env -s bash` prints.
+    Edits,
 }
 
 impl Stream {
     /// Returns the stream as text the command makes while it runs, unless its text is known.
+    ///
+    /// Only an `eval` of a substitution reads [`Self::Edits`] as edits, so a pipe carries them
+    /// as any other text.
     pub(crate) fn produced(self) -> Self {
         match self {
-            Self::Unknown => Self::Produced,
+            Self::Unknown | Self::Edits => Self::Produced,
             other => other,
         }
     }

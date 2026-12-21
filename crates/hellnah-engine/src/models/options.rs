@@ -445,6 +445,7 @@ pub(crate) fn word_gives<S: AsRef<str>>(arg: &Arg, options: &[S]) -> Truth {
         Arg::Unknown {
             prefix,
             one_word: true,
+            ..
         } if prefix
             .starts_with(|first: char| first.is_ascii_alphanumeric() || "._".contains(first)) =>
         {
@@ -533,6 +534,7 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
             Arg::Unknown {
                 prefix,
                 one_word: true,
+                ..
             } if prefix.len() > 1 && prefix.starts_with('-') && !prefix.starts_with("--") => {
                 index += short_options(syntax, prefix, true, args.get(index), &mut parsed);
             }
@@ -541,12 +543,14 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
             Arg::Unknown {
                 prefix,
                 one_word: true,
+                ..
             } if prefix.starts_with("--") && prefix.contains('=') => {
                 let body = prefix.get(2..).unwrap_or_default();
                 let (name, value) = body.split_once('=').unwrap_or((body, ""));
                 let attached = Arg::Unknown {
                     prefix: value.to_owned(),
                     one_word: true,
+                    edits: false,
                 };
                 // The option's name alone, since its value is unknown, even whether it is empty.
                 let word = format!("--{name}");
@@ -564,6 +568,7 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
             Arg::Unknown {
                 prefix,
                 one_word: true,
+                ..
             } if !prefix.is_empty() && !prefix.starts_with('-') => {
                 parsed.operand(arg, at);
                 options_ended = syntax.stop_at_operand;
@@ -728,6 +733,7 @@ fn short_options(
                     Arg::Unknown {
                         prefix: text,
                         one_word: true,
+                        edits: false,
                     }
                 } else {
                     Arg::Literal(text)
@@ -803,6 +809,7 @@ mod tests {
         let word = |prefix: &str, one_word| Arg::Unknown {
             prefix: prefix.to_owned(),
             one_word,
+            edits: false,
         };
         assert_eq!(word_gives(&word("web-", true), &["--file"]), Truth::No);
         assert_eq!(
@@ -867,6 +874,7 @@ mod tests {
         prefixed.push(Arg::Unknown {
             prefix: "main".to_owned(),
             one_word: false,
+            edits: false,
         });
         assert!(parse(&prefixed, &PUSH).uncertain());
         let mut value = words("-o");
@@ -877,6 +885,7 @@ mod tests {
         one.push(Arg::Unknown {
             prefix: String::new(),
             one_word: true,
+            edits: false,
         });
         one.extend(words("--force"));
         let parsed = parse(&one, &PUSH);
@@ -899,6 +908,7 @@ mod tests {
             vec![Arg::Unknown {
                 prefix: prefix.to_owned(),
                 one_word: true,
+                edits: false,
             }]
         };
         let parsed = parse(&tail("-uopush-"), &PUSH);
@@ -909,6 +919,7 @@ mod tests {
             vec![&Arg::Unknown {
                 prefix: "push-".to_owned(),
                 one_word: true,
+                edits: false,
             }]
         );
         assert_eq!(parsed.gives("-o"), Truth::Yes);

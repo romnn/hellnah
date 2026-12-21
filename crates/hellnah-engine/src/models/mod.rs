@@ -417,7 +417,23 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     if !reports && opaque && gets_made_text(invocation.args, invocation.stdin) {
         behavior.facts.push((DYNAMIC_CODE, Truth::Unknown));
     }
+    if prints_edits(invocation.name, invocation.args) {
+        behavior.stdout = Stream::Edits;
+    }
     behavior
+}
+
+/// Returns whether an argv prints only environment edits that bash and zsh read alike:
+/// `mise env -s bash` and `-s zsh`, which leave the program without a model, so that the
+/// policy's `[options]` table still reads mise's other calls.
+fn prints_edits(program: &str, args: &[Arg]) -> bool {
+    program == "mise"
+        && matches!(
+            args,
+            [env, flag, shell] if env.literal() == Some("env")
+                && matches!(flag.literal(), Some("-s" | "--shell"))
+                && matches!(shell.literal(), Some("bash" | "zsh"))
+        )
 }
 
 /// Returns whether a program has a model, which reads its argv instead of the policy's
