@@ -450,7 +450,7 @@ fn xargs(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("an xargs option is not modeled");
     }
     if parsed.has("help") || parsed.has("version") {
-        return super::asks_for_help(args);
+        return Behavior::nothing();
     }
     let mut command: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
     if command.is_empty() {

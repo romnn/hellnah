@@ -7013,7 +7013,6 @@ fn read_only_allows_only_readers() -> Result<()> {
         // act on them first.
         ("sort --version", Allow),
         ("rg --help", Allow),
-        ("timeout --help", Allow),
         ("wc -l a --help", Defer),
         ("rg --help -f a x", Defer),
         ("rg -f a --pcre2-version", Defer),

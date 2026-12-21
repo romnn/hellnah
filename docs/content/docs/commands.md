@@ -431,8 +431,8 @@ with `access = ["unknown"]` covers.
 `read_only` is `yes` for these forms when the model reads every option, in a pipe or a list too:
 
 - the shell builtins `true`, `false`, `:`, `test`, `[`, `pwd` and `echo`;
-- `--help` or `--version` as the only word, such as `nm --version` or `timeout --help`, of the
-  programs below, the wrappers included, but for `sed`;
+- `--help` or `--version` as the only word of a program that only reads, such as
+  `nm --version`, `stat --help` or `rg --help`;
 - `cat`, `ls`, `head`, `tail`, `cut`, `wc`, `tr`, `diff`, `jq`, `sleep`, `grep`, and the programs
   above that only read what they name, `awk` with a program it reads among them;
 - `sort` and `uniq` without an output file, and `rg` unless it runs a `--pre` command, which it
