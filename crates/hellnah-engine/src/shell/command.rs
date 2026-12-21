@@ -400,6 +400,13 @@ impl Walker<'_, '_> {
                             Vec::new()
                         }
                     };
+                    // Another descriptor sent where stdout goes adds to what the command writes
+                    // there, as `2>&1` does.
+                    if fd != 1
+                        && matches!(target, ast::IoFileRedirectTarget::Duplicate(word) if word.value == "1")
+                    {
+                        redirected.stdout_moved = true;
+                    }
                     // Whatever the target, the descriptor no longer carries what it did, but for
                     // stdin read from itself.
                     let itself = fd == 0
@@ -961,7 +968,8 @@ impl Walker<'_, '_> {
             );
         }
         self.run_children(&mut state, behavior.children, &unplain);
-        ProgramRun::new(state, behavior.stdout, &made, known)
+        let stdout = printed(behavior.stdout, vouched && plain);
+        ProgramRun::new(state, stdout, &made, known)
     }
 
     /// Keeps the effects of a program that change what is there, and returns what is known to be
@@ -1989,6 +1997,15 @@ fn product<T: Clone>(items: Vec<Vec<Vec<T>>>) -> Option<Vec<Vec<T>>> {
         readings = next;
     }
     Some(readings)
+}
+
+/// Returns what a program prints, where edits hold only for the trusted program a model
+/// describes, run with the environment the shell started with.
+fn printed(stdout: Stream, trusted: bool) -> Stream {
+    match stdout {
+        Stream::Edits if !trusted => Stream::Unknown,
+        stdout => stdout,
+    }
 }
 
 #[cfg(test)]

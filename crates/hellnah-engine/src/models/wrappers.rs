@@ -187,6 +187,7 @@ fn timeout(args: &[Arg], stdin: &Stream) -> Behavior {
         Arg::Unknown {
             prefix,
             one_word: true,
+            edits: false,
         },
         command @ ..,
     ] = args

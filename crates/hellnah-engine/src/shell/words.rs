@@ -43,12 +43,16 @@ enum Chunk {
     /// A value that is some integer, which is safe in arithmetic.
     Number,
     /// A value that is unknown; `stays` when it can neither split nor vanish, as a quoted
-    /// scalar expansion such as `"$x"` or `"$(cmd)"`.
-    Unknown { stays: bool },
+    /// scalar expansion such as `"$x"` or `"$(cmd)"`, and `edits` when it is a quoted
+    /// substitution of [`Stream::Edits`].
+    Unknown { stays: bool, edits: bool },
 }
 
 /// An unknown value that may split into several words or vanish.
-const UNKNOWN: Chunk = Chunk::Unknown { stays: false };
+const UNKNOWN: Chunk = Chunk::Unknown {
+    stays: false,
+    edits: false,
+};
 
 /// Returns whether text holds bash 5.3's `${ cmd; }` or `${| cmd; }`, which brush reads as
 /// literal text although it runs code.
@@ -249,7 +253,14 @@ impl Walker<'_, '_> {
                         }
                     }
                     // Quoted, the output is one word, whatever it is.
-                    Stream::Unknown | Stream::Produced => Chunk::Unknown { stays: quoted },
+                    Stream::Unknown | Stream::Produced => Chunk::Unknown {
+                        stays: quoted,
+                        edits: false,
+                    },
+                    Stream::Edits => Chunk::Unknown {
+                        stays: quoted,
+                        edits: quoted,
+                    },
                 }]]
             }
             WordPiece::EscapeSequence(sequence) => {
@@ -313,6 +324,7 @@ impl Walker<'_, '_> {
         let one_value = |clobbered: bool, parameter: &Parameter, indirect: bool| {
             vec![vec![Chunk::Unknown {
                 stays: quoted && is_scalar(clobbered, parameter, indirect),
+                edits: false,
             }]]
         };
         match expression {
@@ -608,9 +620,19 @@ impl Walker<'_, '_> {
             .iter()
             .any(|chunk| matches!(chunk, Chunk::Unknown { .. } | Chunk::Number))
         {
+            // Edits hold only when nothing else is in the word, as the empty text a quote
+            // starts with is not.
+            let mut filled = chunks
+                .iter()
+                .filter(|chunk| !matches!(chunk, Chunk::Text { text, .. } if text.is_empty()));
+            let edits = matches!(
+                (filled.next(), filled.next()),
+                (Some(Chunk::Unknown { edits: true, .. }), None)
+            );
             return vec![vec![Arg::Unknown {
                 prefix: known_prefix(chunks, splits),
                 one_word: mode == Mode::Single || stays_one_word(chunks, mode, splits, default_ifs),
+                edits,
             }]];
         }
         if splits
@@ -799,6 +821,7 @@ fn value_chunk_in(value: &Value, quoted: bool, scalar: bool) -> Chunk {
         Value::Integer => Chunk::Number,
         Value::Unknown => Chunk::Unknown {
             stays: quoted && scalar,
+            edits: false,
         },
     }
 }
@@ -835,7 +858,7 @@ fn stays_one_word(chunks: &[Chunk], mode: Mode, splits: bool, default_ifs: bool)
     // A superset of the pattern characters of bash's extglob and zsh's extendedglob.
     let pattern = ['*', '?', '[', '(', '#', '^', '~', '<'];
     chunks.iter().all(|chunk| match chunk {
-        Chunk::Unknown { stays } => *stays,
+        Chunk::Unknown { stays, .. } => *stays,
         Chunk::Number => false,
         Chunk::Text { quoted: true, .. } => true,
         Chunk::Text {

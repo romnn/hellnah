@@ -748,6 +748,7 @@ mod tests {
                 None => Arg::Unknown {
                     prefix: String::new(),
                     one_word: true,
+                    edits: false,
                 },
             })
             .collect();
@@ -845,6 +846,7 @@ mod tests {
         let one = Arg::Unknown {
             prefix: String::new(),
             one_word: true,
+            edits: false,
         };
         assert_eq!(
             behavior(&args(one.clone(), "Enter")).subcommand,

@@ -182,6 +182,7 @@ impl Arities {
                 Arg::Unknown {
                     prefix,
                     one_word: true,
+                    ..
                 } if prefix.starts_with("--") && prefix.contains('=') => (prefix.as_str(), false),
                 Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => {
                     return stop(reading, index);
@@ -208,6 +209,7 @@ impl Arities {
                     let value = Arg::Unknown {
                         prefix: value.to_owned(),
                         one_word: true,
+                        edits: false,
                     };
                     (name, value)
                 };
@@ -278,6 +280,7 @@ mod tests {
                     Arg::Unknown {
                         prefix: String::new(),
                         one_word: true,
+                        edits: false,
                     }
                 } else {
                     Arg::Literal(word.to_owned())
@@ -391,6 +394,7 @@ mod tests {
         let unknown = |prefix: &str| Arg::Unknown {
             prefix: prefix.to_owned(),
             one_word: true,
+            edits: false,
         };
         for args in [
             vec![

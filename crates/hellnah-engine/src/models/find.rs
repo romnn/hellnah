@@ -200,6 +200,7 @@ fn matches(
             Truth::Unknown => matches.push(Arg::Unknown {
                 prefix: text.clone(),
                 one_word: false,
+                edits: false,
             }),
             Truth::No => {}
         }
@@ -471,7 +472,7 @@ fn xargs(args: &[Arg], stdin: &Stream) -> Behavior {
         {
             Some(text.as_str())
         }
-        (Stream::Literal(_) | Stream::Unknown | Stream::Produced, _) => None,
+        (Stream::Literal(_) | Stream::Unknown | Stream::Produced | Stream::Edits, _) => None,
     };
     let mut behavior = Behavior::wrapper(Vec::new());
     let Some(input) = input else {

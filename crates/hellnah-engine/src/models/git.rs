@@ -543,6 +543,7 @@ fn option_word(arg: &Arg) -> Option<(&str, &str, Option<Arg>)> {
         Arg::Unknown {
             prefix,
             one_word: true,
+            ..
         } if prefix.starts_with("--") => {
             let (name, value) = prefix.split_once('=')?;
             // The option's name alone, since its value is unknown, even whether it is empty.
@@ -552,6 +553,7 @@ fn option_word(arg: &Arg) -> Option<(&str, &str, Option<Arg>)> {
                 Some(Arg::Unknown {
                     prefix: value.to_owned(),
                     one_word: true,
+                    edits: false,
                 }),
             ))
         }
@@ -850,9 +852,12 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
                 for option in parsed.values("strategy-option") {
                     words.push(match option {
                         Arg::Literal(text) => literal(&format!("--{text}")),
-                        Arg::Unknown { prefix, one_word } => Arg::Unknown {
+                        Arg::Unknown {
+                            prefix, one_word, ..
+                        } => Arg::Unknown {
                             prefix: format!("--{prefix}"),
                             one_word: *one_word,
+                            edits: false,
                         },
                         Arg::Below { .. } | Arg::Pipe(_) => Arg::unknown(),
                     });
@@ -2606,6 +2611,7 @@ fn forced_by_argv(parsed: &Parsed) -> Option<bool> {
             Arg::Unknown {
                 prefix,
                 one_word: true,
+                ..
             } if !"tag".starts_with(prefix.as_str()) => prefix,
             Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => return None,
         };
