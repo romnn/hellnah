@@ -6615,6 +6615,22 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("rg --files --count --pre ./p x", Unknown),
         ("find . -delete", Defer),
         ("find . -exec cat {} ';'", Defer),
+        // Operators, `-prune` and `-quit` only choose what is printed and shorten the walk,
+        // unless an action runs or writes, which they choose the paths of.
+        ("find . -path ./target -prune -o -name '*.rs' -print", Allow),
+        ("find . -name '*.rs' -not -path './target/*'", Allow),
+        (
+            "find a \\( -name '*.toml' -o -name '*.yaml' \\) -print",
+            Allow,
+        ),
+        (
+            "find ~/b -path '*/serde-1.*/Cargo.toml' -print -quit",
+            Allow,
+        ),
+        ("find . -name a , -name b -print0", Allow),
+        ("find . -name a -o -delete", Unknown),
+        ("find . \\( -name a -o -name b \\) -exec rm {} +", Unknown),
+        ("find . ! -name a -fprint f", Unknown),
         ("git diff --output=f", Defer),
         ("git log --show-signature", Defer),
         ("git log --format=%GS", Defer),

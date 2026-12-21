@@ -435,8 +435,10 @@ with `access = ["unknown"]` covers.
   search;
 - `sed` without `-i`, with a script `hellnah` reads to its end that writes no file and runs no
   command. A script the model stops reading early, at a character GNU sed may accept, is unknown;
-- `find` without an action other than `-print`, `-print0`, `-ls` and `-printf`. With `-exec`,
-  `-ok`, `-delete`, `-fprint` or `-fls` it is `no` or unknown;
+- `find` without an action other than `-print`, `-print0`, `-ls` and `-printf`, with any of the
+  operators `!`, `-not`, `-o`, `-or`, `,` and parentheses, and `-prune` and `-quit`. With
+  `-exec`, `-ok`, `-delete`, `-fprint` or `-fls` it is `no` or unknown, and opaque when it also
+  has an operator other than `-a`;
 - the command that `timeout`, `nice`, `stdbuf`, `watch`, `xargs`, `nohup`, `env` that leaves the
   environment alone, `time`, `strace`, `setsid`, `screen -dm`, `flock` and `script -c` run. A
   wrapper that runs a command is `no` itself, but needs no allow of its own, so `timeout 5 ls` is

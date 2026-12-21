@@ -26,10 +26,14 @@ const PLAIN_TESTS: &str = "\
     -empty -executable -readable -writable -nouser -nogroup -false";
 
 /// Words that are always true and change nothing about what is matched or done, so a start
-/// point still matches after them; `-a` only spells the implicit `and`.
+/// point still matches after them; `-a` only spells the implicit `and`, and `-prune` and
+/// `-quit` only shorten the walk.
 const ALWAYS_TRUE: &str = "\
     -true -a -and -print -print0 -ls -depth -d -mount -xdev -noleaf -ignore_readdir_race \
-    -noignore_readdir_race -daystart -warn -nowarn";
+    -noignore_readdir_race -daystart -warn -nowarn -prune -quit";
+
+/// Operators other than `and`, which make the matches depend on several tests at once.
+const OPERATORS: &str = "! -not -o -or ( ) ,";
 
 fn listed(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|listed| listed == word)
@@ -77,9 +81,9 @@ struct Expression {
 
 /// `find`, whose matches include each start point unless a test before the action rules it out.
 ///
-/// Only literal start points and an expression of the tests and actions listed here, joined by
-/// the implicit `and`, are modeled; operators, which make the matches depend on several tests
-/// at once, and any other word are opaque.
+/// Only literal start points and an expression of the tests and actions listed here are
+/// modeled. Operators other than `and` only choose which paths are printed, so they are read
+/// when the expression runs and writes nothing, and are opaque otherwise, as is any other word.
 fn find(args: &[Arg], stdin: &Stream) -> Behavior {
     let mut index = 0;
     let mut follows_links = false;
@@ -245,6 +249,7 @@ fn expression(args: &[Arg]) -> Result<Expression, &'static str> {
         follows_links: false,
     };
     let tests = &mut expression.tests;
+    let mut operators = false;
     let mut index = 0;
     while let Some(arg) = args.get(index) {
         index += 1;
@@ -297,8 +302,12 @@ fn expression(args: &[Arg]) -> Result<Expression, &'static str> {
             }
             text if listed(PLAIN_TESTS, text) => tests.push(Test::Other),
             text if listed(ALWAYS_TRUE, text) => {}
+            text if listed(OPERATORS, text) => operators = true,
             _ => return Err("a find expression word is not modeled"),
         }
+    }
+    if operators && !(expression.actions.is_empty() && expression.writes.is_empty()) {
+        return Err("a find expression with operators runs or writes");
     }
     Ok(expression)
 }

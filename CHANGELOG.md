@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A `find` that only prints may use operators, `-prune` and `-quit` (#331).** `find . -path ./target -prune -o -name '*.rs' -print`, `-not`, `!`, `-o`, `,` and parentheses are now `read_only` and list their start points; with `-exec`, `-delete` or an `-fprint` action an operator still makes the call opaque.
+
 ## v0.6.2
 
 - **A call the hook does not decide within 5 seconds is logged, with how far its decision got (#321).** Its line has `timeout`, with the last step finished in time and when each was reached, and the deny says a busy host or one short of memory can cause it instead of asking for the command.
