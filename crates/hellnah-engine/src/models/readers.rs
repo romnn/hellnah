@@ -212,85 +212,65 @@ const REALPATH: &[Opt] = &[
     VERSION,
 ];
 
-/// GNU readelf's options that llvm-readelf reads alike, without `-v` and `-H`, which some builds
-/// do not read as the version and help, and `-w`, whose value is optional.
+/// The options of GNU readelf that agents use, which llvm-readelf reads alike.
 const READELF: &[Opt] = &[
-    both('a', "all", Takes::Nothing),
+    both('d', "dynamic", Takes::Nothing),
     both('h', "file-header", Takes::Nothing),
     both('l', "program-headers", Takes::Nothing),
-    long("segments", Takes::Nothing),
-    both('S', "section-headers", Takes::Nothing),
-    long("sections", Takes::Nothing),
-    both('g', "section-groups", Takes::Nothing),
-    both('t', "section-details", Takes::Nothing),
-    both('e', "headers", Takes::Nothing),
-    both('s', "syms", Takes::Nothing),
-    long("symbols", Takes::Nothing),
-    long("dyn-syms", Takes::Nothing),
     both('n', "notes", Takes::Nothing),
     both('r', "relocs", Takes::Nothing),
-    both('u', "unwind", Takes::Nothing),
-    both('d', "dynamic", Takes::Nothing),
+    both('S', "section-headers", Takes::Nothing),
+    both('s', "syms", Takes::Nothing),
     both('V', "version-info", Takes::Nothing),
-    both('A', "arch-specific", Takes::Nothing),
-    both('I', "histogram", Takes::Nothing),
     both('W', "wide", Takes::Nothing),
-    both('x', "hex-dump", Takes::Value),
+    long("dyn-syms", Takes::Nothing),
     both('p', "string-dump", Takes::Value),
-    both('R', "relocated-dump", Takes::Value),
-    both('C', "demangle", Takes::Nothing),
-    both('D', "use-dynamic", Takes::Nothing),
     HELP,
     VERSION,
 ];
 
-/// The options GNU, LLVM and macOS nm read alike or reject, without `--plugin`, which loads
-/// code, and `-f`, `-s`, `-v` and `-x`, which differ between them.
+/// The options of nm that agents use, which GNU, LLVM and macOS read alike; `--plugin`, which
+/// loads code, is not among them.
 const NM: &[Opt] = &[
-    both('a', "debug-syms", Takes::Nothing),
     both('A', "print-file-name", Takes::Nothing),
-    short('o', Takes::Nothing),
-    short('B', Takes::Nothing),
     both('C', "demangle", Takes::Nothing),
     both('D', "dynamic", Takes::Nothing),
-    long("format", Takes::Value),
-    both('g', "extern-only", Takes::Nothing),
-    short('j', Takes::Nothing),
-    both('n', "numeric-sort", Takes::Nothing),
-    both('p', "no-sort", Takes::Nothing),
-    both('P', "portability", Takes::Nothing),
-    both('r', "reverse-sort", Takes::Nothing),
-    both('S', "print-size", Takes::Nothing),
-    both('t', "radix", Takes::Value),
-    both('u', "undefined-only", Takes::Nothing),
-    both('U', "defined-only", Takes::Nothing),
-    long("print-armap", Takes::Nothing),
-    long("size-sort", Takes::Nothing),
-    long("special-syms", Takes::Nothing),
+    long("defined-only", Takes::Nothing),
+    long("undefined-only", Takes::Nothing),
     HELP,
     VERSION,
 ];
 
 /// `readelf` and `nm`, which read the object files they name, or `default` when they name
-/// none. binutils reads a word such as `@args` as a file of more options, even after `--`,
-/// which leaves the argv to the fallback.
+/// none.
 fn binutils(args: &[Arg], options: &'static [Opt], default: Option<&str>) -> Behavior {
-    let response_file = args
-        .iter()
-        .any(|arg| arg.literal().is_some_and(|text| text.starts_with('@')));
-    let Some(reading) = reading(args, options).filter(|_| !response_file) else {
+    // GNU and LLVM expand a word such as `@args` into the options a file holds, even after
+    // `--`.
+    let Some(reading) = reading(args, options).filter(|_| !args.iter().any(may_name_options))
+    else {
         return fallback(args);
     };
     if reading.informational {
         return Behavior::nothing();
     }
+    // An empty word names no file, and LLVM skips it.
     let mut files = reading.files;
+    files.retain(|file| file.literal() != Some(""));
     if let Some(default) = default
         && files.is_empty()
     {
         files.push(Arg::Literal(default.to_owned()));
     }
     Behavior::complete().on_each(EffectKind::Read, &files, Recursion::No)
+}
+
+/// Returns whether a word may start with `@`.
+fn may_name_options(arg: &Arg) -> bool {
+    match arg {
+        Arg::Literal(text) | Arg::Below { root: text } => text.starts_with('@'),
+        Arg::Unknown { prefix, .. } => prefix.is_empty() || prefix.starts_with('@'),
+        Arg::Pipe(_) => false,
+    }
 }
 
 /// `md5sum` and the other checksum programs, which with `--check` read the files a checksum

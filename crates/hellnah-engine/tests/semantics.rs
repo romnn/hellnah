@@ -3430,7 +3430,7 @@ fn repository_paths_follow_the_c_directory() -> Result<()> {
 }
 
 /// `readelf` and `nm` read the object files they name, or `nm` its `a.out`, and are read-only,
-/// while an option that loads code or a response file leaves the argv to the fallback.
+/// while an option that loads code or a file of options leaves the argv to the fallback.
 #[gtest]
 fn object_readers_read_their_files() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -3438,11 +3438,11 @@ fn object_readers_read_their_files() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [let]
-        secrets = ["~/.ssh/**", "**/a.out"]
+        guarded = ["/w/x.o", "/w/a.out", "/w/-x.o"]
 
         [fixture]
-        executables = ["/usr/bin/readelf", "/usr/bin/nm", "/usr/bin/llvm-nm", "/usr/bin/head"]
-        paths = ["/usr/lib/x86_64-linux-gnu/libz.so.1", "/w/x.o"]
+        executables = ["/usr/bin/readelf", "/usr/bin/nm", "/usr/bin/llvm-nm"]
+        paths = ["/usr/lib/x86_64-linux-gnu/libz.so.1", "/w/x.o", "/w/a.out", "/w/-x.o"]
 
         [[rule]]
         command = "*"
@@ -3455,8 +3455,8 @@ fn object_readers_read_their_files() -> Result<()> {
         then = "ask"
 
         [[rule]]
-        access = ["read", "unknown"]
-        when = "inside(secrets)"
+        access = "read"
+        when = "inside(guarded)"
         then = "ask"
     "#})?;
     for (command, expected) in [
@@ -3465,19 +3465,19 @@ fn object_readers_read_their_files() -> Result<()> {
             "nm -D --undefined-only /usr/lib/x86_64-linux-gnu/libz.so.1",
             Allow,
         ),
-        ("readelf -Ws --dyn-syms x.o | head", Allow),
-        ("readelf -x .text x.o", Allow),
-        ("llvm-nm -C --size-sort x.o", Allow),
-        ("readelf -h ~/.ssh/id_ed25519", Ask),
+        ("readelf -Ws --dyn-syms x.o", Ask),
+        ("llvm-nm -C x.o", Ask),
+        ("nm -- -x.o", Ask),
         // nm reads `a.out` when it names no file.
-        ("nm", Ask),
-        ("nm -g", Ask),
+        ("nm -D", Ask),
+        (r#"f=; llvm-nm "$f""#, Ask),
         // `--plugin` loads code, and `@args` is a file of more options.
-        ("nm --plugin p.so x.o", Defer),
-        ("nm @args x.o", Defer),
-        ("readelf -a -- @args", Defer),
-        // An option the table does not hold.
-        ("readelf --debug-dump=info x.o", Defer),
+        (
+            "nm --plugin p.so /usr/lib/x86_64-linux-gnu/libz.so.1",
+            Unknown,
+        ),
+        ("readelf -d -- @args", Defer),
+        (r#"nm -- "$f""#, Unknown),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(
