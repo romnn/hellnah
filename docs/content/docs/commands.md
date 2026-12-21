@@ -438,7 +438,7 @@ with `access = ["unknown"]` covers.
 - `find` without an action other than `-print`, `-print0`, `-ls` and `-printf`, with any of the
   operators `!`, `-not`, `-o`, `-or`, `,` and parentheses, and `-prune` and `-quit`. With
   `-exec`, `-ok`, `-delete`, `-fprint` or `-fls` it is `no` or unknown, and opaque when it also
-  has an operator other than `-a`;
+  has an operator other than `-a` or `-and`, `-prune` or `-quit`;
 - the command that `timeout`, `nice`, `stdbuf`, `watch`, `xargs`, `nohup`, `env` that leaves the
   environment alone, `time`, `strace`, `setsid`, `screen -dm`, `flock` and `script -c` run. A
   wrapper that runs a command is `no` itself, but needs no allow of its own, so `timeout 5 ls` is

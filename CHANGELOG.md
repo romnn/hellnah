@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **A `find` that only prints may use operators, `-prune` and `-quit` (#331).** `find . -path ./target -prune -o -name '*.rs' -print`, `-not`, `!`, `-o`, `,` and parentheses are now `read_only` and list their start points; with `-exec`, `-delete` or an `-fprint` action an operator still makes the call opaque.
+- **A `find` that only prints may use operators, `-prune` and `-quit` (#331).** `find . -path ./target -prune -o -name '*.rs' -print` is now `read_only` and lists its start points. With an action that runs or writes, they still make the call opaque.
+- **`find -newer FILE` reads `FILE` (#331).** So do `-anewer`, `-cnewer` and `-samefile`.
 
 ## v0.6.2
 
