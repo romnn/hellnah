@@ -3636,7 +3636,7 @@ fn package_queries_only_read() -> Result<()> {
         ("dpkg --root=/x -l", Defer),
         ("apt-cache -o Dir::Cache=/x show foo", Defer),
         ("apt-cache gencaches", Defer),
-        ("dpkg -S \"$(which gdctl)\"", Defer),
+        (r#"dpkg -S "$(which gdctl)""#, Defer),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(
@@ -3938,7 +3938,7 @@ fn find_matches_its_start_point() -> Result<()> {
         ("find build -name x -o -name y -delete", Unknown),
         // A test against a reference file reads it.
         ("find build -newer .env -name x", Ask),
-        ("find build -newer .env \\( -name x -o -name y \\)", Ask),
+        (r"find build -newer .env \( -name x -o -name y \)", Ask),
     ])
 }
 
@@ -6910,7 +6910,7 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("find . -path ./target -prune -o -name '*.rs' -print", Allow),
         ("find . -name '*.rs' -not -path './target/*'", Allow),
         (
-            "find a \\( -name '*.toml' -o -name '*.yaml' \\) -print",
+            r"find a \( -name '*.toml' -o -name '*.yaml' \) -print",
             Allow,
         ),
         (
@@ -6919,7 +6919,7 @@ fn read_only_allows_only_readers() -> Result<()> {
         ),
         ("find . -name a , -name b -print0", Allow),
         ("find . -name a -o -delete", Unknown),
-        ("find . \\( -name a -o -name b \\) -exec rm {} +", Unknown),
+        (r"find . \( -name a -o -name b \) -exec rm {} +", Unknown),
         ("find . ! -name a -fprint f", Unknown),
         ("find . -name a -exec cat {} ';' -quit", Unknown),
         ("find . -name target -prune -exec cat {} +", Unknown),
