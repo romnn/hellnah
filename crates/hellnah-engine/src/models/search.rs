@@ -95,7 +95,7 @@ fn grep(invocation: &Invocation<'_>) -> Behavior {
         };
     }
     let behavior = if informational(&parsed) {
-        Behavior::complete()
+        super::asks_for_help(args)
     } else {
         grep_reads(&parsed)
     };
@@ -265,7 +265,7 @@ fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
     let types = parsed.has("type-list");
     let search = SEARCHES.iter().any(|name| parsed.has(name));
     if informational(&parsed) || (types && !listing && !search) || parsed.has("pcre2-version") {
-        return Behavior::complete();
+        return super::asks_for_help(args);
     }
     let searches = search || (!listing && !types);
     if exported.contains("RIPGREP_CONFIG_PATH") && !parsed.has("no-config") {

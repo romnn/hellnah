@@ -125,7 +125,7 @@ fn files(parsed: &Parsed, skip: usize) -> Vec<Arg> {
 /// A program that reads the files it names.
 fn reads(args: &[Arg], options: &'static [Opt]) -> Behavior {
     match gnu(args, options) {
-        Some(parsed) if informational(&parsed) => Behavior::complete(),
+        Some(parsed) if informational(&parsed) => super::asks_for_help(args),
         Some(parsed) => {
             Behavior::complete().on_each(EffectKind::Read, &files(&parsed, 0), Recursion::No)
         }
@@ -166,7 +166,7 @@ fn sort(args: &[Arg]) -> Behavior {
         VERSION,
     ];
     let parsed = match gnu(args, OPTIONS) {
-        Some(parsed) if informational(&parsed) => return Behavior::complete(),
+        Some(parsed) if informational(&parsed) => return super::asks_for_help(args),
         Some(parsed) => parsed,
         None => return unread(args),
     };
@@ -194,7 +194,7 @@ fn uniq(args: &[Arg]) -> Behavior {
         VERSION,
     ];
     let parsed = match gnu(args, OPTIONS) {
-        Some(parsed) if informational(&parsed) => return Behavior::complete(),
+        Some(parsed) if informational(&parsed) => return super::asks_for_help(args),
         Some(parsed) => parsed,
         None => return fallback(args),
     };
@@ -259,7 +259,7 @@ fn diff(args: &[Arg]) -> Behavior {
         both('v', "version", Takes::Nothing),
     ];
     let parsed = match gnu(args, OPTIONS) {
-        Some(parsed) if informational(&parsed) => return Behavior::complete(),
+        Some(parsed) if informational(&parsed) => return super::asks_for_help(args),
         Some(parsed) => parsed,
         None => return fallback(args),
     };
@@ -320,7 +320,7 @@ fn jq(args: &[Arg]) -> Behavior {
         }
     }
     let parsed = match gnu(&words, OPTIONS) {
-        Some(parsed) if informational(&parsed) => return Behavior::complete(),
+        Some(parsed) if informational(&parsed) => return super::asks_for_help(args),
         Some(parsed) => parsed,
         None => return unread(args),
     };
@@ -355,7 +355,7 @@ fn mkdir(args: &[Arg]) -> Behavior {
         VERSION,
     ];
     match gnu(args, OPTIONS) {
-        Some(parsed) if informational(&parsed) => Behavior::complete(),
+        Some(parsed) if informational(&parsed) => super::asks_for_help(args),
         Some(parsed) => {
             let directories: Vec<Arg> = parsed
                 .operands()

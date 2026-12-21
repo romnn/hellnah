@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **`--help` and `--version` are `read_only` (#340).** For every program a model reads, such as `nm --version` or `timeout --help`, a `read_only` rule now allows them.
+- **`--help` and `--version` alone are `read_only` (#340).** A `read_only` rule now allows `nm --version` or `timeout --help`; with other words, as in `grep --help -f patterns.txt`, the call stays unknown, since a build may act on them first.
 - **Package queries are `read_only` (#327).** `dpkg -l` and `-S`, `dpkg-query -W`, and `apt-cache show`, `policy` and `depends` of package names only read the package database; installs, removals, package files and options such as `apt-cache -o` are left unread.
 - **`eval "$(mise env -s bash)"` is no longer `dynamic_code` (#332).** A trusted `mise env -s bash` or `-s zsh` prints only variable edits, so `eval` of it alone in a quoted substitution sets unknown variables: the steps after it go to the harness instead of a `dynamic_code` rule (ADR 28).
 - **`rg` without `-L`, and `grep -r` with `--include` or `--exclude`, no longer walk through symlinks below their operands (#329).** A location rule now rules them out over a tree that holds none of its paths, as it does for a plain `grep -rn`, while a tree that holds one still keeps the call from an allow. `grep -rI` reads every file, as `grep -r` does.

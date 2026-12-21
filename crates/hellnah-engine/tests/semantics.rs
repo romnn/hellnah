@@ -7009,10 +7009,14 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("git log --pretty=oneline", Allow),
         // A format string without a signature placeholder only prints.
         ("git log --format=%s -1", Allow),
-        // Help and the version only print.
+        // A call that asks only for help or the version prints it; with other words, a build may
+        // act on them first.
         ("sort --version", Allow),
         ("rg --help", Allow),
         ("timeout --help", Allow),
+        ("wc -l a --help", Defer),
+        ("rg --help -f a x", Defer),
+        ("rg -f a --pcre2-version", Defer),
         ("git log origin/main..HEAD --format='%h %s'", Allow),
         ("git show --pretty=%B --no-patch", Allow),
         // `git remote` prints the configuration, unless it changes it or asks the remote.
