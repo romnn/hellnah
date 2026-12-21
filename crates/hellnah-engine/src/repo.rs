@@ -345,7 +345,7 @@ impl Lookups {
     }
 
     /// Returns the names in a directory, asking `fs` the first time, or `None` when it cannot
-    /// be listed or holds more than [`MAX_NAMES_LISTED`] names.
+    /// be listed; a directory with more than [`MAX_NAMES_LISTED`] names gives one more.
     pub(crate) fn list(&self, fs: &dyn Filesystem, path: &AbsPath) -> Option<Rc<[String]>> {
         if let Some(names) = self.listings.borrow().get(path) {
             return names.clone();

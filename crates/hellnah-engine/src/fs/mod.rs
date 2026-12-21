@@ -38,8 +38,9 @@ pub trait Filesystem {
     /// cannot be read.
     fn entry(&self, path: &AbsPath) -> Option<Entry>;
 
-    /// Returns the names in a directory, following symlinks, or `None` when it cannot be listed
-    /// or holds more than `limit` names.
+    /// Returns the names in a directory, following symlinks, or `None` when it cannot be
+    /// listed. A directory with more than `limit` names gives only the first `limit + 1`, so
+    /// that a caller can tell it from one that holds `limit`.
     fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>>;
 
     /// Returns the first bytes of the regular file at `path`, at most `limit` of them: unknown
@@ -154,10 +155,7 @@ impl Filesystem for RealFilesystem {
             Err(_) => return None,
         };
         let mut names = Vec::new();
-        for entry in entries {
-            if names.len() == limit {
-                return None;
-            }
+        for entry in entries.take(limit.saturating_add(1)) {
             names.push(entry.ok()?.file_name().into_string().ok()?);
         }
         Some(names)
@@ -392,7 +390,7 @@ impl Filesystem for Fixture {
                 key.components().nth(depth).map(str::to_owned)
             })
             .collect();
-        (names.len() <= limit).then(|| names.into_iter().collect())
+        Some(names.into_iter().take(limit.saturating_add(1)).collect())
     }
 }
 
@@ -1489,8 +1487,8 @@ mod tests {
         );
     }
 
-    /// A walk stops at the listing that takes it over [`super::MAX_NAMES_LISTED`] names, and
-    /// lists nothing after it.
+    /// A walk stops at the listing that takes it over [`super::MAX_NAMES_LISTED`] names, a
+    /// directory that holds more included, and lists nothing after it.
     #[test]
     fn walks_stop_at_their_limit() {
         struct Counting(Fixture, std::cell::RefCell<Vec<AbsPath>>);
@@ -1524,6 +1522,23 @@ mod tests {
             Truth::Unknown
         );
         assert_eq!(counting.1.borrow().len(), 3, "{:?}", counting.1.borrow());
+        // A directory with more names than the limit ends the walk by itself.
+        let mut fixture = Fixture::default();
+        fixture.add_path("/huge/a/.env").unwrap();
+        for index in 0..5000 {
+            fixture.add_path(&format!("/huge/z/f{index}")).unwrap();
+        }
+        let counting = Counting(fixture, std::cell::RefCell::default());
+        let view = FsView {
+            fs: &counting,
+            changes: &changes,
+            lookups: &crate::repo::Lookups::default(),
+        };
+        assert_eq!(
+            view.subtree_matches(&path("/huge"), &env, true, false),
+            Truth::Unknown
+        );
+        assert_eq!(counting.1.borrow().len(), 2, "{:?}", counting.1.borrow());
     }
 
     /// A glob expansion goes through at most [`super::MAX_NAMES_LISTED`] names, however often
