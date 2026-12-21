@@ -18,8 +18,8 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
 /// Tests that take one value and may be false for any path.
 const VALUE_TESTS: &str = "\
     -path -ipath -wholename -iwholename -regex -iregex -lname -ilname -type -xtype -user \
-    -group -uid -gid -perm -size -mtime -atime -ctime -mmin -amin -cmin -newer -anewer \
-    -cnewer -samefile -inum -links -used -fstype -context";
+    -group -uid -gid -perm -size -mtime -atime -ctime -mmin -amin -cmin -inum -links -used \
+    -fstype -context";
 
 /// Tests without a value that may be false for any path.
 const PLAIN_TESTS: &str = "\
@@ -30,6 +30,10 @@ const PLAIN_TESTS: &str = "\
 const ALWAYS_TRUE: &str = "\
     -true -a -and -print -print0 -ls -depth -d -mount -xdev -noleaf -ignore_readdir_race \
     -noignore_readdir_race -daystart -warn -nowarn";
+
+/// Words that only change which paths are printed and how far the walk goes, but which paths
+/// an action gets in ways the tests before it do not show.
+const STEERING: &str = "! -not -o -or ( ) , -prune -quit";
 
 fn listed(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|listed| listed == word)
@@ -77,9 +81,9 @@ struct Expression {
 
 /// `find`, whose matches include each start point unless a test before the action rules it out.
 ///
-/// Only literal start points and an expression of the tests and actions listed here, joined by
-/// the implicit `and`, are modeled; operators, which make the matches depend on several tests
-/// at once, and any other word are opaque.
+/// Only literal start points and an expression of the tests and actions listed here are
+/// modeled. Operators other than `and`, `-prune` and `-quit` are read when the expression runs
+/// and writes nothing, and are opaque otherwise, as is any other word.
 fn find(args: &[Arg], stdin: &Stream) -> Behavior {
     let mut index = 0;
     let mut follows_links = false;
@@ -100,9 +104,7 @@ fn find(args: &[Arg], stdin: &Stream) -> Behavior {
     let mut starts = Vec::new();
     while let Some(arg) = args.get(index) {
         match arg {
-            Arg::Literal(text)
-                if text.starts_with('-') || matches!(text.as_str(), "(" | ")" | "!" | ",") =>
-            {
+            Arg::Literal(text) if text.starts_with('-') || matches!(text.as_str(), "(" | "!") => {
                 break;
             }
             Arg::Unknown { .. } => {
@@ -245,6 +247,7 @@ fn expression(args: &[Arg]) -> Result<Expression, &'static str> {
         follows_links: false,
     };
     let tests = &mut expression.tests;
+    let mut steered = false;
     let mut index = 0;
     while let Some(arg) = args.get(index) {
         index += 1;
@@ -281,6 +284,12 @@ fn expression(args: &[Arg]) -> Result<Expression, &'static str> {
                 index += 1;
             }
             "-follow" => expression.follows_links = true,
+            // A test against a reference file reads it.
+            "-newer" | "-anewer" | "-cnewer" | "-samefile" => {
+                tests.push(Test::Other);
+                expression.reads.extend(value.cloned());
+                index += 1;
+            }
             "-regextype" | "-printf" => index += 1,
             "-files0-from" => {
                 expression.reads.extend(value.cloned());
@@ -297,8 +306,12 @@ fn expression(args: &[Arg]) -> Result<Expression, &'static str> {
             }
             text if listed(PLAIN_TESTS, text) => tests.push(Test::Other),
             text if listed(ALWAYS_TRUE, text) => {}
+            text if listed(STEERING, text) => steered = true,
             _ => return Err("a find expression word is not modeled"),
         }
+    }
+    if steered && !(expression.actions.is_empty() && expression.writes.is_empty()) {
+        return Err("a find expression with operators runs or writes");
     }
     Ok(expression)
 }

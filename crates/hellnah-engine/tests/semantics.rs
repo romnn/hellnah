@@ -3716,6 +3716,9 @@ fn find_matches_its_start_point() -> Result<()> {
         // Through symlinks a match can be anywhere, and an operator is not modeled.
         ("find -L build -name x -delete", Unknown),
         ("find build -name x -o -name y -delete", Unknown),
+        // A test against a reference file reads it.
+        ("find build -newer .env -name x", Ask),
+        ("find build -newer .env \\( -name x -o -name y \\)", Ask),
     ])
 }
 
@@ -6615,6 +6618,23 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("rg --files --count --pre ./p x", Unknown),
         ("find . -delete", Defer),
         ("find . -exec cat {} ';'", Defer),
+        // Operators, `-prune` and `-quit` with actions that only print.
+        ("find . -path ./target -prune -o -name '*.rs' -print", Allow),
+        ("find . -name '*.rs' -not -path './target/*'", Allow),
+        (
+            "find a \\( -name '*.toml' -o -name '*.yaml' \\) -print",
+            Allow,
+        ),
+        (
+            "find ~/b -path '*/serde-1.*/Cargo.toml' -print -quit",
+            Allow,
+        ),
+        ("find . -name a , -name b -print0", Allow),
+        ("find . -name a -o -delete", Unknown),
+        ("find . \\( -name a -o -name b \\) -exec rm {} +", Unknown),
+        ("find . ! -name a -fprint f", Unknown),
+        ("find . -name a -exec cat {} ';' -quit", Unknown),
+        ("find . -name target -prune -exec cat {} +", Unknown),
         ("git diff --output=f", Defer),
         ("git log --show-signature", Defer),
         ("git log --format=%GS", Defer),

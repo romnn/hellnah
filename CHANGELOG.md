@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A `find` that only prints may use operators, `-prune` and `-quit` (#331).** `find . -path ./target -prune -o -name '*.rs' -print` is now `read_only` and lists its start points. With an action that runs or writes, they still make the call opaque.
+- **`find -newer FILE` reads `FILE` (#331).** So do `-anewer`, `-cnewer` and `-samefile`.
+
 ## v0.6.2
 
 - **A call the hook does not decide within 5 seconds is logged, with how far its decision got (#321).** Its line has `timeout`, with the last step finished in time and when each was reached, and the deny says a busy host or one short of memory can cause it instead of asking for the command.
