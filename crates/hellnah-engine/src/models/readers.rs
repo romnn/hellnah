@@ -78,7 +78,7 @@ fn reading(args: &[Arg], options: &'static [Opt]) -> Option<Reading> {
 /// A program that reads the files it names.
 fn reads(args: &[Arg], options: &'static [Opt]) -> Behavior {
     match reading(args, options) {
-        Some(reading) if reading.informational => Behavior::nothing(),
+        Some(reading) if reading.informational => super::asks_for_help(args),
         Some(reading) => {
             Behavior::complete().on_each(EffectKind::Read, &reading.files, Recursion::No)
         }
@@ -251,7 +251,7 @@ fn binutils(args: &[Arg], options: &'static [Opt], default: Option<&str>) -> Beh
         return fallback(args);
     };
     if reading.informational {
-        return Behavior::nothing();
+        return super::asks_for_help(args);
     }
     // LLVM skips an empty word and reads options after it.
     let names_none = reading
@@ -299,7 +299,7 @@ fn checksums(args: &[Arg]) -> Behavior {
         return fallback(args);
     };
     if reading.informational {
-        return Behavior::nothing();
+        return super::asks_for_help(args);
     }
     let behavior = Behavior::complete().on_each(EffectKind::Read, &reading.files, Recursion::No);
     if reading.flags.has("check") {
@@ -333,7 +333,7 @@ fn du(args: &[Arg]) -> Behavior {
         return fallback_tree(args);
     };
     if reading.informational {
-        return Behavior::nothing();
+        return super::asks_for_help(args);
     }
     let mut trees = reading.files;
     if trees.is_empty() {

@@ -437,6 +437,17 @@ fn prints_edits(program: &str, args: &[Arg]) -> bool {
         )
 }
 
+/// Returns what a call that asks for help or the version does: nothing but print where that
+/// option is its one word, and what the model cannot tell otherwise, since a program may act
+/// on its other words first.
+pub(crate) fn asks_for_help(args: &[Arg]) -> Behavior {
+    if args.len() == 1 {
+        Behavior::complete()
+    } else {
+        Behavior::nothing()
+    }
+}
+
 /// Returns whether a program has a model, which reads its argv instead of the policy's
 /// `[options]` table.
 pub(crate) fn has_model(program: &str) -> bool {

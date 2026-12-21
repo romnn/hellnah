@@ -267,7 +267,7 @@ fn cp(args: &[Arg]) -> Behavior {
         return fallback(args);
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return super::asks_for_help(args);
     }
     let (sources, targets) = landings(&parsed);
     backups(&parsed)
@@ -339,7 +339,7 @@ fn mv(args: &[Arg]) -> Behavior {
         return fallback(args);
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return super::asks_for_help(args);
     }
     let (sources, targets) = landings(&parsed);
     backups(&parsed)
@@ -374,7 +374,7 @@ fn ln(args: &[Arg]) -> Behavior {
         return fallback(args);
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return super::asks_for_help(args);
     }
     let operands = parsed.operands();
     let into_named = !parsed.values("target-directory").is_empty();
@@ -427,7 +427,7 @@ fn tee(args: &[Arg], stdin: &Stream) -> Behavior {
         return fallback(args);
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return super::asks_for_help(args);
     }
     Behavior {
         stdout: stdin.clone(),
@@ -459,7 +459,7 @@ fn touch(args: &[Arg]) -> Behavior {
         return fallback(args);
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return super::asks_for_help(args);
     }
     let operands = parsed.operands();
     if parsed.has("no-dereference")
