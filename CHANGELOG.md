@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`rg` without `-L`, and `grep -r` with `--include` or `--exclude`, no longer walk through symlinks below their operands (#329).** A location rule now rules them out over a tree that holds none of its paths, as it does for a plain `grep -rn`, while a tree that holds one still keeps the call from an allow. `grep -rI` reads every file, as `grep -r` does.
 - **A search is decided over a tree of up to 4,096 names, however many patterns check it (#330).** A decision lists each directory once, for every pattern, shell reading and name, so `grep -rn x src` over 4,000 files is no longer left to the harness with a policy that has `**/` patterns.
 - **`readelf` and `nm` read the object files they name (#333).** They are `read_only`, and `nm` without a file reads `a.out`; `nm --plugin`, other options agents do not use, and a word such as `@args`, which binutils reads as a file of options, are left to the fallback.
 - **A `find` that only prints may use operators, `-prune` and `-quit` (#331).** `find . -path ./target -prune -o -name '*.rs' -print` is now `read_only` and lists its start points. With an action that runs or writes, they still make the call opaque.

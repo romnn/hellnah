@@ -1010,6 +1010,64 @@ fn a_search_lists_its_tree_once() -> Result<()> {
     Ok(())
 }
 
+/// A search that may skip files, as a narrowed `grep -r` and an `rg` without `--hidden` do,
+/// walks the tree as a physical walk does: a tree without a secret is ruled out, one with a
+/// secret is not, and `rg -L` and a narrowed `grep -R` still walk through links.
+#[gtest]
+fn narrowed_searches_walk_physically() -> Result<()> {
+    let mut paths: Vec<String> = (0..150)
+        .map(|index| format!(r#""/w/src/d{}/f{index}.rs""#, index / 10))
+        .collect();
+    paths.push(r#""/w/config/.env""#.to_owned());
+    paths.push(r#""/h/.ssh/sample.rs""#.to_owned());
+    let policy = Policy::parse(&formatdoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        secrets = [
+            "~/.ssh/**", "~/.gnupg/**", "~/.aws/**", "~/.kube/config", "~/.netrc", "~/.npmrc",
+            "~/.pypirc", "~/.git-credentials", "~/.docker/config.json",
+            "~/.config/gh/hosts.yml", "~/.cargo/credentials.toml", "**/.env", "**/.env.*",
+        ]
+
+        [fixture]
+        executables = ["/usr/bin/grep", "/usr/bin/rg"]
+        paths = [{}]
+        links = {{ "/w/lib/keys" = "/h/.ssh" }}
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = ["read", "unknown"]
+        when = "inside(secrets)"
+        then = "ask"
+    "#, paths.join(", ")})?;
+    for (command, expected) in [
+        ("rg -n parse_config src", Allow),
+        ("grep -rn --include='*.rs' parse_config src", Allow),
+        // `-I` reads a file to tell it is binary.
+        ("grep -rnI parse_config config", Ask),
+        ("rg -n parse_config config", Unknown),
+        ("grep -rn --include='*.rs' parse_config config", Unknown),
+        ("rg -n parse_config lib", Allow),
+        ("rg -nL parse_config lib", Unknown),
+        ("grep -Rn --include='*.rs' parse_config lib", Unknown),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// sed's argv is read as GNU and BSD read it, so `-i ''` may be BSD's empty suffix, and its
 /// script is read only as far as the model lists its commands.
 #[gtest]

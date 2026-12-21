@@ -221,6 +221,9 @@ pub(crate) enum Recursion {
     Physical,
     /// The tree below it, through the symlinks inside, as `grep -R` walks it.
     Following,
+    /// Some of the tree below it, without following the symlinks inside, as `grep -r` walks
+    /// it with `--include`.
+    Skipping,
     /// Maybe the tree below it, maybe through symlinks, as a program without a model may.
     Unknown,
 }
@@ -231,7 +234,7 @@ impl Recursion {
         match self {
             Self::No => Truth::No,
             Self::Physical | Self::Following => Truth::Yes,
-            Self::Unknown => Truth::Unknown,
+            Self::Skipping | Self::Unknown => Truth::Unknown,
         }
     }
 
