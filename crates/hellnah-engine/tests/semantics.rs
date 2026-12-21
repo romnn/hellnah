@@ -3603,6 +3603,52 @@ fn object_readers_read_their_files() -> Result<()> {
     Ok(())
 }
 
+/// A package manager's query of its database is read-only, while an action that changes
+/// packages, an option that points it elsewhere, or a word the model cannot read is not.
+#[gtest]
+fn package_queries_only_read() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/dpkg", "/usr/bin/dpkg-query", "/usr/bin/apt-cache"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("dpkg -l", Allow),
+        ("dpkg -l 'libfuse2*' 2>/dev/null", Allow),
+        ("dpkg -S /etc/libvirt/qemu.conf", Allow),
+        ("dpkg-query -W dash zsh", Allow),
+        ("dpkg-query -W -f '${Version}' libavutil-dev", Allow),
+        ("dpkg-query -S '*/libgstvideoparsersbad.so'", Allow),
+        ("apt-cache policy libgstreamer1.0-dev", Allow),
+        ("apt-cache depends gstreamer1.0-plugins-good", Allow),
+        ("apt-cache show gstreamer1.0-plugins-bad", Allow),
+        ("dpkg -i x.deb", Defer),
+        ("dpkg -x x.deb out", Defer),
+        // dpkg's `-f` is dpkg-deb's, which reads a package file.
+        ("dpkg -f x.deb Version", Defer),
+        ("dpkg --root=/x -l", Defer),
+        ("apt-cache -o Dir::Cache=/x show foo", Defer),
+        ("apt-cache gencaches", Defer),
+        ("dpkg -S \"$(which gdctl)\"", Defer),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// Programs that only read what they name read it and change nothing, so a step after them
 /// is decided on the same files, while the forms that read more, write or run code are left to
 /// the fallback or are opaque.

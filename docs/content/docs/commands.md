@@ -442,6 +442,9 @@ with `access = ["unknown"]` covers.
   operators `!`, `-not`, `-o`, `-or`, `,` and parentheses, and `-prune` and `-quit`. With
   `-exec`, `-ok`, `-delete`, `-fprint` or `-fls` it is `no` or unknown, and opaque when it also
   has an operator other than `-a` or `-and`, `-prune` or `-quit`;
+- the package queries `dpkg` and `dpkg-query` with `-l`, `-s`, `-L` or `-S`, `dpkg-query -W`
+  with `-f`, and `apt-cache show`, `policy` and `depends` without options. Any other action or
+  option, such as `dpkg -i` or `apt-cache -o`, is left to the fallback;
 - the command that `timeout`, `nice`, `stdbuf`, `watch`, `xargs`, `nohup`, `env` that leaves the
   environment alone, `time`, `strace`, `setsid`, `screen -dm`, `flock` and `script -c` run. A
   wrapper that runs a command is `no` itself, but needs no allow of its own, so `timeout 5 ls` is
