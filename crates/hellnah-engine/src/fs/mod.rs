@@ -1120,24 +1120,18 @@ impl FsView<'_> {
         let mut left = MAX_NAMES_LISTED;
         let mut stack = vec![(root.clone(), search)];
         while let Some((directory, search)) = stack.pop() {
-            let probed = if follow_links {
-                None
-            } else {
-                search.literal_next().map(Rc::from)
+            if self.listing_changed(&directory) {
+                result = Truth::Unknown;
+            }
+            let Some(names) = self.list(&directory) else {
+                result = Truth::Unknown;
+                continue;
             };
-            let names = if let Some(names) = probed {
-                names
-            } else {
-                if self.listing_changed(&directory) {
-                    result = Truth::Unknown;
-                }
-                let Some(names) = self.list(&directory).filter(|names| names.len() <= left) else {
-                    result = Truth::Unknown;
-                    continue;
-                };
-                left -= names.len();
-                names
+            // The walk stops at the listing that takes it over its limit.
+            let Some(rest) = left.checked_sub(names.len()) else {
+                return Truth::Unknown;
             };
+            left = rest;
             for name in names.iter() {
                 let next = search.step(name);
                 if next.is_dead() && !follow_links {
@@ -1493,6 +1487,43 @@ mod tests {
             view.expand_glob("/", &AbsPath::root(), &rooted, false),
             GlobExpansion::Matches(vec!["/h".into(), "/w".into()])
         );
+    }
+
+    /// A walk stops at the listing that takes it over [`super::MAX_NAMES_LISTED`] names, and
+    /// lists nothing after it.
+    #[test]
+    fn walks_stop_at_their_limit() {
+        struct Counting(Fixture, std::cell::RefCell<Vec<AbsPath>>);
+        impl super::Filesystem for Counting {
+            fn entry(&self, path: &AbsPath) -> Option<Entry> {
+                self.0.entry(path)
+            }
+            fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>> {
+                self.1.borrow_mut().push(path.clone());
+                self.0.list(path, limit)
+            }
+        }
+        let mut fixture = Fixture::default();
+        for directory in ["a", "b", "c"] {
+            for index in 0..3000 {
+                fixture
+                    .add_path(&format!("/big/{directory}/f{index}"))
+                    .unwrap();
+            }
+        }
+        let counting = Counting(fixture, std::cell::RefCell::default());
+        let changes = Changes::default();
+        let view = FsView {
+            fs: &counting,
+            changes: &changes,
+            lookups: &crate::repo::Lookups::default(),
+        };
+        let env = PathPattern::parse("/**/.env").unwrap();
+        assert_eq!(
+            view.subtree_matches(&path("/big"), &env, true, false),
+            Truth::Unknown
+        );
+        assert_eq!(counting.1.borrow().len(), 3, "{:?}", counting.1.borrow());
     }
 
     /// A glob expansion goes through at most [`super::MAX_NAMES_LISTED`] names, however often
