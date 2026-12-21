@@ -3570,6 +3570,7 @@ fn object_readers_read_their_files() -> Result<()> {
     "#})?;
     for (command, expected) in [
         ("readelf -d /usr/lib/x86_64-linux-gnu/libz.so.1", Allow),
+        ("nm --version", Allow),
         (
             "nm -D --undefined-only /usr/lib/x86_64-linux-gnu/libz.so.1",
             Allow,
@@ -7008,6 +7009,10 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("git log --pretty=oneline", Allow),
         // A format string without a signature placeholder only prints.
         ("git log --format=%s -1", Allow),
+        // Help and the version only print.
+        ("sort --version", Allow),
+        ("rg --help", Allow),
+        ("timeout --help", Allow),
         ("git log origin/main..HEAD --format='%h %s'", Allow),
         ("git show --pretty=%B --no-patch", Allow),
         // `git remote` prints the configuration, unless it changes it or asks the remote.

@@ -129,7 +129,7 @@ fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("uv run options the model does not read");
     };
     if parsed.has("help") {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     let mut words = command(&parsed);
     let Some(first) = words.first() else {
@@ -199,7 +199,7 @@ fn timeout(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("timeout options the model does not read");
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     let words = command(&parsed);
     run(words.get(1..).unwrap_or_default().to_vec(), stdin)
@@ -225,7 +225,7 @@ fn nice(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("nice options the model does not read");
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     run(command(&parsed), stdin)
 }
@@ -237,7 +237,7 @@ fn nohup(args: &[Arg], stdin: &Stream) -> Behavior {
     };
     let words = command(&parsed);
     if informational(&parsed) || words.is_empty() {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     // nohup appends to `nohup.out` only when its output is a terminal, an open of unknown kind.
     run(words, stdin).on_each_operation(
@@ -265,7 +265,7 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("env options the model does not read");
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     let mut words = command(&parsed);
     let empties = words.first().and_then(Arg::literal) == Some("-");
@@ -386,7 +386,7 @@ fn stdbuf(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("stdbuf options the model does not read");
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     run(command(&parsed), stdin)
 }
@@ -415,7 +415,7 @@ fn watch(args: &[Arg]) -> Behavior {
     };
     let words = command(&parsed);
     if informational(&parsed) || words.is_empty() {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     if parsed.has("exec") {
         return run(words, &Stream::Unknown);
@@ -449,7 +449,7 @@ fn time(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("time options the model does not read");
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     run(command(&parsed), stdin).on_each(EffectKind::Write, parsed.values("output"), Recursion::No)
 }
@@ -532,7 +532,7 @@ fn setsid(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("setsid options the model does not read");
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     run(command(&parsed), stdin)
 }
@@ -561,7 +561,7 @@ fn flock(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("flock options the model does not read");
     };
     if informational(&parsed) {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     let operands = command(&parsed);
     let Some((file, rest)) = operands.split_first() else {
@@ -614,7 +614,7 @@ fn systemd_run(args: &[Arg]) -> Behavior {
     };
     let words = command(&parsed);
     if informational(&parsed) || words.is_empty() {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     // A service starts in `/` or the user's home unless told otherwise.
     let cwd = if parsed.has("same-dir") {
@@ -690,7 +690,7 @@ fn script(args: &[Arg]) -> Behavior {
         return opaque("script options the model does not read");
     }
     if informational(&parsed) {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     let operands = parsed.operands();
     let codes = parsed.values("command");
@@ -756,7 +756,7 @@ fn micromux(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
     };
     let words = command(&parsed);
     if parsed.has("help") || words.is_empty() {
-        return Some(Behavior::nothing());
+        return Some(Behavior::complete());
     }
     let children = vec![
         Child::Opaque("micromux exec runs the command with a session's environment"),

@@ -82,7 +82,7 @@ fn reading(parsed: Option<&Parsed>, bsd: bool) -> Behavior {
         return opaque();
     };
     if informational(parsed) {
-        return Behavior::nothing();
+        return Behavior::complete();
     }
     let mut operands: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
     let script_files = parsed.values("file");
