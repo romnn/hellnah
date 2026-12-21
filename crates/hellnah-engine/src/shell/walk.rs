@@ -7,7 +7,6 @@
 //! cannot follow, such as `eval` of unknown code or a loop over values it does not know, which
 //! is opaque.
 
-use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -72,7 +71,6 @@ pub(crate) struct Walker<'run, 'policy> {
     /// Where the command runs, with the environment the shell starts with.
     pub(super) context: &'run Context,
     evaluator: &'run mut Evaluator<'policy>,
-    pub(super) work: Cell<u32>,
     steps: u32,
     pub(super) depth: u32,
     /// Whether a program up the chain gave the running one a `PATH` the walk does not know.
@@ -104,7 +102,6 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             fs,
             context,
             evaluator,
-            work: Cell::new(0),
             steps: 0,
             depth: 0,
             path_unknown: false,
@@ -122,7 +119,6 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         FsView {
             fs: self.fs,
             changes: &state.changes,
-            work: &self.work,
             lookups: self.lookups,
         }
     }
@@ -170,7 +166,6 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         let view = FsView {
             fs: self.fs,
             changes: &state.changes,
-            work: &self.work,
             lookups: self.lookups,
         };
         self.evaluator.observe(execution, view, &state.cwd.physical);

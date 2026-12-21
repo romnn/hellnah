@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::execution::Probe;
-use crate::fs::Filesystem;
+use crate::fs::{Entry, Filesystem, MAX_NAMES_LISTED};
 use crate::path::AbsPath;
 
 /// A repository, with where git keeps the state of the worktree a directory is in.
@@ -242,6 +242,10 @@ pub(crate) struct Lookups {
     texts: RefCell<BTreeMap<AbsPath, Option<Rc<str>>>>,
     /// How many bytes the reads of files have taken.
     bytes_spent: Cell<usize>,
+    /// What each path names, by the path.
+    entries: RefCell<BTreeMap<AbsPath, Option<Entry>>>,
+    /// The names in each directory listed, by its path.
+    listings: RefCell<BTreeMap<AbsPath, Option<Rc<[String]>>>>,
     /// When the lookups give up, set by the first.
     deadline: Cell<Option<Instant>>,
 }
@@ -325,6 +329,32 @@ impl Lookups {
             .map(Rc::from);
         self.texts.borrow_mut().insert(path.clone(), text.clone());
         text
+    }
+
+    /// Returns what a path names, without following its final component, asking `fs` the first
+    /// time.
+    pub(crate) fn entry(&self, fs: &dyn Filesystem, path: &AbsPath) -> Option<Entry> {
+        if let Some(entry) = self.entries.borrow().get(path) {
+            return entry.clone();
+        }
+        let entry = fs.entry(path);
+        self.entries
+            .borrow_mut()
+            .insert(path.clone(), entry.clone());
+        entry
+    }
+
+    /// Returns the names in a directory, asking `fs` the first time, or `None` when it cannot
+    /// be listed or holds more than [`MAX_NAMES_LISTED`] names.
+    pub(crate) fn list(&self, fs: &dyn Filesystem, path: &AbsPath) -> Option<Rc<[String]>> {
+        if let Some(names) = self.listings.borrow().get(path) {
+            return names.clone();
+        }
+        let names: Option<Rc<[String]>> = fs.list(path, MAX_NAMES_LISTED).map(Rc::from);
+        self.listings
+            .borrow_mut()
+            .insert(path.clone(), names.clone());
+        names
     }
 
     /// Returns when the decision's lookups give up, which the first sets.

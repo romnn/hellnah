@@ -3,7 +3,6 @@
 //! The engine reads the filesystem only through [`Filesystem`], so policy examples and tests run
 //! against a fixture while the hook reads the real disk.
 
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -400,8 +399,9 @@ impl Filesystem for Fixture {
 /// How many symlinks one resolution may follow, as Linux allows.
 const MAX_SYMLINK_HOPS: u32 = 40;
 
-/// How many directory entries one decision may read, beyond which a search is unknown.
-const MAX_ENTRIES_READ: u32 = 4096;
+/// How many names one walk below a path or one glob expansion may go through, beyond which it
+/// is unknown.
+pub(crate) const MAX_NAMES_LISTED: usize = 4096;
 
 /// Paths that earlier commands on the same path of the walk may have changed.
 ///
@@ -751,28 +751,18 @@ impl Changes {
 pub(crate) struct FsView<'a> {
     pub(crate) fs: &'a dyn Filesystem,
     pub(crate) changes: &'a Changes,
-    /// Directory entries read so far in this decision.
-    pub(crate) work: &'a Cell<u32>,
-    /// The decision's repository and file lookups, which every shell reading shares.
+    /// The decision's repository, file and directory lookups, which every shell reading and
+    /// every query shares.
     pub(crate) lookups: &'a Lookups,
 }
 
 impl FsView<'_> {
-    /// Reads an entry, or returns `None` once the decision's budget is spent.
     fn entry(&self, path: &AbsPath) -> Option<Entry> {
-        self.spend(1)?;
-        self.fs.entry(path)
+        self.lookups.entry(self.fs, path)
     }
 
-    /// Lists a directory within what is left of the decision's budget, charged before the
-    /// listing is read.
-    fn list(&self, path: &AbsPath) -> Option<Vec<String>> {
-        let left = MAX_ENTRIES_READ.saturating_sub(self.work.get());
-        let names = self
-            .fs
-            .list(path, usize::try_from(left).unwrap_or(usize::MAX))?;
-        self.spend(u32::try_from(names.len()).unwrap_or(u32::MAX))?;
-        Some(names)
+    fn list(&self, path: &AbsPath) -> Option<Rc<[String]>> {
+        self.lookups.list(self.fs, path)
     }
 
     /// Returns what the changes before left at a path, the snapshot's entry where they reached
@@ -800,11 +790,8 @@ impl FsView<'_> {
     }
 
     /// Returns whether the filesystem shows a device at a path, whatever the command changed.
-    ///
-    /// The lookup is outside the decision's budget, which a large search may have spent: the
-    /// command text bounds how many devices it names.
     pub(crate) fn is_device(&self, path: &AbsPath) -> bool {
-        self.fs.entry(path) == Some(Entry::Device)
+        self.entry(path) == Some(Entry::Device)
     }
 
     /// Returns which repository a git run acts on, or `None` when a step before it may have
@@ -1000,12 +987,6 @@ impl FsView<'_> {
         matches!(self.entry_of(path), Some(Entry::File { .. }))
     }
 
-    fn spend(&self, amount: u32) -> Option<()> {
-        let total = self.work.get().saturating_add(amount);
-        self.work.set(total);
-        (total <= MAX_ENTRIES_READ).then_some(())
-    }
-
     /// Resolves an absolute path text the way the kernel does, or returns `None` when that
     /// depends on something unknown.
     ///
@@ -1136,12 +1117,13 @@ impl FsView<'_> {
             return Truth::Unknown;
         }
         let mut result = Truth::No;
+        let mut left = MAX_NAMES_LISTED;
         let mut stack = vec![(root.clone(), search)];
         while let Some((directory, search)) = stack.pop() {
             let probed = if follow_links {
                 None
             } else {
-                search.literal_next()
+                search.literal_next().map(Rc::from)
             };
             let names = if let Some(names) = probed {
                 names
@@ -1149,18 +1131,19 @@ impl FsView<'_> {
                 if self.listing_changed(&directory) {
                     result = Truth::Unknown;
                 }
-                let Some(names) = self.list(&directory) else {
+                let Some(names) = self.list(&directory).filter(|names| names.len() <= left) else {
                     result = Truth::Unknown;
                     continue;
                 };
+                left -= names.len();
                 names
             };
-            for name in names {
-                let next = search.step(&name);
+            for name in names.iter() {
+                let next = search.step(name);
                 if next.is_dead() && !follow_links {
                     continue;
                 }
-                let child = directory.child(&name);
+                let child = directory.child(name);
                 let Some(entry) = self.entry_of(&child) else {
                     result = Truth::Unknown;
                     continue;
@@ -1197,6 +1180,7 @@ impl FsView<'_> {
         dot_entries: bool,
     ) -> GlobExpansion {
         let mut candidates = vec![(prefix.to_owned(), start.clone())];
+        let mut left = MAX_NAMES_LISTED;
         let mut needs_existence_check = false;
         for component in components {
             let mut next = Vec::new();
@@ -1221,23 +1205,27 @@ impl FsView<'_> {
                         if self.listing_changed(&directory) {
                             return GlobExpansion::Unknown;
                         }
-                        let Some(mut names) = self.list(&directory) else {
+                        let Some(listed) =
+                            self.list(&directory).filter(|names| names.len() <= left)
+                        else {
                             return GlobExpansion::Unknown;
                         };
+                        left -= listed.len();
+                        let mut names: Vec<&str> = listed.iter().map(String::as_str).collect();
                         if dot_entries {
-                            names.extend([".".to_owned(), "..".to_owned()]);
+                            names.extend([".", ".."]);
                         }
-                        names.sort();
+                        names.sort_unstable();
                         for name in names {
                             let hidden_allowed = glob.starts_with_dot() || !name.starts_with('.');
-                            if !hidden_allowed || !glob.matches(&name, false) {
+                            if !hidden_allowed || !glob.matches(name, false) {
                                 continue;
                             }
                             let Some(physical) = self.resolve(&format!("{directory}/{name}"), true)
                             else {
                                 return GlobExpansion::Unknown;
                             };
-                            next.push((joined(&name), physical));
+                            next.push((joined(name), physical));
                         }
                         needs_existence_check = false;
                     }
@@ -1284,9 +1272,7 @@ pub(crate) enum GlobExpansion {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-
-    use super::{Changes, Entry, Fixture, FsView, GlobComponent, GlobExpansion, MAX_ENTRIES_READ};
+    use super::{Changes, Entry, Fixture, FsView, GlobComponent, GlobExpansion};
     use crate::path::AbsPath;
     use crate::pattern::{Glob, PathPattern};
     use crate::truth::Truth;
@@ -1310,11 +1296,9 @@ mod tests {
     fn resolves_symlinks() {
         let fixture = fixture();
         let changes = Changes::default();
-        let work = Cell::new(0);
         let view = FsView {
             fs: &fixture,
             changes: &changes,
-            work: &work,
             lookups: &crate::repo::Lookups::default(),
         };
         assert_eq!(view.resolve("/w/link/x", false), Some(path("/etc/x")));
@@ -1333,11 +1317,9 @@ mod tests {
         changes.make_directory(path("/w/n/a"));
         changes.remove(path("/w/n"));
         changes.make_directory(path("/w/n"));
-        let work = Cell::new(0);
         let view = FsView {
             fs: &fixture,
             changes: &changes,
-            work: &work,
             lookups: &crate::repo::Lookups::default(),
         };
         assert_eq!(view.entry_of(&path("/w/n")), Some(Entry::Directory));
@@ -1353,11 +1335,9 @@ mod tests {
         let mut other = changes.clone();
         other.make_directory(path("/w/n/a"));
         changes.merge(&other);
-        let work = Cell::new(0);
         let view = FsView {
             fs: &fixture,
             changes: &changes,
-            work: &work,
             lookups: &crate::repo::Lookups::default(),
         };
         assert_eq!(view.entry_of(&path("/w/n")), Some(Entry::Directory));
@@ -1374,11 +1354,9 @@ mod tests {
         let mut changes = Changes::default();
         changes.write(&path("/w/tool"));
         changes.write(&path("/w/new"));
-        let work = Cell::new(0);
         let view = FsView {
             fs: &fixture,
             changes: &changes,
-            work: &work,
             lookups: &crate::repo::Lookups::default(),
         };
         assert_eq!(
@@ -1392,8 +1370,7 @@ mod tests {
         assert!(view.changes.listing_changed(&path("/w")));
     }
 
-    /// A device stays known after everything changed and a search spent the budget, while a
-    /// link the command made is resolved through.
+    /// A device stays known, and a link the command made is resolved through.
     #[test]
     fn devices_and_made_links_stay_known() {
         let mut fixture = fixture();
@@ -1401,16 +1378,12 @@ mod tests {
         let mut changes = Changes::default();
         changes.record(&path("/w/new"));
         changes.link(path("/w/new"), "/etc".to_owned());
-        let work = Cell::new(MAX_ENTRIES_READ);
         let view = FsView {
             fs: &fixture,
             changes: &changes,
-            work: &work,
             lookups: &crate::repo::Lookups::default(),
         };
         assert!(view.is_device(&path("/dev/null")));
-        assert_eq!(view.resolve("/w/new/hosts", false), None);
-        work.set(0);
         assert_eq!(
             view.resolve("/w/new/hosts", false),
             Some(path("/etc/hosts"))
@@ -1423,11 +1396,9 @@ mod tests {
         let fixture = fixture();
         let mut changes = Changes::default();
         changes.record(&path("/w/link"));
-        let work = Cell::new(0);
         let view = FsView {
             fs: &fixture,
             changes: &changes,
-            work: &work,
             lookups: &crate::repo::Lookups::default(),
         };
         assert_eq!(view.resolve("/w/link/x", false), None);
@@ -1442,11 +1413,9 @@ mod tests {
     fn searches_subtrees() {
         let fixture = fixture();
         let changes = Changes::default();
-        let work = Cell::new(0);
         let view = FsView {
             fs: &fixture,
             changes: &changes,
-            work: &work,
             lookups: &crate::repo::Lookups::default(),
         };
         let git = PathPattern::parse("/**/.git").unwrap();
@@ -1504,11 +1473,9 @@ mod tests {
     fn expands_globs() {
         let fixture = fixture();
         let changes = Changes::default();
-        let work = Cell::new(0);
         let view = FsView {
             fs: &fixture,
             changes: &changes,
-            work: &work,
             lookups: &crate::repo::Lookups::default(),
         };
         let star = [GlobComponent::Pattern(Glob::parse("*").unwrap())];
@@ -1526,6 +1493,35 @@ mod tests {
             view.expand_glob("/", &AbsPath::root(), &rooted, false),
             GlobExpansion::Matches(vec!["/h".into(), "/w".into()])
         );
+    }
+
+    /// A glob expansion goes through at most [`super::MAX_NAMES_LISTED`] names, however often
+    /// symlinks lead it through the same directory.
+    #[test]
+    fn glob_expansions_are_bounded() {
+        let mut fixture = Fixture::default();
+        for index in 0..50 {
+            fixture.add_path(&format!("/t/f{index}")).unwrap();
+        }
+        for index in 0..100 {
+            fixture.add_link(&format!("/w/a{index}"), "/t").unwrap();
+        }
+        let changes = Changes::default();
+        let view = FsView {
+            fs: &fixture,
+            changes: &changes,
+            lookups: &crate::repo::Lookups::default(),
+        };
+        let star = || GlobComponent::Pattern(Glob::parse("*").unwrap());
+        assert!(matches!(
+            view.expand_glob("", &path("/w"), &[star(), star()], false),
+            GlobExpansion::Unknown
+        ));
+        let one = [GlobComponent::Literal("a0".into()), star()];
+        assert!(matches!(
+            view.expand_glob("", &path("/w"), &one, false),
+            GlobExpansion::Matches(_)
+        ));
     }
 
     /// The start of a FIFO is never read, since opening one waits for a writer.

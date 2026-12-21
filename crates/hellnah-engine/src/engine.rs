@@ -1,6 +1,5 @@
 //! Deciding one request: every reading of a shell command, or one file operation.
 
-use std::cell::Cell;
 use std::time::Instant;
 
 use crate::condition::Origin;
@@ -45,12 +44,10 @@ pub(crate) fn decide_outcome(
     let locations = Locations::new(policy, &request.context, fs);
     let cwd = AbsPath::parse(&request.context.cwd).map_or(Place::Unknown, Place::Exact);
     let changes = Changes::default();
-    let work = Cell::new(0);
     let lookups = &crate::repo::Lookups::default();
     let view = FsView {
         fs,
         changes: &changes,
-        work: &work,
         lookups,
     };
     match &request.action {

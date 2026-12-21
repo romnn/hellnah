@@ -801,21 +801,12 @@ fn located(
     locations: &Locations,
     fs: &FsView<'_>,
 ) -> Truth {
-    // A query reads the walk's view of the filesystem with a budget of its own, so it
-    // cannot spend the walk's, nor another query's.
-    let work = std::cell::Cell::new(0);
-    let own = FsView {
-        fs: fs.fs,
-        changes: fs.changes,
-        work: &work,
-        lookups: fs.lookups,
-    };
     let answer = |names: &[String]| {
         let location = locations.of(names, patterns);
         if predicate == Predicate::Inside {
-            location.inside(effect, &own)
+            location.inside(effect, fs)
         } else {
-            location.outside(effect, &own)
+            location.outside(effect, fs)
         }
     };
     let truth = answer(names);
@@ -823,13 +814,13 @@ fn located(
         Place::Exact(path)
             if names.iter().any(|name| name == crate::policy::PROGRAMS)
                 && effect.kind == EffectKind::Execute
-                && matches!(own.entry_of(path), Some(Entry::File { .. })) =>
+                && matches!(fs.entry_of(path), Some(Entry::File { .. })) =>
         {
             path
         }
         Place::Exact(_) | Place::Below(_) | Place::Unknown => return truth,
     };
-    if !own.unchanged(script) {
+    if !fs.unchanged(script) {
         // `programs` holds a file only while no step named it, so an answer about one a
         // step may have rewritten stands only where `programs` does not decide it.
         let others: Vec<String> = names
