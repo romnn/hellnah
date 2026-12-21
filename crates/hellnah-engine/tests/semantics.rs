@@ -3429,6 +3429,67 @@ fn repository_paths_follow_the_c_directory() -> Result<()> {
     Ok(())
 }
 
+/// `readelf` and `nm` read the object files they name, or `nm` its `a.out`, and are read-only,
+/// while an option that loads code or a response file leaves the argv to the fallback.
+#[gtest]
+fn object_readers_read_their_files() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        secrets = ["~/.ssh/**", "**/a.out"]
+
+        [fixture]
+        executables = ["/usr/bin/readelf", "/usr/bin/nm", "/usr/bin/llvm-nm", "/usr/bin/head"]
+        paths = ["/usr/lib/x86_64-linux-gnu/libz.so.1", "/w/x.o"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
+
+        [[rule]]
+        access = ["read", "unknown"]
+        when = "inside(secrets)"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("readelf -d /usr/lib/x86_64-linux-gnu/libz.so.1", Allow),
+        (
+            "nm -D --undefined-only /usr/lib/x86_64-linux-gnu/libz.so.1",
+            Allow,
+        ),
+        ("readelf -Ws --dyn-syms x.o | head", Allow),
+        ("readelf -x .text x.o", Allow),
+        ("llvm-nm -C --size-sort x.o", Allow),
+        ("readelf -h ~/.ssh/id_ed25519", Ask),
+        // nm reads `a.out` when it names no file.
+        ("nm", Ask),
+        ("nm -g", Ask),
+        // `--plugin` loads code, and `@args` is a file of more options.
+        ("nm --plugin p.so x.o", Defer),
+        ("nm @args x.o", Defer),
+        ("readelf -a -- @args", Defer),
+        // An option the table does not hold.
+        ("readelf --debug-dump=info x.o", Defer),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// Programs that only read what they name read it and change nothing, so a step after them
 /// is decided on the same files, while the forms that read more, write or run code are left to
 /// the fallback or are opaque.
