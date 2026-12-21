@@ -14,6 +14,7 @@ pub(crate) mod gh;
 pub(crate) mod git;
 pub(crate) mod kubectl;
 pub(crate) mod options;
+mod packages;
 pub(crate) mod published;
 mod readers;
 mod search;
@@ -479,6 +480,7 @@ fn reporting(invocation: &Invocation<'_>) -> Option<Behavior> {
         .or_else(|| find::behavior(invocation))
         .or_else(|| text::behavior(invocation))
         .or_else(|| readers::behavior(invocation.name, invocation.args))
+        .or_else(|| packages::behavior(invocation.name, invocation.args))
 }
 
 /// Returns the words an argv starts with, before its first option or word whose text is

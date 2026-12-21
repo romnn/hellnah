@@ -3603,6 +3603,92 @@ fn object_readers_read_their_files() -> Result<()> {
     Ok(())
 }
 
+/// A package manager's query of its database is read-only, while an action that changes
+/// packages, an option that points it elsewhere, a package file, or a word the model cannot read
+/// is not.
+#[gtest]
+fn package_queries_only_read() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        guarded = ["/w/build/widget.deb"]
+
+        [fixture]
+        executables = ["/usr/bin/dpkg", "/usr/bin/dpkg-query", "/usr/bin/apt-cache"]
+        paths = ["/w/build/widget.deb"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = "read"
+        when = "inside(guarded)"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("dpkg -l", Allow),
+        ("dpkg -l 'libfuse2*' 2>/dev/null", Allow),
+        ("dpkg -S /etc/libvirt/qemu.conf", Allow),
+        ("dpkg-query -W dash zsh", Allow),
+        ("dpkg-query -W -f '${Version}' libavutil-dev", Allow),
+        ("dpkg-query -S '*/libgstvideoparsersbad.so'", Allow),
+        ("apt-cache policy libgstreamer1.0-dev", Allow),
+        ("apt-cache depends gstreamer1.0-plugins-good", Allow),
+        ("apt-cache show gstreamer1.0-plugins-bad", Allow),
+        ("dpkg -i x.deb", Defer),
+        // dpkg's `-f` is dpkg-deb's, which reads a package file.
+        ("dpkg -f x.deb Version", Defer),
+        ("dpkg --root=/x -l", Defer),
+        ("apt-cache show -o Dir::Cache=/x foo", Defer),
+        ("apt-cache gencaches", Defer),
+        // apt reads a package file a word with a `/` names.
+        ("apt-cache show ./build/widget.deb", Unknown),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    // A word the model cannot read may be an option that runs a program, so made text there
+    // may be code.
+    let dynamic = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/apt-cache", "/usr/bin/cat"]
+
+        [[rule]]
+        command = "apt-cache"
+        when = "dynamic_code"
+        then = "ask"
+
+        [[rule]]
+        command = ["apt-cache", "cat"]
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("apt-cache policy curl", Allow),
+        (r#"apt-cache policy "$(cat ./package-name)""#, Ask),
+    ] {
+        let verdict = dynamic.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// Programs that only read what they name read it and change nothing, so a step after them
 /// is decided on the same files, while the forms that read more, write or run code are left to
 /// the fallback or are opaque.
@@ -3892,7 +3978,7 @@ fn find_matches_its_start_point() -> Result<()> {
         ("find build -name x -o -name y -delete", Unknown),
         // A test against a reference file reads it.
         ("find build -newer .env -name x", Ask),
-        ("find build -newer .env \\( -name x -o -name y \\)", Ask),
+        (r"find build -newer .env \( -name x -o -name y \)", Ask),
     ])
 }
 
@@ -6864,7 +6950,7 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("find . -path ./target -prune -o -name '*.rs' -print", Allow),
         ("find . -name '*.rs' -not -path './target/*'", Allow),
         (
-            "find a \\( -name '*.toml' -o -name '*.yaml' \\) -print",
+            r"find a \( -name '*.toml' -o -name '*.yaml' \) -print",
             Allow,
         ),
         (
@@ -6873,7 +6959,7 @@ fn read_only_allows_only_readers() -> Result<()> {
         ),
         ("find . -name a , -name b -print0", Allow),
         ("find . -name a -o -delete", Unknown),
-        ("find . \\( -name a -o -name b \\) -exec rm {} +", Unknown),
+        (r"find . \( -name a -o -name b \) -exec rm {} +", Unknown),
         ("find . ! -name a -fprint f", Unknown),
         ("find . -name a -exec cat {} ';' -quit", Unknown),
         ("find . -name target -prune -exec cat {} +", Unknown),
