@@ -81,7 +81,6 @@ pub(crate) fn analyze(
         &FsView {
             fs,
             changes: &changes,
-            work: &walker.work,
             lookups,
         },
     );

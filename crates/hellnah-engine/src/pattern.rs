@@ -380,23 +380,6 @@ impl PatternSearch<'_> {
             .any(|&state| self.pattern.accepts_from(state))
     }
 
-    /// Returns the exact names the next component must have, or `None` when a wildcard, `**`
-    /// or folded case allows names that cannot be listed without reading the directory.
-    pub(crate) fn literal_next(&self) -> Option<Vec<String>> {
-        if self.fold {
-            return None;
-        }
-        let mut names = Vec::new();
-        for &state in &self.states {
-            match self.pattern.segments.get(state) {
-                None => {}
-                Some(Segment::AnyDepth) => return None,
-                Some(Segment::Name(glob)) => names.push(glob.literal()?),
-            }
-        }
-        Some(names)
-    }
-
     /// Returns the search after descending into a component.
     #[must_use]
     pub(crate) fn step(&self, component: &str) -> Self {

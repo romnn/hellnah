@@ -959,6 +959,57 @@ fn searches_read_trees() -> Result<()> {
     Ok(())
 }
 
+/// A decision lists each directory once, however many patterns check the tree below a search,
+/// so a search of 4,000 files is decided, while a tree over the budget stays unknown, and does
+/// not leave another tree of the search unknown.
+#[gtest]
+fn a_search_lists_its_tree_once() -> Result<()> {
+    for (files, command, expected) in [
+        (4000, "grep -rn parse_config src", Allow),
+        (5000, "grep -rn parse_config src", Unknown),
+        (5000, "grep -rn parse_config src config", Ask),
+        (5000, "grep -rn parse_config config src", Ask),
+    ] {
+        let mut paths: Vec<String> = (0..files)
+            .map(|index| format!(r#""/w/src/d{}/f{index}.rs""#, index / 100))
+            .collect();
+        paths.push(r#""/w/config/.env""#.to_owned());
+        let policy = Policy::parse(&formatdoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [let]
+            secrets = [
+                "~/.ssh/**", "~/.gnupg/**", "~/.aws/**", "~/.kube/config", "~/.netrc", "~/.npmrc",
+                "~/.pypirc", "~/.git-credentials", "~/.docker/config.json",
+                "~/.config/gh/hosts.yml", "~/.cargo/credentials.toml", "**/.env", "**/.env.*",
+            ]
+
+            [fixture]
+            executables = ["/usr/bin/grep"]
+            paths = [{}]
+
+            [[rule]]
+            command = "*"
+            when = "read_only"
+            then = "allow"
+
+            [[rule]]
+            access = ["read", "unknown"]
+            when = "inside(secrets)"
+            then = "ask"
+        "#, paths.join(", ")})?;
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?} over {files} files: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// sed's argv is read as GNU and BSD read it, so `-i ''` may be BSD's empty suffix, and its
 /// script is read only as far as the model lists its commands.
 #[gtest]

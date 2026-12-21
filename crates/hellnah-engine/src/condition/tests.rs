@@ -1,7 +1,7 @@
 //! Conditions checked, and evaluated against what the walk makes of real commands.
 
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -164,12 +164,10 @@ fn truth_in(
         Subject::Every | Subject::Access(_) | Subject::Tools(_) | Subject::Call => None,
     };
     let changes = crate::fs::Changes::default();
-    let work = std::cell::Cell::new(0);
     let lookups = crate::repo::Lookups::default();
     let fs = crate::fs::FsView {
         fs: &crate::fs::Fixture::default(),
         changes: &changes,
-        work: &work,
         lookups: &lookups,
     };
     let request = request(shell, &World::example(&policy));
@@ -1726,11 +1724,9 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
     .map_err(|err| err.message)
     .or_fail()?;
     let changes = Changes::default();
-    let work = Cell::new(0);
     let fs = FsView {
         fs: &world.filesystem,
         changes: &changes,
-        work: &work,
         lookups: &crate::repo::Lookups::default(),
     };
     let both = Condition::compile(
@@ -1781,12 +1777,11 @@ impl Filesystem for Counting<'_> {
     }
 }
 
-/// A predicate in a branch CEL skips lists nothing, and each query has a budget of its own, so
-/// a walk over a large tree cannot leave a later query unknown.
+/// A predicate in a branch CEL skips lists nothing, and a decision lists each directory once,
+/// however many patterns check the tree.
 #[gtest]
-fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
-    // Small directories, each listed within the budget, so a walk over all of them spends it.
-    let files: Vec<String> = (0..5000)
+fn queries_run_only_when_read_and_list_each_directory_once() -> Result<()> {
+    let files: Vec<String> = (0..2000)
         .map(|index| format!(r#""/w/big/d{}/f{index}""#, index / 50))
         .collect();
     let policy = Policy::parse(&indoc::formatdoc!(
@@ -1803,24 +1798,31 @@ fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
         .next()
         .or_fail()?;
     let effect = run.effects.first().or_fail()?;
-    // A pattern that may match anywhere below, so a query on it lists the large directory.
-    let lists = lets(&[("broad", &["**/never-there"]), ("secrets", &["**/.env"])]);
-    for (source, lists_big) in [
-        ("(false && inside(broad)) || inside(secrets)", false),
-        ("inside(workspace) || inside(broad)", false),
-        ("inside(broad) || true", false),
-        ("inside(broad) || inside(secrets)", true),
+    // Patterns that may match anywhere below, so a query on one lists the large directory.
+    let lists = lets(&[
+        ("broad", &["**/never-there"]),
+        ("other", &["**/also-never-there"]),
+        ("secrets", &["**/.env"]),
+    ]);
+    for (source, expected, lists_big) in [
+        (
+            "(false && inside(broad)) || inside(secrets)",
+            Truth::Yes,
+            false,
+        ),
+        ("inside(workspace) || inside(broad)", Truth::Yes, false),
+        ("inside(broad) || true", Truth::Yes, false),
+        ("inside(broad) || inside(secrets)", Truth::Yes, true),
+        ("inside(broad) || inside(other)", Truth::No, true),
     ] {
         let counting = Counting {
             inner: &world.filesystem,
             listed: RefCell::new(Vec::new()),
         };
         let changes = Changes::default();
-        let work = Cell::new(0);
         let fs = FsView {
             fs: &counting,
             changes: &changes,
-            work: &work,
             lookups: &crate::repo::Lookups::default(),
         };
         let condition = Condition::compile(
@@ -1838,14 +1840,16 @@ fn queries_neither_run_when_skipped_nor_share_a_budget() -> Result<()> {
             fs: &fs,
             origin: &origin(&request("cat", &world)),
         });
-        expect_that!(answer, ok(eq(&Truth::Yes)), "{source}");
-        let listed = counting
-            .listed
-            .borrow()
-            .iter()
-            .any(|path| path.starts_with("/w/big"));
-        expect_that!(listed, eq(lists_big), "{source} lists /w/big");
-        expect_that!(work.get(), eq(0), "{source} leaves the walk's budget alone");
+        expect_that!(answer, ok(eq(&expected)), "{source}");
+        let listed = counting.listed.borrow();
+        let big = listed.iter().any(|path| path.starts_with("/w/big"));
+        expect_that!(big, eq(lists_big), "{source} lists /w/big");
+        let distinct: BTreeSet<&String> = listed.iter().collect();
+        expect_that!(
+            distinct.len(),
+            eq(listed.len()),
+            "{source} lists each directory once"
+        );
     }
     Ok(())
 }
