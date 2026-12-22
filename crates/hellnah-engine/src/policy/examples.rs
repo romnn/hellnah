@@ -144,15 +144,15 @@ struct ExampleWorld(Option<(Option<String>, World, Locations)>);
 impl ExampleWorld {
     /// Runs an example of the rule at `index` in the examples' world, against that rule alone.
     fn run(&mut self, policy: &Policy, index: usize, example: &Example) -> Outcome {
-        let current = match self.0.take() {
-            Some(current) if current.0 == example.cwd => current,
-            _ => {
-                let world = World::example_in(policy, example.cwd.as_deref());
-                let locations = world.locations(policy);
-                (example.cwd.clone(), world, locations)
-            }
-        };
-        let (_, world, locations) = self.0.insert(current);
+        // The world of another working directory goes before the next one is built.
+        if self.0.as_ref().is_some_and(|(cwd, ..)| *cwd != example.cwd) {
+            self.0 = None;
+        }
+        let (_, world, locations) = self.0.get_or_insert_with(|| {
+            let world = World::example_in(policy, example.cwd.as_deref());
+            let locations = world.locations(policy);
+            (example.cwd.clone(), world, locations)
+        });
         world.decide_under(policy, locations, Some(index), &example.action)
     }
 }
