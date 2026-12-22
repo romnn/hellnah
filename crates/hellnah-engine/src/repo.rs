@@ -4,7 +4,7 @@
 //! before the call runs, as it can any file. Any doubt gives no answer, never a guess.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -243,9 +243,9 @@ pub(crate) struct Lookups {
     /// How many bytes the reads of files have taken.
     bytes_spent: Cell<usize>,
     /// What each path names, by the path.
-    entries: RefCell<BTreeMap<AbsPath, Option<Entry>>>,
+    entries: RefCell<HashMap<AbsPath, Option<Entry>>>,
     /// The names in each directory listed, by its path.
-    listings: RefCell<BTreeMap<AbsPath, Option<Rc<[String]>>>>,
+    listings: RefCell<HashMap<AbsPath, Option<Rc<[String]>>>>,
     /// When the lookups give up, set by the first.
     deadline: Cell<Option<Instant>>,
 }
