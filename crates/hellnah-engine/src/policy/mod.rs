@@ -41,7 +41,8 @@ pub use settings::{CodexSettings, HarnessSettings, Mode, Settings};
 /// A loaded and validated policy.
 #[derive(Clone, Debug)]
 pub struct Policy {
-    /// The patterns of `programs`, the one location the settings name, as written.
+    /// The patterns of each location the policy names, as written: `programs`, which the
+    /// settings name, and the `[let]` lists that `inside` and `outside` read.
     locations: BTreeMap<String, Vec<String>>,
     /// The filesystem the examples run against.
     fixture: Fixture,
@@ -497,6 +498,7 @@ impl PolicyFiles {
                 rules.push(rule);
             }
         }
+        add_list_locations(&mut locations, &rules, lets);
         // A tool runs no file, so only an allow of a command needs to know which files may run.
         if let Some(rule) = rules
             .iter()
@@ -789,6 +791,24 @@ fn rule(
         label,
         file: file.to_owned(),
     })
+}
+
+/// Moves each `[let]` list that `inside` or `outside` reads to the locations, which a call
+/// resolves once.
+fn add_list_locations(
+    locations: &mut BTreeMap<String, Vec<String>>,
+    rules: &[Rule],
+    mut lets: BTreeMap<String, Vec<String>>,
+) {
+    for name in rules
+        .iter()
+        .filter_map(|rule| rule.when.as_ref())
+        .flat_map(Condition::locations)
+    {
+        if let Some(values) = lets.remove(name) {
+            locations.insert(name.to_owned(), values);
+        }
+    }
 }
 
 /// Adds the `[checks]` entries of `file`, since a policy declares each name once.

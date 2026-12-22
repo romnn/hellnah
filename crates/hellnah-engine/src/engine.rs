@@ -28,20 +28,21 @@ pub fn decide_by(
     fs: &dyn Filesystem,
     deadline: Instant,
 ) -> Verdict {
-    decide_outcome(policy, None, false, request, fs, deadline).verdict
+    let locations = Locations::new(policy, &request.context, fs);
+    decide_outcome(policy, &locations, None, false, request, fs, deadline).verdict
 }
 
 /// Decides a request, under the policy's rule `only` when given, and reports how far it reached
 /// each rule, with every execution when `traced`.
 pub(crate) fn decide_outcome(
     policy: &Policy,
+    locations: &Locations,
     only: Option<usize>,
     traced: bool,
     request: &Request,
     fs: &dyn Filesystem,
     deadline: Instant,
 ) -> Outcome {
-    let locations = Locations::new(policy, &request.context, fs);
     let cwd = AbsPath::parse(&request.context.cwd).map_or(Place::Unknown, Place::Exact);
     let changes = Changes::default();
     let lookups = &crate::repo::Lookups::default();
@@ -65,7 +66,7 @@ pub(crate) fn decide_outcome(
                     shell: Some(dialect),
                     deadline,
                 };
-                let mut evaluator = evaluator(policy, &locations, &origin, only, traced);
+                let mut evaluator = evaluator(policy, locations, &origin, only, traced);
                 evaluator.observe_call();
                 if let Dialect::Unmodeled(name) = dialect {
                     let reason =
@@ -122,7 +123,7 @@ pub(crate) fn decide_outcome(
                 shell: None,
                 deadline,
             };
-            let mut evaluator = evaluator(policy, &locations, &origin, only, traced);
+            let mut evaluator = evaluator(policy, locations, &origin, only, traced);
             evaluator.observe(&Execution::Run(Box::new(run)), view, &cwd);
             evaluator.finish()
         }

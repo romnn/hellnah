@@ -352,8 +352,14 @@ impl<'a> Walk<'a> {
                     if self.lets.contains_key(name) && predicate != Predicate::Value =>
                 {
                     self.check_list(argument, predicate, name)?;
-                    self.ident(argument, name)?;
-                    written.push(Argument::Let(name.clone()));
+                    // The policy resolves a list `inside` and `outside` read once per call, as
+                    // it does the locations it knows itself.
+                    if predicate.takes_locations() {
+                        written.push(Argument::Location(name.clone()));
+                    } else {
+                        self.ident(argument, name)?;
+                        written.push(Argument::Let(name.clone()));
+                    }
                 }
                 Expr::Ident(name) if predicate.takes_locations() && names::is_location(name) => {
                     written.push(Argument::Location(name.clone()));
@@ -495,7 +501,7 @@ pub(crate) enum Argument {
     Text(String),
     /// A `[let]` list.
     Let(String),
-    /// A location hellnah knows itself, such as `workspace`.
+    /// A location: one hellnah knows itself, such as `workspace`, or a `[let]` list.
     Location(String),
 }
 

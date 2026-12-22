@@ -14,14 +14,14 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 
 use cel::common::ast::Expr;
 use cel::common::value::CowVal;
 use cel::context::VariableResolver;
 use cel::extractors::This;
-use cel::{Context, ExecutionError, IdedExpr, Program, Value};
+use cel::{Context, Env, ExecutionError, IdedExpr, Program, Value};
 
 use check::{Argument, Walk};
 pub(crate) use names::is_built_in;
@@ -42,6 +42,9 @@ use crate::policy::{Locations, Named, Policy};
 use crate::repo::Repo;
 use crate::request::{Dialect, Request};
 use crate::truth::Truth;
+
+/// CEL's standard functions and types, which every evaluation reads and none changes.
+static STANDARD: LazyLock<Arc<Env>> = LazyLock::new(|| Arc::new(Env::stdlib()));
 
 /// What a rule is about, which decides the names its condition may read.
 #[derive(Clone, Debug)]
@@ -223,6 +226,20 @@ impl Condition {
         })
     }
 
+    /// Returns the locations its `inside` and `outside` calls name.
+    pub(crate) fn locations(&self) -> impl Iterator<Item = &str> {
+        self.calls
+            .iter()
+            .flat_map(|call| match &call.kind {
+                Kind::Predicate(_, arguments) => arguments.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|argument| match argument {
+                Argument::Location(name) => Some(name.as_str()),
+                Argument::Let(_) | Argument::Text(_) => None,
+            })
+    }
+
     /// Returns whether evaluating the condition may run a check.
     pub(crate) fn runs_checks(&self) -> bool {
         self.calls.iter().any(Call::is_check)
@@ -247,7 +264,7 @@ impl Condition {
                 .collect(),
             read: BTreeSet::new(),
         }));
-        let mut context = Context::default();
+        let mut context = Context::with_env(Arc::clone(&STANDARD));
         context.set_variable_resolver(&demand);
         for (name, values) in &self.lets {
             context.add_variable_from_value(name.clone(), strings(values));
@@ -308,7 +325,7 @@ impl Condition {
                     } else {
                         Vec::new()
                     };
-                    answer(*predicate, arguments, &spelled, &self.lets, view)
+                    answer(*predicate, arguments, &spelled, view)
                 }
             };
             if let Some(value) = value {
@@ -747,7 +764,6 @@ fn answer(
     predicate: Predicate,
     arguments: &[Argument],
     spelled: &[String],
-    lets: &BTreeMap<String, Vec<String>>,
     view: &View<'_>,
 ) -> Option<Value> {
     match (predicate, view) {
@@ -769,18 +785,14 @@ fn answer(
                 ..
             },
         ) => {
-            let mut names = Vec::new();
-            let mut patterns = Vec::new();
-            for argument in arguments {
-                match argument {
-                    Argument::Location(name) => names.push(name.clone()),
-                    Argument::Let(name) => {
-                        patterns.extend(lets.get(name).cloned().unwrap_or_default());
-                    }
-                    Argument::Text(_) => {}
-                }
-            }
-            known(located(predicate, &names, &patterns, effect, locations, fs))
+            let names: Vec<String> = arguments
+                .iter()
+                .filter_map(|argument| match argument {
+                    Argument::Location(name) => Some(name.clone()),
+                    Argument::Let(_) | Argument::Text(_) => None,
+                })
+                .collect();
+            known(located(predicate, &names, effect, locations, fs))
         }
         (Predicate::Arg, View::Run { run, named, .. }) => {
             arg(spelled, run, *named).map(Value::Bool)
@@ -791,18 +803,16 @@ fn answer(
     }
 }
 
-/// Returns whether an effect acts inside, or outside, the union of the named locations and of
-/// the paths `patterns` hold.
+/// Returns whether an effect acts inside, or outside, the union of the named locations.
 fn located(
     predicate: Predicate,
     names: &[String],
-    patterns: &[String],
     effect: &Effect,
     locations: &Locations,
     fs: &FsView<'_>,
 ) -> Truth {
     let answer = |names: &[String]| {
-        let location = locations.of(names, patterns);
+        let location = locations.of(names);
         if predicate == Predicate::Inside {
             location.inside(effect, fs)
         } else {

@@ -6,7 +6,7 @@ use crate::engine::decide_outcome;
 use crate::execution::{Execution, Identity, Run};
 use crate::fs::Filesystem;
 use crate::path::Place;
-use crate::policy::{Policy, Traced};
+use crate::policy::{Locations, Policy, Traced};
 use crate::request::{Dialect, Request};
 use crate::truth::Truth;
 
@@ -16,7 +16,8 @@ use crate::truth::Truth;
 #[must_use]
 pub fn explain(policy: &Policy, request: &Request, fs: &dyn Filesystem) -> String {
     let deadline = std::time::Instant::now() + crate::CHECK_BUDGET;
-    let outcome = decide_outcome(policy, None, true, request, fs, deadline);
+    let locations = Locations::new(policy, &request.context, fs);
+    let outcome = decide_outcome(policy, &locations, None, true, request, fs, deadline);
     let verdict = &outcome.verdict;
     let mut text = format!("{}\n", verdict.decision.name());
     for reason in &verdict.reasons {

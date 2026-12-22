@@ -1711,7 +1711,19 @@ fn every_execution_has_dynamic_code() {
 /// `inside()` reads an access's path, by the name it is written as and the file it leads to.
 #[gtest]
 fn inside_reads_the_path_of_an_access() -> Result<()> {
-    let policy = Policy::parse(POLICY)?;
+    let policy = Policy::parse(indoc! {r#"
+        [fixture]
+        paths = ["/w/.env", "/w/README.md"]
+
+        [let]
+        secrets = ["**/.env"]
+        elsewhere = ["/elsewhere/**"]
+
+        [[rule]]
+        access = ["read"]
+        when = "inside(secrets) || inside(elsewhere)"
+        then = "deny"
+    "#})?;
     let world = World::example(&policy);
     let locations = Locations::new(&policy, &world.context, &world.filesystem);
     let condition = Condition::compile(
@@ -1730,9 +1742,9 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         lookups: &crate::repo::Lookups::default(),
     };
     let both = Condition::compile(
-        "inside(secrets) && inside(workspace)",
+        "inside(elsewhere) != inside(workspace)",
         &Subject::Access(vec![EffectKind::Read]),
-        &lets(&[("secrets", &["/elsewhere/**"])]),
+        &lets(&[("elsewhere", &["/elsewhere/**"])]),
         &BTreeMap::new(),
         Path::new(""),
     )
@@ -1745,7 +1757,11 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         fs: &fs,
         origin: &origin(&request("cat", &world)),
     });
-    expect_that!(answer, ok(eq(&Truth::No)), "each call keeps its own answer");
+    expect_that!(
+        answer,
+        ok(eq(&Truth::Yes)),
+        "each call keeps its own answer"
+    );
     for (shell, expected) in [("cat .env", Truth::Yes), ("cat README.md", Truth::No)] {
         let run = runs(shell).into_iter().next().or_fail()?;
         let effect = run.effects.first().or_fail()?;
@@ -1788,6 +1804,16 @@ fn queries_run_only_when_read_and_list_each_directory_once() -> Result<()> {
         r#"
             [fixture]
             paths = ["/w/.env", {}]
+
+            [let]
+            broad = ["**/never-there"]
+            other = ["**/also-never-there"]
+            secrets = ["**/.env"]
+
+            [[rule]]
+            access = ["read"]
+            when = "inside(broad) || inside(other) || inside(secrets)"
+            then = "deny"
         "#,
         files.join(", ")
     ))?;

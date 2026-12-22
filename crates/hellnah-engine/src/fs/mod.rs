@@ -620,6 +620,9 @@ impl Changes {
         if self.everything {
             return Left::Unknown;
         }
+        if self.paths.is_empty() {
+            return Left::Snapshot;
+        }
         let mut left = Left::Snapshot;
         let mut current = path.clone();
         loop {
@@ -633,7 +636,7 @@ impl Changes {
                 }
                 Some(_) | None => {}
             }
-            if current == AbsPath::root() {
+            if current.as_str() == "/" {
                 return left;
             }
             current = current.parent();
@@ -1081,7 +1084,7 @@ impl FsView<'_> {
     pub(crate) fn subtree_matches(
         &self,
         root: &AbsPath,
-        patterns: &[PathPattern],
+        patterns: &[&PathPattern],
         fold: bool,
         follow_links: bool,
     ) -> Truth {
@@ -1419,25 +1422,25 @@ mod tests {
         };
         let git = PathPattern::parse("/**/.git").unwrap();
         assert_eq!(
-            view.subtree_matches(&path("/w"), std::slice::from_ref(&git), false, false),
+            view.subtree_matches(&path("/w"), &[&git], false, false),
             Truth::Yes
         );
         assert_eq!(
-            view.subtree_matches(&path("/w/build"), std::slice::from_ref(&git), false, false),
+            view.subtree_matches(&path("/w/build"), &[&git], false, false),
             Truth::No
         );
         let ssh = PathPattern::parse("/h/.ssh/**").unwrap();
         assert_eq!(
-            view.subtree_matches(&AbsPath::root(), std::slice::from_ref(&ssh), false, false),
+            view.subtree_matches(&AbsPath::root(), &[&ssh], false, false),
             Truth::Yes
         );
         assert_eq!(
-            view.subtree_matches(&path("/w"), std::slice::from_ref(&ssh), false, false),
+            view.subtree_matches(&path("/w"), &[&ssh], false, false),
             Truth::No
         );
         // A walk that follows links can leave `/w` through its symlinks.
         assert_eq!(
-            view.subtree_matches(&path("/w"), std::slice::from_ref(&ssh), false, true),
+            view.subtree_matches(&path("/w"), &[&ssh], false, true),
             Truth::Unknown
         );
         // No pattern matches nothing, even through the links in `/w`.
@@ -1530,7 +1533,7 @@ mod tests {
         };
         let env = PathPattern::parse("/**/.env").unwrap();
         assert_eq!(
-            view.subtree_matches(&path("/big"), std::slice::from_ref(&env), true, false),
+            view.subtree_matches(&path("/big"), &[&env], true, false),
             Truth::Unknown
         );
         assert_eq!(counting.1.borrow().len(), 3, "{:?}", counting.1.borrow());
@@ -1547,7 +1550,7 @@ mod tests {
             lookups: &crate::repo::Lookups::default(),
         };
         assert_eq!(
-            view.subtree_matches(&path("/huge"), std::slice::from_ref(&env), true, false),
+            view.subtree_matches(&path("/huge"), &[&env], true, false),
             Truth::Unknown
         );
         assert_eq!(counting.1.borrow().len(), 2, "{:?}", counting.1.borrow());
@@ -1574,16 +1577,10 @@ mod tests {
         let a = PathPattern::parse("/w/a/**/.env").unwrap();
         let b = PathPattern::parse("/w/b/**/.env").unwrap();
         let root = path("/w");
+        assert_eq!(view.subtree_matches(&root, &[&a], true, false), Truth::No);
+        assert_eq!(view.subtree_matches(&root, &[&b], true, false), Truth::No);
         assert_eq!(
-            view.subtree_matches(&root, std::slice::from_ref(&a), true, false),
-            Truth::No
-        );
-        assert_eq!(
-            view.subtree_matches(&root, std::slice::from_ref(&b), true, false),
-            Truth::No
-        );
-        assert_eq!(
-            view.subtree_matches(&root, &[a, b], true, false),
+            view.subtree_matches(&root, &[&a, &b], true, false),
             Truth::Unknown
         );
     }
