@@ -498,16 +498,7 @@ impl PolicyFiles {
                 rules.push(rule);
             }
         }
-        // A `[let]` list that `inside` or `outside` reads is a location, resolved once per call.
-        for name in rules
-            .iter()
-            .filter_map(|rule| rule.when.as_ref())
-            .flat_map(Condition::locations)
-        {
-            if let Some(values) = lets.get(name) {
-                locations.insert(name.to_owned(), values.clone());
-            }
-        }
+        add_list_locations(&mut locations, &rules, &lets);
         // A tool runs no file, so only an allow of a command needs to know which files may run.
         if let Some(rule) = rules
             .iter()
@@ -800,6 +791,24 @@ fn rule(
         label,
         file: file.to_owned(),
     })
+}
+
+/// Adds each `[let]` list that `inside` or `outside` reads to the locations, which a call
+/// resolves once.
+fn add_list_locations(
+    locations: &mut BTreeMap<String, Vec<String>>,
+    rules: &[Rule],
+    lets: &BTreeMap<String, Vec<String>>,
+) {
+    for name in rules
+        .iter()
+        .filter_map(|rule| rule.when.as_ref())
+        .flat_map(Condition::locations)
+    {
+        if let Some(values) = lets.get(name) {
+            locations.insert(name.to_owned(), values.clone());
+        }
+    }
 }
 
 /// Adds the `[checks]` entries of `file`, since a policy declares each name once.
