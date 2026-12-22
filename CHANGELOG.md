@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Each decision takes less CPU (#345).** Over a day's logged calls, a call costs about a quarter less, and the slowest calls about a third less.
 - **A location check walks a tree once, however many paths its list holds (#343).** Since v0.6.3, a list of a few hundred paths could make an ordinary command take seconds to decide, past the hook's 5-second limit, which denied it; one limit of 4,096 names now bounds the walk for all of a list's paths together.
 
 ## v0.6.3

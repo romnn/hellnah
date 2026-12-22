@@ -7,7 +7,13 @@
 //! Matching can fold case, for a filesystem that may not tell `.ENV` from `.env`.
 //! Folding errs toward strict only where a match restricts, so callers choose it per test.
 
+use smallvec::{SmallVec, smallvec};
+
 use crate::path::AbsPath;
+
+/// The segment positions a pattern can be in, which a walk keeps for every directory it
+/// descends; a pattern is rarely in more than a few at once, so they stay inline.
+type States = SmallVec<[usize; 4]>;
 
 /// One element of a component pattern.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,8 +294,8 @@ impl PathPattern {
     }
 
     /// Returns the segment positions the pattern can be in after reading all of `path`.
-    fn states_after(&self, path: &AbsPath, fold: bool) -> Vec<usize> {
-        let mut states = self.closure(vec![0]);
+    fn states_after(&self, path: &AbsPath, fold: bool) -> States {
+        let mut states = self.closure(smallvec![0]);
         for component in path.components() {
             states = self.step_states(&states, component, fold);
             if states.is_empty() {
@@ -299,8 +305,8 @@ impl PathPattern {
         states
     }
 
-    fn step_states(&self, states: &[usize], component: &str, fold: bool) -> Vec<usize> {
-        let mut next = Vec::new();
+    fn step_states(&self, states: &[usize], component: &str, fold: bool) -> States {
+        let mut next = States::new();
         for &state in states {
             match self.segments.get(state) {
                 Some(Segment::AnyDepth) => next.push(state),
@@ -312,7 +318,7 @@ impl PathPattern {
     }
 
     /// Adds every position reachable by letting `**` match nothing.
-    fn closure(&self, mut states: Vec<usize>) -> Vec<usize> {
+    fn closure(&self, mut states: States) -> States {
         let mut index = 0;
         while let Some(&state) = states.get(index) {
             if matches!(self.segments.get(state), Some(Segment::AnyDepth))
@@ -367,7 +373,7 @@ impl PathPattern {
 #[derive(Clone, Debug)]
 pub(crate) struct PatternSearch<'a> {
     pattern: &'a PathPattern,
-    states: Vec<usize>,
+    states: States,
     fold: bool,
 }
 
