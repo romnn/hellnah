@@ -3,7 +3,6 @@
 //! Every example runs against its rule alone in [`World::example`], with bash and zsh as
 //! candidate shells, so that it shows what that rule answers.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use super::corpus::{World, shell};
@@ -53,7 +52,7 @@ impl Policy {
     #[must_use]
     pub fn check_examples(&self) -> Vec<ExampleFailure> {
         let mut failures = Vec::new();
-        let mut worlds = Worlds::default();
+        let mut world = ExampleWorld::default();
         for (index, rule) in self.rules().iter().enumerate() {
             let failure = |command: Option<String>, problem: String| ExampleFailure {
                 file: rule.file.clone(),
@@ -63,7 +62,7 @@ impl Policy {
             };
             let (mut then, mut otherwise) = (false, false);
             for example in &rule.examples {
-                let outcome = worlds.run(self, index, example);
+                let outcome = world.run(self, index, example);
                 then |= outcome.reached.then == Truth::Yes;
                 otherwise |= outcome.reached.otherwise == Truth::Yes;
                 let decision = outcome.verdict.decision;
@@ -111,7 +110,7 @@ impl Policy {
     ///
     /// Returns [`PolicyError::Invalid`] for a rule with a branch no example surely reaches.
     pub fn check_branches(&self) -> Result<(), PolicyError> {
-        let mut worlds = Worlds::default();
+        let mut world = ExampleWorld::default();
         for (index, rule) in self.rules().iter().enumerate() {
             if rule.when.as_ref().is_some_and(Condition::runs_checks) {
                 continue;
@@ -121,7 +120,7 @@ impl Policy {
                 if then && otherwise {
                     break;
                 }
-                let reached = worlds.run(self, index, example).reached;
+                let reached = world.run(self, index, example).reached;
                 then |= reached.then == Truth::Yes;
                 otherwise |= reached.otherwise == Truth::Yes;
             }
@@ -137,19 +136,23 @@ impl Policy {
     }
 }
 
-/// The examples' worlds, one for each working directory an example runs in, each built once
-/// with the policy's locations in it.
+/// The world examples run in, with the policy's locations in it, kept while they run in one
+/// working directory.
 #[derive(Default)]
-struct Worlds(BTreeMap<Option<String>, (World, Locations)>);
+struct ExampleWorld(Option<(Option<String>, World, Locations)>);
 
-impl Worlds {
+impl ExampleWorld {
     /// Runs an example of the rule at `index` in the examples' world, against that rule alone.
     fn run(&mut self, policy: &Policy, index: usize, example: &Example) -> Outcome {
-        let (world, locations) = self.0.entry(example.cwd.clone()).or_insert_with(|| {
-            let world = World::example_in(policy, example.cwd.as_deref());
-            let locations = world.locations(policy);
-            (world, locations)
-        });
+        let current = match self.0.take() {
+            Some(current) if current.0 == example.cwd => current,
+            _ => {
+                let world = World::example_in(policy, example.cwd.as_deref());
+                let locations = world.locations(policy);
+                (example.cwd.clone(), world, locations)
+            }
+        };
+        let (_, world, locations) = self.0.insert(current);
         world.decide_under(policy, locations, Some(index), &example.action)
     }
 }

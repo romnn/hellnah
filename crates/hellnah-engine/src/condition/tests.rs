@@ -1742,7 +1742,7 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         lookups: &crate::repo::Lookups::default(),
     };
     let both = Condition::compile(
-        "inside(elsewhere) && inside(workspace)",
+        "inside(elsewhere) != inside(workspace)",
         &Subject::Access(vec![EffectKind::Read]),
         &lets(&[("elsewhere", &["/elsewhere/**"])]),
         &BTreeMap::new(),
@@ -1757,7 +1757,11 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         fs: &fs,
         origin: &origin(&request("cat", &world)),
     });
-    expect_that!(answer, ok(eq(&Truth::No)), "each call keeps its own answer");
+    expect_that!(
+        answer,
+        ok(eq(&Truth::Yes)),
+        "each call keeps its own answer"
+    );
     for (shell, expected) in [("cat .env", Truth::Yes), ("cat README.md", Truth::No)] {
         let run = runs(shell).into_iter().next().or_fail()?;
         let effect = run.effects.first().or_fail()?;

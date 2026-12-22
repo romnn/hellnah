@@ -231,9 +231,7 @@ impl Condition {
         self.calls
             .iter()
             .flat_map(|call| match &call.kind {
-                Kind::Predicate(Predicate::Inside | Predicate::Outside, arguments) => {
-                    arguments.as_slice()
-                }
+                Kind::Predicate(_, arguments) => arguments.as_slice(),
                 _ => &[],
             })
             .filter_map(|argument| match argument {
