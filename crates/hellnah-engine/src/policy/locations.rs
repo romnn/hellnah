@@ -28,8 +28,6 @@ pub(crate) const PROGRAMS: &str = "programs";
 #[derive(Clone, Debug)]
 pub(crate) struct Locations {
     by_name: BTreeMap<String, Location>,
-    /// The home `~` stands for, when the context reports one.
-    home: Option<AbsPath>,
 }
 
 /// A set of paths.
@@ -70,18 +68,17 @@ impl Locations {
         for (name, written) in policy.location_patterns() {
             by_name.insert(name.clone(), patterns(written, home.as_ref()));
         }
-        Self { by_name, home }
+        Self { by_name }
     }
 
-    /// Returns the union of the named locations and of the paths these patterns hold.
-    pub(crate) fn of(&self, names: &[String], written: &[String]) -> Union<'_> {
-        Union {
-            named: names
+    /// Returns the union of the named locations.
+    pub(crate) fn of(&self, names: &[String]) -> Union<'_> {
+        Union(
+            names
                 .iter()
                 .filter_map(|name| self.by_name.get(name))
                 .collect(),
-            written: patterns(written, self.home.as_ref()),
-        }
+        )
     }
 
     /// Returns whether a program file is one the policy trusts, matched exactly.
@@ -155,24 +152,16 @@ fn patterns(written: &[String], home: Option<&AbsPath>) -> Location {
     location
 }
 
-/// The union of named locations and of the paths a condition writes out, which borrows the
-/// named ones.
-pub(crate) struct Union<'a> {
-    named: Vec<&'a Location>,
-    written: Location,
-}
+/// The union of named locations, which borrows them.
+pub(crate) struct Union<'a>(Vec<&'a Location>);
 
 impl Union<'_> {
-    fn parts(&self) -> impl Iterator<Item = &Location> {
-        self.named.iter().copied().chain([&self.written])
-    }
-
     fn patterns(&self) -> impl Iterator<Item = &PathPattern> {
-        self.parts().flat_map(|location| &location.patterns)
+        self.0.iter().flat_map(|location| &location.patterns)
     }
 
     fn unresolved(&self) -> bool {
-        self.parts().any(|location| location.unresolved)
+        self.0.iter().any(|location| location.unresolved)
     }
 
     /// Returns whether the definite answer of some pattern holds, and unknown when an

@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
-use super::{FixtureFile, Outcome, Policy, PolicyError, add_fixture, invalid, line_of};
+use super::{FixtureFile, Locations, Outcome, Policy, PolicyError, add_fixture, invalid, line_of};
 use crate::decision::{Decision, Verdict};
 use crate::engine;
 use crate::fs::Fixture;
@@ -105,15 +105,22 @@ impl World {
         )
     }
 
-    /// Decides an action in this world.
-    pub(crate) fn decide(&self, policy: &Policy, action: &Action) -> Outcome {
-        self.decide_under(policy, None, action)
+    /// Returns the policy's locations in this world.
+    pub(crate) fn locations(&self, policy: &Policy) -> Locations {
+        Locations::new(policy, &self.context, &self.filesystem)
     }
 
-    /// Decides an action in this world under the policy's rule `only`, when given.
+    /// Decides an action in this world.
+    pub(crate) fn decide(&self, policy: &Policy, action: &Action) -> Outcome {
+        self.decide_under(policy, &self.locations(policy), None, action)
+    }
+
+    /// Decides an action in this world, with the policy's `locations` in it, under the
+    /// policy's rule `only`, when given.
     pub(crate) fn decide_under(
         &self,
         policy: &Policy,
+        locations: &Locations,
         only: Option<usize>,
         action: &Action,
     ) -> Outcome {
@@ -122,7 +129,15 @@ impl World {
             context: self.context.clone(),
         };
         let deadline = std::time::Instant::now() + crate::CHECK_BUDGET;
-        engine::decide_outcome(policy, only, false, &request, &self.filesystem, deadline)
+        engine::decide_outcome(
+            policy,
+            locations,
+            only,
+            false,
+            &request,
+            &self.filesystem,
+            deadline,
+        )
     }
 }
 

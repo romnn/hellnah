@@ -41,7 +41,8 @@ pub use settings::{CodexSettings, HarnessSettings, Mode, Settings};
 /// A loaded and validated policy.
 #[derive(Clone, Debug)]
 pub struct Policy {
-    /// The patterns of `programs`, the one location the settings name, as written.
+    /// The patterns of each location the policy names, as written: `programs`, which the
+    /// settings name, and the `[let]` lists that `inside` and `outside` read.
     locations: BTreeMap<String, Vec<String>>,
     /// The filesystem the examples run against.
     fixture: Fixture,
@@ -495,6 +496,16 @@ impl PolicyFiles {
                 let rule = rule(&name, line, table.into_inner(), &lets, &checks)
                     .map_err(|problem| problem.in_file(&name))?;
                 rules.push(rule);
+            }
+        }
+        // A `[let]` list that `inside` or `outside` reads is a location, resolved once per call.
+        for name in rules
+            .iter()
+            .filter_map(|rule| rule.when.as_ref())
+            .flat_map(Condition::locations)
+        {
+            if let Some(values) = lets.get(name) {
+                locations.insert(name.to_owned(), values.clone());
             }
         }
         // A tool runs no file, so only an allow of a command needs to know which files may run.
