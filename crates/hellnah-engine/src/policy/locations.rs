@@ -214,16 +214,22 @@ impl Union<'_> {
     /// Returns whether the effect acts on a path in this location, by its name or its object.
     pub(crate) fn inside(&self, effect: &Effect, view: &FsView<'_>) -> Truth {
         let target = &effect.target;
-        self.place_inside(&target.name, effect.recursion, view)
-            .or(self.place_inside(&target.object, effect.recursion, view))
+        let by_name = self.place_inside(&target.name, effect.recursion, view);
+        if by_name == Truth::Yes || target.name == target.object {
+            return by_name;
+        }
+        by_name.or(self.place_inside(&target.object, effect.recursion, view))
     }
 
     /// Returns whether the effect acts on a path not in this location, by its name or its
     /// object.
     pub(crate) fn outside(&self, effect: &Effect, view: &FsView<'_>) -> Truth {
         let target = &effect.target;
-        self.place_outside(&target.name, effect.recursion, view)
-            .or(self.place_outside(&target.object, effect.recursion, view))
+        let by_name = self.place_outside(&target.name, effect.recursion, view);
+        if by_name == Truth::Yes || target.name == target.object {
+            return by_name;
+        }
+        by_name.or(self.place_outside(&target.object, effect.recursion, view))
     }
 
     fn place_inside(&self, place: &Place, recursion: Recursion, view: &FsView<'_>) -> Truth {

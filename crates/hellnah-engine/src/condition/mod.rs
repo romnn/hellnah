@@ -14,14 +14,14 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 
 use cel::common::ast::Expr;
 use cel::common::value::CowVal;
 use cel::context::VariableResolver;
 use cel::extractors::This;
-use cel::{Context, ExecutionError, IdedExpr, Program, Value};
+use cel::{Context, Env, ExecutionError, IdedExpr, Program, Value};
 
 use check::{Argument, Walk};
 pub(crate) use names::is_built_in;
@@ -42,6 +42,9 @@ use crate::policy::{Locations, Named, Policy};
 use crate::repo::Repo;
 use crate::request::{Dialect, Request};
 use crate::truth::Truth;
+
+/// CEL's standard functions and types, which every evaluation reads and none changes.
+static STANDARD: LazyLock<Arc<Env>> = LazyLock::new(|| Arc::new(Env::stdlib()));
 
 /// What a rule is about, which decides the names its condition may read.
 #[derive(Clone, Debug)]
@@ -247,7 +250,7 @@ impl Condition {
                 .collect(),
             read: BTreeSet::new(),
         }));
-        let mut context = Context::default();
+        let mut context = Context::with_env(Arc::clone(&STANDARD));
         context.set_variable_resolver(&demand);
         for (name, values) in &self.lets {
             context.add_variable_from_value(name.clone(), strings(values));

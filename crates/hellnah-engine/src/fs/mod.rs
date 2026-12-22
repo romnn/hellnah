@@ -620,6 +620,9 @@ impl Changes {
         if self.everything {
             return Left::Unknown;
         }
+        if self.paths.is_empty() {
+            return Left::Snapshot;
+        }
         let mut left = Left::Snapshot;
         let mut current = path.clone();
         loop {
@@ -633,7 +636,7 @@ impl Changes {
                 }
                 Some(_) | None => {}
             }
-            if current == AbsPath::root() {
+            if current.as_str() == "/" {
                 return left;
             }
             current = current.parent();
