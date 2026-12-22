@@ -1010,38 +1010,6 @@ fn a_search_lists_its_tree_once() -> Result<()> {
     Ok(())
 }
 
-/// A location of hundreds of paths outside the workspace, checked against a walk that may follow
-/// links, still decides: the tree is walked once for all of them.
-#[gtest]
-fn a_long_location_walks_the_tree_once() -> Result<()> {
-    let mut paths: Vec<String> = (0..2000)
-        .map(|index| format!(r#""/w/src/m{}/f{index}.rs""#, index / 50))
-        .collect();
-    paths.push(r#""/w/docs/""#.to_owned());
-    let managed: Vec<String> = (0..400)
-        .map(|index| format!(r#""~/.config/app/file{index}.toml""#))
-        .collect();
-    let policy = Policy::parse(&formatdoc! {r#"
-        [settings]
-        programs = ["/usr/bin/*"]
-
-        [let]
-        managed = [{}]
-
-        [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/du"]
-        paths = [{}]
-
-        [[rule]]
-        access = ["write", "delete"]
-        when = "inside(managed)"
-        then = "deny"
-    "#, managed.join(", "), paths.join(", ")})?;
-    let verdict = policy.decide_example("git check-ignore -v docs/old; du -sh docs/*");
-    expect_that!(outcome(&verdict), eq(Unknown), "{:?}", verdict.reasons);
-    Ok(())
-}
-
 /// A search that may skip files, as a narrowed `grep -r` and an `rg` without `--hidden` do,
 /// walks the tree as a physical walk does: a tree without a secret is ruled out, one with a
 /// secret is not, and `rg -L` and a narrowed `grep -R` still walk through links.

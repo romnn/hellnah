@@ -1085,6 +1085,10 @@ impl FsView<'_> {
         fold: bool,
         follow_links: bool,
     ) -> Truth {
+        // No pattern matches nothing, wherever the links lead.
+        if patterns.is_empty() {
+            return Truth::No;
+        }
         let searches: Vec<PatternSearch<'_>> = patterns
             .iter()
             .map(|pattern| pattern.search_from(root, fold))
@@ -1099,10 +1103,7 @@ impl FsView<'_> {
     /// Returns whether the tree below `root` holds a symlink, through which a walk that follows
     /// links may leave it.
     pub(crate) fn subtree_has_links(&self, root: &AbsPath) -> Truth {
-        match self.walk_subtree(root, Vec::new(), true) {
-            Truth::No => Truth::No,
-            Truth::Yes | Truth::Unknown => Truth::Unknown,
-        }
+        self.walk_subtree(root, Vec::new(), true)
     }
 
     /// Walks the tree below `root` once, with the part of each pattern still to match.
@@ -1438,6 +1439,11 @@ mod tests {
         assert_eq!(
             view.subtree_matches(&path("/w"), std::slice::from_ref(&ssh), false, true),
             Truth::Unknown
+        );
+        // No pattern matches nothing, even through the links in `/w`.
+        assert_eq!(
+            view.subtree_matches(&path("/w"), &[], false, true),
+            Truth::No
         );
         assert_eq!(view.subtree_has_links(&path("/w/build")), Truth::No);
         assert_eq!(view.subtree_has_links(&path("/w")), Truth::Unknown);
