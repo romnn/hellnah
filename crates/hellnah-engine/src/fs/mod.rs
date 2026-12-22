@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use crate::execution::Probe;
 use crate::path::AbsPath;
-use crate::pattern::{Glob, PathPattern};
+use crate::pattern::{Glob, PathPattern, PatternSearch};
 use crate::repo::{self, CheckoutState, Lookups, PushState, Repo};
 use crate::truth::Truth;
 
@@ -1073,41 +1073,43 @@ impl FsView<'_> {
         self.fs.searchable(path) == Truth::Yes
     }
 
-    /// Returns whether some path strictly below `root` matches `pattern` on the filesystem.
+    /// Returns whether some path strictly below `root` matches one of `patterns` on the
+    /// filesystem, in one walk of the tree for all of them.
     ///
     /// A walk that follows links, `follow_links`, can reach anywhere through a symlink inside
     /// the tree, so meeting one makes the answer unknown unless the link itself matches.
     pub(crate) fn subtree_matches(
         &self,
         root: &AbsPath,
-        pattern: &PathPattern,
+        patterns: &[PathPattern],
         fold: bool,
         follow_links: bool,
     ) -> Truth {
-        let search = pattern.search_from(root, fold);
-        if search.is_dead() && !follow_links {
+        let searches: Vec<PatternSearch<'_>> = patterns
+            .iter()
+            .map(|pattern| pattern.search_from(root, fold))
+            .filter(|search| !search.is_dead())
+            .collect();
+        if searches.is_empty() && !follow_links {
             return Truth::No;
         }
-        self.walk_subtree(root, search, follow_links)
+        self.walk_subtree(root, searches, follow_links)
     }
 
     /// Returns whether the tree below `root` holds a symlink, through which a walk that follows
     /// links may leave it.
     pub(crate) fn subtree_has_links(&self, root: &AbsPath) -> Truth {
-        let Some(nothing) = PathPattern::parse("/") else {
-            return Truth::Unknown;
-        };
-        let search = nothing.search_from(root, false);
-        match self.walk_subtree(root, search, true) {
+        match self.walk_subtree(root, Vec::new(), true) {
             Truth::No => Truth::No,
             Truth::Yes | Truth::Unknown => Truth::Unknown,
         }
     }
 
+    /// Walks the tree below `root` once, with the part of each pattern still to match.
     fn walk_subtree(
         &self,
         root: &AbsPath,
-        search: crate::pattern::PatternSearch<'_>,
+        searches: Vec<PatternSearch<'_>>,
         follow_links: bool,
     ) -> Truth {
         // A change reaches only the paths it names, so the rest of the tree still decides.
@@ -1116,8 +1118,8 @@ impl FsView<'_> {
         }
         let mut result = Truth::No;
         let mut left = MAX_NAMES_LISTED;
-        let mut stack = vec![(root.clone(), search)];
-        while let Some((directory, search)) = stack.pop() {
+        let mut stack = vec![(root.clone(), searches)];
+        while let Some((directory, searches)) = stack.pop() {
             if self.listing_changed(&directory) {
                 result = Truth::Unknown;
             }
@@ -1131,8 +1133,12 @@ impl FsView<'_> {
             };
             left = rest;
             for name in names.iter() {
-                let next = search.step(name);
-                if next.is_dead() && !follow_links {
+                let next: Vec<PatternSearch<'_>> = searches
+                    .iter()
+                    .map(|search| search.step(name))
+                    .filter(|search| !search.is_dead())
+                    .collect();
+                if next.is_empty() && !follow_links {
                     continue;
                 }
                 let child = directory.child(name);
@@ -1143,7 +1149,7 @@ impl FsView<'_> {
                 if entry == Entry::Missing {
                     continue;
                 }
-                if next.accepts() {
+                if next.iter().any(PatternSearch::accepts) {
                     return Truth::Yes;
                 }
                 match entry {
@@ -1412,25 +1418,25 @@ mod tests {
         };
         let git = PathPattern::parse("/**/.git").unwrap();
         assert_eq!(
-            view.subtree_matches(&path("/w"), &git, false, false),
+            view.subtree_matches(&path("/w"), std::slice::from_ref(&git), false, false),
             Truth::Yes
         );
         assert_eq!(
-            view.subtree_matches(&path("/w/build"), &git, false, false),
+            view.subtree_matches(&path("/w/build"), std::slice::from_ref(&git), false, false),
             Truth::No
         );
         let ssh = PathPattern::parse("/h/.ssh/**").unwrap();
         assert_eq!(
-            view.subtree_matches(&AbsPath::root(), &ssh, false, false),
+            view.subtree_matches(&AbsPath::root(), std::slice::from_ref(&ssh), false, false),
             Truth::Yes
         );
         assert_eq!(
-            view.subtree_matches(&path("/w"), &ssh, false, false),
+            view.subtree_matches(&path("/w"), std::slice::from_ref(&ssh), false, false),
             Truth::No
         );
         // A walk that follows links can leave `/w` through its symlinks.
         assert_eq!(
-            view.subtree_matches(&path("/w"), &ssh, false, true),
+            view.subtree_matches(&path("/w"), std::slice::from_ref(&ssh), false, true),
             Truth::Unknown
         );
         assert_eq!(view.subtree_has_links(&path("/w/build")), Truth::No);
@@ -1518,7 +1524,7 @@ mod tests {
         };
         let env = PathPattern::parse("/**/.env").unwrap();
         assert_eq!(
-            view.subtree_matches(&path("/big"), &env, true, false),
+            view.subtree_matches(&path("/big"), std::slice::from_ref(&env), true, false),
             Truth::Unknown
         );
         assert_eq!(counting.1.borrow().len(), 3, "{:?}", counting.1.borrow());
@@ -1535,10 +1541,45 @@ mod tests {
             lookups: &crate::repo::Lookups::default(),
         };
         assert_eq!(
-            view.subtree_matches(&path("/huge"), &env, true, false),
+            view.subtree_matches(&path("/huge"), std::slice::from_ref(&env), true, false),
             Truth::Unknown
         );
         assert_eq!(counting.1.borrow().len(), 2, "{:?}", counting.1.borrow());
+    }
+
+    /// A location check walks the tree once for all its patterns, so their names count toward
+    /// one limit: two trees that each fit alone do not fit together.
+    #[test]
+    fn one_walk_serves_every_pattern() {
+        let mut fixture = Fixture::default();
+        for directory in ["a", "b"] {
+            for index in 0..3000 {
+                fixture
+                    .add_path(&format!("/w/{directory}/f{index}"))
+                    .unwrap();
+            }
+        }
+        let changes = Changes::default();
+        let view = FsView {
+            fs: &fixture,
+            changes: &changes,
+            lookups: &crate::repo::Lookups::default(),
+        };
+        let a = PathPattern::parse("/w/a/**/.env").unwrap();
+        let b = PathPattern::parse("/w/b/**/.env").unwrap();
+        let root = path("/w");
+        assert_eq!(
+            view.subtree_matches(&root, std::slice::from_ref(&a), true, false),
+            Truth::No
+        );
+        assert_eq!(
+            view.subtree_matches(&root, std::slice::from_ref(&b), true, false),
+            Truth::No
+        );
+        assert_eq!(
+            view.subtree_matches(&root, &[a, b], true, false),
+            Truth::Unknown
+        );
     }
 
     /// A glob expansion goes through at most [`super::MAX_NAMES_LISTED`] names, however often

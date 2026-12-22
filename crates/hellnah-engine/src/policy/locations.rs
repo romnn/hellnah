@@ -190,11 +190,7 @@ impl Location {
     /// Returns whether the filesystem has a path strictly below `path` in this location,
     /// ignoring case, through symlinks when `follow_links` is set.
     fn holds_below(&self, path: &AbsPath, view: &FsView<'_>, follow_links: bool) -> Truth {
-        let found = Truth::any(
-            self.patterns
-                .iter()
-                .map(|pattern| view.subtree_matches(path, pattern, true, follow_links)),
-        );
+        let found = view.subtree_matches(path, &self.patterns, true, follow_links);
         if self.unresolved {
             found.or(Truth::Unknown)
         } else {
