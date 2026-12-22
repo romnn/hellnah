@@ -106,51 +106,49 @@ impl Glob {
 
     /// Returns whether the glob matches the whole name, ignoring case when `fold` is set.
     pub(crate) fn matches(&self, name: &str, fold: bool) -> bool {
-        let chars: Vec<char> = name.chars().collect();
         // Classic wildcard matching: remember the last `*` and retry from one character later.
-        let (mut token_index, mut char_index) = (0, 0);
+        // Positions in `name` are byte offsets, each at the start of a character.
+        let next_char = |at: usize| name.get(at..).and_then(|rest| rest.chars().next());
+        let (mut token_index, mut at) = (0, 0);
         let mut retry: Option<(usize, usize)> = None;
         loop {
             let token = self.tokens.get(token_index);
-            let character = chars.get(char_index);
-            match (token, character) {
+            match (token, next_char(at)) {
                 (Some(Token::AnyRun), _) => {
-                    retry = Some((token_index, char_index));
+                    retry = Some((token_index, at));
                     token_index += 1;
                 }
-                (Some(token), Some(&character)) if token_matches(token, character, fold) => {
+                (Some(token), Some(character)) if token_matches(token, character, fold) => {
                     token_index += 1;
-                    char_index += 1;
+                    at += character.len_utf8();
                 }
                 (None, None) => return true,
-                _ => match retry {
-                    Some((star, matched)) if matched < chars.len() => {
-                        retry = Some((star, matched + 1));
-                        token_index = star + 1;
-                        char_index = matched + 1;
-                    }
-                    _ => return false,
-                },
+                _ => {
+                    let Some((star, matched)) = retry else {
+                        return false;
+                    };
+                    let Some(skipped) = next_char(matched) else {
+                        return false;
+                    };
+                    let after = matched + skipped.len_utf8();
+                    retry = Some((star, after));
+                    token_index = star + 1;
+                    at = after;
+                }
             }
         }
     }
 }
 
 fn token_matches(token: &Token, character: char, fold: bool) -> bool {
-    let spellings = |character: char| {
-        let mut spellings = vec![character];
-        if fold {
-            spellings.extend(character.to_lowercase());
-            spellings.extend(character.to_uppercase());
-        }
-        spellings
-    };
     match token {
-        Token::Literal(expected) => spellings(character).contains(expected),
+        Token::Literal(expected) => {
+            spellings(character, fold).any(|spelling| spelling == *expected)
+        }
         Token::AnyOne => true,
         Token::AnyRun => false,
         Token::Class { negated, ranges } => {
-            let inside = spellings(character).into_iter().any(|spelling| {
+            let inside = spellings(character, fold).any(|spelling| {
                 ranges
                     .iter()
                     .any(|&(low, high)| (low..=high).contains(&spelling))
@@ -158,6 +156,12 @@ fn token_matches(token: &Token, character: char, fold: bool) -> bool {
             inside != *negated
         }
     }
+}
+
+/// Returns `character`, and with `fold` also its lowercase and uppercase spellings.
+fn spellings(character: char, fold: bool) -> impl Iterator<Item = char> {
+    let folded = fold.then(|| character.to_lowercase().chain(character.to_uppercase()));
+    std::iter::once(character).chain(folded.into_iter().flatten())
 }
 
 /// What a `[` starts.

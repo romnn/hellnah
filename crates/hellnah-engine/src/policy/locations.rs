@@ -73,25 +73,15 @@ impl Locations {
         Self { by_name, home }
     }
 
-    /// Returns the union of the named locations.
-    pub(crate) fn union(&self, names: &[String]) -> Location {
-        let mut union = Location::default();
-        for name in names {
-            if let Some(location) = self.by_name.get(name) {
-                union.patterns.extend(location.patterns.iter().cloned());
-                union.unresolved |= location.unresolved;
-            }
-        }
-        union
-    }
-
     /// Returns the union of the named locations and of the paths these patterns hold.
-    pub(crate) fn of(&self, names: &[String], written: &[String]) -> Location {
-        let mut union = self.union(names);
-        let more = patterns(written, self.home.as_ref());
-        union.patterns.extend(more.patterns);
-        union.unresolved |= more.unresolved;
-        union
+    pub(crate) fn of(&self, names: &[String], written: &[String]) -> Union<'_> {
+        Union {
+            named: names
+                .iter()
+                .filter_map(|name| self.by_name.get(name))
+                .collect(),
+            written: patterns(written, self.home.as_ref()),
+        }
     }
 
     /// Returns whether a program file is one the policy trusts, matched exactly.
@@ -100,7 +90,10 @@ impl Locations {
             return false;
         };
         match place {
-            Place::Exact(path) => programs.holds(path, false) == Truth::Yes,
+            Place::Exact(path) => programs
+                .patterns
+                .iter()
+                .any(|pattern| pattern.matches(path, false)),
             Place::Below(_) | Place::Unknown => false,
         }
     }
@@ -162,13 +155,32 @@ fn patterns(written: &[String], home: Option<&AbsPath>) -> Location {
     location
 }
 
-impl Location {
+/// The union of named locations and of the paths a condition writes out, which borrows the
+/// named ones.
+pub(crate) struct Union<'a> {
+    named: Vec<&'a Location>,
+    written: Location,
+}
+
+impl Union<'_> {
+    fn parts(&self) -> impl Iterator<Item = &Location> {
+        self.named.iter().copied().chain([&self.written])
+    }
+
+    fn patterns(&self) -> impl Iterator<Item = &PathPattern> {
+        self.parts().flat_map(|location| &location.patterns)
+    }
+
+    fn unresolved(&self) -> bool {
+        self.parts().any(|location| location.unresolved)
+    }
+
     /// Returns whether the definite answer of some pattern holds, and unknown when an
     /// unresolved pattern could still make it hold.
     fn any(&self, test: impl Fn(&PathPattern) -> bool) -> Truth {
-        if self.patterns.iter().any(test) {
+        if self.patterns().any(test) {
             Truth::Yes
-        } else if self.unresolved {
+        } else if self.unresolved() {
             Truth::Unknown
         } else {
             Truth::No
@@ -190,8 +202,9 @@ impl Location {
     /// Returns whether the filesystem has a path strictly below `path` in this location,
     /// ignoring case, through symlinks when `follow_links` is set.
     fn holds_below(&self, path: &AbsPath, view: &FsView<'_>, follow_links: bool) -> Truth {
-        let found = view.subtree_matches(path, &self.patterns, true, follow_links);
-        if self.unresolved {
+        let patterns: Vec<&PathPattern> = self.patterns().collect();
+        let found = view.subtree_matches(path, &patterns, true, follow_links);
+        if self.unresolved() {
             found.or(Truth::Unknown)
         } else {
             found
