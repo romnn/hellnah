@@ -1079,6 +1079,8 @@ impl FsView<'_> {
     /// Returns whether some path strictly below `root` matches one of `patterns` on the
     /// filesystem, in one walk of the tree for all of them.
     ///
+    /// A pattern without a wildcard is looked up instead, so that the walk, which can run out
+    /// of names, does not decide it; the filesystem folds case in that lookup where it does.
     /// A walk that follows links, `follow_links`, can reach anywhere through a symlink inside
     /// the tree, so meeting one makes the answer unknown unless the link itself matches.
     pub(crate) fn subtree_matches(
@@ -1092,15 +1094,56 @@ impl FsView<'_> {
         if patterns.is_empty() {
             return Truth::No;
         }
-        let searches: Vec<PatternSearch<'_>> = patterns
-            .iter()
-            .map(|pattern| pattern.search_from(root, fold))
-            .filter(|search| !search.is_dead())
-            .collect();
-        if searches.is_empty() && !follow_links {
-            return Truth::No;
+        let mut found = Truth::No;
+        let mut searches = Vec::new();
+        for pattern in patterns {
+            match pattern.literal() {
+                Some(path) if path != *root && path.is_at_or_below(root) => {
+                    found = found.or(self.walk_reaches(root, &path));
+                    if found == Truth::Yes {
+                        return Truth::Yes;
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    let search = pattern.search_from(root, fold);
+                    if !search.is_dead() {
+                        searches.push(search);
+                    }
+                }
+            }
         }
-        self.walk_subtree(root, searches, follow_links)
+        if searches.is_empty() && !follow_links {
+            return found;
+        }
+        found.or(self.walk_subtree(root, searches, follow_links))
+    }
+
+    /// Returns whether a walk of the tree below `root` reaches `path`, a path below it: each
+    /// directory between them is one, and not a link, and `path` is there.
+    fn walk_reaches(&self, root: &AbsPath, path: &AbsPath) -> Truth {
+        let names: Vec<&str> = path.components().skip(root.components().count()).collect();
+        let Some((_, between)) = names.split_last() else {
+            return Truth::No;
+        };
+        let mut directory = root.clone();
+        for name in between {
+            directory = directory.child(name);
+            match self.entry_of(&directory) {
+                Some(Entry::Directory) => {}
+                Some(Entry::Missing | Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => {
+                    return Truth::No;
+                }
+                None => return Truth::Unknown,
+            }
+        }
+        match self.entry_of(path) {
+            Some(Entry::Missing) => Truth::No,
+            Some(Entry::Directory | Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => {
+                Truth::Yes
+            }
+            None => Truth::Unknown,
+        }
     }
 
     /// Returns whether the tree below `root` holds a symlink, through which a walk that follows
@@ -1581,6 +1624,41 @@ mod tests {
         assert_eq!(view.subtree_matches(&root, &[&b], true, false), Truth::No);
         assert_eq!(
             view.subtree_matches(&root, &[&a, &b], true, false),
+            Truth::Unknown
+        );
+    }
+
+    /// A path a location names in full is looked up, so the walk its other patterns need can
+    /// run out of names in either directory around it without losing it.
+    #[test]
+    fn literal_paths_do_not_wait_on_the_walk() {
+        let mut fixture = Fixture::default();
+        fixture.add_path("/h/.config/app/token").unwrap();
+        for directory in ["acache", "zcache"] {
+            for index in 0..5000 {
+                fixture
+                    .add_path(&format!("/h/.config/{directory}/f{index}"))
+                    .unwrap();
+            }
+        }
+        let changes = Changes::default();
+        let view = FsView {
+            fs: &fixture,
+            changes: &changes,
+            lookups: &crate::repo::Lookups::default(),
+        };
+        let token = PathPattern::parse("/h/.config/app/token").unwrap();
+        let env = PathPattern::parse("/**/.env").unwrap();
+        let root = path("/h/.config");
+        assert_eq!(view.subtree_matches(&root, &[&env], true, false), Truth::Unknown);
+        assert_eq!(
+            view.subtree_matches(&root, &[&env, &token], true, false),
+            Truth::Yes
+        );
+        let other = PathPattern::parse("/h/.config/app/other").unwrap();
+        assert_eq!(view.subtree_matches(&root, &[&other], true, false), Truth::No);
+        assert_eq!(
+            view.subtree_matches(&root, &[&env, &other], true, false),
             Truth::Unknown
         );
     }

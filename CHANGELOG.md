@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A location check finds a path its list names in full, however large the tree (#347).** Since v0.6.4, a list that also held a pattern such as `**/.env` could stop a rule from asking for `grep -rn key ~/.config` once the tree held over 4,096 names; such a path is now looked up directly.
 - **`nm -u`, `nm -g` and nm's other short output options are `read_only` (#348).** They are `-a`, `-o`, `-g`, `-j`, `-n`, `-p`, `-P`, `-r` and `-u`; `-U` is not, since GNU nm 2.38 to 2.41 read a value after it.
 
 ## v0.6.4

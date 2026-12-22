@@ -270,6 +270,16 @@ impl PathPattern {
         })
     }
 
+    /// Returns the one path the pattern matches when it has no wildcard.
+    pub(crate) fn literal(&self) -> Option<AbsPath> {
+        self.segments
+            .iter()
+            .try_fold(AbsPath::root(), |path, segment| match segment {
+                Segment::Name(glob) => Some(path.child(&glob.literal()?)),
+                Segment::AnyDepth => None,
+            })
+    }
+
     /// Returns a pattern for `root` and everything below it, with `root` taken literally.
     pub(crate) fn tree(root: &AbsPath) -> Self {
         let mut segments: Vec<Segment> = root
@@ -479,6 +489,12 @@ mod tests {
         // A doubled slash separates two components as one slash does.
         let doubled = PathPattern::parse("/c//d/**").unwrap();
         assert!(doubled.matches(&path("/c/d/x"), false));
+        // Only a pattern without wildcards names its path; an escaped one is a character.
+        assert_eq!(PathPattern::parse(r"/h/a\*").unwrap().literal(), Some(path("/h/a*")));
+        assert_eq!(root.literal(), Some(AbsPath::root()));
+        for wild in ["/h/*", "/h/**", "/h/[ab]"] {
+            assert_eq!(PathPattern::parse(wild).unwrap().literal(), None, "{wild}");
+        }
     }
 
     /// A `.` or `..` component, escaped or not, is one no normalized path has.
