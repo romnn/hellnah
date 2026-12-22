@@ -166,11 +166,23 @@ struct Trace {
 
 /// Runs the command under `strace`, in the environment and working directory the case
 /// reports, and reads every program it executed.
+///
+/// `--seccomp-bpf` has the kernel skip the stops at system calls the trace does not record, so
+/// a command that walks the whole filesystem, as `rm -rf /*` does, finishes within the limit.
 fn trace(replay: &Replay) -> Trace {
     let shell = format!("/usr/bin/{}", cases::shell(&replay.dialect));
     let output = Command::new("/usr/bin/timeout")
         .args(["-k", "5", "30", "/usr/lib/hellnah/strace"])
-        .args(["-f", "-q", "-xx", "-s", "65536", "-e", "signal=none"])
+        .args([
+            "-f",
+            "--seccomp-bpf",
+            "-q",
+            "-xx",
+            "-s",
+            "65536",
+            "-e",
+            "signal=none",
+        ])
         .args(["-e", "status=successful", "-e", "trace=execve,execveat"])
         .args(["-o", "/dev/stdout", "--", "/usr/bin/sh", "-c", LAUNCH])
         .args([&shell, &replay.command])
