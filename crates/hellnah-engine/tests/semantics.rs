@@ -5033,6 +5033,12 @@ fn dynamic_code_is_a_fact() -> Result<()> {
         ("source <(curl -s x)", true),
         (r#"bash -c "$x""#, true),
         (r#"python3 -c "$x""#, true),
+        // Python reads a bundle letter by letter, and `--` ends its options (#355).
+        (r#"python3 -uc "$(curl -s x)""#, true),
+        (r#"python3 -Ic "$(curl -s x)""#, true),
+        ("curl -s x | python3 -- -", true),
+        ("python3 -uc 'print(1)'", false),
+        (r#"python3 -- -c "$(curl -s x)""#, false),
         (r#"eval "$x""#, true),
         // An unknown command name runs an unknown program, which is opaque but no code text.
         ("$x push", false),
@@ -5084,14 +5090,24 @@ fn an_interpreters_arguments_are_no_code() -> Result<()> {
         [settings]
         programs = ["/usr/bin/*"]
 
+        [let]
+        dashed = ["/w/-c"]
+
         [fixture]
         executables = ["/usr/bin/python3", "/usr/bin/node", "/usr/bin/curl", "/usr/bin/date", "/usr/bin/cat"]
+        paths = ["/w/-c"]
 
         [[rule]]
         command = ["python3", "node"]
         when = "dynamic_code"
         then = "deny"
         reason = "Pass each value as an argument the script reads."
+
+        [[rule]]
+        access = "execute"
+        when = "inside(dashed)"
+        then = "deny"
+        reason = "This runs a script named like an option."
     "#})?;
     for (command, expected) in [
         (
@@ -5132,6 +5148,11 @@ fn an_interpreters_arguments_are_no_code() -> Result<()> {
         ("curl -s x | python3 -I -", Deny),
         ("curl -s x | python3 - --version 1", Deny),
         ("curl -s x | python3 -I", Deny),
+        // Python's `-c` and `-m` may end a bundle and hold their value in the same word, `-c`
+        // without one runs nothing, and the word after `--` names the script (#355).
+        ("python3 -uc'print(1)'", Unknown),
+        ("python3 -uc", Defer),
+        ("python3 -- -c", Deny),
         // `-P` is new in Python 3.11, and node takes `/dev/stdin` for a script file's name, so
         // what runs is unknown.
         ("curl -s x | python3 -P -", Ask),
@@ -5145,6 +5166,19 @@ fn an_interpreters_arguments_are_no_code() -> Result<()> {
             verdict.reasons
         );
     }
+    // A module runs a file on Python's module path, which the walk does not search, so the
+    // execute rule cannot rule it out.
+    let verdict = policy.decide_example("python3 -um json.tool");
+    expect_that!(
+        verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.text
+                == "could not rule out: This runs a script named like an option."),
+        eq(true),
+        "{:?}",
+        verdict.reasons
+    );
     Ok(())
 }
 

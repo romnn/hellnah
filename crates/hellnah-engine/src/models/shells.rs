@@ -306,46 +306,103 @@ pub(crate) fn is_plain_shopt_option(name: &str) -> bool {
         .any(|plain| plain == name)
 }
 
-/// Python's options that take no value and add no source of code, alone or bundled, as in
-/// `-IB`, which may come before the script or `-c`.
+/// Python's options that take no value and add no source of code in every version the engine
+/// reads, which may come before the script, alone or bundled, as in `-IB`.
 const PYTHON_FLAGS: &str = "BEIOSqsu";
+
+/// Why an interpreter's run is opaque.
+const OPAQUE_CODE: &str = "an interpreter runs code from an option, a module or stdin";
 
 /// Python, which also runs a module with `-m`: a file on its module path, which the walk does
 /// not search, so the file it executes is unknown.
+///
+/// Python reads a bundle of options letter by letter, and `-c` and `-m` take the rest of the word
+/// or else the next word, so `-uc CODE` and `-ucCODE` are `-c CODE`; `--` ends the options, so the
+/// word after it names the script.
 fn python(args: &[Arg], stdin: &Stream) -> Behavior {
-    let flags = args
-        .iter()
-        .take_while(|arg| {
-            matches!(arg, Arg::Literal(word) if word.strip_prefix('-').is_some_and(|flags| {
-                !flags.is_empty() && flags.chars().all(|flag| PYTHON_FLAGS.contains(flag))
-            }))
-        })
-        .count();
-    let args = args.get(flags..).unwrap_or_default();
-    if let Some((Arg::Literal(flag), [_, arguments @ ..])) = args.split_first()
-        && flag == "-m"
-    {
-        return Behavior {
-            effects: fallback(arguments).effects,
-            ..Behavior::nothing()
+    let mut index = 0;
+    while let Some(Arg::Literal(word)) = args.get(index) {
+        if word == "--" {
+            return script(args.get(index + 1..).unwrap_or_default(), stdin);
         }
-        .on_each(EffectKind::Execute, [&Arg::unknown()], Recursion::No);
+        let Some(letters) = word.strip_prefix('-').filter(|letters| !letters.is_empty()) else {
+            break;
+        };
+        let rest = letters.trim_start_matches(|letter| PYTHON_FLAGS.contains(letter));
+        let (Some(option @ ('c' | 'm')), Some(attached)) = (rest.chars().next(), rest.get(1..))
+        else {
+            if rest.is_empty() {
+                index += 1;
+                continue;
+            }
+            break;
+        };
+        let (value, after) = if attached.is_empty() {
+            (args.get(index + 1).cloned(), args.get(index + 2..))
+        } else {
+            (
+                Some(Arg::Literal(attached.to_owned())),
+                args.get(index + 1..),
+            )
+        };
+        return match (option, value) {
+            // Without a value Python stops with a usage error.
+            (_, None) => Behavior::nothing(),
+            ('c', Some(code)) => opaque(
+                OPAQUE_CODE,
+                Truth::from_bool(!matches!(code, Arg::Literal(_))),
+            ),
+            _ => Behavior {
+                effects: fallback(after.unwrap_or_default()).effects,
+                ..Behavior::nothing()
+            }
+            .on_each(EffectKind::Execute, [&Arg::unknown()], Recursion::No),
+        };
     }
-    interpreter(args, stdin, &["-c"], &["-V", "--version", "-h", "--help"])
+    interpreter(
+        args.get(index..).unwrap_or_default(),
+        stdin,
+        &[],
+        &["-V", "--version", "-h", "--help"],
+    )
 }
 
 /// An interpreter for a language the engine does not read.
 ///
-/// `interpreter script args…` executes the script, whose own effects are unknown, and a lone
-/// flag from `info` only prints; any other command line gives the interpreter code another way,
-/// an option from `code` or stdin among them, and is opaque. The words after the code are the
-/// script's arguments, which are no code. An empty operand is node's stdin.
+/// A lone flag from `info` only prints, and an option from `code` gives the interpreter its code,
+/// as any other option may, which is opaque. Otherwise the first word names the script.
 fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Behavior {
-    let reason = "an interpreter runs code from an option, a module or stdin";
     match args.split_first() {
         Some((Arg::Literal(flag), [])) if info.contains(&flag.as_str()) => Behavior::nothing(),
+        Some((Arg::Literal(flag), rest)) if code.contains(&flag.as_str()) => {
+            let code = match rest.first() {
+                Some(Arg::Literal(code)) => Stream::Literal(code.clone()),
+                _ => Stream::Produced,
+            };
+            opaque(OPAQUE_CODE, dynamic(&code))
+        }
+        Some((Arg::Literal(option), _)) if option.starts_with('-') && option != "-" => {
+            opaque(OPAQUE_CODE, Truth::Unknown)
+        }
+        _ => script(args, stdin),
+    }
+}
+
+/// Returns what an interpreter does with the word that names its script and the words after it,
+/// the script's arguments, which are no code.
+///
+/// `script args…` executes the script, whose own effects are unknown, and `-` or no word runs
+/// the code on stdin, which is opaque. node takes a path such as `/dev/stdin` for a script
+/// file's name, and the words after it for options, and an empty word for stdin.
+fn script(args: &[Arg], stdin: &Stream) -> Behavior {
+    match args.split_first() {
+        None => opaque(OPAQUE_CODE, dynamic(stdin)),
+        Some((Arg::Literal(dash), _)) if dash == "-" => opaque(OPAQUE_CODE, dynamic(stdin)),
+        Some((Arg::Literal(path), [])) if super::is_stdin(path) => {
+            opaque(OPAQUE_CODE, dynamic(stdin))
+        }
         Some((script @ Arg::Literal(text), arguments))
-            if !text.is_empty() && !text.starts_with('-') && !super::is_stdin(text) =>
+            if !text.is_empty() && !super::is_stdin(text) =>
         {
             Behavior {
                 effects: fallback(arguments).effects,
@@ -353,22 +410,7 @@ fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Be
             }
             .on_each(EffectKind::Execute, [script], Recursion::No)
         }
-        Some((Arg::Literal(flag), rest)) if code.contains(&flag.as_str()) => {
-            let code = match rest.first() {
-                Some(Arg::Literal(code)) => Stream::Literal(code.clone()),
-                _ => Stream::Produced,
-            };
-            opaque(reason, dynamic(&code))
-        }
-        // node takes a path such as `/dev/stdin` for a script file's name, and the words after
-        // it for options.
-        Some((Arg::Literal(dash), rest))
-            if dash == "-" || (super::is_stdin(dash) && rest.is_empty()) =>
-        {
-            opaque(reason, dynamic(stdin))
-        }
-        None => opaque(reason, dynamic(stdin)),
-        _ => opaque(reason, Truth::Unknown),
+        _ => opaque(OPAQUE_CODE, Truth::Unknown),
     }
 }
 
