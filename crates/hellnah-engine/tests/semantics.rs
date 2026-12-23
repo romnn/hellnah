@@ -1921,7 +1921,7 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
         executables = ["/usr/bin/git", "/usr/bin/ln", "/usr/bin/rm"]
         paths = ["/w/.git/", "/w/sub/", "/w/config.inc", "/w/release.bundle", "/repo-feature/", "/transfer/release.bundle"]
         repositories = [
-          { worktree = "/w", head = "refs/heads/feature", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main", "refs/heads/feature", "refs/remotes/origin/main"] },
+          { worktree = "/w", head = "refs/heads/feature", config = { "remote.origin.url" = "git@github.com:owner/tool.git", "include.path" = "../config.inc" }, refs = ["refs/heads/main", "refs/heads/feature", "refs/remotes/origin/main"] },
         ]
 
         [let]
@@ -1979,11 +1979,11 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
             Ask,
         ),
         ("git fetch -q https://github.com/owner/tool.git main", Defer),
-        // An open for output lands on the file the walk resolves: outside the tree and the
-        // files git reads settings from, it changes neither; in the tree, or where the walk
-        // cannot place it, it may (#352).
+        // An open for output lands on the file the walk resolves: outside the git directories
+        // and the files git reads settings from, it changes neither, in the worktree too; where
+        // the walk cannot place it, it may (#352, #357).
         ("echo x > /tmp/notes && git branch -D feature", Defer),
-        ("echo x > /w/notes && git branch -D feature", Ask),
+        ("echo x > /w/notes && git branch -D feature", Defer),
         (r#"echo x > "$OUT" && git branch -D feature"#, Ask),
         (
             "git switch -q main && git merge -q --ff-only origin/main && git branch -D feature",
@@ -2007,8 +2007,9 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
             "git fetch --upload-pack=x origin && git branch -D feature",
             Ask,
         ),
-        // A write in the worktree may change an included config file, and from below its top.
+        // A config file an include names, whether it is there or not, and from below the top.
         ("rm -f config.inc && git branch -D feature", Ask),
+        ("rm -f /w/other.inc && git branch -D feature", Defer),
         ("echo >> .git/config && git -C sub branch -D feature", Ask),
         // A worktree git may take by the end of its path removes a directory the walk cannot
         // place.
@@ -2048,22 +2049,23 @@ fn a_failed_redirection_opens_none_after_it() -> Result<()> {
         then = "deny"
     "#})?;
     // Each command leaves paths with and without its write, which merge once they are too
-    // many, keeping apart the path that wrote nothing.
+    // many, keeping apart the path that wrote nothing. A write into `.git` is one the push
+    // sees.
     let sorts = (1..=6)
-        .map(|n| format!("sort {n}.txt > {n}.out"))
+        .map(|n| format!("sort {n}.txt > .git/{n}.out"))
         .collect::<Vec<_>>()
         .join("; ");
     for (command, expected) in [
         (
-            "sort < unsorted.txt > manifest.txt || git push".to_owned(),
+            "sort < unsorted.txt > .git/manifest || git push".to_owned(),
             Deny,
         ),
         (
-            "sort < unsorted.txt > manifest.txt && git push".to_owned(),
+            "sort < unsorted.txt > .git/manifest && git push".to_owned(),
             Ask,
         ),
         (
-            "{ sort; } < unsorted.txt > manifest.txt || git push".to_owned(),
+            "{ sort; } < unsorted.txt > .git/manifest || git push".to_owned(),
             Deny,
         ),
         (format!("{sorts}; git status"), Deny),
@@ -2485,10 +2487,13 @@ fn git_calls_know_their_repository() -> Result<()> {
 
         [fixture]
         paths = [
-          "/w/src/main.rs", "/wt/x/README.md", "/r/.git/rebase-merge/", "/tmp/",
+          "/w/src/main.rs", "/w/lib/.git/", "/wt/x/README.md", "/r/.git/rebase-merge/", "/tmp/",
           "/a/.git/rebase-apply/applying", "/a/.git/rebase-merge/", "/d/.git/",
         ]
-        executables = ["/usr/bin/git", "/usr/bin/cat", "/usr/bin/cargo", "/w/tools/git"]
+        executables = [
+          "/usr/bin/git", "/usr/bin/cat", "/usr/bin/cargo", "/usr/bin/mkdir", "/usr/bin/rm",
+          "/usr/bin/ln", "/w/tools/git",
+        ]
         links = { "/d/.git/rebase-merge" = "/gone" }
         repositories = [
           { worktree = "/w" },
@@ -2511,7 +2516,7 @@ fn git_calls_know_their_repository() -> Result<()> {
         [[rule]]
         command = [
           "git status", "git checkout", "git switch", "git commit", "git stash", "cat", "cargo",
-          "echo",
+          "echo", "mkdir", "rm", "ln",
         ]
         then = "allow"
     "#})?;
@@ -2532,8 +2537,7 @@ fn git_calls_know_their_repository() -> Result<()> {
         ("cat src/main.rs && git push", Decision::Allow),
         ("git status && git push", Decision::Allow),
         ("cargo && git push", Decision::Allow),
-        // A git call that may do more than read, or a path a step's words change, which may be
-        // a config file or lead to one, does not.
+        // A git call that may do more than read does not.
         (
             "git status --porcelain=$v && git push",
             Decision::LetHarnessDecide,
@@ -2543,8 +2547,34 @@ fn git_calls_know_their_repository() -> Result<()> {
         ("git commit -m x && git push", Decision::Allow),
         ("git stash && git push", Decision::LetHarnessDecide),
         ("git commit --amend --no-edit && git push", Decision::Allow),
-        ("cargo build && git push", Decision::LetHarnessDecide),
-        ("echo x > notes.txt; git push", Decision::LetHarnessDecide),
+        // A path a step changes leaves the repository known unless git reads it: the git
+        // directories, the `.git` git finds from where it runs, a config file, or a directory
+        // above one, or a symlink, which may lead one elsewhere (#357).
+        ("cargo build && git push", Decision::Allow),
+        ("echo x > notes.txt; git push", Decision::Allow),
+        ("mkdir -p /tmp/n; git push", Decision::Allow),
+        ("echo x > src/main.rs && git -C src push", Decision::Allow),
+        ("echo x > /w/notes; git -C /wt/x push", Decision::Allow),
+        ("echo x > .git/HEAD; git push", Decision::LetHarnessDecide),
+        (
+            "echo x >> .git/config; git push",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "echo x > /w/.git/refs/heads/x; git -C /wt/x push",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "mkdir -p src/.git && git -C src push",
+            Decision::LetHarnessDecide,
+        ),
+        // A change inside a `.git` git passes on its way may make it a repository.
+        (
+            "echo x > lib/.git/HEAD && git -C lib push",
+            Decision::LetHarnessDecide,
+        ),
+        ("rm -rf /w && git push", Decision::LetHarnessDecide),
+        ("ln -s /tmp t && git push", Decision::LetHarnessDecide),
         // Steps that run at once are read in the order they are written (ADR 20, X3).
         ("git push | cat > notes.txt", Decision::Allow),
         // Something that points git elsewhere leaves the repository unknown.
@@ -2586,6 +2616,69 @@ fn git_calls_know_their_repository() -> Result<()> {
                 "`{command}` does not provide `git.rebasing`"
             ))),
             "{command}"
+        );
+    }
+    Ok(())
+}
+
+/// A push keeps the facts a rule on pushes reads across steps that change paths git does not
+/// read, a program's operands among them, as `cargo test` names `./test`, while a write to the
+/// git directory or a config file, one an include names too, leaves them unknown (#357).
+#[gtest]
+fn a_push_keeps_its_facts_across_changes_git_does_not_read() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/README.md", "/w/.git/", "/tmp/a"]
+        executables = [
+          "/usr/bin/git", "/usr/bin/cargo", "/usr/bin/cp", "/usr/bin/sed", "/usr/bin/mkdir",
+          "/usr/bin/cat",
+        ]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat", "include.path" = "../shared.inc" }, refs = ["refs/heads/feat", "refs/heads/main", "refs/remotes/origin/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+        ]
+
+        [[rule]]
+        command = "git push"
+        when = 'git.force || git.deleted != [] || git.pushed.exists(r, !r.startsWith("refs/heads/") || r == git.remote_default)'
+        then = "ask"
+    "#})?;
+    let message = indoc! {"
+        cat > /tmp/msg <<'EOF'
+        fix: x
+        EOF
+        git add -A && git commit -qF /tmp/msg && git push"};
+    for (command, expected, settled) in [
+        ("git push", Defer, true),
+        ("cargo --version && git push", Defer, true),
+        ("cargo test && git push", Defer, true),
+        ("cargo test && git push origin feat", Defer, true),
+        ("echo x > /tmp/m; git push", Defer, true),
+        ("mkdir -p /tmp/n; git push", Defer, true),
+        ("cp /tmp/a /tmp/b && git push", Defer, true),
+        (
+            "sed -i s/a/b/ README.md && git commit -qam x && git push",
+            Defer,
+            true,
+        ),
+        (message, Defer, true),
+        ("cargo test && git push origin main", Ask, true),
+        ("echo x > .git/config; git push", Ask, false),
+        // The include's file is not there yet.
+        ("echo x > shared.inc; git push", Ask, false),
+    ] {
+        let verdict = policy.decide_example(command);
+        let unsettled = verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.text.starts_with("could not rule out: "));
+        expect_that!(
+            (outcome(&verdict), !unsettled),
+            eq((expected, settled)),
+            "for {command:?}: {:?}",
+            verdict.reasons
         );
     }
     Ok(())
@@ -3225,8 +3318,10 @@ fn calls_name_the_repository_they_request() -> Result<()> {
               {{ command = "gh pr merge 7", expect = "ask", cwd = "/rewrite" }},
               {{ command = "gh pr merge 7", expect = "ask", cwd = "/marks" }},
               {{ command = "gh pr merge 7", expect = "ask", cwd = "/bad-mark" }},
-              # The repository's state is unknown after a program that may change it.
-              {{ command = "cargo build && gh pr merge 7", expect = "ask", cwd = "/upstream" }},
+              # The repository's state is unknown after a write to a file git reads it from, and
+              # a program changes only what its words name (ADR 20, X1).
+              {{ command = "echo >> .git/config && gh pr merge 7", expect = "ask", cwd = "/upstream" }},
+              {{ command = "cargo build && gh pr merge 7", expect = "harness", cwd = "/upstream" }},
               # git pushes to the remote it names, unless it may push elsewhere.
               {{ command = "git push upstream feat", expect = "allow", cwd = "/upstream" }},
               {{ command = "git push origin feat", expect = "harness", cwd = "/upstream" }},
@@ -3332,7 +3427,7 @@ fn calls_name_the_repository_they_request() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(46));
+    expect_that!(corpus.cases().len(), eq(47));
     Ok(())
 }
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A push keeps its facts after steps that change files git does not read (#357).** `cargo test && git push`, a commit message written to `/tmp/msg` first, or a `sed -i` of a tracked file no longer leave `git.force`, `git.pushed`, `git.checkout` and the rest unknown; a write to `.git`, a config file or one an include names still does.
+
 ## v0.6.6
 
 - **`python3 -uc "$(curl …)"` and `curl … | python3 -- -` are `dynamic_code` (#355).** Python's `-c` and `-m` at the end of a bundle of options, such as `-uc` or `-Ic`, and `--` are read, so these no longer reach the harness under a rule that asks on dynamic code.

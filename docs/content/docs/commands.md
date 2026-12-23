@@ -209,11 +209,12 @@ named remote, and `git worktree remove`. So
 `git switch -q main && git merge -q --ff-only origin/main && git branch -D feature` has it in every
 step. A `git remote` write, a `git config` write but one of identity keys alone, `user.name`,
 `user.email` and their `author.` and `committer.` twins, in the repository's own config, a
-symlink, any change or redirection in the checkout's worktree or `.git`, a change or redirection
-to another file git reads its settings from, as `git config --show-origin` names them, a
-redirection to a file `hellnah` cannot place, or any other git or gh call leaves it unknown again.
-A redirection to another file, such as `/tmp/notes`, keeps it.
-`git.remotes` holds across the same calls.
+symlink, a change or redirection in the checkout's git directories or to the `.git` git finds
+from where it runs, a change or redirection to a file git reads its settings from, as
+`git config --show-origin` names them, or to one an include names, a redirection to a file
+`hellnah` cannot place, or any other git or gh call leaves it unknown again. A change elsewhere,
+in the worktree too, keeps it, as a redirection to `/tmp/notes` or the `./test` `cargo test` names
+does. `git.remotes` holds across the same calls.
 
 A policy can then be looser in the repositories agents work alone:
 
@@ -267,8 +268,7 @@ A clone in the same command gives its checkout the remote it names the source, `
   reads its settings from outside any repository, such as `~/.gitconfig`, or to a directory above
   one. Copying, making, clearing or writing other files and directories keeps them.
 - **A clone of a local repository** needs the same of that repository, whose remotes it reads: no
-  change or redirection in its worktree or `.git`, or to a file git reads its settings from
-  there.
+  change or redirection in its git directories, or to a file git reads its settings from there.
 - **A clone's destination** must be absent, in the snapshot and after the steps before it, since
   a clone into a directory that is there may fail. Making the directory it goes into keeps that.
 
