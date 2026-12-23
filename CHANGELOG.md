@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **`nm -u`, `nm -gU` and nm's other short options are `read_only` (#348).** Like `--undefined-only`, the options `-a`, `-o`, `-g`, `-j`, `-n`, `-p`, `-P`, `-r`, `-u` and `-U` only choose what nm prints.
+- **`nm -u`, `nm -g` and nm's other short output options are `read_only` (#348).** They are `-a`, `-o`, `-g`, `-j`, `-n`, `-p`, `-P`, `-r` and `-u`; `-U` is not, since GNU nm 2.38 to 2.41 read a value after it.
 
 ## v0.6.4
 
