@@ -518,15 +518,23 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
 }
 
 /// Returns the subcommand git runs and its words: `git SUBCOMMAND --help …` runs as
-/// `git help SUBCOMMAND …`.
+/// `git help SUBCOMMAND …`, and one of git's own commands with `-h` alone prints its usage, as
+/// help does.
 fn dispatched(command: String, rest: &[Arg]) -> (String, Cow<'_, [Arg]>) {
+    let help = |after: &[Arg]| {
+        std::iter::once(literal(&command))
+            .chain(after.iter().cloned())
+            .collect()
+    };
     match rest.split_first() {
-        Some((first, after)) if first.literal() == Some("--help") => (
-            "help".to_owned(),
-            std::iter::once(literal(&command))
-                .chain(after.iter().cloned())
-                .collect(),
-        ),
+        Some((first, after)) if first.literal() == Some("--help") => {
+            ("help".to_owned(), help(after))
+        }
+        Some((first, []))
+            if first.literal() == Some("-h") && subcommands().any(|own| own == command) =>
+        {
+            ("help".to_owned(), help(&[]))
+        }
         _ => (command, Cow::Borrowed(rest)),
     }
 }
