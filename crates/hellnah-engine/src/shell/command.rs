@@ -1684,11 +1684,16 @@ fn executed_place(view: &FsView<'_>, cwd: &Cwd, text: &str) -> Place {
 }
 
 /// Returns whether an effect only uses a device that holds no file data, such as
-/// `/dev/null`, which the filesystem must show to be a device.
+/// `/dev/null`, which the filesystem must show to be a device: a read, or a write that opens
+/// the path, as a redirection or `cp` does, rather than replacing the name, as `mv` does.
 ///
 /// The path is the object, or the text when an earlier change left the object unknown: only
 /// root may replace a node in `/dev`, so no change the command makes reaches these.
-fn is_stream_device(view: &FsView<'_>, kind: EffectKind, text: &str, object: &Place) -> bool {
+fn is_stream_device(view: &FsView<'_>, spec: &EffectSpec, text: &str, object: &Place) -> bool {
+    let kind = spec.kind;
+    if kind == EffectKind::Write && !spec.follow {
+        return false;
+    }
     let path = match object {
         Place::Exact(path) => path.clone(),
         Place::Below(_) | Place::Unknown => match AbsPath::parse(text) {
@@ -1702,6 +1707,22 @@ fn is_stream_device(view: &FsView<'_>, kind: EffectKind, text: &str, object: &Pl
             "/dev/null" | "/dev/zero" | "/dev/full" | "/dev/random" | "/dev/urandom" | "/dev/tty"
         )
         && view.is_device(&path)
+}
+
+/// Returns whether a resolved path goes through what the filesystem shows to be a regular file
+/// or a device, which has nothing below it.
+fn through_a_file(view: &FsView<'_>, path: &AbsPath) -> bool {
+    let mut directory = path.parent();
+    while directory != AbsPath::root() {
+        if matches!(
+            view.entry_of(&directory),
+            Some(Entry::File { .. } | Entry::Device)
+        ) {
+            return true;
+        }
+        directory = directory.parent();
+    }
+    false
 }
 
 /// Resolves an effect's path both as written and as the kernel will, or returns `None` when
@@ -1718,8 +1739,13 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
                 physical_place(view, cwd, text, spec.follow)
             };
             // Setting a device's times changes it, while a stream through it changes nothing.
-            if spec.operation != Operation::Touch
-                && is_stream_device(view, spec.kind, text, &object)
+            if spec.operation != Operation::Touch && is_stream_device(view, spec, text, &object) {
+                return None;
+            }
+            // The kernel reaches no path through a regular file or a device, as `cp f /dev/null`
+            // never writes `/dev/null/f`.
+            if let Place::Exact(path) = &object
+                && through_a_file(view, path)
             {
                 return None;
             }

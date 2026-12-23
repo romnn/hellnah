@@ -2804,6 +2804,62 @@ fn git_config_reads_its_display_and_type_options() -> Result<()> {
     Ok(())
 }
 
+/// A copy or move lands inside its destination only where that may be a directory: the kernel
+/// reaches nothing below a regular file or a device, so `cp f /dev/null` writes the device
+/// itself, which takes the stream, while `mv` replaces it (#362).
+#[gtest]
+fn a_copy_lands_inside_only_a_directory() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/README.md", "/w/notes.txt", "/w/dir/"]
+        devices = ["/dev/null"]
+        executables = ["/usr/bin/cp", "/usr/bin/mv", "/usr/bin/cat"]
+
+        [let]
+        below_notes = ["/w/notes.txt/*"]
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
+
+        [[rule]]
+        access = "write"
+        when = "inside(below_notes)"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("cat README.md > /dev/null", Defer),
+        ("cp README.md /dev/null", Defer),
+        ("mv README.md /dev/null", Ask),
+        ("cp README.md notes.txt", Defer),
+        ("cp README.md dir", Defer),
+        // A destination of unknown kind may still be either.
+        ("cp README.md /opt/x", Ask),
+        (r#"cp README.md "$d""#, Unknown),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+        expect_that!(
+            verdict
+                .reasons
+                .iter()
+                .any(|reason| reason.text.contains("/dev/null/")),
+            eq(false),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `arg()` matches a call's arguments, its words that are neither options nor their values,
 /// against globs: true when one matches, false when none can, unknown when one is unknown.
 #[gtest]
