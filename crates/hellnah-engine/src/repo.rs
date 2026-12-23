@@ -477,7 +477,7 @@ pub(crate) fn origins(probe: &Probe, deadline: Instant) -> Option<Arc<Vec<String
             }
         };
         add(file.to_owned());
-        if std::str::from_utf8(key).is_ok_and(includes) {
+        if includes(key) {
             let value = std::str::from_utf8(value).ok()?;
             add(included(value, file, probe.home.as_deref())?);
         }
@@ -486,11 +486,11 @@ pub(crate) fn origins(probe: &Probe, deadline: Instant) -> Option<Arc<Vec<String
 }
 
 /// Returns whether a setting, by its key as git lists it, includes a file: `include.path`, or
-/// `includeIf.<condition>.path` whatever the condition.
-pub(crate) fn includes(key: &str) -> bool {
-    key == "include.path"
-        || (key.starts_with("includeif.")
-            && key.rsplit_once('.').is_some_and(|(_, name)| name == "path"))
+/// `includeIf.<condition>.path` whatever the condition, which may hold any bytes.
+pub(crate) fn includes(key: &[u8]) -> bool {
+    key == b"include.path"
+        || (key.starts_with(b"includeif.")
+            && key.rsplit(|&byte| byte == b'.').next() == Some(b"path"))
 }
 
 /// Returns the file an include setting in the file `origin` names, as git spells it, or `None`
@@ -683,8 +683,9 @@ mod tests {
             ("includeif.gitdir:x.url", false),
             ("include.paths", false),
         ] {
-            assert_eq!(includes(key), include, "{key}");
+            assert_eq!(includes(key.as_bytes()), include, "{key}");
         }
+        assert!(includes(b"includeif.onbranch:r\xe9sum\xe9.path"));
         let home = Some("/h");
         for (value, origin, file) in [
             ("../shared.inc", ".git/config", Some(".git/../shared.inc")),

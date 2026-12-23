@@ -335,7 +335,7 @@ impl Filesystem for Fixture {
         if let Some((repository, push)) = self.declared(probe) {
             let config = repository.common_dir.child("config").to_string();
             for (key, value) in &push.config {
-                if crate::repo::includes(key) {
+                if crate::repo::includes(key.as_bytes()) {
                     files.push(crate::repo::included(
                         value,
                         &config,
