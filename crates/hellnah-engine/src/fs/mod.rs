@@ -1119,31 +1119,35 @@ impl FsView<'_> {
         found.or(self.walk_subtree(root, searches, follow_links))
     }
 
-    /// Returns whether a walk of the tree below `root` reaches `path`, a path below it: each
-    /// directory between them is one, and not a link, and `path` is there.
+    /// Returns whether a walk of the tree below `root` reaches `path`, a path below it, with a
+    /// lookup of each name on the way instead of a listing.
+    ///
+    /// As in the walk, each name is one the filesystem shows that the command left there, and
+    /// each directory before `path` is one, not a link. A directory whose names the command may
+    /// have changed leaves a path not found unknown.
     fn walk_reaches(&self, root: &AbsPath, path: &AbsPath) -> Truth {
-        let names: Vec<&str> = path.components().skip(root.components().count()).collect();
-        let Some((_, between)) = names.split_last() else {
-            return Truth::No;
-        };
+        let mut not_found = Truth::No;
         let mut directory = root.clone();
-        for name in between {
-            directory = directory.child(name);
-            match self.entry_of(&directory) {
-                Some(Entry::Directory) => {}
-                Some(Entry::Missing | Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => {
-                    return Truth::No;
-                }
+        let mut names = path.components().skip(root.components().count()).peekable();
+        while let Some(name) = names.next() {
+            if self.listing_changed(&directory) {
+                not_found = Truth::Unknown;
+            }
+            let child = directory.child(name);
+            let entry = match self.entry(&child) {
+                Some(Entry::Missing) => return not_found,
+                Some(_) => self.entry_of(&child),
+                None => None,
+            };
+            match entry {
                 None => return Truth::Unknown,
+                Some(Entry::Missing) => return not_found,
+                Some(_) if names.peek().is_none() => return Truth::Yes,
+                Some(Entry::Directory) => directory = child,
+                Some(Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => return not_found,
             }
         }
-        match self.entry_of(path) {
-            Some(Entry::Missing) => Truth::No,
-            Some(Entry::Directory | Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => {
-                Truth::Yes
-            }
-            None => Truth::Unknown,
-        }
+        not_found
     }
 
     /// Returns whether the tree below `root` holds a symlink, through which a walk that follows
@@ -1629,17 +1633,15 @@ mod tests {
     }
 
     /// A path a location names in full is looked up, so the walk its other patterns need can
-    /// run out of names in either directory around it without losing it.
+    /// run out of names, in `zcache` here, before it would reach the path.
     #[test]
     fn literal_paths_do_not_wait_on_the_walk() {
         let mut fixture = Fixture::default();
         fixture.add_path("/h/.config/app/token").unwrap();
-        for directory in ["acache", "zcache"] {
-            for index in 0..5000 {
-                fixture
-                    .add_path(&format!("/h/.config/{directory}/f{index}"))
-                    .unwrap();
-            }
+        for index in 0..=super::MAX_NAMES_LISTED {
+            fixture
+                .add_path(&format!("/h/.config/zcache/f{index}"))
+                .unwrap();
         }
         let changes = Changes::default();
         let view = FsView {
@@ -1650,13 +1652,19 @@ mod tests {
         let token = PathPattern::parse("/h/.config/app/token").unwrap();
         let env = PathPattern::parse("/**/.env").unwrap();
         let root = path("/h/.config");
-        assert_eq!(view.subtree_matches(&root, &[&env], true, false), Truth::Unknown);
+        assert_eq!(
+            view.subtree_matches(&root, &[&env], true, false),
+            Truth::Unknown
+        );
         assert_eq!(
             view.subtree_matches(&root, &[&env, &token], true, false),
             Truth::Yes
         );
         let other = PathPattern::parse("/h/.config/app/other").unwrap();
-        assert_eq!(view.subtree_matches(&root, &[&other], true, false), Truth::No);
+        assert_eq!(
+            view.subtree_matches(&root, &[&other], true, false),
+            Truth::No
+        );
         assert_eq!(
             view.subtree_matches(&root, &[&env, &other], true, false),
             Truth::Unknown

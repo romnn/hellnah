@@ -1010,6 +1010,48 @@ fn a_search_lists_its_tree_once() -> Result<()> {
     Ok(())
 }
 
+/// A search finds a path a location names in full as its walk would: a change beside the path
+/// does not hide it, while a directory a `mkdir` made before the search stays unknown to it, as
+/// every change does to a search (ADR 26).
+#[gtest]
+fn a_search_finds_a_named_path_as_its_walk_would() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [let]
+        named = ["/w/build/app/token", "/w/out/staging"]
+
+        [fixture]
+        executables = ["/usr/bin/ls", "/usr/bin/mkdir", "/usr/bin/touch"]
+        paths = ["/w/build/app/token", "/w/out/keep"]
+
+        [[rule]]
+        command = ["ls", "mkdir", "touch"]
+        then = "allow"
+
+        [[rule]]
+        access = ["read", "list"]
+        when = "inside(named)"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("ls -R build", Ask),
+        ("touch build/new && ls -R build", Ask),
+        ("ls -R out", Allow),
+        ("mkdir -p out/staging && ls -R out", Unknown),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// A search that may skip files, as a narrowed `grep -r` and an `rg` without `--hidden` do,
 /// walks the tree as a physical walk does: a tree without a secret is ruled out, one with a
 /// secret is not, and `rg -L` and a narrowed `grep -R` still walk through links.

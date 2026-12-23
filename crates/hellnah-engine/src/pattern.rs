@@ -490,7 +490,10 @@ mod tests {
         let doubled = PathPattern::parse("/c//d/**").unwrap();
         assert!(doubled.matches(&path("/c/d/x"), false));
         // Only a pattern without wildcards names its path; an escaped one is a character.
-        assert_eq!(PathPattern::parse(r"/h/a\*").unwrap().literal(), Some(path("/h/a*")));
+        assert_eq!(
+            PathPattern::parse(r"/h/a\*").unwrap().literal(),
+            Some(path("/h/a*"))
+        );
         assert_eq!(root.literal(), Some(AbsPath::root()));
         for wild in ["/h/*", "/h/**", "/h/[ab]"] {
             assert_eq!(PathPattern::parse(wild).unwrap().literal(), None, "{wild}");
