@@ -21,6 +21,9 @@ pub struct Repo {
     pub(crate) worktree: AbsPath,
     /// The worktree's own git directory, which holds its `HEAD` and rebase state.
     pub(crate) git_dir: AbsPath,
+    /// The git directory its worktrees share, which holds the refs and the config: the
+    /// worktree's own unless it is a linked one.
+    pub(crate) common_dir: AbsPath,
     /// The repository's main checkout, which a linked worktree shares; `None` when git names
     /// none, as for a bare repository.
     pub(crate) checkout: Option<AbsPath>,
@@ -441,26 +444,66 @@ pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option
 }
 
 /// Asks git which files it reads settings from in a probe's directory, includes among them,
-/// each once and as git spells it, which may be relative to the top of the worktree, and gives
-/// up at `deadline`. The command line holds only the settings the lookup gives git itself; an
-/// origin that is no file, such as a blob, gives no answer.
+/// and the files every include names, whether git found them or not, each once and as git
+/// spells it, which may be relative to the top of the worktree, and gives up at `deadline`. The
+/// command line holds only the settings the lookup gives git itself; an origin that is no file,
+/// such as a blob, gives no answer.
 pub(crate) fn origins(probe: &Probe, deadline: Instant) -> Option<Arc<Vec<String>>> {
     let output = query(
         probe,
-        &["config", "--list", "--show-origin", "--name-only", "-z"],
+        &["config", "--list", "--show-origin", "-z"],
         deadline,
     )?;
     let mut files = Vec::new();
-    for origin in output.split(|&byte| byte == 0).step_by(2) {
-        if origin.is_empty() || origin == b"command line:" {
+    let mut records = output.split(|&byte| byte == 0);
+    while let Some(origin) = records.next() {
+        if origin.is_empty() {
+            continue;
+        }
+        let setting = std::str::from_utf8(records.next()?).ok()?;
+        if origin == b"command line:" {
             continue;
         }
         let file = std::str::from_utf8(origin).ok()?.strip_prefix("file:")?;
-        if !files.iter().any(|known| known == file) {
-            files.push(file.to_owned());
+        let (key, value) = setting.split_once('\n').unwrap_or((setting, ""));
+        let mut add = |file: String| {
+            if !files.contains(&file) {
+                files.push(file);
+            }
+        };
+        add(file.to_owned());
+        if includes(key) {
+            add(included(value, file, probe.home.as_deref())?);
         }
     }
     Some(Arc::new(files))
+}
+
+/// Returns whether a setting, by its key as git lists it, includes a file: `include.path`, or
+/// `includeIf.<condition>.path` whatever the condition.
+pub(crate) fn includes(key: &str) -> bool {
+    key == "include.path"
+        || (key.starts_with("includeif.")
+            && key.rsplit_once('.').is_some_and(|(_, name)| name == "path"))
+}
+
+/// Returns the file an include setting in the file `origin` names, as git spells it, or `None`
+/// where hellnah cannot place it, as for `~user/` or `%(prefix)/`.
+///
+/// A relative path is relative to the directory of `origin`.
+pub(crate) fn included(value: &str, origin: &str, home: Option<&str>) -> Option<String> {
+    if let Some(rest) = value.strip_prefix("~/") {
+        home.map(|home| format!("{home}/{rest}"))
+    } else if value.starts_with('~') || value.starts_with("%(") || value.is_empty() {
+        None
+    } else if value.starts_with('/') {
+        Some(value.to_owned())
+    } else {
+        Some(match origin.rsplit_once('/') {
+            Some((directory, _)) => format!("{directory}/{value}"),
+            None => value.to_owned(),
+        })
+    }
 }
 
 /// Returns the one line of git's output, without its newline.
@@ -501,6 +544,7 @@ pub(crate) fn probe(probe: &Probe, deadline: Instant) -> Option<Arc<Repo>> {
     Some(Arc::new(Repo {
         worktree,
         git_dir,
+        common_dir,
         checkout,
     }))
 }
@@ -613,12 +657,44 @@ fn paths(output: &[u8]) -> Vec<AbsPath> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{paths, probe};
+    use super::{included, includes, paths, probe};
     use crate::execution::Probe;
     use crate::path::AbsPath;
 
     fn path(text: &str) -> AbsPath {
         AbsPath::parse(text).unwrap()
+    }
+
+    /// An include names its file as git reads it, relative to the file that holds it, and one
+    /// hellnah cannot place gives up; any other setting includes nothing.
+    #[test]
+    fn includes_name_their_files() {
+        for (key, include) in [
+            ("include.path", true),
+            ("includeif.gitdir:~/work/.path", true),
+            ("includeif.onbranch:a.b.path", true),
+            ("remote.origin.url", false),
+            ("includeif.gitdir:x.url", false),
+            ("include.paths", false),
+        ] {
+            assert_eq!(includes(key), include, "{key}");
+        }
+        let home = Some("/h");
+        for (value, origin, file) in [
+            ("../shared.inc", ".git/config", Some(".git/../shared.inc")),
+            ("x.inc", "/h/.gitconfig", Some("/h/x.inc")),
+            ("/etc/x.inc", ".git/config", Some("/etc/x.inc")),
+            ("~/x.inc", ".git/config", Some("/h/x.inc")),
+            ("~other/x.inc", ".git/config", None),
+            ("%(prefix)/x.inc", ".git/config", None),
+        ] {
+            assert_eq!(
+                included(value, origin, home),
+                file.map(str::to_owned),
+                "{value} in {origin}"
+            );
+        }
+        assert_eq!(included("~/x.inc", ".git/config", None), None);
     }
 
     /// Output that holds anything but whole absolute UTF-8 paths is no answer.

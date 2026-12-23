@@ -328,12 +328,24 @@ impl Filesystem for Fixture {
         self.declared(probe).map(|(_, push)| Arc::clone(push))
     }
 
-    /// The repository's own config file, and none outside a repository.
+    /// The repository's own config file and the files its settings include, and none outside a
+    /// repository.
     fn origins(&self, probe: &Probe, _deadline: Instant) -> Option<Arc<Vec<String>>> {
-        let files = self
-            .declared(probe)
-            .map(|(repository, _)| repository.git_dir.child("config").to_string());
-        Some(Arc::new(files.into_iter().collect()))
+        let mut files = Vec::new();
+        if let Some((repository, push)) = self.declared(probe) {
+            let config = repository.common_dir.child("config").to_string();
+            for (key, value) in &push.config {
+                if crate::repo::includes(key) {
+                    files.push(crate::repo::included(
+                        value,
+                        &config,
+                        probe.home.as_deref(),
+                    )?);
+                }
+            }
+            files.push(config);
+        }
+        Some(Arc::new(files))
     }
 
     /// The refs and fetch mappings the repository declares, with `checkout.guess` as git reads a
@@ -551,9 +563,8 @@ impl Changes {
             && !self.made.values().any(|made| matches!(made, Made::Link(_)))
     }
 
-    /// Returns whether the command may have changed what git reports of any repository: it
-    /// changed a path, which may be a config file or a symlink to one, or ran a git or gh call
-    /// not shown to only read.
+    /// Returns whether the command may have changed anything git reports of a repository: it
+    /// changed a path, or ran a git or gh call not shown to only read.
     fn reach_repositories(&self) -> bool {
         self.everything
             || self.repositories != Reach::Nothing
@@ -795,12 +806,29 @@ impl FsView<'_> {
     }
 
     /// Returns which repository a git run acts on, or `None` when a step before it may have
-    /// changed what git would report.
+    /// changed what git would report, as [`Self::state_kept`] tells.
     pub(crate) fn repository(&self, probe: &Probe) -> Option<Arc<Repo>> {
-        if self.changes.reach_repositories() {
+        if !self.state_kept(probe) {
             return None;
         }
         self.lookups.repository(self.fs, probe)
+    }
+
+    /// Returns whether what git reports of the repository at a probe's directory, its refs,
+    /// `HEAD`, settings and rebase state, is still what the snapshot shows: no step before ran a
+    /// git or gh call not shown to only read, or made a symlink, which may lead a file git reads
+    /// elsewhere, and [`Self::untouched`] holds for it.
+    fn state_kept(&self, probe: &Probe) -> bool {
+        let changes = self.changes;
+        if !changes.reach_repositories() {
+            return true;
+        }
+        changes.repositories == Reach::Nothing
+            && changes.may_keep_remotes()
+            && self
+                .lookups
+                .repository(self.fs, probe)
+                .is_some_and(|repository| self.untouched(probe, Some(&repository)))
     }
 
     /// Returns what git reports of the checkout a clone or init in the command made at `path`,
@@ -815,7 +843,7 @@ impl FsView<'_> {
     /// Returns what a push from a git run's directory reads, with the local refs its sources
     /// `names` may stand for, under the same conditions as [`Self::repository`].
     pub(crate) fn push(&self, probe: &Probe, names: &[String]) -> Option<Arc<PushState>> {
-        if self.changes.reach_repositories() {
+        if !self.state_kept(probe) {
             return None;
         }
         self.lookups.push(self.fs, probe, names)
@@ -846,13 +874,13 @@ impl FsView<'_> {
     }
 
     /// Returns the repository a git run acts on and the settings a push reads there, for the
-    /// facts its remotes give. They hold while [`Self::remotes_kept`] holds for the repository.
+    /// facts its remotes give. They hold while [`Self::untouched`] holds for the repository.
     pub(crate) fn remote_settings(&self, probe: &Probe) -> Option<(Arc<Repo>, Arc<PushState>)> {
         if !self.changes.may_keep_remotes() {
             return None;
         }
         let repository = self.lookups.repository(self.fs, probe)?;
-        if !self.remotes_kept(probe, Some(&repository)) {
+        if !self.untouched(probe, Some(&repository)) {
             return None;
         }
         let settings = self.lookups.push(self.fs, probe, &[])?;
@@ -860,21 +888,23 @@ impl FsView<'_> {
     }
 
     /// Returns whether a repository a `git init` makes has no remotes but those its settings
-    /// give it: [`Self::remotes_kept`] holds at `root`, a directory outside any repository,
-    /// where git reads the settings every repository shares.
+    /// give it: [`Self::untouched`] holds at `root`, a directory outside any repository, where
+    /// git reads the settings every repository shares.
     pub(crate) fn new_remotes_kept(&self, root: &Probe) -> bool {
-        self.changes.may_keep_remotes() && self.remotes_kept(root, None)
+        self.changes.may_keep_remotes() && self.untouched(root, None)
     }
 
-    /// Returns whether the remotes git reads at a probe's directory may not have changed, where
-    /// [`Changes::may_keep_remotes`] holds: no step changed or opened for output anything in
-    /// `repository`'s worktree or git directory, where its own config and the files it includes
-    /// from its tree are, nor a file git reads settings from there, as git resolves it, nor a
-    /// directory above one. An open lands on the file the walk resolved, or changes everything.
+    /// Returns whether no step changed or opened for output a place git reads `repository` from
+    /// at a probe's directory: its git directory or the one its worktrees share, the `.git`
+    /// that git looks for in the directory and each one above it up to the top of the worktree,
+    /// a file git reads settings from or one their includes name, as git resolves it, or a
+    /// directory above one. The rest of the worktree holds no state git reports. An open lands
+    /// on the file the walk resolved, or changes everything.
     ///
-    /// The user's config files count wherever git would read them, since git names only those
-    /// that hold a setting, and a step may make one.
-    fn remotes_kept(&self, probe: &Probe, repository: Option<&Repo>) -> bool {
+    /// The user's config files count wherever git would read them, and an include's file
+    /// whether git found it or not, since git names only files that hold a setting, and a step
+    /// may make one.
+    fn untouched(&self, probe: &Probe, repository: Option<&Repo>) -> bool {
         let Some(origins) = self.lookups.origins(self.fs, probe) else {
             return false;
         };
@@ -905,7 +935,21 @@ impl FsView<'_> {
         }
         let trees = repository
             .into_iter()
-            .flat_map(|repository| [&repository.worktree, &repository.git_dir]);
+            .flat_map(|repository| [&repository.git_dir, &repository.common_dir]);
+        // git looks from the directory it runs in, as the kernel resolves it.
+        let mut markers = Vec::new();
+        if let Some(repository) = repository {
+            let Some(mut directory) = self.resolve(probe.dir.as_str(), true) else {
+                return false;
+            };
+            loop {
+                markers.push(directory.child(".git"));
+                if directory == repository.worktree || directory == AbsPath::root() {
+                    break;
+                }
+                directory = directory.parent();
+            }
+        }
         let changes = self.changes;
         !changes
             .paths
@@ -916,14 +960,17 @@ impl FsView<'_> {
                 trees
                     .clone()
                     .any(|tree| changed.is_at_or_below(tree) || tree.is_at_or_below(changed))
-                    || files.iter().any(|file| file.is_at_or_below(changed))
+                    || markers
+                        .iter()
+                        .chain(&files)
+                        .any(|place| place.is_at_or_below(changed))
             })
     }
 
     /// Returns what `git checkout NAME` from a git run's directory finds, under the same
     /// conditions as [`Self::repository`].
     pub(crate) fn checkout(&self, probe: &Probe, name: &str) -> Option<Arc<CheckoutState>> {
-        if self.changes.reach_repositories() {
+        if !self.state_kept(probe) {
             return None;
         }
         self.lookups.checkout(self.fs, probe, name)

@@ -77,8 +77,8 @@ what a program will do.
   it requests, is what the documented program does with those words, and is unknown wherever the
   words do not settle it. ADRs 17 to 19 say where the user's configuration is trusted.
 - **G7. Repository state is git's own answer in the snapshot** (ADR 16). hellnah runs only a git
-  in `programs` to read it. It is unknown after an earlier step whose words change a path, and
-  after a git or gh call not shown to only read, but for what ADR 21 lets `git add` and
+  in `programs` to read it. It is unknown after an earlier step whose words change a place git
+  reads it from (ADR 30), and after a git or gh call not shown to only read, but for what ADR 21 lets `git add` and
   `git commit` keep, the repository ADR 22 lets a clone give the checkout it makes, the
   remotes ADR 23 lets an init or a clone give it, and the repository and remotes ADR 24 keeps
   across git calls that change no remote.

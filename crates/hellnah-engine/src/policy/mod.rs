@@ -647,10 +647,17 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
             refs,
             id_length: 40,
         };
+        // A linked worktree shares its main checkout's git directory.
+        let common_dir = if checkout == worktree {
+            git_dir.clone()
+        } else {
+            checkout.child(".git")
+        };
         fixture.add_repository(
             Repo {
                 worktree,
                 git_dir,
+                common_dir,
                 checkout: Some(checkout),
             },
             push,

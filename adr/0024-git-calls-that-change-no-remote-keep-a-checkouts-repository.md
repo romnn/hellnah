@@ -55,7 +55,8 @@ alone left every repository unknown.
   taken as given (ADR 20, X6), as ADR 22 takes an `includeIf` for a new checkout's path.
 - A config file outside the worktree that contributes no setting yet is no origin git names, so
   a write that adds a remote to such an include is missed; such a command is one agents do not
-  write (X7). Inside the worktree, every write leaves the facts unknown.
+  write (X7). Inside the worktree, every write leaves the facts unknown. ADR 30 counts such an
+  include, and keeps the facts across a write elsewhere in the worktree.
 
 ## References
 

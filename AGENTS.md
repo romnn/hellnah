@@ -26,10 +26,11 @@ hellnah answers for:
   environment edits a model shows `eval` runs (ADR 28).
 - **G6 Models.** What a model says of a call is what the documented program does with those
   words, and unknown where the words do not settle it.
-- **G7 Repository state.** git's own answer in the snapshot, unknown after a named change or a
-  git or gh call not shown to only read, but for what `git add` and `git commit` keep (ADR 21)
-  the repository a clone gives its checkout (ADR 22), the remotes an init or a clone gives it
-  (ADR 23), and the repository and remotes kept across calls that change no remote (ADR 24).
+- **G7 Repository state.** git's own answer in the snapshot, unknown after a named change to a
+  place git reads it from (ADR 30) or a git or gh call not shown to only read, but for what
+  `git add` and `git commit` keep (ADR 21) the repository a clone gives its checkout (ADR 22), the
+  remotes an init or a clone gives it (ADR 23), and the repository and remotes kept across calls
+  that change no remote (ADR 24).
 - **G8 Rules.** Answers combine as documented, an unknown never allows, and a failure denies.
 
 hellnah does not answer for:

@@ -357,10 +357,13 @@ lists every name and predicate it may use, with its type and the calls that prov
   subcommand but `init`, `clone`, `version` and `help`, which act on no repository they find. A
   rule on `git` alone may read them too, and finds them unknown on those and on a subcommand
   `hellnah` does not know, such as an alias. git itself reports them, read-only, and only a git that `programs` covers is asked. They are unknown
-  after a change an earlier step's words name, or a git or gh call earlier in the command that
-  does more than read, as in `git checkout main && git push`, but not after `git add` or
-  `git commit`, which change none of it, and when an option or a `GIT_*` variable points git
-  elsewhere;
+  after an earlier step changes what git reads them from: the repository's git directory or the
+  one its worktrees share, a `.git` git finds from where it runs, a file it reads settings from or
+  one an include names, or a directory above one, or makes a symlink. They are unknown too after a
+  git or gh call earlier in the command that does more than read, as in
+  `git checkout main && git push`, but not after `git add` or `git commit`, which change none of
+  it, and when an option or a `GIT_*` variable points git elsewhere. Other changes, in the worktree
+  too, keep them, so `cargo test && git push` reads the repository as it is;
 - `git.config`, the config keys a git call sets, and `git.env`, the variables the command line sets
   for it, both lists of strings, which [Commands]({{< ref "commands.md#facts" >}}) describes;
 - `git.repo`, the github.com repository of the checkout a git call acts on, for the subcommands
