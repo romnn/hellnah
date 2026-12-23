@@ -32,7 +32,8 @@ alone left every repository unknown.
   git read settings from, as `git config --list --show-origin` names them, includes among them,
   at the file git opens through its symlinks, or a directory above one. An open for output lands
   on the file the walk resolved it to (#352). The user's config files, `.gitconfig` in the home
-  directory git gets and `git/config` in its XDG config home, count wherever git would read them,
+  directory git gets and `git/config` in its XDG config home, `~/.config` where that is unset or
+  empty, count wherever git would read them,
   since git names only files that hold a setting and a step may make one (#352). A step that may
   change anything, or that the walk cannot place, leaves them unknown.
 - The operands of `switch`, `merge`, `rebase`, `cherry-pick`, `fetch` and `branch` name no path,

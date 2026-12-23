@@ -1075,7 +1075,7 @@ impl Walker<'_, '_> {
     /// Returns the checkout a `git clone` makes, with the remote it gives the source and the
     /// github.com repository it takes from it: the one a github.com URL names, or the one a
     /// local repository's remotes name, read before the clone. It is `None` unless the
-    /// checkout's path is one the snapshot shows absent and no step changed, since a clone into
+    /// checkout's path is absent in the snapshot and after the steps before, since a clone into
     /// a directory that is there may fail and leave it as it was.
     fn clone_checkout(
         &self,
@@ -1090,7 +1090,9 @@ impl Walker<'_, '_> {
         else {
             return None;
         };
-        if !view.unchanged(&destination) || view.entry_of(&destination) != Some(Entry::Missing) {
+        if view.entry(&destination) != Some(Entry::Missing)
+            || view.entry_of(&destination) != Some(Entry::Missing)
+        {
             return None;
         }
         // A local source's remotes hold while no step changed the source or its settings, and

@@ -38,7 +38,7 @@ name.
   - for a trusted git with no option before the subcommand, a clone with literal source and
     destination and only options that pick what it fetches and how much it prints, so that the
     new checkout's only remote is its source;
-  - for a destination the snapshot shows absent and no earlier step changed, since a clone into a
+  - for a destination absent in the snapshot and after the steps before, since a clone into a
     directory that is there may fail and leave it as it was, and when no earlier step may have
     changed what git gives the clone, as a URL rewrite would, under ADR 23's conditions (#352);
   - on the path where the clone succeeded, so that after `;` a step that may run where the shell

@@ -756,7 +756,8 @@ pub(crate) struct FsView<'a> {
 }
 
 impl FsView<'_> {
-    fn entry(&self, path: &AbsPath) -> Option<Entry> {
+    /// Returns what the snapshot shows at a resolved path, whatever the command changed.
+    pub(crate) fn entry(&self, path: &AbsPath) -> Option<Entry> {
         self.lookups.entry(self.fs, path)
     }
 
@@ -878,9 +879,11 @@ impl FsView<'_> {
             return false;
         };
         let home = probe.home.as_deref();
+        // git takes an empty `XDG_CONFIG_HOME` as unset.
         let config_home = probe
             .config_home
             .clone()
+            .filter(|dir| !dir.is_empty())
             .or_else(|| home.map(|home| format!("{home}/.config")));
         let user: Vec<String> = home
             .map(|home| format!("{home}/.gitconfig"))
@@ -1546,6 +1549,41 @@ mod tests {
             view.expand_glob("/", &AbsPath::root(), &rooted, false),
             GlobExpansion::Matches(vec!["/h".into(), "/w".into()])
         );
+    }
+
+    /// The user's config files count wherever git would read them, even before a step makes
+    /// one, and git reads `~/.config/git/config` where `XDG_CONFIG_HOME` is empty.
+    #[test]
+    fn user_config_files_count_before_they_exist() {
+        let fixture = Fixture::default();
+        let lookups = crate::repo::Lookups::default();
+        let root = |config_home: Option<&str>| crate::execution::Probe {
+            dir: AbsPath::root(),
+            git: path("/usr/bin/git"),
+            home: Some("/h".to_owned()),
+            config_home: config_home.map(str::to_owned),
+        };
+        for (written, config_home, kept) in [
+            ("/tmp/note", None, true),
+            ("/h/.gitconfig", None, false),
+            ("/h/.config/git/config", None, false),
+            ("/h/.config/git/config", Some(""), false),
+            ("/h/.config/git/config", Some("/x"), true),
+            ("/x/git/config", Some("/x"), false),
+        ] {
+            let mut changes = Changes::default();
+            changes.write(&path(written));
+            let view = FsView {
+                fs: &fixture,
+                changes: &changes,
+                lookups: &lookups,
+            };
+            assert_eq!(
+                view.new_remotes_kept(&root(config_home)),
+                kept,
+                "{written} with {config_home:?}"
+            );
+        }
     }
 
     /// A walk stops at the listing that takes it over [`super::MAX_NAMES_LISTED`] names, a

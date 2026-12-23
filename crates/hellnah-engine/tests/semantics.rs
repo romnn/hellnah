@@ -3022,6 +3022,8 @@ fn checkouts_name_their_repository() -> Result<()> {
               { command = "mkdir -p /tmp/new && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
               { command = "rm -f /tmp/old && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
               { command = "echo hi > /tmp/note && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
+              # Making the directory a clone goes into leaves its destination absent.
+              { command = "mkdir -p /tmp/stage && git clone -q /data/work /tmp/stage/land && cd /tmp/stage/land && git checkout -q -b land 0f653fb4", expect = "harness" },
               # A change to the source's config, the destination, a file git reads settings
               # from, one it would read once a step makes it, or a path the walk cannot place
               # does not.
@@ -3053,7 +3055,7 @@ fn checkouts_name_their_repository() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(30));
+    expect_that!(corpus.cases().len(), eq(31));
     Ok(())
 }
 
