@@ -1010,6 +1010,61 @@ fn a_search_lists_its_tree_once() -> Result<()> {
     Ok(())
 }
 
+/// A search finds a path a location names in full as its walk would: a change beside the path
+/// does not hide it, while a change to it, a directory a `mkdir` made before the search, and a
+/// tree the command changed at its root, stay unknown to it, as every change does to a search
+/// (ADR 26). Spelled with a bracket, so that the walk lists the directory instead of looking
+/// the name up, each path gets the same answer.
+#[gtest]
+fn a_search_finds_a_named_path_as_its_walk_would() -> Result<()> {
+    for named in [
+        r#""/w/build/app/token", "/w/out/staging", "/w/prev/staging""#,
+        r#""/w/build/app/[t]oken", "/w/out/[s]taging", "/w/prev/[s]taging""#,
+    ] {
+        let policy = Policy::parse(&formatdoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [let]
+            named = [{named}]
+
+            [fixture]
+            executables = ["/usr/bin/ls", "/usr/bin/mkdir", "/usr/bin/rm", "/usr/bin/touch"]
+            paths = ["/w/build/app/token", "/w/out/keep", "/w/prev/staging/old"]
+
+            [[rule]]
+            command = ["ls", "mkdir", "rm", "touch"]
+            then = "allow"
+
+            [[rule]]
+            access = ["read", "list"]
+            when = "inside(named)"
+            then = "ask"
+        "#})?;
+        for (command, expected) in [
+            ("ls -R build", Ask),
+            ("touch build/new && ls -R build", Ask),
+            ("rm -f build/app/token && ls -R build", Unknown),
+            ("ls -R out", Allow),
+            ("mkdir -p out/staging && ls -R out", Unknown),
+            (
+                "rm -rf prev && mkdir -p prev/staging && ls -R prev",
+                Unknown,
+            ),
+            ("mkdir -p scratch && ls -R scratch", Allow),
+        ] {
+            let verdict = policy.decide_example(command);
+            expect_that!(
+                outcome(&verdict),
+                eq(expected),
+                "for {command:?} with {named}: {:?}",
+                verdict.reasons
+            );
+        }
+    }
+    Ok(())
+}
+
 /// A search that may skip files, as a narrowed `grep -r` and an `rg` without `--hidden` do,
 /// walks the tree as a physical walk does: a tree without a secret is ruled out, one with a
 /// secret is not, and `rg -L` and a narrowed `grep -R` still walk through links.

@@ -104,6 +104,13 @@ impl Glob {
             .collect()
     }
 
+    /// Returns whether the glob has no wildcard, and so matches only its own text.
+    fn is_literal(&self) -> bool {
+        self.tokens
+            .iter()
+            .all(|token| matches!(token, Token::Literal(_)))
+    }
+
     /// Returns whether the glob starts with a literal `.`, which the shell requires to match
     /// a hidden name.
     pub(crate) fn starts_with_dot(&self) -> bool {
@@ -390,6 +397,32 @@ impl PatternSearch<'_> {
             .any(|&state| self.pattern.accepts_from(state))
     }
 
+    /// Returns whether the rest of the pattern has no wildcard, so that a walk finds what it
+    /// matches without listing a directory.
+    pub(crate) fn is_literal(&self) -> bool {
+        self.states.iter().all(|&state| {
+            self.pattern
+                .segments
+                .get(state..)
+                .unwrap_or_default()
+                .iter()
+                .all(|segment| matches!(segment, Segment::Name(glob) if glob.is_literal()))
+        })
+    }
+
+    /// Returns the names without a wildcard that the search steps on next, which are all it
+    /// steps on when its rest [is literal](Self::is_literal).
+    ///
+    /// An empty name, as a lone escaping `\` leaves, is no name a directory holds.
+    pub(crate) fn next_names(&self) -> impl Iterator<Item = String> {
+        self.states
+            .iter()
+            .filter_map(|&state| match self.pattern.segments.get(state) {
+                Some(Segment::Name(glob)) => glob.literal().filter(|name| !name.is_empty()),
+                Some(Segment::AnyDepth) | None => None,
+            })
+    }
+
     /// Returns the search after descending into a component.
     #[must_use]
     pub(crate) fn step(&self, component: &str) -> Self {
@@ -479,6 +512,17 @@ mod tests {
         // A doubled slash separates two components as one slash does.
         let doubled = PathPattern::parse("/c//d/**").unwrap();
         assert!(doubled.matches(&path("/c/d/x"), false));
+        // A walk looks up the names a literal rest spells, but not the empty one a lone
+        // escaping backslash leaves.
+        let named = |text: &str| {
+            let pattern = PathPattern::parse(text).unwrap();
+            let search = pattern.search_from(&path("/h"), false);
+            (search.is_literal(), search.next_names().collect::<Vec<_>>())
+        };
+        assert_eq!(named("/h/a/b"), (true, vec!["a".to_owned()]));
+        assert_eq!(named(r"/h/\"), (true, vec![]));
+        assert_eq!(named("/h/*/b"), (false, vec![]));
+        assert!(!named("/h/**/b").0);
     }
 
     /// A `.` or `..` component, escaped or not, is one no normalized path has.
