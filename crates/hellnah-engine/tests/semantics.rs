@@ -2269,7 +2269,8 @@ fn made_directories_are_known_where_every_path_made_them() -> Result<()> {
 }
 
 /// git runs `git SUBCOMMAND --help` as `git help SUBCOMMAND`, which acts on no checkout, so
-/// the checkout's facts are unknown there as they are for `git help`.
+/// the checkout's facts are unknown there as they are for `git help`, and one of its own commands
+/// with `-h` alone prints its usage (#361).
 #[gtest]
 fn a_help_flag_first_is_git_help() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -2282,9 +2283,19 @@ fn a_help_flag_first_is_git_help() -> Result<()> {
         repositories = [{ worktree = "/w", head = "refs/heads/main", refs = ["refs/heads/main"] }]
 
         [[rule]]
-        command = "git status"
+        command = ["git status", "git grep"]
         when = "git.rebasing"
         then = "deny"
+
+        [[rule]]
+        command = ["git commit", "git add"]
+        when = 'flag("--patch")'
+        then = "ask"
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "ask"
     "#})?;
     for (command, expected) in [
         ("git status", Deny),
@@ -2292,9 +2303,57 @@ fn a_help_flag_first_is_git_help() -> Result<()> {
         ("git help status", Defer),
         // Only a first `--help` switches to help.
         ("git status -s --help", Deny),
+        ("git status -h", Defer),
+        ("git commit -h", Defer),
+        ("git push -h", Defer),
+        ("git add -h", Defer),
+        ("git add -h; git commit -h", Defer),
+        // git takes `-h` for help only as the one word, and grep's `-h` is an option of its own.
+        ("git grep -h TODO", Deny),
+        ("git commit -h -m x", Ask),
     ] {
         expect_that!(
             outcome(&policy.decide_example(command)),
+            eq(expected),
+            "for {command:?}"
+        );
+    }
+    // Usage and help alone only print, while help with a topic may open a viewer; its words
+    // name topics, not paths, wherever it runs.
+    let reads = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        paths = ["/other/"]
+        repositories = [{ worktree = "/w" }, { worktree = "/other" }]
+
+        [let]
+        other = ["/other/**"]
+
+        [[rule]]
+        command = "git"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = "unknown"
+        when = "inside(other)"
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        ("git commit -h", Allow),
+        ("git -C /other commit -h", Allow),
+        ("git help", Allow),
+        ("git version", Allow),
+        ("git help commit", Defer),
+        ("git -C /other help commit", Defer),
+        ("git commit --help", Defer),
+        ("git help --web commit", Defer),
+    ] {
+        expect_that!(
+            outcome(&reads.decide_example(command)),
             eq(expected),
             "for {command:?}"
         );
