@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`nm -u`, `nm -gU` and nm's other short options are `read_only` (#348).** Like `--undefined-only`, the options `-a`, `-o`, `-g`, `-j`, `-n`, `-p`, `-P`, `-r`, `-u` and `-U` only choose what nm prints.
+
 ## v0.6.4
 
 - **Each decision takes less CPU (#345).** Over a day's logged calls, the median call costs about a quarter less, and calls that took 60 ms or more about half.

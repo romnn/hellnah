@@ -3575,6 +3575,11 @@ fn object_readers_read_their_files() -> Result<()> {
             "nm -D --undefined-only /usr/lib/x86_64-linux-gnu/libz.so.1",
             Allow,
         ),
+        // nm's short options only choose what it prints, bundled or not.
+        ("nm -u /usr/lib/x86_64-linux-gnu/libz.so.1", Allow),
+        ("nm -aoAgjnprPU /usr/lib/x86_64-linux-gnu/libz.so.1", Allow),
+        ("nm -gU x.o", Ask),
+        ("nm -n x.o", Ask),
         ("readelf -Ws --dyn-syms x.o", Ask),
         ("llvm-nm -C x.o", Ask),
         ("nm -- -x.o", Ask),
@@ -3588,6 +3593,7 @@ fn object_readers_read_their_files() -> Result<()> {
             Unknown,
         ),
         ("readelf -d -- @args", Defer),
+        ("nm -u @args", Defer),
         (
             r#"readelf -p "@$s" /usr/lib/x86_64-linux-gnu/libz.so.1"#,
             Unknown,
