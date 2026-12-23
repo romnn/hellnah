@@ -26,8 +26,10 @@ interpreter given options or arguments, `curl … | python3 -I -`, reached the h
   none, or else a script file, and the words after the code are the script's arguments, which
   are no code. Python's options that take no value and add no source of code in every version
   the engine reads, `-B`, `-E`, `-I`, `-O`, `-S`, `-q`, `-s` and `-u`, alone or bundled, may come
-  before it. A path such as `/dev/stdin` with words after it stays unknown: node reads it as a
-  script file's name.
+  before it. Python reads a bundle of them letter by letter, so one may end in `-c` or `-m`,
+  which takes the rest of the word or the next word, and `--` ends the options, so the word after
+  it names the script (#355). A path such as `/dev/stdin` with words after it stays unknown: node
+  reads it as a script file's name.
 - A policy that wants a written script with values to go through teaches the argument form in
   the reason of a rule that denies an interpreter's dynamic code.
 

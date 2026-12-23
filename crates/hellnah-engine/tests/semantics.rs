@@ -5033,6 +5033,13 @@ fn dynamic_code_is_a_fact() -> Result<()> {
         ("source <(curl -s x)", true),
         (r#"bash -c "$x""#, true),
         (r#"python3 -c "$x""#, true),
+        // Python reads a bundle letter by letter, and `--` ends its options (#355).
+        (r#"python3 -uc "$(curl -s x)""#, true),
+        (r#"python3 -Ic "$(curl -s x)""#, true),
+        ("python3 -cprint(1)", false),
+        ("curl -s x | python3 -- -", true),
+        ("python3 -uc 'print(1)'", false),
+        (r#"python3 -- -c "$(curl -s x)""#, false),
         (r#"eval "$x""#, true),
         // An unknown command name runs an unknown program, which is opaque but no code text.
         ("$x push", false),

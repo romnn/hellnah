@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`python3 -uc "$(curl …)"` and `curl … | python3 -- -` are `dynamic_code` (#355).** Python's `-c` and `-m` at the end of a bundle of options, such as `-uc` or `-Ic`, and `--` are read, so these no longer reach the harness under a rule that asks on dynamic code.
+
 - **A value a script takes as an argument is no dynamic code (#351).** `python3 - "$V" <<'EOF'` and Python's options before the code, as in `python3 -I -`, are now read, so a download piped to `python3 -I -` or `python3 - --version 1.8.3` is `dynamic_code` and asks, where it went to the harness.
 - **A clone keeps its checkout's repository and remotes across earlier steps that change unrelated files (#352).** A `cp`, `mkdir`, `rm` or redirection before `git clone` leaves `git.repo` and `git.remotes` known unless it touches the source, the destination or a file git reads settings from, and a redirection to such another file no longer forgets them before `git init` or across git calls that change no remote.
 
