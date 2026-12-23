@@ -519,21 +519,19 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
 
 /// Returns the subcommand git runs and its words: `git SUBCOMMAND --help …` runs as
 /// `git help SUBCOMMAND …`, and one of git's own commands with `-h` alone prints its usage, as
-/// help does.
+/// `git help` alone prints the commands.
 fn dispatched(command: String, rest: &[Arg]) -> (String, Cow<'_, [Arg]>) {
-    let help = |after: &[Arg]| {
-        std::iter::once(literal(&command))
-            .chain(after.iter().cloned())
-            .collect()
-    };
     match rest.split_first() {
-        Some((first, after)) if first.literal() == Some("--help") => {
-            ("help".to_owned(), help(after))
-        }
+        Some((first, after)) if first.literal() == Some("--help") => (
+            "help".to_owned(),
+            std::iter::once(literal(&command))
+                .chain(after.iter().cloned())
+                .collect(),
+        ),
         Some((first, []))
             if first.literal() == Some("-h") && subcommands().any(|own| own == command) =>
         {
-            ("help".to_owned(), help(&[]))
+            ("help".to_owned(), Cow::Borrowed(&[]))
         }
         _ => (command, Cow::Borrowed(rest)),
     }
@@ -634,8 +632,11 @@ fn place(
 /// Returns what a subcommand does and its facts.
 fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     match command {
-        // Their words name topics and what to print, never a path.
-        "help" | "version" => (Behavior::complete(), Vec::new()),
+        // Their words name topics and what to print, never a path. Help with words may open a
+        // viewer, which `help.format` and the options choose, while alone it prints.
+        "version" => (Behavior::complete(), Vec::new()),
+        "help" if rest.is_empty() => (Behavior::complete(), Vec::new()),
+        "help" => (Behavior::nothing(), Vec::new()),
         "config" => (config(rest), Vec::new()),
         "log" | "show" => (inspect(rest, &LOG), Vec::new()),
         "diff" => (inspect(rest, &DIFF), Vec::new()),

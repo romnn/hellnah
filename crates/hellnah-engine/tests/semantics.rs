@@ -2318,7 +2318,8 @@ fn a_help_flag_first_is_git_help() -> Result<()> {
             "for {command:?}"
         );
     }
-    // Help only prints, and its words name topics, not paths, wherever it runs.
+    // Usage and help alone only print, while help with a topic may open a viewer; its words
+    // name topics, not paths, wherever it runs.
     let reads = Policy::parse(indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
@@ -2341,17 +2342,19 @@ fn a_help_flag_first_is_git_help() -> Result<()> {
         when = "inside(other)"
         then = "deny"
     "#})?;
-    for command in [
-        "git commit -h",
-        "git -C /other commit -h",
-        "git help commit",
-        "git -C /other help commit",
-        "git commit --help",
-        "git version",
+    for (command, expected) in [
+        ("git commit -h", Allow),
+        ("git -C /other commit -h", Allow),
+        ("git help", Allow),
+        ("git version", Allow),
+        ("git help commit", Defer),
+        ("git -C /other help commit", Defer),
+        ("git commit --help", Defer),
+        ("git help --web commit", Defer),
     ] {
         expect_that!(
             outcome(&reads.decide_example(command)),
-            eq(Allow),
+            eq(expected),
             "for {command:?}"
         );
     }
@@ -7377,8 +7380,7 @@ fn read_only_allows_only_readers() -> Result<()> {
         ),
         ("git remote show", Allow),
         ("git remote show origin", Defer),
-        // It runs as `git help remote`, which only prints.
-        ("git remote --help", Allow),
+        ("git remote --help", Defer),
         (r#"git remote show "$r" -n"#, Unknown),
         ("git remote set-url origin /w/b", Defer),
         ("git branch --sort=-committerdate", Allow),
