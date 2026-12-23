@@ -317,11 +317,10 @@ const OPAQUE_CODE: &str = "an interpreter runs code from an option, a module or 
 /// not search, so the file it executes is unknown.
 ///
 /// Python reads a bundle of options letter by letter, and `-c` and `-m` take the rest of the word
-/// or the next word, so `-uc CODE` and `-cCODE` are `-c CODE`; `--` ends the options, so the word
-/// after it names the script.
+/// or else the next word, so `-uc CODE` and `-ucCODE` are `-c CODE`; `--` ends the options, so the
+/// word after it names the script.
 fn python(args: &[Arg], stdin: &Stream) -> Behavior {
     let mut index = 0;
-    let mut valued = None;
     while let Some(Arg::Literal(word)) = args.get(index) {
         if word == "--" {
             return script(args.get(index + 1..).unwrap_or_default(), stdin);
@@ -330,38 +329,42 @@ fn python(args: &[Arg], stdin: &Stream) -> Behavior {
             break;
         };
         let rest = letters.trim_start_matches(|letter| PYTHON_FLAGS.contains(letter));
-        if !rest.is_empty() {
-            valued = rest
-                .chars()
-                .next()
-                .filter(|letter| matches!(letter, 'c' | 'm'))
-                .and_then(|letter| Some((letter, rest.strip_prefix(letter)?)));
+        let (Some(option @ ('c' | 'm')), Some(attached)) = (rest.chars().next(), rest.get(1..))
+        else {
+            if rest.is_empty() {
+                index += 1;
+                continue;
+            }
             break;
-        }
-        index += 1;
+        };
+        let (value, after) = if attached.is_empty() {
+            (args.get(index + 1).cloned(), args.get(index + 2..))
+        } else {
+            (
+                Some(Arg::Literal(attached.to_owned())),
+                args.get(index + 1..),
+            )
+        };
+        return match (option, value) {
+            // Without a value Python stops with a usage error.
+            (_, None) => Behavior::nothing(),
+            ('c', Some(code)) => opaque(
+                OPAQUE_CODE,
+                Truth::from_bool(!matches!(code, Arg::Literal(_))),
+            ),
+            _ => Behavior {
+                effects: fallback(after.unwrap_or_default()).effects,
+                ..Behavior::nothing()
+            }
+            .on_each(EffectKind::Execute, [&Arg::unknown()], Recursion::No),
+        };
     }
-    let tail = args.get(index..).unwrap_or_default();
-    let spelled: Vec<Arg>;
-    let args = match valued {
-        Some((letter, value)) => {
-            spelled = std::iter::once(Arg::Literal(format!("-{letter}")))
-                .chain((!value.is_empty()).then(|| Arg::Literal(value.to_owned())))
-                .chain(tail.iter().skip(1).cloned())
-                .collect();
-            &spelled[..]
-        }
-        None => tail,
-    };
-    if let Some((Arg::Literal(flag), [_, arguments @ ..])) = args.split_first()
-        && flag == "-m"
-    {
-        return Behavior {
-            effects: fallback(arguments).effects,
-            ..Behavior::nothing()
-        }
-        .on_each(EffectKind::Execute, [&Arg::unknown()], Recursion::No);
-    }
-    interpreter(args, stdin, &["-c"], &["-V", "--version", "-h", "--help"])
+    interpreter(
+        args.get(index..).unwrap_or_default(),
+        stdin,
+        &[],
+        &["-V", "--version", "-h", "--help"],
+    )
 }
 
 /// An interpreter for a language the engine does not read.
