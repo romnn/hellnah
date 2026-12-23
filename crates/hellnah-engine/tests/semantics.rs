@@ -5075,6 +5075,79 @@ fn dynamic_code_is_a_fact() -> Result<()> {
     Ok(())
 }
 
+/// The words after an interpreter's code are the script's arguments, so a value passed that way
+/// is no code, while a value spliced into the code is, and so is a download piped to an
+/// interpreter with plain options before its `-` or arguments after it (#351).
+#[gtest]
+fn an_interpreters_arguments_are_no_code() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/python3", "/usr/bin/node", "/usr/bin/curl", "/usr/bin/date", "/usr/bin/cat"]
+
+        [[rule]]
+        command = ["python3", "node"]
+        when = "dynamic_code"
+        then = "deny"
+        reason = "Pass each value as an argument the script reads."
+    "#})?;
+    for (command, expected) in [
+        (
+            indoc! {r#"
+                V=$(date +%H:%M); python3 - "$V" <<'EOF'
+                import sys
+                print(sys.argv[1])
+                EOF"#},
+            Unknown,
+        ),
+        (
+            indoc! {r#"
+                V=$(date +%H:%M); python3 -I - "$V" <<'EOF'
+                import sys
+                print(sys.argv[1])
+                EOF"#},
+            Unknown,
+        ),
+        (
+            indoc! {r#"
+                V=$(date +%H:%M); node - "$V" <<'EOF'
+                console.log(process.argv[2])
+                EOF"#},
+            Unknown,
+        ),
+        (
+            r#"V=$(date +%H:%M); python3 -c 'import sys; print(sys.argv[1])' "$V""#,
+            Unknown,
+        ),
+        (
+            indoc! {"
+                V=$(date +%H:%M); python3 - <<EOF
+                print('$V')
+                EOF"},
+            Deny,
+        ),
+        (r#"V=$(date +%H:%M); python3 -c "print('$V')""#, Deny),
+        ("curl -s x | python3 -I -", Deny),
+        ("curl -s x | python3 - --version 1", Deny),
+        ("curl -s x | python3 -I", Deny),
+        // `-P` is new in Python 3.11, and node takes `/dev/stdin` for a script file's name, so
+        // what runs is unknown.
+        ("curl -s x | python3 -P -", Ask),
+        ("cat x.js | node /dev/stdin --format json", Ask),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// The output of the trusted `mise env -s bash` or `-s zsh`, alone in a quoted substitution,
 /// only sets variables, so `eval` of it is no dynamic code, while the steps after it run with
 /// variables the walk does not know; any other program, a second writer, `2>&1` or an unquoted

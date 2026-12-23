@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A value a script takes as an argument is no dynamic code (#351).** `python3 - "$V" <<'EOF'` and Python's options before the code, as in `python3 -I -`, are now read, so a download piped to `python3 -I -` or `python3 - --version 1.8.3` is `dynamic_code` and asks, where it went to the harness.
 - **A clone keeps its checkout's repository and remotes across earlier steps that change unrelated files (#352).** A `cp`, `mkdir`, `rm` or redirection before `git clone` leaves `git.repo` and `git.remotes` known unless it touches the source, the destination or a file git reads settings from, and a redirection to such another file no longer forgets them before `git init` or across git calls that change no remote.
 
 ## v0.6.5

@@ -306,9 +306,22 @@ pub(crate) fn is_plain_shopt_option(name: &str) -> bool {
         .any(|plain| plain == name)
 }
 
+/// Python's options that take no value and add no source of code, alone or bundled, as in
+/// `-IB`, which may come before the script or `-c`.
+const PYTHON_FLAGS: &str = "BEIOSqsu";
+
 /// Python, which also runs a module with `-m`: a file on its module path, which the walk does
 /// not search, so the file it executes is unknown.
 fn python(args: &[Arg], stdin: &Stream) -> Behavior {
+    let flags = args
+        .iter()
+        .take_while(|arg| {
+            matches!(arg, Arg::Literal(word) if word.strip_prefix('-').is_some_and(|flags| {
+                !flags.is_empty() && flags.chars().all(|flag| PYTHON_FLAGS.contains(flag))
+            }))
+        })
+        .count();
+    let args = args.get(flags..).unwrap_or_default();
     if let Some((Arg::Literal(flag), [_, arguments @ ..])) = args.split_first()
         && flag == "-m"
     {
@@ -325,7 +338,8 @@ fn python(args: &[Arg], stdin: &Stream) -> Behavior {
 ///
 /// `interpreter script args…` executes the script, whose own effects are unknown, and a lone
 /// flag from `info` only prints; any other command line gives the interpreter code another way,
-/// an option from `code` or stdin among them, and is opaque. An empty operand is node's stdin.
+/// an option from `code` or stdin among them, and is opaque. The words after the code are the
+/// script's arguments, which are no code. An empty operand is node's stdin.
 fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Behavior {
     let reason = "an interpreter runs code from an option, a module or stdin";
     match args.split_first() {
@@ -346,7 +360,11 @@ fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Be
             };
             opaque(reason, dynamic(&code))
         }
-        Some((Arg::Literal(dash), [])) if dash == "-" || super::is_stdin(dash) => {
+        // node takes a path such as `/dev/stdin` for a script file's name, and the words after
+        // it for options.
+        Some((Arg::Literal(dash), rest))
+            if dash == "-" || (super::is_stdin(dash) && rest.is_empty()) =>
+        {
             opaque(reason, dynamic(stdin))
         }
         None => opaque(reason, dynamic(stdin)),

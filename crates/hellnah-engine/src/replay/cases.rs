@@ -44,7 +44,7 @@ const SKIPPED: &[(&str, usize, &str)] = &[
     ),
     (
         "remote-code.toml",
-        22,
+        24,
         "the writable storage is mounted noexec, so the downloaded script cannot run",
     ),
     (
