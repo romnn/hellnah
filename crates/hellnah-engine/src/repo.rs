@@ -447,7 +447,8 @@ pub(crate) fn push(probe: &Probe, names: &[String], deadline: Instant) -> Option
 /// and the files every include names, whether git found them or not, each once and as git
 /// spells it, which may be relative to the top of the worktree, and gives up at `deadline`. The
 /// command line holds only the settings the lookup gives git itself; an origin that is no file,
-/// such as a blob, gives no answer.
+/// such as a blob, gives no answer. Only an include's value is read, so another may be any
+/// bytes.
 pub(crate) fn origins(probe: &Probe, deadline: Instant) -> Option<Arc<Vec<String>>> {
     let output = query(
         probe,
@@ -460,19 +461,24 @@ pub(crate) fn origins(probe: &Probe, deadline: Instant) -> Option<Arc<Vec<String
         if origin.is_empty() {
             continue;
         }
-        let setting = std::str::from_utf8(records.next()?).ok()?;
+        let setting = records.next()?;
         if origin == b"command line:" {
             continue;
         }
         let file = std::str::from_utf8(origin).ok()?.strip_prefix("file:")?;
-        let (key, value) = setting.split_once('\n').unwrap_or((setting, ""));
+        let mut parts = setting.splitn(2, |&byte| byte == b'\n');
+        let (key, value) = (
+            parts.next().unwrap_or_default(),
+            parts.next().unwrap_or_default(),
+        );
         let mut add = |file: String| {
             if !files.contains(&file) {
                 files.push(file);
             }
         };
         add(file.to_owned());
-        if includes(key) {
+        if std::str::from_utf8(key).is_ok_and(includes) {
+            let value = std::str::from_utf8(value).ok()?;
             add(included(value, file, probe.home.as_deref())?);
         }
     }
@@ -734,6 +740,22 @@ mod tests {
         let text = root.to_string_lossy().into_owned();
         assert!(git_in(&["init", "-q", &text]));
         assert!(git_in(&["-C", &text, "config", "remote.origin.url", "o"]));
+        // An include whose file is not there, and a value that is no UTF-8.
+        assert!(git_in(&[
+            "-C",
+            &text,
+            "config",
+            "include.path",
+            "../absent.inc"
+        ]));
+        #[cfg(unix)]
+        assert!(
+            std::process::Command::new(git.as_str())
+                .args(["-C", &text, "config", "x.y"])
+                .arg(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff"))
+                .status()
+                .is_ok_and(|status| status.success())
+        );
         let at = Probe {
             dir: AbsPath::parse(&root.canonicalize().unwrap().to_string_lossy()).unwrap(),
             git: git.clone(),
@@ -769,6 +791,11 @@ mod tests {
         );
         assert_eq!(full.value("remote.origin.url"), Some("o"));
         assert!(origins.iter().any(|origin| origin.ends_with(".git/config")));
+        assert!(
+            origins
+                .iter()
+                .any(|origin| origin.ends_with(".git/../absent.inc"))
+        );
         assert_eq!(full.id_length, 40);
         assert_eq!(full.refs, tag);
         assert_eq!(short.expect("push state").refs, tag);

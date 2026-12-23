@@ -2487,7 +2487,7 @@ fn git_calls_know_their_repository() -> Result<()> {
 
         [fixture]
         paths = [
-          "/w/src/main.rs", "/wt/x/README.md", "/r/.git/rebase-merge/", "/tmp/",
+          "/w/src/main.rs", "/w/lib/.git/", "/wt/x/README.md", "/r/.git/rebase-merge/", "/tmp/",
           "/a/.git/rebase-apply/applying", "/a/.git/rebase-merge/", "/d/.git/",
         ]
         executables = [
@@ -2566,6 +2566,11 @@ fn git_calls_know_their_repository() -> Result<()> {
         ),
         (
             "mkdir -p src/.git && git -C src push",
+            Decision::LetHarnessDecide,
+        ),
+        // A change inside a `.git` git passes on its way may make it a repository.
+        (
+            "echo x > lib/.git/HEAD && git -C lib push",
             Decision::LetHarnessDecide,
         ),
         ("rm -rf /w && git push", Decision::LetHarnessDecide),

@@ -905,6 +905,17 @@ impl FsView<'_> {
     /// whether git found it or not, since git names only files that hold a setting, and a step
     /// may make one.
     fn untouched(&self, probe: &Probe, repository: Option<&Repo>) -> bool {
+        let changes = self.changes;
+        let changed_paths = || {
+            changes
+                .paths
+                .keys()
+                .chain(&changes.written)
+                .chain(changes.made.keys())
+        };
+        if changed_paths().next().is_none() {
+            return true;
+        }
         let Some(origins) = self.lookups.origins(self.fs, probe) else {
             return false;
         };
@@ -933,38 +944,28 @@ impl FsView<'_> {
             };
             files.push(file);
         }
-        let trees = repository
-            .into_iter()
-            .flat_map(|repository| [&repository.git_dir, &repository.common_dir]);
-        // git looks from the directory it runs in, as the kernel resolves it.
-        let mut markers = Vec::new();
+        // git looks for a `.git` from the directory it runs in, as the kernel resolves it, and a
+        // change inside one there may make it a repository.
+        let mut trees = Vec::new();
         if let Some(repository) = repository {
+            trees.extend([repository.git_dir.clone(), repository.common_dir.clone()]);
             let Some(mut directory) = self.resolve(probe.dir.as_str(), true) else {
                 return false;
             };
             loop {
-                markers.push(directory.child(".git"));
+                trees.push(directory.child(".git"));
                 if directory == repository.worktree || directory == AbsPath::root() {
                     break;
                 }
                 directory = directory.parent();
             }
         }
-        let changes = self.changes;
-        !changes
-            .paths
-            .keys()
-            .chain(&changes.written)
-            .chain(changes.made.keys())
-            .any(|changed| {
-                trees
-                    .clone()
-                    .any(|tree| changed.is_at_or_below(tree) || tree.is_at_or_below(changed))
-                    || markers
-                        .iter()
-                        .chain(&files)
-                        .any(|place| place.is_at_or_below(changed))
-            })
+        !changed_paths().any(|changed| {
+            trees
+                .iter()
+                .any(|tree| changed.is_at_or_below(tree) || tree.is_at_or_below(changed))
+                || files.iter().any(|file| file.is_at_or_below(changed))
+        })
     }
 
     /// Returns what `git checkout NAME` from a git run's directory finds, under the same
