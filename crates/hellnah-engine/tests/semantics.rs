@@ -2764,6 +2764,11 @@ fn git_config_reads_its_display_and_type_options() -> Result<()> {
         command = "git config"
         when = "read_only"
         then = "allow"
+
+        [[rule]]
+        command = "git config"
+        when = 'git.config == ["remote.origin.prune"]'
+        then = "deny"
     "#})?;
     for (command, expected) in [
         ("git config --get core.hooksPath", Allow),
@@ -2778,8 +2783,11 @@ fn git_config_reads_its_display_and_type_options() -> Result<()> {
         ("git config --name-only --list", Allow),
         ("git config -z --list", Allow),
         ("git config --includes --path --get core.hooksPath", Allow),
-        ("git config --type=bool remote.origin.prune true", Ask),
-        ("git config --bool --unset remote.origin.prune", Ask),
+        ("git config --no-includes --get core.hooksPath", Allow),
+        ("git config -t bool --get commit.gpgsign", Allow),
+        // A write names its key, which an unknown key would leave the deny rule asking about.
+        ("git config --type=bool remote.origin.prune true", Deny),
+        ("git config --bool --unset remote.origin.prune", Deny),
         ("git config --type=bool --add remote.origin.x true", Ask),
     ] {
         let verdict = policy.decide_example(command);
