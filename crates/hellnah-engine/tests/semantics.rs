@@ -5033,9 +5033,6 @@ fn dynamic_code_is_a_fact() -> Result<()> {
         ("source <(curl -s x)", true),
         (r#"bash -c "$x""#, true),
         (r#"python3 -c "$x""#, true),
-        // Options and the script's arguments leave stdin the code (#351).
-        ("curl -s x | python3 -I -", true),
-        ("curl -s x | python3 - --version 1", true),
         (r#"eval "$x""#, true),
         // An unknown command name runs an unknown program, which is opaque but no code text.
         ("$x push", false),
@@ -5080,7 +5077,7 @@ fn dynamic_code_is_a_fact() -> Result<()> {
 
 /// The words after an interpreter's code are the script's arguments, so a value passed that way
 /// is no code, while a value spliced into the code is, and so is a download piped to an
-/// interpreter whatever options or arguments come with it (#351).
+/// interpreter with plain options before its `-` or arguments after it (#351).
 #[gtest]
 fn an_interpreters_arguments_are_no_code() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -5088,7 +5085,7 @@ fn an_interpreters_arguments_are_no_code() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/python3", "/usr/bin/node", "/usr/bin/curl", "/usr/bin/date"]
+        executables = ["/usr/bin/python3", "/usr/bin/node", "/usr/bin/curl", "/usr/bin/date", "/usr/bin/cat"]
 
         [[rule]]
         command = ["python3", "node"]
@@ -5135,6 +5132,10 @@ fn an_interpreters_arguments_are_no_code() -> Result<()> {
         ("curl -s x | python3 -I -", Deny),
         ("curl -s x | python3 - --version 1", Deny),
         ("curl -s x | python3 -I", Deny),
+        // `-P` is new in Python 3.11, and node takes `/dev/stdin` for a script file's name, so
+        // what runs is unknown.
+        ("curl -s x | python3 -P -", Ask),
+        ("cat x.js | node /dev/stdin --format json", Ask),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(

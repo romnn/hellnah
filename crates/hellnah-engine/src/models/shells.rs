@@ -308,7 +308,7 @@ pub(crate) fn is_plain_shopt_option(name: &str) -> bool {
 
 /// Python's options that take no value and add no source of code, alone or bundled, as in
 /// `-IB`, which may come before the script or `-c`.
-const PYTHON_FLAGS: &str = "BEIOPSqsu";
+const PYTHON_FLAGS: &str = "BEIOSqsu";
 
 /// Python, which also runs a module with `-m`: a file on its module path, which the walk does
 /// not search, so the file it executes is unknown.
@@ -360,7 +360,11 @@ fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Be
             };
             opaque(reason, dynamic(&code))
         }
-        Some((Arg::Literal(dash), _)) if dash == "-" || super::is_stdin(dash) => {
+        // node takes a path such as `/dev/stdin` for a script file's name, and the words after
+        // it for options.
+        Some((Arg::Literal(dash), rest))
+            if dash == "-" || (super::is_stdin(dash) && rest.is_empty()) =>
+        {
             opaque(reason, dynamic(stdin))
         }
         None => opaque(reason, dynamic(stdin)),

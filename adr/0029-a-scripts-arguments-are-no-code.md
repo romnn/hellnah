@@ -24,8 +24,10 @@ interpreter given options or arguments, `curl … | python3 -I -`, reached the h
 - No fact tells spliced values apart: `dynamic_code` keeps its meaning (G5).
 - An interpreter's code comes from its first operand, a code option's word, stdin for `-` or
   none, or else a script file, and the words after the code are the script's arguments, which
-  are no code. Python's options that take no value and add no source of code, `-B`, `-E`, `-I`,
-  `-O`, `-P`, `-S`, `-q`, `-s` and `-u`, alone or bundled, may come before it.
+  are no code. Python's options that take no value and add no source of code in every version
+  the engine reads, `-B`, `-E`, `-I`, `-O`, `-S`, `-q`, `-s` and `-u`, alone or bundled, may come
+  before it. A path such as `/dev/stdin` with words after it stays unknown: node reads it as a
+  script file's name.
 - A policy that wants a written script with values to go through teaches the argument form in
   the reason of a rule that denies an interpreter's dynamic code.
 
