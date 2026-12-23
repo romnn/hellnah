@@ -197,9 +197,10 @@ named remote, and `git worktree remove`. So
 `git switch -q main && git merge -q --ff-only origin/main && git branch -D feature` has it in every
 step. A `git remote` write, a `git config` write but one of identity keys alone, `user.name`,
 `user.email` and their `author.` and `committer.` twins, in the repository's own config, a
-redirection to a file, a symlink, any change in the checkout's
-worktree or `.git`, a change to another file git reads its settings from, as `git config --show-origin` names them, or any other
-git or gh call leaves it unknown again.
+symlink, any change or redirection in the checkout's worktree or `.git`, a change or redirection
+to another file git reads its settings from, as `git config --show-origin` names them, a
+redirection to a file `hellnah` cannot place, or any other git or gh call leaves it unknown again.
+A redirection to another file, such as `/tmp/notes`, keeps it.
 `git.remotes` holds across the same calls.
 
 A policy can then be looser in the repositories agents work alone:
@@ -249,12 +250,13 @@ A clone in the same command gives its checkout the remote it names the source, `
   `rm -rf /data/fx && mkdir -p /data/fx && cd /data/fx && git init -q` has `[]` even where
   `/data/fx` held an older repository, while the same with `;` after the `rm` does not, unless
   nothing was there.
-- **The settings every repository shares** must not have changed before an init: no git or gh
-  call that may change remotes, no redirection to a file, no symlink, and no change to a file git
+- **The settings every repository shares** must not have changed before an init or a clone: no
+  git or gh call that may change remotes, no symlink, and no change or redirection to a file git
   reads its settings from outside any repository, such as `~/.gitconfig`, or to a directory above
-  one. Making or clearing other directories keeps them.
-- **A clone** needs that no earlier step in the command may have changed what git reports of a
-  repository, such as a `git config --global` or any write.
+  one. Copying, making, clearing or writing other files and directories keeps them.
+- **A clone of a local repository** needs the same of that repository, whose remotes it reads: no
+  change or redirection in its worktree or `.git`, or to a file git reads its settings from
+  there.
 
 What either gives holds for the directory the checkout is in, until a later step may change it. A
 commit, a `git config` of identity keys alone, and a write in the checkout outside its `.git` do

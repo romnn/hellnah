@@ -26,12 +26,11 @@ then forgets, a first commit included.
   to it.
 - Both an init's `[]` and a clone's remote need what git gives a new repository to be what it
   was when the call was decided, since a `git config` or a write to a config file or a template
-  may change it. For a clone, no earlier step in the command may have changed what git reports of
-  any repository, under G7's conditions. For an init, which reads no other repository, ADR 24's
-  conditions must hold for the settings git reads outside any repository: no earlier git or gh
-  call that may change remotes, open for output or symlink, and no change to a file git reads
-  settings from there, as `git config --list --show-origin` names them, or a directory above one
-  (#319).
+  may change it. For both, ADR 24's conditions must hold for the settings git reads outside any
+  repository: no earlier git or gh call that may change remotes, no symlink, and no change or
+  open for output at a file git reads settings from there, as `git config --list --show-origin`
+  names them, or at a directory above one (#319). A clone of a local repository needs them for
+  that repository too, whose remotes it reads (#352).
 - A clone that ADR 22 lets give its checkout a repository gives it its remote too: the one `-o`
   names, or `origin`, whatever the source's repository is.
 - What an init or a clone gives its checkout holds until a later step that may change it. A

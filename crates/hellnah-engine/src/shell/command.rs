@@ -1061,19 +1061,16 @@ impl Walker<'_, '_> {
         (cloned, initialized): (Option<Cloned>, Option<Arg>),
         git: &Identity,
     ) -> Option<(AbsPath, Checkout)> {
-        if cloned.is_some() {
-            // An earlier step may have changed what git gives a new repository, as a
-            // `git config` or a write to a config file or template may.
-            if !self.view(state).repositories_unchanged() {
-                return None;
-            }
-            return self.clone_checkout(state, cloned, git);
-        }
-        let checkout = self.init_checkout(state, initialized.as_ref())?;
         // An earlier step may have changed the settings git gives every repository, those it
         // reads outside any.
         let root = self.repository_lookup(state, Some(&literal("/")), git)?;
-        self.view(state).new_remotes_kept(&root).then_some(checkout)
+        if !self.view(state).new_remotes_kept(&root) {
+            return None;
+        }
+        if cloned.is_some() {
+            return self.clone_checkout(state, cloned, git);
+        }
+        self.init_checkout(state, initialized.as_ref())
     }
 
     /// Returns the checkout a `git clone` makes, with the remote it gives the source and the
@@ -1097,15 +1094,14 @@ impl Walker<'_, '_> {
         if view.entry_of(&destination) != Some(Entry::Missing) {
             return None;
         }
+        // A local source's remotes hold while no step changed the source or its settings.
         let repository = cloned.source.literal().and_then(github_url).or_else(|| {
             let probe = self.repository_lookup(state, Some(&cloned.source), git)?;
-            let source = view.repository(&probe)?;
+            let (source, _) = view.remote_settings(&probe)?;
             if source.worktree != probe.dir && source.git_dir != probe.dir {
                 return None;
             }
-            checkout_repository(&probe, |probe| {
-                Some((view.repository(probe)?, view.push(probe, &[])?))
-            })
+            checkout_repository(&probe, |probe| view.remote_settings(probe))
         });
         let checkout = Checkout {
             repository,

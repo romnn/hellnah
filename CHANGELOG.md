@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A clone keeps its checkout's repository and remotes across earlier steps that change unrelated files (#352).** A `cp`, `mkdir`, `rm` or redirection before `git clone` leaves `git.repo` and `git.remotes` known unless it touches the source, the destination or a file git reads settings from, and a redirection to such another file no longer forgets them before `git init` or across git calls that change no remote.
+
 ## v0.6.5
 
 - **A location check finds a path its list names in full, however large the tree (#347).** Since v0.6.4, a list that also held a pattern such as `**/.env` could stop a rule from asking for `grep -rn key ~/.config` once the tree held over 4,096 names; such a path is now looked up directly.

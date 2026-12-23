@@ -328,12 +328,22 @@ impl Filesystem for Fixture {
         self.declared(probe).map(|(_, push)| Arc::clone(push))
     }
 
-    /// The repository's own config file, and none outside a repository.
+    /// The user's `.gitconfig` in the home directory, where the fixture holds one, and the
+    /// repository's own config file.
     fn origins(&self, probe: &Probe, _deadline: Instant) -> Option<Arc<Vec<String>>> {
-        let files = self
+        let user = probe
+            .home
+            .as_deref()
+            .and_then(|home| AbsPath::parse(&format!("{home}/.gitconfig")))
+            .filter(|file| matches!(self.entries.get(file), Some(Entry::File { .. })));
+        let repository = self
             .declared(probe)
-            .map(|(repository, _)| repository.git_dir.child("config").to_string());
-        Some(Arc::new(files.into_iter().collect()))
+            .map(|(repository, _)| repository.git_dir.child("config"));
+        let files = user
+            .into_iter()
+            .chain(repository)
+            .map(|file| file.to_string());
+        Some(Arc::new(files.collect()))
     }
 
     /// The refs and fetch mappings the repository declares, with `checkout.guess` as git reads a
@@ -544,12 +554,10 @@ impl Changes {
 
     /// Returns whether the remotes git reads may be as they were, as far as the steps before
     /// show without placing each path they changed: they ran no git or gh call that may change
-    /// remotes, opened nothing for output, which a symlink in the tree may lead out of where it
-    /// resolved, and made no symlink, which may lead a file git read elsewhere.
+    /// remotes, and made no symlink, which may lead a file git read elsewhere.
     fn may_keep_remotes(&self) -> bool {
         !self.everything
             && self.repositories != Reach::Any
-            && self.written.is_empty()
             && !self.made.values().any(|made| matches!(made, Made::Link(_)))
     }
 
@@ -813,11 +821,6 @@ impl FsView<'_> {
         }
     }
 
-    /// Returns whether no step before may have changed what git reports of any repository.
-    pub(crate) fn repositories_unchanged(&self) -> bool {
-        !self.changes.reach_repositories()
-    }
-
     /// Returns what a push from a git run's directory reads, with the local refs its sources
     /// `names` may stand for, under the same conditions as [`Self::repository`].
     pub(crate) fn push(&self, probe: &Probe, names: &[String]) -> Option<Arc<PushState>> {
@@ -873,9 +876,10 @@ impl FsView<'_> {
     }
 
     /// Returns whether the remotes git reads at a probe's directory may not have changed, where
-    /// [`Changes::may_keep_remotes`] holds: no step changed anything in `repository`'s worktree
-    /// or git directory, where its own config and the files it includes from its tree are, nor a
-    /// file git reads settings from there, as git resolves it, nor a directory above one.
+    /// [`Changes::may_keep_remotes`] holds: no step changed or opened for output anything in
+    /// `repository`'s worktree or git directory, where its own config and the files it includes
+    /// from its tree are, nor a file git reads settings from there, as git resolves it, nor a
+    /// directory above one. An open lands on the file the walk resolved, or changes everything.
     fn remotes_kept(&self, probe: &Probe, repository: Option<&Repo>) -> bool {
         let Some(origins) = self.lookups.origins(self.fs, probe) else {
             return false;
@@ -900,6 +904,7 @@ impl FsView<'_> {
         !changes
             .paths
             .keys()
+            .chain(&changes.written)
             .chain(changes.made.keys())
             .any(|changed| {
                 trees

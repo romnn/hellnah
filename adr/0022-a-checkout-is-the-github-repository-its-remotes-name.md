@@ -39,8 +39,8 @@ name.
     destination and only options that pick what it fetches and how much it prints, so that the
     new checkout's only remote is its source;
   - for a destination the snapshot shows absent, since a clone into a directory that is there may
-    fail and leave it as it was, and when no earlier step may have changed what git reports, as a
-    URL rewrite would;
+    fail and leave it as it was, and when no earlier step may have changed what git gives the
+    clone, as a URL rewrite would, under ADR 23's conditions (#352);
   - on the path where the clone succeeded, so that after `;` a step that may run where the shell
     started has no name, unless errexit ends the shell where the clone fails;
   - until a later change in the command that ADR 23 does not keep, which leaves it unknown

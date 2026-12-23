@@ -26,13 +26,13 @@ alone left every repository unknown.
   before.
 - After a local change, `git.repo` and `git.remotes` stay what the repository's settings give,
   and every other repository fact stays unknown under G7, as a push's.
-- They also need that no step before opened anything for output, since a symlink in the tree
-  may lead such an open out of it, made a symlink, which may lead a file git read elsewhere,
-  changed anything in the repository's worktree or git
-  directory, where its own config and the files it includes from its tree are, or changed a file
+- They also need that no step before made a symlink, which may lead a file git read elsewhere,
+  changed or opened for output anything in the repository's worktree or git directory, where its
+  own config and the files it includes from its tree are, or changed or opened for output a file
   git read settings from, as `git config --list --show-origin` names them, includes among them,
-  at the file git opens through its symlinks, or a directory above one. A step that may
-  change anything, or that the walk cannot place, leaves them unknown.
+  at the file git opens through its symlinks, or a directory above one. An open for output lands
+  on the file the walk resolved it to (#352). A step that may change anything, or that the walk
+  cannot place, leaves them unknown.
 - The operands of `switch`, `merge`, `rebase`, `cherry-pick`, `fetch` and `branch` name no path,
   so they have no path effects; `merge -F` reads its file; a fetch reads the local repository or
   bundle its first operand may name, since git reads a word that names no remote as a path: any
