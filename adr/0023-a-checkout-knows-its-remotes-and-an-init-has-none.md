@@ -51,7 +51,8 @@ then forgets, a first commit included.
 - Making or clearing directories before an init, as `rm -rf $D && mkdir -p $D && cd $D &&
   git init` does, keeps its `[]` (#319). A config file or template that contributes no setting
   yet is no origin git names, so a write that creates one with a remote before the init is missed,
-  as ADR 24 misses one outside the worktree; such a command is one agents do not write (X7).
+  as ADR 24 misses one outside the worktree; such a command is one agents do not write (X7). The
+  user's own config files are not missed: ADR 24 counts them wherever git would read them.
 - A write after the init, as `printf … > a.rs` is, keeps the checkout's remotes, and so does a
   commit with an identity set by `-c` (#304, #305) or by git's identity variables, such as
   `GIT_AUTHOR_NAME`, which name no program, repository or config and so leave the call's facts as

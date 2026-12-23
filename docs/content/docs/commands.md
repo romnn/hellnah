@@ -257,6 +257,8 @@ A clone in the same command gives its checkout the remote it names the source, `
 - **A clone of a local repository** needs the same of that repository, whose remotes it reads: no
   change or redirection in its worktree or `.git`, or to a file git reads its settings from
   there.
+- **A clone's destination** must be absent, with no earlier step changing it, since a clone into
+  a directory that is there may fail.
 
 What either gives holds for the directory the checkout is in, until a later step may change it. A
 commit, a `git config` of identity keys alone, and a write in the checkout outside its `.git` do

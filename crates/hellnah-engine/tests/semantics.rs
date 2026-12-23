@@ -2130,7 +2130,7 @@ fn a_throwaway_repository_keeps_its_remotes_across_its_setup() -> Result<()> {
 
         [fixture]
         executables = ["/usr/bin/git", "/usr/bin/mkdir", "/usr/bin/rm", "/usr/bin/cp", "/usr/bin/chmod", "/usr/bin/test"]
-        paths = ["/data/fx/.git/objects/", "/data/fx/cache/", "/data/tpl/", "/data/fixtures/", "/h/.gitconfig"]
+        paths = ["/data/fx/.git/objects/", "/data/fx/cache/", "/data/tpl/", "/data/fixtures/"]
         links = { "/data/current" = "/data/fixtures" }
         repositories = [
           { worktree = "/data/fx", head = "refs/heads/main", config = { "remote.origin.url" = "/data/up" }, refs = ["refs/heads/main"] },
@@ -2355,7 +2355,7 @@ fn a_checkout_names_its_remotes() -> Result<()> {
 
         [fixture]
         executables = ["/usr/bin/git", "/opt/git", "/usr/bin/mkdir", "/usr/bin/rm"]
-        paths = ["/w/.git/", "/n/.git/", "/t/a.rs", "/d/", "/h/.gitconfig"]
+        paths = ["/w/.git/", "/n/.git/", "/t/a.rs", "/d/"]
         links = { "/s" = "/d" }
         repositories = [
           { worktree = "/w", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main"] },
@@ -2977,8 +2977,9 @@ fn checkouts_name_their_repository() -> Result<()> {
         indoc! {r#"
             [[scenario]]
             cwd = "/h"
+            home = "/h"
             path = "/usr/bin:/bin"
-            fixture.paths = ["/data/used/", "/data/work/scratch/", "/data/base/", "/h/.gitconfig"]
+            fixture.paths = ["/data/used/", "/data/work/scratch/", "/data/base/", "/data/ci/gitconfig", "/tmp/a", "/tmp/old"]
             fixture.executables = ["/usr/bin/git", "/usr/bin/cp", "/usr/bin/mkdir", "/usr/bin/rm"]
             fixture.repositories = [
               { worktree = "/h", config = { "remote.origin.url" = "git@github.com:owner/helm-schema.git" } },
@@ -3022,10 +3023,13 @@ fn checkouts_name_their_repository() -> Result<()> {
               { command = "rm -f /tmp/old && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
               { command = "echo hi > /tmp/note && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
               # A change to the source's config, the destination, a file git reads settings
-              # from, or a path the walk cannot place does not.
+              # from, one it would read once a step makes it, or a path the walk cannot place
+              # does not.
               { command = "echo x >> /data/work/.git/config && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "ask" },
               { command = "mkdir -p /data/new && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "ask" },
+              { command = "rm -rf /data/used && git clone -q /data/work /data/used && cd /data/used && git checkout -q -b land 0f653fb4", expect = "ask" },
               { command = "echo x >> ~/.gitconfig && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "ask" },
+              { command = "cp /data/ci/gitconfig ~/.gitconfig && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "ask" },
               { command = "echo x > \"$OUT\" && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "ask" },
               # A path through `..` may change anything.
               { command = "git clone -q /data/base/../work /data/new && git -C /data/new checkout -q -b land HEAD", expect = "ask" },
@@ -3049,7 +3053,7 @@ fn checkouts_name_their_repository() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(28));
+    expect_that!(corpus.cases().len(), eq(30));
     Ok(())
 }
 

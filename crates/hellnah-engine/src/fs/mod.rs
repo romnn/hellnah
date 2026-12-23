@@ -328,22 +328,12 @@ impl Filesystem for Fixture {
         self.declared(probe).map(|(_, push)| Arc::clone(push))
     }
 
-    /// The user's `.gitconfig` in the home directory, where the fixture holds one, and the
-    /// repository's own config file.
+    /// The repository's own config file, and none outside a repository.
     fn origins(&self, probe: &Probe, _deadline: Instant) -> Option<Arc<Vec<String>>> {
-        let user = probe
-            .home
-            .as_deref()
-            .and_then(|home| AbsPath::parse(&format!("{home}/.gitconfig")))
-            .filter(|file| matches!(self.entries.get(file), Some(Entry::File { .. })));
-        let repository = self
+        let files = self
             .declared(probe)
-            .map(|(repository, _)| repository.git_dir.child("config"));
-        let files = user
-            .into_iter()
-            .chain(repository)
-            .map(|file| file.to_string());
-        Some(Arc::new(files.collect()))
+            .map(|(repository, _)| repository.git_dir.child("config").to_string());
+        Some(Arc::new(files.into_iter().collect()))
     }
 
     /// The refs and fetch mappings the repository declares, with `checkout.guess` as git reads a
@@ -880,13 +870,26 @@ impl FsView<'_> {
     /// `repository`'s worktree or git directory, where its own config and the files it includes
     /// from its tree are, nor a file git reads settings from there, as git resolves it, nor a
     /// directory above one. An open lands on the file the walk resolved, or changes everything.
+    ///
+    /// The user's config files count wherever git would read them, since git names only those
+    /// that hold a setting, and a step may make one.
     fn remotes_kept(&self, probe: &Probe, repository: Option<&Repo>) -> bool {
         let Some(origins) = self.lookups.origins(self.fs, probe) else {
             return false;
         };
+        let home = probe.home.as_deref();
+        let config_home = probe
+            .config_home
+            .clone()
+            .or_else(|| home.map(|home| format!("{home}/.config")));
+        let user: Vec<String> = home
+            .map(|home| format!("{home}/.gitconfig"))
+            .into_iter()
+            .chain(config_home.map(|dir| format!("{dir}/git/config")))
+            .collect();
         // git opens each file through its symlinks, a relative one from the top of the worktree.
         let mut files = Vec::new();
-        for origin in origins.iter() {
+        for origin in user.iter().chain(origins.iter()) {
             let spelled = match repository {
                 _ if origin.starts_with('/') => origin.clone(),
                 Some(repository) => format!("{}/{origin}", repository.worktree),
