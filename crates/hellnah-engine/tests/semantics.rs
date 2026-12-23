@@ -2743,6 +2743,56 @@ fn a_push_keeps_its_facts_across_changes_git_does_not_read() -> Result<()> {
     Ok(())
 }
 
+/// `git config`'s options that only choose how a value is shown or typed leave a read a read,
+/// and a write naming its key (#360).
+#[gtest]
+fn git_config_reads_its_display_and_type_options() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        repositories = [{ worktree = "/w" }]
+
+        [[rule]]
+        command = "git"
+        when = 'git.config.exists(k, k.startsWith("remote."))'
+        then = "ask"
+
+        [[rule]]
+        command = "git config"
+        when = "read_only"
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("git config --get core.hooksPath", Allow),
+        ("git config --show-origin --get core.hooksPath", Allow),
+        ("git config --show-origin --get-regexp '^pull'", Allow),
+        ("git config --list --show-origin", Allow),
+        ("git config --show-scope --get a.b", Allow),
+        ("git config --type=bool --get commit.gpgsign", Allow),
+        ("git config --type bool --get commit.gpgsign", Allow),
+        ("git config --bool --get commit.gpgsign", Allow),
+        ("git config --default x --get a.b", Allow),
+        ("git config --name-only --list", Allow),
+        ("git config -z --list", Allow),
+        ("git config --includes --path --get core.hooksPath", Allow),
+        ("git config --type=bool remote.origin.prune true", Ask),
+        ("git config --bool --unset remote.origin.prune", Ask),
+        ("git config --type=bool --add remote.origin.x true", Ask),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// `arg()` matches a call's arguments, its words that are neither options nor their values,
 /// against globs: true when one matches, false when none can, unknown when one is unknown.
 #[gtest]

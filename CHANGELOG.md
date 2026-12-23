@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`git config` reads with `--show-origin`, `--type` and other display options are reads (#360).** `git config --show-origin --get core.hooksPath` and `git config --list --show-origin` have `git.config` `[]` and are `read_only`, where they were unknown; a write with `--type=bool` still names its key.
 - **`git SUBCOMMAND -h` is read as printing usage (#361).** With `-h` as its only word, one of git's own commands prints its usage, so a rule on that subcommand no longer asks about it; `git grep -h TODO` is still a grep.
 - **A push keeps its facts after steps that change files git does not read (#357).** `cargo test && git push`, a commit message written to `/tmp/msg` first, or a `sed -i` of a tracked file no longer leave `git.force`, `git.pushed`, `git.checkout` and the rest unknown; a write to `.git`, a config file or one an include names still does.
 
