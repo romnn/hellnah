@@ -2318,6 +2318,43 @@ fn a_help_flag_first_is_git_help() -> Result<()> {
             "for {command:?}"
         );
     }
+    // Help only prints, and its words name topics, not paths, wherever it runs.
+    let reads = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        paths = ["/other/"]
+        repositories = [{ worktree = "/w" }, { worktree = "/other" }]
+
+        [let]
+        other = ["/other/**"]
+
+        [[rule]]
+        command = "git"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = "unknown"
+        when = "inside(other)"
+        then = "deny"
+    "#})?;
+    for command in [
+        "git commit -h",
+        "git -C /other commit -h",
+        "git help commit",
+        "git -C /other help commit",
+        "git commit --help",
+        "git version",
+    ] {
+        expect_that!(
+            outcome(&reads.decide_example(command)),
+            eq(Allow),
+            "for {command:?}"
+        );
+    }
     Ok(())
 }
 
@@ -7340,7 +7377,8 @@ fn read_only_allows_only_readers() -> Result<()> {
         ),
         ("git remote show", Allow),
         ("git remote show origin", Defer),
-        ("git remote --help", Defer),
+        // It runs as `git help remote`, which only prints.
+        ("git remote --help", Allow),
         (r#"git remote show "$r" -n"#, Unknown),
         ("git remote set-url origin /w/b", Defer),
         ("git branch --sort=-committerdate", Allow),

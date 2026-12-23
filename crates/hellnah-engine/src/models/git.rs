@@ -634,6 +634,8 @@ fn place(
 /// Returns what a subcommand does and its facts.
 fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     match command {
+        // Their words name topics and what to print, never a path.
+        "help" | "version" => (Behavior::complete(), Vec::new()),
         "config" => (config(rest), Vec::new()),
         "log" | "show" => (inspect(rest, &LOG), Vec::new()),
         "diff" => (inspect(rest, &DIFF), Vec::new()),
