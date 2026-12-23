@@ -5152,7 +5152,6 @@ fn an_interpreters_arguments_are_no_code() -> Result<()> {
         // without one runs nothing, and the word after `--` names the script (#355).
         ("python3 -uc'print(1)'", Unknown),
         ("python3 -uc", Defer),
-        ("python3 -um json.tool in.json", Unknown),
         ("python3 -- -c", Deny),
         // `-P` is new in Python 3.11, and node takes `/dev/stdin` for a script file's name, so
         // what runs is unknown.
@@ -5167,6 +5166,19 @@ fn an_interpreters_arguments_are_no_code() -> Result<()> {
             verdict.reasons
         );
     }
+    // A module runs a file on Python's module path, which the walk does not search, so the
+    // execute rule cannot rule it out.
+    let verdict = policy.decide_example("python3 -um json.tool");
+    expect_that!(
+        verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.text
+                == "could not rule out: This runs a script named like an option."),
+        eq(true),
+        "{:?}",
+        verdict.reasons
+    );
     Ok(())
 }
 
