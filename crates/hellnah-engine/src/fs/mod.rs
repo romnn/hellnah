@@ -1094,6 +1094,10 @@ impl FsView<'_> {
         if patterns.is_empty() {
             return Truth::No;
         }
+        // A change reaches only the paths it names, so the rest of the tree still decides.
+        if self.changes.path_changed(root) {
+            return Truth::Unknown;
+        }
         let mut found = Truth::No;
         let mut searches = Vec::new();
         for pattern in patterns {
@@ -1153,6 +1157,9 @@ impl FsView<'_> {
     /// Returns whether the tree below `root` holds a symlink, through which a walk that follows
     /// links may leave it.
     pub(crate) fn subtree_has_links(&self, root: &AbsPath) -> Truth {
+        if self.changes.path_changed(root) {
+            return Truth::Unknown;
+        }
         self.walk_subtree(root, Vec::new(), true)
     }
 
@@ -1163,10 +1170,6 @@ impl FsView<'_> {
         searches: Vec<PatternSearch<'_>>,
         follow_links: bool,
     ) -> Truth {
-        // A change reaches only the paths it names, so the rest of the tree still decides.
-        if self.changes.path_changed(root) {
-            return Truth::Unknown;
-        }
         let mut result = Truth::No;
         let mut left = MAX_NAMES_LISTED;
         let mut stack = vec![(root.clone(), searches)];

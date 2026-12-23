@@ -1011,8 +1011,8 @@ fn a_search_lists_its_tree_once() -> Result<()> {
 }
 
 /// A search finds a path a location names in full as its walk would: a change beside the path
-/// does not hide it, while a directory a `mkdir` made before the search stays unknown to it, as
-/// every change does to a search (ADR 26).
+/// does not hide it, while a directory a `mkdir` made before the search, and a tree the command
+/// changed at its root, stay unknown to it, as every change does to a search (ADR 26).
 #[gtest]
 fn a_search_finds_a_named_path_as_its_walk_would() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -1020,14 +1020,14 @@ fn a_search_finds_a_named_path_as_its_walk_would() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [let]
-        named = ["/w/build/app/token", "/w/out/staging"]
+        named = ["/w/build/app/token", "/w/out/staging", "/w/prev/staging"]
 
         [fixture]
-        executables = ["/usr/bin/ls", "/usr/bin/mkdir", "/usr/bin/touch"]
-        paths = ["/w/build/app/token", "/w/out/keep"]
+        executables = ["/usr/bin/ls", "/usr/bin/mkdir", "/usr/bin/rm", "/usr/bin/touch"]
+        paths = ["/w/build/app/token", "/w/out/keep", "/w/prev/staging/old"]
 
         [[rule]]
-        command = ["ls", "mkdir", "touch"]
+        command = ["ls", "mkdir", "rm", "touch"]
         then = "allow"
 
         [[rule]]
@@ -1040,6 +1040,10 @@ fn a_search_finds_a_named_path_as_its_walk_would() -> Result<()> {
         ("touch build/new && ls -R build", Ask),
         ("ls -R out", Allow),
         ("mkdir -p out/staging && ls -R out", Unknown),
+        (
+            "rm -rf prev && mkdir -p prev/staging && ls -R prev",
+            Unknown,
+        ),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(
