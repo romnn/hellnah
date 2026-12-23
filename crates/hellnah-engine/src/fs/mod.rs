@@ -1623,9 +1623,10 @@ mod tests {
         );
     }
 
-    /// A directory with a wildcard left to match below it is walked in the order the
-    /// filesystem lists it, even where each search names the next component, so a match the
-    /// listing leads to first is found before a large directory spends the limit.
+    /// A directory with a wildcard left to match below it is listed, even where each search
+    /// names the next component, so the walk takes its children in the listing's order, the last
+    /// one listed first: here `config`, which holds the match, before `vendor`, which would spend
+    /// the limit.
     #[test]
     fn wildcard_walks_keep_the_listing_order() {
         struct Reversed(Fixture);

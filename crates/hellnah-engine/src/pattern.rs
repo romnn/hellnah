@@ -412,11 +412,13 @@ impl PatternSearch<'_> {
 
     /// Returns the names without a wildcard that the search steps on next, which are all it
     /// steps on when its rest [is literal](Self::is_literal).
+    ///
+    /// An empty name, as a lone escaping `\` leaves, is no name a directory holds.
     pub(crate) fn next_names(&self) -> impl Iterator<Item = String> {
         self.states
             .iter()
             .filter_map(|&state| match self.pattern.segments.get(state) {
-                Some(Segment::Name(glob)) => glob.literal(),
+                Some(Segment::Name(glob)) => glob.literal().filter(|name| !name.is_empty()),
                 Some(Segment::AnyDepth) | None => None,
             })
     }
@@ -510,6 +512,17 @@ mod tests {
         // A doubled slash separates two components as one slash does.
         let doubled = PathPattern::parse("/c//d/**").unwrap();
         assert!(doubled.matches(&path("/c/d/x"), false));
+        // A walk looks up the names a literal rest spells, but not the empty one a lone
+        // escaping backslash leaves.
+        let named = |text: &str| {
+            let pattern = PathPattern::parse(text).unwrap();
+            let search = pattern.search_from(&path("/h"), false);
+            (search.is_literal(), search.next_names().collect::<Vec<_>>())
+        };
+        assert_eq!(named("/h/a/b"), (true, vec!["a".to_owned()]));
+        assert_eq!(named(r"/h/\"), (true, vec![]));
+        assert_eq!(named("/h/*/b"), (false, vec![]));
+        assert!(!named("/h/**/b").0);
     }
 
     /// A `.` or `..` component, escaped or not, is one no normalized path has.
