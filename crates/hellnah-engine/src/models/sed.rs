@@ -1,16 +1,17 @@
 //! A model for `sed`, which reads its files, rewrites them under `-i`, and reads, writes or
 //! runs what its script names.
 //!
-//! GNU sed takes `-i`'s suffix only attached, and BSD sed takes the next word, so where the
-//! platform's sed is BSD's an argv is read both ways and gets the effects of both. Linux ships
-//! GNU sed, or busybox or the uutils port, which read `-i` as GNU's does.
+//! GNU sed takes `-i`'s suffix only attached, and the sed of macOS and FreeBSD takes the next
+//! word, so where the platform's sed is that one an argv is read both ways and gets the effects
+//! of both. Linux ships GNU sed, or busybox or the uutils port, and OpenBSD and NetBSD a sed,
+//! that take it attached as GNU's does.
 //! A script is read with GNU's syntax, which accepts every script BSD's does, and under the BSD
 //! reading GNU's own commands, such as `e`, are errors.
 //! It is read only when it is literal and every command is one the model lists; a script from
 //! a file, or any other command, may run anything with `e`, so the run is opaque.
 
 use super::files::{HELP, VERSION, gnu, informational};
-use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
+use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, Invocation, literal};
 use crate::execution::{Arg, EffectKind, Recursion};
 use crate::truth::Truth;
@@ -36,25 +37,21 @@ const GNU: &[Opt] = &[
     VERSION,
 ];
 
-/// Whether the platform's sed is BSD's.
+/// Whether the platform's sed is the BSD sed of macOS and FreeBSD.
 const BSD_SED: bool = cfg!(any(
     target_os = "macos",
     target_os = "freebsd",
-    target_os = "openbsd",
-    target_os = "netbsd",
     target_os = "dragonfly",
 ));
 
 /// The same options as BSD sed reads them, where `-i` takes the next word as its suffix. BSD
-/// sed has no `--in-place` and fails on it, so its reading edits only under `-i`, and the long
-/// name stays in the table to keep the parse certain.
+/// sed reads no long option, and the long names are here only to tell one apart.
 const BSD: &[Opt] = &[
     both('n', "quiet", Takes::Nothing),
     long("silent", Takes::Nothing),
     both('e', "expression", Takes::Value),
     both('f', "file", Takes::Value),
-    short('i', Takes::Value),
-    long("in-place", Takes::Optional),
+    both('i', "in-place", Takes::Value),
     both('E', "regexp-extended", Takes::Nothing),
     short('r', Takes::Nothing),
     both('s', "separate", Takes::Nothing),
@@ -68,12 +65,15 @@ const BSD: &[Opt] = &[
 /// whose options end at the first operand.
 fn sed(args: &[Arg]) -> Behavior {
     let gnu_parse = gnu(args, GNU);
-    if !BSD_SED {
+    // BSD sed fails on a long option, which leaves GNU's reading alone.
+    let Some(bsd_parse) = BSD_SED
+        .then(|| bsd(args))
+        .filter(|parsed| !parsed.as_ref().is_some_and(spells_long))
+    else {
         let mut behavior = reading(gnu_parse.as_ref(), false);
         behavior.options = gnu_parse.map_or(Reading::Unknown, |gnu| Reading::Known(vec![gnu]));
         return behavior;
-    }
-    let bsd_parse = bsd(args);
+    };
     let mut behavior = reading(gnu_parse.as_ref(), false);
     let bsd = reading(bsd_parse.as_ref(), true);
     behavior.effects.extend(bsd.effects);
@@ -98,6 +98,14 @@ fn bsd(args: &[Arg]) -> Option<Parsed> {
         },
     ))
     .filter(|parsed| !parsed.uncertain())
+}
+
+/// Returns whether a parse places a long option, which BSD sed does not read.
+fn spells_long(parsed: &Parsed) -> bool {
+    parsed
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Flag { word, .. } if word.starts_with("--")))
 }
 
 /// What `sed` does under one parse of its options, BSD's when `bsd` is set, where `None` is a
@@ -130,11 +138,10 @@ fn reading(parsed: Option<&Parsed>, bsd: bool) -> Behavior {
     let mut behavior = Behavior::nothing()
         .on_each(EffectKind::Read, script_files, Recursion::No)
         .on_each(EffectKind::Read, &files, Recursion::No);
-    let in_place = if bsd { "i" } else { "in-place" };
-    if parsed.has(in_place) {
+    if parsed.has("in-place") {
         // sed writes a new file and renames it over the old one, so a symlink is replaced.
         behavior = behavior.on_each_link(EffectKind::Write, &files, Recursion::No);
-        if let Some(&suffix) = parsed.values(in_place).last()
+        if let Some(&suffix) = parsed.values("in-place").last()
             && suffix.literal() != Some("")
         {
             let backups: Vec<Arg> = files.iter().map(|file| backup(file, suffix)).collect();
@@ -504,21 +511,22 @@ impl Reader {
 
 #[cfg(test)]
 mod tests {
-    use super::{Script, bsd, read_script, reading};
+    use super::{Script, bsd, read_script, reading, spells_long};
     use crate::execution::{Arg, EffectKind};
 
     /// BSD sed's `-i` takes the next word as its suffix and edits the files after the script,
-    /// and BSD sed fails on `--in-place`, so that reading edits nothing then, whatever the
-    /// platform.
+    /// and BSD sed fails on a long option, whatever the platform.
     #[test]
     fn bsd_reads_in_place_edits() {
-        let written = |words: &[&str]| -> Vec<String> {
+        let parse = |words: &[&str]| {
             let args: Vec<Arg> = words
                 .iter()
                 .map(|&word| Arg::Literal(word.to_owned()))
                 .collect();
-            let parsed = bsd(&args).expect("a certain parse");
-            reading(Some(&parsed), true)
+            bsd(&args).expect("a certain parse")
+        };
+        let written = |words: &[&str]| -> Vec<String> {
+            reading(Some(&parse(words)), true)
                 .effects
                 .iter()
                 .filter(|effect| effect.kind == EffectKind::Write)
@@ -530,10 +538,10 @@ mod tests {
             ["-e", "/b/d", "settings", "-e-e", "/b/d-e", "settings-e"]
         );
         assert_eq!(written(&["-i", "", "/a/d", "settings"]), ["settings"]);
-        assert_eq!(
-            written(&["--in-place", "-e", "/a/d", "settings"]),
-            Vec::<String>::new()
-        );
+        assert_eq!(written(&["-i", ".bak", "$d", "f"]), ["f", "f.bak"]);
+        assert!(spells_long(&parse(&["--in-place=.bak", "$d", "f"])));
+        // After the script every word is a file, even one that looks like a long option.
+        assert!(!spells_long(&parse(&["-i", "", "$d", "--x"])));
     }
 
     fn files(reads: &[&str], writes: &[&str]) -> Script {
