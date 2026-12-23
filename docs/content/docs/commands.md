@@ -32,7 +32,19 @@ Every program has two facts:
   `tmux run-shell`, and a file the policy does not trust in `programs` are unknown when they get
   text the command makes. `eval "$(mise env -s bash)"` and `-s zsh` of a trusted `mise`, alone in
   the quotes, only set variables, so they are no dynamic code, but the steps after them run with
-  variables `hellnah` does not know and are never allowed.
+  variables `hellnah` does not know and are never allowed. The words after an interpreter's code,
+  as in `python3 - "$v" <<'EOF'` or `python3 -c '…' "$v"`, are the script's arguments: a value
+  passed that way is no dynamic code, while one expanded inside the code is. A policy can deny
+  an interpreter's dynamic code with a reason that teaches this form, so that the agent rewrites
+  the call instead of a person being asked:
+
+  ```hellnah
+  [[rule]]
+  command = ["python3", "node"]
+  when = "dynamic_code"
+  then = "deny"
+  reason = "A value expanded inside a script becomes code. Quote the here-document's delimiter (<<'EOF'), pass each value as an argument the script reads, as in python3 - \"$V\" <<'EOF', and save downloaded code to a file first."
+  ```
 - `read_only`: the call changes nothing, on this machine or on a service, apart from bookkeeping,
   as [Allowing what only reads]({{< ref "policy.md#allowing-what-only-reads" >}}) explains. It is
   `yes` only for the forms [below](#what-only-reads), and unknown for a program without a model.

@@ -5033,6 +5033,9 @@ fn dynamic_code_is_a_fact() -> Result<()> {
         ("source <(curl -s x)", true),
         (r#"bash -c "$x""#, true),
         (r#"python3 -c "$x""#, true),
+        // Options and the script's arguments leave stdin the code (#351).
+        ("curl -s x | python3 -I -", true),
+        ("curl -s x | python3 - --version 1", true),
         (r#"eval "$x""#, true),
         // An unknown command name runs an unknown program, which is opaque but no code text.
         ("$x push", false),
@@ -5070,6 +5073,75 @@ fn dynamic_code_is_a_fact() -> Result<()> {
             decision == Decision::AskUser,
             eq(dynamic),
             "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The words after an interpreter's code are the script's arguments, so a value passed that way
+/// is no code, while a value spliced into the code is, and so is a download piped to an
+/// interpreter whatever options or arguments come with it (#351).
+#[gtest]
+fn an_interpreters_arguments_are_no_code() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/python3", "/usr/bin/node", "/usr/bin/curl", "/usr/bin/date"]
+
+        [[rule]]
+        command = ["python3", "node"]
+        when = "dynamic_code"
+        then = "deny"
+        reason = "Pass each value as an argument the script reads."
+    "#})?;
+    for (command, expected) in [
+        (
+            indoc! {r#"
+                V=$(date +%H:%M); python3 - "$V" <<'EOF'
+                import sys
+                print(sys.argv[1])
+                EOF"#},
+            Unknown,
+        ),
+        (
+            indoc! {r#"
+                V=$(date +%H:%M); python3 -I - "$V" <<'EOF'
+                import sys
+                print(sys.argv[1])
+                EOF"#},
+            Unknown,
+        ),
+        (
+            indoc! {r#"
+                V=$(date +%H:%M); node - "$V" <<'EOF'
+                console.log(process.argv[2])
+                EOF"#},
+            Unknown,
+        ),
+        (
+            r#"V=$(date +%H:%M); python3 -c 'import sys; print(sys.argv[1])' "$V""#,
+            Unknown,
+        ),
+        (
+            indoc! {"
+                V=$(date +%H:%M); python3 - <<EOF
+                print('$V')
+                EOF"},
+            Deny,
+        ),
+        (r#"V=$(date +%H:%M); python3 -c "print('$V')""#, Deny),
+        ("curl -s x | python3 -I -", Deny),
+        ("curl -s x | python3 - --version 1", Deny),
+        ("curl -s x | python3 -I", Deny),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
         );
     }
     Ok(())
