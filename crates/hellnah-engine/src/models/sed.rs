@@ -46,7 +46,8 @@ const BSD_SED: bool = cfg!(any(
 ));
 
 /// The same options as BSD sed reads them, where `-i` takes the next word as its suffix. BSD
-/// sed has no `--in-place` and fails on it, so reading it as GNU does adds nothing.
+/// sed has no `--in-place` and fails on it, so its reading edits only under `-i`, and the long
+/// name stays in the table to keep the parse certain.
 const BSD: &[Opt] = &[
     both('n', "quiet", Takes::Nothing),
     long("silent", Takes::Nothing),
@@ -72,15 +73,7 @@ fn sed(args: &[Arg]) -> Behavior {
         behavior.options = gnu_parse.map_or(Reading::Unknown, |gnu| Reading::Known(vec![gnu]));
         return behavior;
     }
-    let bsd_parse = Some(parse(
-        args,
-        &Syntax {
-            style: Style::Gnu,
-            options: BSD,
-            stop_at_operand: true,
-        },
-    ))
-    .filter(|parsed| !parsed.uncertain());
+    let bsd_parse = bsd(args);
     let mut behavior = reading(gnu_parse.as_ref(), false);
     let bsd = reading(bsd_parse.as_ref(), true);
     behavior.effects.extend(bsd.effects);
@@ -91,6 +84,20 @@ fn sed(args: &[Arg]) -> Behavior {
         _ => Reading::Unknown,
     };
     behavior
+}
+
+/// Parses an argv as BSD sed does, whose options end at the first operand, or returns `None`
+/// when the parse is uncertain.
+fn bsd(args: &[Arg]) -> Option<Parsed> {
+    Some(parse(
+        args,
+        &Syntax {
+            style: Style::Gnu,
+            options: BSD,
+            stop_at_operand: true,
+        },
+    ))
+    .filter(|parsed| !parsed.uncertain())
 }
 
 /// What `sed` does under one parse of its options, BSD's when `bsd` is set, where `None` is a
@@ -123,10 +130,11 @@ fn reading(parsed: Option<&Parsed>, bsd: bool) -> Behavior {
     let mut behavior = Behavior::nothing()
         .on_each(EffectKind::Read, script_files, Recursion::No)
         .on_each(EffectKind::Read, &files, Recursion::No);
-    if parsed.has("in-place") {
+    let in_place = if bsd { "i" } else { "in-place" };
+    if parsed.has(in_place) {
         // sed writes a new file and renames it over the old one, so a symlink is replaced.
         behavior = behavior.on_each_link(EffectKind::Write, &files, Recursion::No);
-        if let Some(&suffix) = parsed.values("in-place").last()
+        if let Some(&suffix) = parsed.values(in_place).last()
             && suffix.literal() != Some("")
         {
             let backups: Vec<Arg> = files.iter().map(|file| backup(file, suffix)).collect();
@@ -496,7 +504,37 @@ impl Reader {
 
 #[cfg(test)]
 mod tests {
-    use super::{Script, read_script};
+    use super::{Script, bsd, read_script, reading};
+    use crate::execution::{Arg, EffectKind};
+
+    /// BSD sed's `-i` takes the next word as its suffix and edits the files after the script,
+    /// and BSD sed fails on `--in-place`, so that reading edits nothing then, whatever the
+    /// platform.
+    #[test]
+    fn bsd_reads_in_place_edits() {
+        let written = |words: &[&str]| -> Vec<String> {
+            let args: Vec<Arg> = words
+                .iter()
+                .map(|&word| Arg::Literal(word.to_owned()))
+                .collect();
+            let parsed = bsd(&args).expect("a certain parse");
+            reading(Some(&parsed), true)
+                .effects
+                .iter()
+                .filter(|effect| effect.kind == EffectKind::Write)
+                .filter_map(|effect| effect.path.literal().map(str::to_owned))
+                .collect()
+        };
+        assert_eq!(
+            written(&["-i", "-e", "/a/d", "-e", "/b/d", "settings"]),
+            ["-e", "/b/d", "settings", "-e-e", "/b/d-e", "settings-e"]
+        );
+        assert_eq!(written(&["-i", "", "/a/d", "settings"]), ["settings"]);
+        assert_eq!(
+            written(&["--in-place", "-e", "/a/d", "settings"]),
+            Vec::<String>::new()
+        );
+    }
 
     fn files(reads: &[&str], writes: &[&str]) -> Script {
         Script {
