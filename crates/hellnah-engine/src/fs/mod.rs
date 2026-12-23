@@ -1077,10 +1077,10 @@ impl FsView<'_> {
     }
 
     /// Returns whether some path strictly below `root` matches one of `patterns` on the
-    /// filesystem, in one walk of the tree for all of them.
+    /// filesystem.
     ///
-    /// A pattern without a wildcard is looked up instead, so that the walk, which can run out
-    /// of names, does not decide it; the filesystem folds case in that lookup where it does.
+    /// The patterns with no wildcard left take a walk of their own, which looks up each name it
+    /// needs and so never runs out of names; the others share one walk for all of them.
     /// A walk that follows links, `follow_links`, can reach anywhere through a symlink inside
     /// the tree, so meeting one makes the answer unknown unless the link itself matches.
     pub(crate) fn subtree_matches(
@@ -1094,82 +1094,44 @@ impl FsView<'_> {
         if patterns.is_empty() {
             return Truth::No;
         }
-        // A change reaches only the paths it names, so the rest of the tree still decides.
-        if self.changes.path_changed(root) {
-            return Truth::Unknown;
-        }
+        let (literal, wild): (Vec<_>, Vec<_>) = patterns
+            .iter()
+            .map(|pattern| pattern.search_from(root, fold))
+            .filter(|search| !search.is_dead())
+            .partition(PatternSearch::is_literal);
         let mut found = Truth::No;
-        let mut searches = Vec::new();
-        for pattern in patterns {
-            match pattern.literal() {
-                Some(path) if path != *root && path.is_at_or_below(root) => {
-                    found = found.or(self.walk_reaches(root, &path));
-                    if found == Truth::Yes {
-                        return Truth::Yes;
-                    }
-                }
-                Some(_) => {}
-                None => {
-                    let search = pattern.search_from(root, fold);
-                    if !search.is_dead() {
-                        searches.push(search);
-                    }
-                }
-            }
+        // The other walk finds the links, which would make this one list every directory.
+        if !literal.is_empty() {
+            found = self.walk_subtree(root, literal, false);
         }
-        if searches.is_empty() && !follow_links {
-            return found;
+        if found != Truth::Yes && (!wild.is_empty() || follow_links) {
+            found = found.or(self.walk_subtree(root, wild, follow_links));
         }
-        found.or(self.walk_subtree(root, searches, follow_links))
-    }
-
-    /// Returns whether a walk of the tree below `root` reaches `path`, a path below it, with a
-    /// lookup of each name on the way instead of a listing.
-    ///
-    /// As in the walk, each name is one the filesystem shows that the command left there, and
-    /// each directory before `path` is one, not a link. A directory whose names the command may
-    /// have changed leaves a path not found unknown.
-    fn walk_reaches(&self, root: &AbsPath, path: &AbsPath) -> Truth {
-        let mut not_found = Truth::No;
-        let mut directory = root.clone();
-        let mut names = path.components().skip(root.components().count()).peekable();
-        while let Some(name) = names.next() {
-            if self.listing_changed(&directory) {
-                not_found = Truth::Unknown;
-            }
-            let child = directory.child(name);
-            let entry = match self.entry(&child) {
-                Some(Entry::Missing) => return not_found,
-                Some(_) => self.entry_of(&child),
-                None => None,
-            };
-            match entry {
-                None => return Truth::Unknown,
-                Some(Entry::Missing) => return not_found,
-                Some(_) if names.peek().is_none() => return Truth::Yes,
-                Some(Entry::Directory) => directory = child,
-                Some(Entry::Device | Entry::File { .. } | Entry::Symlink(_)) => return not_found,
-            }
-        }
-        not_found
+        found
     }
 
     /// Returns whether the tree below `root` holds a symlink, through which a walk that follows
     /// links may leave it.
     pub(crate) fn subtree_has_links(&self, root: &AbsPath) -> Truth {
-        if self.changes.path_changed(root) {
-            return Truth::Unknown;
-        }
         self.walk_subtree(root, Vec::new(), true)
     }
 
     /// Walks the tree below `root` once, with the part of each pattern still to match.
+    ///
+    /// A directory where no search has a wildcard left is not listed: the walk looks up the
+    /// names they need, which count toward no limit, and nothing below it is listed either, so
+    /// the order it takes them in cannot spend the limit elsewhere. A walk that follows links
+    /// lists every directory, to find them.
     fn walk_subtree(
         &self,
         root: &AbsPath,
         searches: Vec<PatternSearch<'_>>,
         follow_links: bool,
     ) -> Truth {
+        // A change reaches only the paths it names, so the rest of the tree still decides.
+        if self.changes.path_changed(root) {
+            return Truth::Unknown;
+        }
         let mut result = Truth::No;
         let mut left = MAX_NAMES_LISTED;
         let mut stack = vec![(root.clone(), searches)];
@@ -1177,15 +1139,29 @@ impl FsView<'_> {
             if self.listing_changed(&directory) {
                 result = Truth::Unknown;
             }
-            let Some(names) = self.list(&directory) else {
-                result = Truth::Unknown;
-                continue;
-            };
-            // The walk stops at the listing that takes it over its limit.
-            let Some(rest) = left.checked_sub(names.len()) else {
-                return Truth::Unknown;
-            };
-            left = rest;
+            let names: Rc<[String]> =
+                if !follow_links && searches.iter().all(PatternSearch::is_literal) {
+                    let named: BTreeSet<String> = searches
+                        .iter()
+                        .flat_map(PatternSearch::next_names)
+                        .collect();
+                    // A listing gives only the names the filesystem shows.
+                    named
+                        .into_iter()
+                        .filter(|name| self.entry(&directory.child(name)) != Some(Entry::Missing))
+                        .collect()
+                } else {
+                    let Some(names) = self.list(&directory) else {
+                        result = Truth::Unknown;
+                        continue;
+                    };
+                    // The walk stops at the listing that takes it over its limit.
+                    let Some(rest) = left.checked_sub(names.len()) else {
+                        return Truth::Unknown;
+                    };
+                    left = rest;
+                    names
+                };
             for name in names.iter() {
                 let next: Vec<PatternSearch<'_>> = searches
                     .iter()
@@ -1498,6 +1474,18 @@ mod tests {
             view.subtree_matches(&path("/w"), &[], false, true),
             Truth::No
         );
+        // A path named in full is found through a walk that follows links, while one not there
+        // may still be reached through a link in `/w`.
+        let out = PathPattern::parse("/w/build/out.o").unwrap();
+        assert_eq!(
+            view.subtree_matches(&path("/w"), &[&out], false, true),
+            Truth::Yes
+        );
+        let gone = PathPattern::parse("/w/build/gone.o").unwrap();
+        assert_eq!(
+            view.subtree_matches(&path("/w"), &[&gone], false, true),
+            Truth::Unknown
+        );
         assert_eq!(view.subtree_has_links(&path("/w/build")), Truth::No);
         assert_eq!(view.subtree_has_links(&path("/w")), Truth::Unknown);
     }
@@ -1635,12 +1623,51 @@ mod tests {
         );
     }
 
+    /// A directory with a wildcard left to match below it is walked in the order the
+    /// filesystem lists it, even where each search names the next component, so a match the
+    /// listing leads to first is found before a large directory spends the limit.
+    #[test]
+    fn wildcard_walks_keep_the_listing_order() {
+        struct Reversed(Fixture);
+        impl super::Filesystem for Reversed {
+            fn entry(&self, path: &AbsPath) -> Option<Entry> {
+                self.0.entry(path)
+            }
+            fn list(&self, path: &AbsPath, limit: usize) -> Option<Vec<String>> {
+                let mut names = self.0.list(path, usize::MAX)?;
+                names.reverse();
+                names.truncate(limit.saturating_add(1));
+                Some(names)
+            }
+        }
+        let mut fixture = Fixture::default();
+        fixture.add_path("/w/config/.env").unwrap();
+        for index in 0..5000 {
+            fixture.add_path(&format!("/w/vendor/f{index}")).unwrap();
+        }
+        let reversed = Reversed(fixture);
+        let changes = Changes::default();
+        let view = FsView {
+            fs: &reversed,
+            changes: &changes,
+            lookups: &crate::repo::Lookups::default(),
+        };
+        let config = PathPattern::parse("/w/config/**/.env").unwrap();
+        let vendor = PathPattern::parse("/w/vendor/**/.env").unwrap();
+        assert_eq!(
+            view.subtree_matches(&path("/w"), &[&config, &vendor], true, false),
+            Truth::Yes
+        );
+    }
+
     /// A path a location names in full is looked up, so the walk its other patterns need can
-    /// run out of names, in `zcache` here, before it would reach the path.
+    /// run out of names, in `zcache` here, before it would reach the path, and a directory too
+    /// large to list does not hide one either.
     #[test]
     fn literal_paths_do_not_wait_on_the_walk() {
         let mut fixture = Fixture::default();
         fixture.add_path("/h/.config/app/token").unwrap();
+        fixture.add_path("/h/.config/zcache/key").unwrap();
         for index in 0..=super::MAX_NAMES_LISTED {
             fixture
                 .add_path(&format!("/h/.config/zcache/f{index}"))
@@ -1671,6 +1698,11 @@ mod tests {
         assert_eq!(
             view.subtree_matches(&root, &[&env, &other], true, false),
             Truth::Unknown
+        );
+        let key = PathPattern::parse("/h/.config/zcache/key").unwrap();
+        assert_eq!(
+            view.subtree_matches(&root, &[&env, &key], true, false),
+            Truth::Yes
         );
     }
 

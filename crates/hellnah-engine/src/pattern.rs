@@ -104,6 +104,13 @@ impl Glob {
             .collect()
     }
 
+    /// Returns whether the glob has no wildcard, and so matches only its own text.
+    fn is_literal(&self) -> bool {
+        self.tokens
+            .iter()
+            .all(|token| matches!(token, Token::Literal(_)))
+    }
+
     /// Returns whether the glob starts with a literal `.`, which the shell requires to match
     /// a hidden name.
     pub(crate) fn starts_with_dot(&self) -> bool {
@@ -270,16 +277,6 @@ impl PathPattern {
         })
     }
 
-    /// Returns the one path the pattern matches when it has no wildcard.
-    pub(crate) fn literal(&self) -> Option<AbsPath> {
-        self.segments
-            .iter()
-            .try_fold(AbsPath::root(), |path, segment| match segment {
-                Segment::Name(glob) => Some(path.child(&glob.literal()?)),
-                Segment::AnyDepth => None,
-            })
-    }
-
     /// Returns a pattern for `root` and everything below it, with `root` taken literally.
     pub(crate) fn tree(root: &AbsPath) -> Self {
         let mut segments: Vec<Segment> = root
@@ -400,6 +397,30 @@ impl PatternSearch<'_> {
             .any(|&state| self.pattern.accepts_from(state))
     }
 
+    /// Returns whether the rest of the pattern has no wildcard, so that a walk finds what it
+    /// matches without listing a directory.
+    pub(crate) fn is_literal(&self) -> bool {
+        self.states.iter().all(|&state| {
+            self.pattern
+                .segments
+                .get(state..)
+                .unwrap_or_default()
+                .iter()
+                .all(|segment| matches!(segment, Segment::Name(glob) if glob.is_literal()))
+        })
+    }
+
+    /// Returns the names without a wildcard that the search steps on next, which are all it
+    /// steps on when its rest [is literal](Self::is_literal).
+    pub(crate) fn next_names(&self) -> impl Iterator<Item = String> {
+        self.states
+            .iter()
+            .filter_map(|&state| match self.pattern.segments.get(state) {
+                Some(Segment::Name(glob)) => glob.literal(),
+                Some(Segment::AnyDepth) | None => None,
+            })
+    }
+
     /// Returns the search after descending into a component.
     #[must_use]
     pub(crate) fn step(&self, component: &str) -> Self {
@@ -489,15 +510,6 @@ mod tests {
         // A doubled slash separates two components as one slash does.
         let doubled = PathPattern::parse("/c//d/**").unwrap();
         assert!(doubled.matches(&path("/c/d/x"), false));
-        // Only a pattern without wildcards names its path; an escaped one is a character.
-        assert_eq!(
-            PathPattern::parse(r"/h/a\*").unwrap().literal(),
-            Some(path("/h/a*"))
-        );
-        assert_eq!(root.literal(), Some(AbsPath::root()));
-        for wild in ["/h/*", "/h/**", "/h/[ab]"] {
-            assert_eq!(PathPattern::parse(wild).unwrap().literal(), None, "{wild}");
-        }
     }
 
     /// A `.` or `..` component, escaped or not, is one no normalized path has.
