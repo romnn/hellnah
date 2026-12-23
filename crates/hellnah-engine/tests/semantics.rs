@@ -2788,7 +2788,10 @@ fn git_config_reads_its_display_and_type_options() -> Result<()> {
         // A write names its key, which an unknown key would leave the deny rule asking about.
         ("git config --type=bool remote.origin.prune true", Deny),
         ("git config --bool --unset remote.origin.prune", Deny),
-        ("git config --type=bool --add remote.origin.x true", Ask),
+        (
+            "git config --type=bool --add remote.origin.prune true",
+            Deny,
+        ),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(
