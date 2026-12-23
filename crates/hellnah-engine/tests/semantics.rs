@@ -1979,8 +1979,12 @@ fn git_calls_that_change_no_remote_keep_the_repository() -> Result<()> {
             Ask,
         ),
         ("git fetch -q https://github.com/owner/tool.git main", Defer),
-        // An open for output may lead out of the tree through a symlink in it.
-        ("echo x > /tmp/notes && git branch -D feature", Ask),
+        // An open for output lands on the file the walk resolves: outside the tree and the
+        // files git reads settings from, it changes neither; in the tree, or where the walk
+        // cannot place it, it may (#352).
+        ("echo x > /tmp/notes && git branch -D feature", Defer),
+        ("echo x > /w/notes && git branch -D feature", Ask),
+        (r#"echo x > "$OUT" && git branch -D feature"#, Ask),
         (
             "git switch -q main && git merge -q --ff-only origin/main && git branch -D feature",
             Defer,
@@ -2169,6 +2173,9 @@ fn a_throwaway_repository_keeps_its_remotes_across_its_setup() -> Result<()> {
         // A removal of nothing changes nothing, even where it may fail.
         (format!("S=/data/new; rm -rf $S; mkdir -p $S/state $S/work && cd $S/work && git init -q && {here}"), Defer),
         ("git init -q /data/new && GIT_AUTHOR_NAME=t git -C /data/new commit -q --allow-empty -m b".to_owned(), Defer),
+        // A copy or a write to a file outside the places git reads settings from (#352).
+        (format!("cp -r /data/tpl /tmp/b && git init -q /data/new && {new}"), Defer),
+        (format!("echo hi > /tmp/note && git init -q /data/new && {new}"), Defer),
         ("git init -q /data/new && git -C /data/new config user.email t@t && git -C /data/new checkout -qb x".to_owned(), Defer),
         // An init keeps the config of a repository that may still be there.
         (format!("git init -q /data/fx && {old}"), Ask),
@@ -2970,9 +2977,10 @@ fn checkouts_name_their_repository() -> Result<()> {
         indoc! {r#"
             [[scenario]]
             cwd = "/h"
+            home = "/h"
             path = "/usr/bin:/bin"
-            fixture.paths = ["/data/used/", "/data/work/scratch/", "/data/base/"]
-            fixture.executables = ["/usr/bin/git"]
+            fixture.paths = ["/data/used/", "/data/work/scratch/", "/data/base/", "/data/ci/gitconfig", "/tmp/a", "/tmp/old"]
+            fixture.executables = ["/usr/bin/git", "/usr/bin/cp", "/usr/bin/mkdir", "/usr/bin/rm"]
             fixture.repositories = [
               { worktree = "/h", config = { "remote.origin.url" = "git@github.com:owner/helm-schema.git" } },
               { worktree = "/other", config = { "remote.origin.url" = "git@github.com:owner/other.git" } },
@@ -3008,6 +3016,23 @@ fn checkouts_name_their_repository() -> Result<()> {
               { command = "git clone -q /data/work /data/work-land; cd /data/work-land; git checkout -q -b land 0f653fb4", expect = "ask" },
               { command = "git clone -q https://github.com/owner/helm-schema.git /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "harness" },
               { command = "git clone -q /data/work /data/used; cd /data/used; git checkout -q -b land HEAD", expect = "ask" },
+              # Steps that change only files outside the source, the destination and the files
+              # git reads settings from keep what the clone gives (#352).
+              { command = "cp /tmp/a /tmp/b && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
+              { command = "mkdir -p /tmp/new && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
+              { command = "rm -f /tmp/old && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
+              { command = "echo hi > /tmp/note && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
+              # Making the directory a clone goes into leaves its destination absent.
+              { command = "mkdir -p /tmp/stage && git clone -q /data/work /tmp/stage/land && cd /tmp/stage/land && git checkout -q -b land 0f653fb4", expect = "harness" },
+              # A change to the source's config, the destination, a file git reads settings
+              # from, one it would read once a step makes it, or a path the walk cannot place
+              # does not.
+              { command = "echo x >> /data/work/.git/config && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "ask" },
+              { command = "mkdir -p /data/new && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "ask" },
+              { command = "rm -rf /data/used && git clone -q /data/work /data/used && cd /data/used && git checkout -q -b land 0f653fb4", expect = "ask" },
+              { command = "echo x >> ~/.gitconfig && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "ask" },
+              { command = "cp /data/ci/gitconfig ~/.gitconfig && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "ask" },
+              { command = "echo x > \"$OUT\" && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "ask" },
               # A path through `..` may change anything.
               { command = "git clone -q /data/base/../work /data/new && git -C /data/new checkout -q -b land HEAD", expect = "ask" },
               # A step before the clone may have changed what it reads.
@@ -3030,7 +3055,7 @@ fn checkouts_name_their_repository() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(20));
+    expect_that!(corpus.cases().len(), eq(31));
     Ok(())
 }
 

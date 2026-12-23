@@ -544,12 +544,10 @@ impl Changes {
 
     /// Returns whether the remotes git reads may be as they were, as far as the steps before
     /// show without placing each path they changed: they ran no git or gh call that may change
-    /// remotes, opened nothing for output, which a symlink in the tree may lead out of where it
-    /// resolved, and made no symlink, which may lead a file git read elsewhere.
+    /// remotes, and made no symlink, which may lead a file git read elsewhere.
     fn may_keep_remotes(&self) -> bool {
         !self.everything
             && self.repositories != Reach::Any
-            && self.written.is_empty()
             && !self.made.values().any(|made| matches!(made, Made::Link(_)))
     }
 
@@ -758,7 +756,8 @@ pub(crate) struct FsView<'a> {
 }
 
 impl FsView<'_> {
-    fn entry(&self, path: &AbsPath) -> Option<Entry> {
+    /// Returns what the snapshot shows at a resolved path, whatever the command changed.
+    pub(crate) fn entry(&self, path: &AbsPath) -> Option<Entry> {
         self.lookups.entry(self.fs, path)
     }
 
@@ -811,11 +810,6 @@ impl FsView<'_> {
             Made::Checkout(checkout) => Some(checkout),
             Made::Link(_) => None,
         }
-    }
-
-    /// Returns whether no step before may have changed what git reports of any repository.
-    pub(crate) fn repositories_unchanged(&self) -> bool {
-        !self.changes.reach_repositories()
     }
 
     /// Returns what a push from a git run's directory reads, with the local refs its sources
@@ -873,16 +867,32 @@ impl FsView<'_> {
     }
 
     /// Returns whether the remotes git reads at a probe's directory may not have changed, where
-    /// [`Changes::may_keep_remotes`] holds: no step changed anything in `repository`'s worktree
-    /// or git directory, where its own config and the files it includes from its tree are, nor a
-    /// file git reads settings from there, as git resolves it, nor a directory above one.
+    /// [`Changes::may_keep_remotes`] holds: no step changed or opened for output anything in
+    /// `repository`'s worktree or git directory, where its own config and the files it includes
+    /// from its tree are, nor a file git reads settings from there, as git resolves it, nor a
+    /// directory above one. An open lands on the file the walk resolved, or changes everything.
+    ///
+    /// The user's config files count wherever git would read them, since git names only those
+    /// that hold a setting, and a step may make one.
     fn remotes_kept(&self, probe: &Probe, repository: Option<&Repo>) -> bool {
         let Some(origins) = self.lookups.origins(self.fs, probe) else {
             return false;
         };
+        let home = probe.home.as_deref();
+        // git takes an empty `XDG_CONFIG_HOME` as unset.
+        let config_home = probe
+            .config_home
+            .clone()
+            .filter(|dir| !dir.is_empty())
+            .or_else(|| home.map(|home| format!("{home}/.config")));
+        let user: Vec<String> = home
+            .map(|home| format!("{home}/.gitconfig"))
+            .into_iter()
+            .chain(config_home.map(|dir| format!("{dir}/git/config")))
+            .collect();
         // git opens each file through its symlinks, a relative one from the top of the worktree.
         let mut files = Vec::new();
-        for origin in origins.iter() {
+        for origin in user.iter().chain(origins.iter()) {
             let spelled = match repository {
                 _ if origin.starts_with('/') => origin.clone(),
                 Some(repository) => format!("{}/{origin}", repository.worktree),
@@ -900,6 +910,7 @@ impl FsView<'_> {
         !changes
             .paths
             .keys()
+            .chain(&changes.written)
             .chain(changes.made.keys())
             .any(|changed| {
                 trees
@@ -1538,6 +1549,41 @@ mod tests {
             view.expand_glob("/", &AbsPath::root(), &rooted, false),
             GlobExpansion::Matches(vec!["/h".into(), "/w".into()])
         );
+    }
+
+    /// The user's config files count wherever git would read them, even before a step makes
+    /// one, and git reads `~/.config/git/config` where `XDG_CONFIG_HOME` is empty.
+    #[test]
+    fn user_config_files_count_before_they_exist() {
+        let fixture = Fixture::default();
+        let lookups = crate::repo::Lookups::default();
+        let root = |config_home: Option<&str>| crate::execution::Probe {
+            dir: AbsPath::root(),
+            git: path("/usr/bin/git"),
+            home: Some("/h".to_owned()),
+            config_home: config_home.map(str::to_owned),
+        };
+        for (written, config_home, kept) in [
+            ("/tmp/note", None, true),
+            ("/h/.gitconfig", None, false),
+            ("/h/.config/git/config", None, false),
+            ("/h/.config/git/config", Some(""), false),
+            ("/h/.config/git/config", Some("/x"), true),
+            ("/x/git/config", Some("/x"), false),
+        ] {
+            let mut changes = Changes::default();
+            changes.write(&path(written));
+            let view = FsView {
+                fs: &fixture,
+                changes: &changes,
+                lookups: &lookups,
+            };
+            assert_eq!(
+                view.new_remotes_kept(&root(config_home)),
+                kept,
+                "{written} with {config_home:?}"
+            );
+        }
     }
 
     /// A walk stops at the listing that takes it over [`super::MAX_NAMES_LISTED`] names, a

@@ -1061,15 +1061,11 @@ impl Walker<'_, '_> {
         (cloned, initialized): (Option<Cloned>, Option<Arg>),
         git: &Identity,
     ) -> Option<(AbsPath, Checkout)> {
-        if cloned.is_some() {
-            // An earlier step may have changed what git gives a new repository, as a
-            // `git config` or a write to a config file or template may.
-            if !self.view(state).repositories_unchanged() {
-                return None;
-            }
-            return self.clone_checkout(state, cloned, git);
-        }
-        let checkout = self.init_checkout(state, initialized.as_ref())?;
+        let checkout = if cloned.is_some() {
+            self.clone_checkout(state, cloned, git)?
+        } else {
+            self.init_checkout(state, initialized.as_ref())?
+        };
         // An earlier step may have changed the settings git gives every repository, those it
         // reads outside any.
         let root = self.repository_lookup(state, Some(&literal("/")), git)?;
@@ -1079,8 +1075,8 @@ impl Walker<'_, '_> {
     /// Returns the checkout a `git clone` makes, with the remote it gives the source and the
     /// github.com repository it takes from it: the one a github.com URL names, or the one a
     /// local repository's remotes name, read before the clone. It is `None` unless the
-    /// checkout's path is a fresh one, since a clone into a directory that is there may fail
-    /// and leave it as it was.
+    /// checkout's path is absent in the snapshot and after the steps before, since a clone into
+    /// a directory that is there may fail and leave it as it was.
     fn clone_checkout(
         &self,
         state: &State,
@@ -1094,17 +1090,19 @@ impl Walker<'_, '_> {
         else {
             return None;
         };
-        if view.entry_of(&destination) != Some(Entry::Missing) {
+        if view.entry(&destination) != Some(Entry::Missing)
+            || view.entry_of(&destination) != Some(Entry::Missing)
+        {
             return None;
         }
+        // A local source's remotes hold while no step changed the source or its settings, and
+        // only a repository's own path stands for them.
         let repository = cloned.source.literal().and_then(github_url).or_else(|| {
             let probe = self.repository_lookup(state, Some(&cloned.source), git)?;
-            let source = view.repository(&probe)?;
-            if source.worktree != probe.dir && source.git_dir != probe.dir {
-                return None;
-            }
             checkout_repository(&probe, |probe| {
-                Some((view.repository(probe)?, view.push(probe, &[])?))
+                let (source, settings) = view.remote_settings(probe)?;
+                (source.worktree == probe.dir || source.git_dir == probe.dir)
+                    .then_some((source, settings))
             })
         });
         let checkout = Checkout {

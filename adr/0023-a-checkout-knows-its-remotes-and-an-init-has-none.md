@@ -26,12 +26,11 @@ then forgets, a first commit included.
   to it.
 - Both an init's `[]` and a clone's remote need what git gives a new repository to be what it
   was when the call was decided, since a `git config` or a write to a config file or a template
-  may change it. For a clone, no earlier step in the command may have changed what git reports of
-  any repository, under G7's conditions. For an init, which reads no other repository, ADR 24's
-  conditions must hold for the settings git reads outside any repository: no earlier git or gh
-  call that may change remotes, open for output or symlink, and no change to a file git reads
-  settings from there, as `git config --list --show-origin` names them, or a directory above one
-  (#319).
+  may change it. For both, ADR 24's conditions must hold for the settings git reads outside any
+  repository: no earlier git or gh call that may change remotes, no symlink, and no change or
+  open for output at a file git reads settings from there, as `git config --list --show-origin`
+  names them, or at a directory above one (#319). A clone of a local repository needs them for
+  that repository too, whose remotes it reads (#352).
 - A clone that ADR 22 lets give its checkout a repository gives it its remote too: the one `-o`
   names, or `origin`, whatever the source's repository is.
 - What an init or a clone gives its checkout holds until a later step that may change it. A
@@ -52,7 +51,8 @@ then forgets, a first commit included.
 - Making or clearing directories before an init, as `rm -rf $D && mkdir -p $D && cd $D &&
   git init` does, keeps its `[]` (#319). A config file or template that contributes no setting
   yet is no origin git names, so a write that creates one with a remote before the init is missed,
-  as ADR 24 misses one outside the worktree; such a command is one agents do not write (X7).
+  as ADR 24 misses one outside the worktree; such a command is one agents do not write (X7). The
+  user's own config files are not missed: ADR 24 counts them wherever git would read them.
 - A write after the init, as `printf … > a.rs` is, keeps the checkout's remotes, and so does a
   commit with an identity set by `-c` (#304, #305) or by git's identity variables, such as
   `GIT_AUTHOR_NAME`, which name no program, repository or config and so leave the call's facts as
