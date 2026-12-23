@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`nm -u`, `nm -g` and nm's other short output options are `read_only` (#348).** They are `-a`, `-o`, `-g`, `-j`, `-n`, `-p`, `-P`, `-r` and `-u`; `-U` is not, since GNU nm 2.38 to 2.41 read a value after it.
+
 ## v0.6.4
 
 - **Each decision takes less CPU (#345).** Over a day's logged calls, the median call costs about a quarter less, and calls that took 60 ms or more about half.

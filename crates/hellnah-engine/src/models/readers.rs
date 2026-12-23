@@ -230,13 +230,21 @@ const READELF: &[Opt] = &[
 ];
 
 /// The options of nm that agents use, which GNU, LLVM and macOS read alike; `--plugin`, which
-/// loads code, is not among them.
+/// loads code, is not among them, nor `-U`, after which GNU nm 2.38 to 2.41 read a value.
 const NM: &[Opt] = &[
+    both('a', "debug-syms", Takes::Nothing),
     both('A', "print-file-name", Takes::Nothing),
+    short('o', Takes::Nothing),
     both('C', "demangle", Takes::Nothing),
     both('D', "dynamic", Takes::Nothing),
+    both('g', "extern-only", Takes::Nothing),
+    short('j', Takes::Nothing),
+    both('n', "numeric-sort", Takes::Nothing),
+    both('p', "no-sort", Takes::Nothing),
+    both('P', "portability", Takes::Nothing),
+    both('r', "reverse-sort", Takes::Nothing),
+    both('u', "undefined-only", Takes::Nothing),
     long("defined-only", Takes::Nothing),
-    long("undefined-only", Takes::Nothing),
     HELP,
     VERSION,
 ];
