@@ -1,8 +1,9 @@
 //! A model for `sed`, which reads its files, rewrites them under `-i`, and reads, writes or
 //! runs what its script names.
 //!
-//! GNU sed takes `-i`'s suffix only attached, and BSD sed takes the next word, so an argv is
-//! read both ways and gets the effects of both.
+//! GNU sed takes `-i`'s suffix only attached, and BSD sed takes the next word, so where the
+//! platform's sed is BSD's an argv is read both ways and gets the effects of both. Linux ships
+//! GNU sed, or busybox or the uutils port, which read `-i` as GNU's does.
 //! A script is read with GNU's syntax, which accepts every script BSD's does, and under the BSD
 //! reading GNU's own commands, such as `e`, are errors.
 //! It is read only when it is literal and every command is one the model lists; a script from
@@ -35,13 +36,24 @@ const GNU: &[Opt] = &[
     VERSION,
 ];
 
-/// The same options as BSD sed reads them, where `-i` takes the next word as its suffix.
+/// Whether the platform's sed is BSD's.
+const BSD_SED: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly",
+));
+
+/// The same options as BSD sed reads them, where `-i` takes the next word as its suffix. BSD
+/// sed has no `--in-place` and fails on it, so reading it as GNU does adds nothing.
 const BSD: &[Opt] = &[
     both('n', "quiet", Takes::Nothing),
     long("silent", Takes::Nothing),
     both('e', "expression", Takes::Value),
     both('f', "file", Takes::Value),
-    both('i', "in-place", Takes::Value),
+    short('i', Takes::Value),
+    long("in-place", Takes::Optional),
     both('E', "regexp-extended", Takes::Nothing),
     short('r', Takes::Nothing),
     both('s', "separate", Takes::Nothing),
@@ -51,9 +63,15 @@ const BSD: &[Opt] = &[
     VERSION,
 ];
 
-/// `sed` with its argv read the GNU way and the BSD way, whose options end at the first operand.
+/// `sed` with its argv read the GNU way, and where the platform's sed is BSD's the BSD way too,
+/// whose options end at the first operand.
 fn sed(args: &[Arg]) -> Behavior {
     let gnu_parse = gnu(args, GNU);
+    if !BSD_SED {
+        let mut behavior = reading(gnu_parse.as_ref(), false);
+        behavior.options = gnu_parse.map_or(Reading::Unknown, |gnu| Reading::Known(vec![gnu]));
+        return behavior;
+    }
     let bsd_parse = Some(parse(
         args,
         &Syntax {
