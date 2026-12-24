@@ -61,8 +61,9 @@ pub(crate) fn openers(code: &str) -> usize {
     characters + operators + keywords
 }
 
-/// Returns the [`openers`] in code outside its here-document bodies, which the parser keeps as
-/// text, as brush's tokenizer finds them, or in all of it when the tokenizer rejects it.
+/// Returns the [`openers`] in code outside its here-document bodies and the single-quoted parts
+/// of its words, which the parser keeps as text, as brush's tokenizer finds them, or in all of
+/// it when the tokenizer rejects it.
 ///
 /// Only code over the bound is tokenized; the walk checks again any part of a body it parses.
 fn structural_openers(code: &str, options: &ParserOptions) -> usize {
@@ -75,7 +76,7 @@ fn structural_openers(code: &str, options: &ParserOptions) -> usize {
         return all;
     };
     // The tokenizer gives a body as the word after `<<` and the delimiter.
-    let mut bodies: Vec<(usize, usize)> = tokens
+    let mut texts: Vec<(usize, usize)> = tokens
         .windows(3)
         .filter_map(|window| match window {
             [
@@ -88,18 +89,65 @@ fn structural_openers(code: &str, options: &ParserOptions) -> usize {
             _ => None,
         })
         .collect();
-    bodies.sort_unstable();
+    for token in &tokens {
+        if let Token::Word(_, span) = token {
+            let (start, end) = (span.start.byte_offset, span.end.byte_offset);
+            let Some(word) = code.get(start..end) else {
+                return all;
+            };
+            texts.extend(
+                single_quoted(word)
+                    .into_iter()
+                    .map(|(from, to)| (start + from, start + to)),
+            );
+        }
+    }
+    texts.sort_unstable();
     let mut outside = String::new();
     let mut from = 0;
-    for (start, end) in bodies {
-        let Some(text) = code.get(from..start) else {
-            return all;
-        };
-        outside.push_str(text);
+    for (start, end) in texts {
+        if start > from {
+            let Some(text) = code.get(from..start) else {
+                return all;
+            };
+            outside.push_str(text);
+        }
         from = end.max(from);
     }
     outside.push_str(code.get(from..).unwrap_or_default());
     openers(&outside)
+}
+
+/// Returns the byte ranges of a word's single-quoted parts, quotes included, which the shell
+/// reads as text. It stops at the first expansion that may hold quotes of its own, `$(`, `${`,
+/// a backtick or a `$'` string, so that the rest of the word counts.
+fn single_quoted(word: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut characters = word.char_indices().peekable();
+    let mut double = false;
+    while let Some((index, character)) = characters.next() {
+        match character {
+            '\\' => {
+                characters.next();
+            }
+            '`' => break,
+            '$' if characters
+                .peek()
+                .is_some_and(|&(_, next)| matches!(next, '(' | '{' | '\'')) =>
+            {
+                break;
+            }
+            '"' => double = !double,
+            '\'' if !double => {
+                let end = characters
+                    .find(|&(_, next)| next == '\'')
+                    .map_or(word.len(), |(end, _)| end + 1);
+                ranges.push((index, end));
+            }
+            _ => {}
+        }
+    }
+    ranges
 }
 
 /// Returns whether code may hold a zsh numeric glob such as `<1-10>` or `<->`, quoted or not.
@@ -248,6 +296,11 @@ mod tests {
         assert!(parse(&keywords, &Dialect::Bash).is_none());
         let quoted = "( echo ')' ".repeat(70);
         assert!(parse(&quoted, &Dialect::Bash).is_none());
+        // Single-quoted text nests nothing, but an expansion in double quotes may.
+        let message = format!("git commit -m '{}'", "(x) ".repeat(70));
+        assert!(parse(&message, &Dialect::Bash).is_some());
+        let substitutions = format!(r#"echo "{}x{}""#, "$(echo ".repeat(70), ")".repeat(70));
+        assert!(parse(&substitutions, &Dialect::Bash).is_none());
         // A line continuation inside a keyword, which only escapes show.
         // ast-grep-ignore: rust-multiline-string-needs-indoc
         let continued = "i\\\nf true; then ".repeat(70);
