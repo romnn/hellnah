@@ -1259,6 +1259,7 @@ fn lone_revision(parsed: &Parsed, discards: Truth) -> Option<Revision> {
                     path: pathspec(word),
                     recursion: Recursion::Unknown,
                     follow: false,
+                    inside: false,
                     operation: Operation::Any,
                 },
             })

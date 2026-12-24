@@ -2804,6 +2804,76 @@ fn git_config_reads_its_display_and_type_options() -> Result<()> {
     Ok(())
 }
 
+/// A copy or move lands inside its destination only where that may be a directory: the kernel
+/// reaches nothing below a regular file or a device, so `cp f /dev/null` writes the device
+/// itself, which takes the stream, while `mv` replaces it (#362).
+#[gtest]
+fn a_copy_lands_inside_only_a_directory() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/README.md", "/w/notes.txt", "/w/dir/", "/w/template.conf", "/w/docs"]
+        devices = ["/dev/null"]
+        links = { "/w/generated.conf" = "/dev/null" }
+        executables = ["/usr/bin/cp", "/usr/bin/mv", "/usr/bin/cat", "/usr/bin/git"]
+        repositories = [{ worktree = "/w" }]
+
+        [let]
+        below = ["/w/notes.txt/*", "/w/dir/*", "/w/docs/*"]
+        generated = ["/w/generated.conf"]
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
+
+        [[rule]]
+        access = "write"
+        when = "inside(below, generated)"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("cat README.md > /dev/null", Defer),
+        ("cp README.md /dev/null", Defer),
+        ("mv README.md /dev/null", Ask),
+        ("cp README.md notes.txt", Defer),
+        // A directory takes the name inside it.
+        ("cp README.md dir", Ask),
+        ("cp README.md notes.txt dir", Ask),
+        ("cp -t dir README.md", Ask),
+        // A destination of unknown kind may still be either.
+        ("cp README.md /opt/x", Ask),
+        (r#"cp README.md "$d""#, Unknown),
+        // Writing through a link to a device takes the stream; replacing the link does not.
+        ("cp template.conf generated.conf", Defer),
+        ("cp --remove-destination template.conf generated.conf", Ask),
+        ("cp --backup template.conf generated.conf", Ask),
+        // `no` is `none`'s start alone, which turns backups off.
+        ("cp --backup=no template.conf generated.conf", Defer),
+        // A program that may replace a file in the way of the path it writes still writes it.
+        ("git restore -- docs/README.md", Ask),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+        expect_that!(
+            verdict
+                .reasons
+                .iter()
+                .any(|reason| reason.text.contains("/dev/null/")),
+            eq(false),
+            "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `arg()` matches a call's arguments, its words that are neither options nor their values,
 /// against globs: true when one matches, false when none can, unknown when one is unknown.
 #[gtest]

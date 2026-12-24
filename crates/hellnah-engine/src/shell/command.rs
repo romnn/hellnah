@@ -1246,6 +1246,7 @@ impl Walker<'_, '_> {
                 path: Arg::Literal(word.to_owned()),
                 recursion: Recursion::No,
                 follow: true,
+                inside: false,
                 operation: Operation::Any,
             });
             Identity::File(self.executable(state, word))
@@ -1684,11 +1685,17 @@ fn executed_place(view: &FsView<'_>, cwd: &Cwd, text: &str) -> Place {
 }
 
 /// Returns whether an effect only uses a device that holds no file data, such as
-/// `/dev/null`, which the filesystem must show to be a device.
+/// `/dev/null`, which the filesystem must show to be a device: a read, or a write through the
+/// name, as a redirection or `cp` opens it. A write that does not follow the final name acts on
+/// the name itself and replaces what is there, as `mv`, `ln` and `cp --remove-destination` do.
 ///
 /// The path is the object, or the text when an earlier change left the object unknown: only
 /// root may replace a node in `/dev`, so no change the command makes reaches these.
-fn is_stream_device(view: &FsView<'_>, kind: EffectKind, text: &str, object: &Place) -> bool {
+fn is_stream_device(view: &FsView<'_>, spec: &EffectSpec, text: &str, object: &Place) -> bool {
+    let kind = spec.kind;
+    if kind == EffectKind::Write && !spec.follow {
+        return false;
+    }
     let path = match object {
         Place::Exact(path) => path.clone(),
         Place::Below(_) | Place::Unknown => match AbsPath::parse(text) {
@@ -1718,8 +1725,17 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
                 physical_place(view, cwd, text, spec.follow)
             };
             // Setting a device's times changes it, while a stream through it changes nothing.
-            if spec.operation != Operation::Touch
-                && is_stream_device(view, spec.kind, text, &object)
+            if spec.operation != Operation::Touch && is_stream_device(view, spec, text, &object) {
+                return None;
+            }
+            // A name inside a destination is there only where the destination is a directory,
+            // as `cp f /dev/null` never writes `/dev/null/f`.
+            if spec.inside
+                && let Place::Exact(path) = &object
+                && matches!(
+                    view.entry_of(&path.parent()),
+                    Some(Entry::File { .. } | Entry::Device | Entry::Missing)
+                )
             {
                 return None;
             }
@@ -1851,6 +1867,7 @@ fn opens(paths: Vec<Arg>, kinds: &[EffectKind]) -> Vec<Vec<EffectSpec>> {
                     path: path.clone(),
                     recursion: Recursion::No,
                     follow: true,
+                    inside: false,
                     operation: Operation::Open,
                 })
                 .collect()

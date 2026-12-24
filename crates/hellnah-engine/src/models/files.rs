@@ -269,10 +269,28 @@ fn cp(args: &[Arg]) -> Behavior {
     if informational(&parsed) {
         return super::asks_for_help(args);
     }
-    let (sources, targets) = landings(&parsed);
-    backups(&parsed)
-        .on_each(EffectKind::Read, &sources, Recursion::No)
-        .on_each(EffectKind::Write, &targets, Recursion::No)
+    let (sources, targets, inside) = landings(&parsed);
+    let behavior = backups(&parsed).on_each(EffectKind::Read, &sources, Recursion::No);
+    // These replace the name rather than writing through it.
+    let replaces = backs_up(&parsed)
+        || ["remove-destination", "link", "symbolic-link"]
+            .iter()
+            .any(|name| parsed.has(name));
+    let behavior = if replaces {
+        behavior.on_each_link(EffectKind::Write, &targets, Recursion::No)
+    } else {
+        behavior.on_each(EffectKind::Write, &targets, Recursion::No)
+    };
+    land_inside(behavior, inside)
+}
+
+/// Marks the last `count` effects as landing inside a destination
+/// ([`super::EffectSpec::inside`]).
+fn land_inside(mut behavior: Behavior, count: usize) -> Behavior {
+    for effect in behavior.effects.iter_mut().rev().take(count) {
+        effect.inside = true;
+    }
+    behavior
 }
 
 /// Returns what `cp`, `mv` or `ln` does before its landings: back up a file it replaces, unless
@@ -280,39 +298,69 @@ fn cp(args: &[Arg]) -> Behavior {
 /// `SIMPLE_BACKUP_SUFFIX` decide, which the model does not follow, so the backup's path is
 /// unknown.
 fn backups(parsed: &Parsed) -> Behavior {
-    let disabled = parsed
-        .values("backup")
-        .last()
-        .is_some_and(|control| matches!(control.literal(), Some("none" | "off")));
-    let backs_up = !disabled
-        && (parsed.has("backup") || parsed.has("b") || !parsed.values("suffix").is_empty());
     let backup = Arg::unknown();
     Behavior::nothing().on_each(
         EffectKind::Write,
-        backs_up.then_some(&backup),
+        backs_up(parsed).then_some(&backup),
         Recursion::No,
     )
 }
 
-/// Returns the sources of `cp`, `mv` or `ln` and the paths they may land on: inside the `-t`
-/// directory, or the last operand and, unless `-T`, the name each source takes inside it.
-fn landings(parsed: &Parsed) -> (Vec<Arg>, Vec<Arg>) {
+/// Returns whether `cp`, `mv` or `ln` backs up a file it replaces.
+fn backs_up(parsed: &Parsed) -> bool {
+    let disabled = parsed
+        .values("backup")
+        .last()
+        .and_then(|control| control.literal())
+        .is_some_and(turns_backups_off);
+    !disabled && (parsed.has("backup") || parsed.has("b") || !parsed.values("suffix").is_empty())
+}
+
+/// Returns whether a `--backup` control turns backups off, as GNU reads it: by its name, or by
+/// a start that only the names meaning the same take.
+fn turns_backups_off(control: &str) -> bool {
+    /// Each control's names, `none` and `off` turning backups off.
+    const CONTROLS: [&[&str]; 4] = [
+        &["none", "off"],
+        &["numbered", "t"],
+        &["existing", "nil"],
+        &["simple", "never"],
+    ];
+    let matching: Vec<usize> = CONTROLS
+        .iter()
+        .enumerate()
+        .filter(|(_, names)| names.iter().any(|name| name.starts_with(control)))
+        .map(|(index, _)| index)
+        .collect();
+    let exact = CONTROLS.iter().position(|names| names.contains(&control));
+    match exact {
+        Some(index) => index == 0,
+        None => matching == [0],
+    }
+}
+
+/// Returns the sources of `cp`, `mv` or `ln`, the paths they may land on, and how many of the
+/// last of those are names inside a destination: inside the `-t` directory, or the last operand
+/// and, unless `-T`, the name each source takes inside it.
+fn landings(parsed: &Parsed) -> (Vec<Arg>, Vec<Arg>, usize) {
     let mut sources: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
     if let Some(&directory) = parsed.values("target-directory").last() {
-        let targets = sources
+        let targets: Vec<Arg> = sources
             .iter()
             .map(|source| inside(directory, source))
             .collect();
-        return (sources, targets);
+        let count = targets.len();
+        return (sources, targets, count);
     }
     let Some(destination) = sources.pop() else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), 0);
     };
     let mut targets = vec![destination.clone()];
     if !parsed.has("no-target-directory") {
         targets.extend(sources.iter().map(|source| inside(&destination, source)));
     }
-    (sources, targets)
+    let count = targets.len() - 1;
+    (sources, targets, count)
 }
 
 /// `mv`, which deletes each source and writes where it lands, with the tree below a
@@ -341,10 +389,11 @@ fn mv(args: &[Arg]) -> Behavior {
     if informational(&parsed) {
         return super::asks_for_help(args);
     }
-    let (sources, targets) = landings(&parsed);
-    backups(&parsed)
+    let (sources, targets, inside) = landings(&parsed);
+    let behavior = backups(&parsed)
         .on_each_link(EffectKind::Delete, &sources, Recursion::Physical)
-        .on_each_link(EffectKind::Write, &targets, Recursion::Physical)
+        .on_each_link(EffectKind::Write, &targets, Recursion::Physical);
+    land_inside(behavior, inside)
 }
 
 /// `ln`, which writes each link it makes and leaves the target alone.
@@ -379,17 +428,20 @@ fn ln(args: &[Arg]) -> Behavior {
     let operands = parsed.operands();
     let into_named = !parsed.values("target-directory").is_empty();
     let alone = operands.len() == 1 && !into_named;
-    let (sources, targets) = if alone {
+    let (sources, targets, inside_count) = if alone {
         let sources: Vec<Arg> = operands.into_iter().cloned().collect();
         let targets = sources
             .iter()
             .map(|source| inside(&literal("."), source))
             .collect();
-        (sources, targets)
+        (sources, targets, 0)
     } else {
         landings(&parsed)
     };
-    let mut behavior = backups(&parsed).on_each_link(EffectKind::Write, &targets, Recursion::No);
+    let mut behavior = land_inside(
+        backups(&parsed).on_each_link(EffectKind::Write, &targets, Recursion::No),
+        inside_count,
+    );
     if !parsed.has("symbolic") {
         return behavior;
     }

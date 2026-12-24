@@ -189,6 +189,7 @@ impl Walker<'_, '_> {
                     path: script,
                     recursion: Recursion::No,
                     follow: true,
+                    inside: false,
                     operation: Operation::Any,
                 };
                 // A script made while the command runs is made code, and one read through a
