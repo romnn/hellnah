@@ -1137,7 +1137,10 @@ impl Walker<'_, '_> {
     /// to change no more than the model says: nothing when it only reads, and for a commit
     /// nothing where the branch its `HEAD` names is there or `HEAD` is detached; on an unborn
     /// `HEAD` a commit may make the branch, which every worktree of the repository sees, and
-    /// changes no config. Any other call may change anything.
+    /// changes no config. A fetch or a push that only adds and moves refs does so only in a
+    /// repository with no `.gitmodules`, since git may fetch or push a submodule with its own
+    /// refspecs and settings; elsewhere it is a local change. Any other call may change
+    /// anything.
     fn changes_repositories(
         &self,
         state: &State,
@@ -1150,12 +1153,25 @@ impl Walker<'_, '_> {
         if !vouched {
             return Some(RepositoryChange::Any);
         }
+        let view = self.view(state);
+        let change = match change {
+            RepositoryChange::Tracking
+                if !probe
+                    .and_then(|probe| view.worktree(probe))
+                    .is_some_and(|worktree| {
+                        view.entry_of(&worktree.child(".gitmodules")) == Some(Entry::Missing)
+                    }) =>
+            {
+                RepositoryChange::Local
+            }
+            change => change,
+        };
         let changes = match change {
             _ if read_only == Truth::Yes => false,
             RepositoryChange::Nothing => false,
             RepositoryChange::Tracking | RepositoryChange::Local | RepositoryChange::Any => true,
             RepositoryChange::HeadBranch => !probe
-                .and_then(|probe| self.view(state).push(probe, &[]))
+                .and_then(|probe| view.push(probe, &[]))
                 .is_some_and(|push| {
                     push.head
                         .as_ref()
