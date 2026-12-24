@@ -1,6 +1,6 @@
 //! Parsing shell text with brush-parser, recovering the commands before a syntax error.
 
-use brush_parser::{Parser, ParserOptions, Token, ast};
+use brush_parser::{ParserOptions, Token, ast};
 
 use crate::request::Dialect;
 
@@ -32,127 +32,97 @@ pub(crate) struct Parsed {
     pub(crate) rest_opaque: bool,
 }
 
-fn parse_text(text: &str, options: &ParserOptions) -> Option<ast::Program> {
-    Parser::new(text.as_bytes(), options).parse_program().ok()
+/// Why code has no tree.
+enum Unparsed {
+    /// It holds more than [`MAX_OPENERS`].
+    TooNested,
+    /// brush's tokenizer or grammar rejects it.
+    Syntax,
 }
 
-/// Counts the openers in code, quoted or not: every `(`, `{`, `[`, `` ` `` and `!`, every `&&`
+/// Parses text as a program. The grammar gets the tokens the bound was checked on, so no text
+/// can count as one thing and nest as another.
+fn parse_text(text: &str, options: &ParserOptions) -> Result<ast::Program, Unparsed> {
+    let tokens = brush_parser::uncached_tokenize_str(text, &options.tokenizer_options())
+        .map_err(|_| Unparsed::Syntax)?;
+    if token_openers(&tokens) > MAX_OPENERS {
+        return Err(Unparsed::TooNested);
+    }
+    brush_parser::parse_tokens(&tokens, options).map_err(|_| Unparsed::Syntax)
+}
+
+/// Counts the openers in text, quoted or not: every `(`, `{`, `[`, `` ` `` and `!`, every `&&`
 /// and `||`, and every `if`, `while`, `until`, `for`, `case` and `coproc` between characters
 /// that cannot belong to a name.
 ///
-/// The count is never less than how deeply parsing, walking or dropping the tree recurses.
-/// brush's parser recurses once per compound command, which starts with one of these, and
-/// once per `!` or parenthesis in a `[[ ]]` test, where each `&&` and `||` nests the tree one
-/// level deeper; its tokenizer bounds `${` and `$(` within a word on its own.
-/// A closing bracket or keyword never subtracts, since a quoted one closes nothing, and every
-/// backslash-newline is removed first, as brush joins one outside quotes, so no text can hide
-/// an opener from the count.
-pub(crate) fn openers(code: &str) -> usize {
-    let code = code.replace("\\\n", "");
-    let characters = code
+/// Over a program's tokens, the count is never less than how deeply parsing, walking or dropping
+/// the tree recurses. brush's grammar recurses once per compound command, which starts with one
+/// of these, and once per `!` or parenthesis in a `[[ ]]` test, where each `&&` and `||` nests
+/// the tree one level deeper; its tokenizer bounds `${` and `$(` within a word on its own.
+/// A closing bracket or keyword never subtracts, since a quoted one closes nothing.
+fn openers(text: &str) -> usize {
+    let characters = text
         .chars()
         .filter(|character| matches!(character, '(' | '{' | '[' | '`' | '!'))
         .count();
-    let operators = code.matches("&&").count() + code.matches("||").count();
-    let keywords = code
+    let operators = text.matches("&&").count() + text.matches("||").count();
+    let keywords = text
         .split(|character: char| !(character.is_alphanumeric() || character == '_'))
         .filter(|word| matches!(*word, "if" | "while" | "until" | "for" | "case" | "coproc"))
         .count();
     characters + operators + keywords
 }
 
-/// Returns the [`openers`] in code outside its here-document bodies and the quoted parts of its
-/// words, which the parser keeps as text, as brush's tokenizer finds them, or in all of it when
-/// the tokenizer rejects it.
-///
-/// Only code over the bound is tokenized; the walk checks again any part of a body it parses.
-fn structural_openers(code: &str, options: &ParserOptions) -> usize {
-    let all = openers(code);
-    if all <= MAX_OPENERS {
-        return all;
-    }
-    let Ok(tokens) = brush_parser::tokenize_str_with_options(code, &options.tokenizer_options())
-    else {
-        return all;
-    };
-    // The tokenizer gives a body as the word after `<<` and the delimiter.
-    let mut texts: Vec<(usize, usize)> = tokens
-        .windows(3)
-        .filter_map(|window| match window {
-            [
-                Token::Operator(operator, _),
-                Token::Word(..),
-                Token::Word(_, body),
-            ] if operator == "<<" || operator == "<<-" => {
-                Some((body.start.byte_offset, body.end.byte_offset))
+/// Counts the [`openers`] in a program's tokens, leaving out what the grammar keeps as text:
+/// here-document bodies, any part of which the walk parses on its own, and quoted text.
+fn token_openers(tokens: &[Token]) -> usize {
+    tokens
+        .iter()
+        .enumerate()
+        .map(|(index, token)| {
+            let before = tokens.get(..index).unwrap_or_default();
+            match (before, token) {
+                // The tokenizer gives a body as the word after `<<` and the delimiter.
+                ([.., Token::Operator(operator, _), Token::Word(..)], Token::Word(..))
+                    if operator == "<<" || operator == "<<-" =>
+                {
+                    0
+                }
+                (_, Token::Word(word, _)) => unquoted_openers(word),
+                (_, Token::Operator(operator, _)) => openers(operator),
             }
-            _ => None,
         })
-        .collect();
-    for token in &tokens {
-        if let Token::Word(_, span) = token {
-            let (start, end) = (span.start.byte_offset, span.end.byte_offset);
-            let Some(word) = code.get(start..end) else {
-                return all;
-            };
-            texts.extend(
-                quoted(word)
-                    .into_iter()
-                    .map(|(from, to)| (start + from, start + to)),
-            );
-        }
-    }
-    texts.sort_unstable();
-    let mut outside = String::new();
-    let mut from = 0;
-    for (start, end) in texts {
-        if start > from {
-            let Some(text) = code.get(from..start) else {
-                return all;
-            };
-            outside.push_str(text);
-        }
-        from = end.max(from);
-    }
-    outside.push_str(code.get(from..).unwrap_or_default());
-    openers(&outside)
+        .sum()
 }
 
-/// Returns the byte ranges of a word's quoted parts, quotes included, which the shell reads as
-/// text. It reads the word only up to its first `$` or backtick, before which brush's tokenizer
-/// and the shell agree on every quote, so that the rest of the word counts.
-fn quoted(word: &str) -> Vec<(usize, usize)> {
-    let mut ranges = Vec::new();
+/// Counts the [`openers`] in a word outside its quoted text. From its first `$` or backtick on,
+/// which may open an expansion with quotes of its own, all of the word counts, and so does a
+/// quote that holds one.
+fn unquoted_openers(word: &str) -> usize {
+    let text = |from: usize, to: usize| word.get(from..to).unwrap_or_default();
+    let mut count = 0;
+    let mut counted = 0;
+    let mut quote = None;
     let mut characters = word.char_indices();
     while let Some((index, character)) = characters.next() {
-        match character {
-            '$' | '`' => break,
-            '\\' => {
+        match (quote, character) {
+            (None | Some('"'), '$' | '`') => break,
+            (None | Some('"'), '\\') => {
                 characters.next();
             }
-            '\'' => {
-                let end = characters
-                    .find(|&(_, next)| next == '\'')
-                    .map_or(word.len(), |(end, _)| end + 1);
-                ranges.push((index, end));
+            (None, '\'' | '"') => {
+                count += openers(text(counted, index));
+                counted = index;
+                quote = Some(character);
             }
-            '"' => loop {
-                match characters.next() {
-                    Some((_, '\\')) => {
-                        characters.next();
-                    }
-                    Some((end, '"')) => {
-                        ranges.push((index, end + 1));
-                        break;
-                    }
-                    Some((_, '$' | '`')) | None => return ranges,
-                    Some(_) => {}
-                }
-            },
+            (Some(open), _) if open == character => {
+                counted = index + 1;
+                quote = None;
+            }
             _ => {}
         }
     }
-    ranges
+    count + openers(text(counted, word.len()))
 }
 
 /// Returns whether code may hold a zsh numeric glob such as `<1-10>` or `<->`, quoted or not.
@@ -168,7 +138,7 @@ pub(crate) fn has_numeric_glob(code: &str) -> bool {
 }
 
 /// Parses code, or the longest prefix ending at a line break that parses, or returns `None`
-/// for code too large or with too many [`openers`] to parse within bounds.
+/// for code too large or too deeply nested to parse within bounds.
 ///
 /// bash reads and runs one complete command at a time, so the commands before a syntax error
 /// on a later line run.
@@ -176,14 +146,18 @@ pub(crate) fn has_numeric_glob(code: &str) -> bool {
 /// Recovery tries only the longest few prefixes, and treats the rest as opaque.
 pub(crate) fn parse(code: &str, dialect: &Dialect) -> Option<Parsed> {
     let options = options(dialect);
-    if code.len() > MAX_CODE_BYTES || structural_openers(code, &options) > MAX_OPENERS {
+    if code.len() > MAX_CODE_BYTES {
         return None;
     }
-    if let Some(program) = parse_text(code, &options) {
-        return Some(Parsed {
-            program,
-            rest_opaque: false,
-        });
+    match parse_text(code, &options) {
+        Ok(program) => {
+            return Some(Parsed {
+                program,
+                rest_opaque: false,
+            });
+        }
+        Err(Unparsed::TooNested) => return None,
+        Err(Unparsed::Syntax) => {}
     }
     let cuts: Vec<usize> = code
         .char_indices()
@@ -197,7 +171,7 @@ pub(crate) fn parse(code: &str, dialect: &Dialect) -> Option<Parsed> {
         .collect();
     for &cut in cuts.iter().rev().take(MAX_REPARSES) {
         let (prefix, rest) = code.split_at(cut);
-        if let Some(program) = parse_text(prefix, &options) {
+        if let Ok(program) = parse_text(prefix, &options) {
             return Some(Parsed {
                 program,
                 rest_opaque: !rest.trim().is_empty(),
@@ -315,6 +289,33 @@ mod tests {
                 (echo '"')"{nested}"#},
                 false,
             ),
+            // A here-document's body stands in the source of the word its line breaks.
+            (
+                indoc::formatdoc! {r#"
+                echo $(cat <<EOF) "abc
+                "
+                EOF
+                x"{open}{close}"y""#,
+                open = "{a,".repeat(70), close = "}".repeat(70)},
+                false,
+            ),
+            (
+                indoc::formatdoc! {"
+                echo $(cat <<EOF) 'abc
+                '
+                EOF
+                x'{nested}"},
+                false,
+            ),
+            // A comment ends at its line break, a backslash before it or not, and nests nothing.
+            (
+                indoc::indoc! {r"
+                #a\
+                if true; then "}
+                .repeat(70),
+                false,
+            ),
+            (format!("# {}", "(x) ".repeat(70)), true),
         ] {
             assert_eq!(parse(&code, &Dialect::Bash).is_some(), parses, "{code}");
         }
