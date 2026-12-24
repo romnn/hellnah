@@ -290,7 +290,7 @@ impl<'policy> Evaluator<'policy> {
                 format!("`{}` may run a file outside `programs`", program.name),
             );
         }
-        if let Some(name) = program.assigned.first() {
+        if let Some(name) = &program.unlisted {
             self.all_allowed = false;
             add(
                 &mut self.undecided,

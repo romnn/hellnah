@@ -531,6 +531,7 @@ fn a_plain_variable_may_be_one_value() -> Result<()> {
         ("GH_REPO=o/r", false),
         ("LD_PRELOAD=", false),
         ("BASH_ENV=/w/env", false),
+        ("FCEDIT=true", false),
         ("=true", false),
         ("A-B=1", false),
     ] {

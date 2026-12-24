@@ -133,7 +133,6 @@ fn names_program(name: &str) -> bool {
         name,
         "BROWSER"
             | "EDITOR"
-            | "FCEDIT"
             | "GH_BROWSER"
             | "GH_EDITOR"
             | "GH_PAGER"
@@ -161,6 +160,7 @@ fn may_be_plain(name: &str) -> bool {
         "BASHOPTS",
         "ENV",
         "EXECIGNORE",
+        "FCEDIT",
         "FIGNORE",
         "FPATH",
         "GCONV_PATH",

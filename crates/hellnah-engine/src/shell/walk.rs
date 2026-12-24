@@ -132,13 +132,12 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         self.evaluator.plain_variables()
     }
 
-    /// Returns the names of the variables set that the policy does not call plain.
-    pub(super) fn unlisted(&self, assigned: &[(String, Value)]) -> Vec<String> {
+    /// Returns the first of the variables set that the policy does not call plain.
+    pub(super) fn unlisted(&self, assigned: &[(String, Value)]) -> Option<String> {
         assigned
             .iter()
-            .filter(|(name, value)| !self.plain_variables().covers(name, value))
+            .find(|(name, value)| !self.plain_variables().covers(name, value))
             .map(|(name, _)| name.clone())
-            .collect()
     }
 
     /// Returns the assignments of variables for `program` that neither the policy calls plain
@@ -229,7 +228,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 options: crate::models::options::Reading::Raw,
                 leading: crate::models::options::Leading::default(),
                 identity: Identity::Builtin,
-                assigned: Vec::new(),
+                unlisted: None,
             }),
             facts: vec![(crate::models::DYNAMIC_CODE, crate::truth::Truth::Yes)],
             lists: Vec::new(),

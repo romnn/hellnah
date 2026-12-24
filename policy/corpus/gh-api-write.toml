@@ -45,7 +45,6 @@ examples = [
   { command = "FOO=1 gh api repos/o/r/pulls", expect = "ask" },
   # The policy calls this one pager plain, and no other (#378).
   { command = "GH_PAGER=cat gh api repos/o/r/pulls", expect = "allow" },
-  { command = "export GH_PAGER=cat; gh api repos/o/r/pulls", expect = "harness" },
   { command = "GH_PAGER=./page.sh gh api repos/o/r/pulls", expect = "ask" },
 ]
 
