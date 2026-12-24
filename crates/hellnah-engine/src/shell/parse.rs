@@ -1,5 +1,6 @@
 //! Parsing shell text with brush-parser, recovering the commands before a syntax error.
 
+use brush_parser::word::{self, BraceExpressionOrText, WordPieceWithSource};
 use brush_parser::{ParserOptions, Token, ast};
 
 use crate::request::Dialect;
@@ -123,6 +124,29 @@ fn unquoted_openers(word: &str) -> usize {
         }
     }
     count + openers(text(counted, word.len()))
+}
+
+/// Splits a word into its pieces, or returns `None` where brush cannot read it or it nests too
+/// deeply to.
+///
+/// brush's word grammar recurses as its program grammar does, and the walk gives it text that no
+/// token of the program holds, such as the words brace expansion makes, so the bound is checked
+/// on the text it gets.
+pub(crate) fn word(text: &str, dialect: &Dialect) -> Option<Vec<WordPieceWithSource>> {
+    if unquoted_openers(text) > MAX_OPENERS {
+        return None;
+    }
+    word::parse(text, &options(dialect)).ok()
+}
+
+/// Splits a word into its brace expressions and the text around them, or returns `None` as
+/// [`word`] does.
+pub(crate) fn braces(text: &str, dialect: &Dialect) -> Option<Vec<BraceExpressionOrText>> {
+    if unquoted_openers(text) > MAX_OPENERS {
+        return None;
+    }
+    let pieces = word::parse_brace_expansions(text, &options(dialect)).ok()?;
+    Some(pieces.unwrap_or_else(|| vec![BraceExpressionOrText::Text(text.to_owned())]))
 }
 
 /// Returns whether code may hold a zsh numeric glob such as `<1-10>` or `<->`, quoted or not.

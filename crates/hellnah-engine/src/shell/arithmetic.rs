@@ -186,8 +186,7 @@ impl Walker<'_, '_> {
                         self.expand(&mut state, &operand.value, Mode::Single);
                         continue;
                     }
-                    let Ok(pieces) = word::parse(&operand.value, &parse::options(&self.dialect))
-                    else {
+                    let Some(pieces) = parse::word(&operand.value, &self.dialect) else {
                         self.opaque_here(&mut state, "an arithmetic comparison brush cannot read");
                         continue;
                     };

@@ -5132,6 +5132,45 @@ fn quoted_text_nests_nothing() -> Result<()> {
     )
 }
 
+/// The walk reads what a word runs however many alternatives its braces make, and gives brush's
+/// word grammar no text that nests past the bound, also where a brace sequence or an array
+/// element moves a quote (#376, #407).
+#[gtest]
+fn words_are_read_within_the_bound() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+
+        [[rule]]
+        command = "git clean"
+        then = "deny"
+
+        [[rule]]
+        command = "echo"
+        then = "allow"
+    "#};
+    let arithmetic = format!("$(({}1{}))", "(".repeat(70), ")".repeat(70));
+    let braces = format!("{}{}", "{a,".repeat(70), "}".repeat(70));
+    assert_under(
+        policy,
+        &[
+            ("echo {1..10}$(git clean -fd)", Deny),
+            ("echo {1..100}$(git clean -fd)", Deny),
+            ("echo {1..100}-{a,b}`git clean -fd`", Deny),
+            ("echo {a,b}{1..60}$(git clean -fd)", Deny),
+            ("echo {1..100}", Allow),
+            ("echo {1..100}'$(git clean -fd)'", Allow),
+            (&format!("echo '{arithmetic}'"), Allow),
+            (&format!("echo {{Z..a}}'{arithmetic}'"), Unknown),
+            (&format!("a=(['x]={arithmetic}'); echo"), Unknown),
+            (&format!(r#"a=(["x]={braces}"); echo"#), Unknown),
+        ],
+    )
+}
+
 /// Allow needs every execution allowed and nothing opaque; wrappers need no allow of their own.
 #[gtest]
 fn allow_needs_the_whole_call() -> Result<()> {

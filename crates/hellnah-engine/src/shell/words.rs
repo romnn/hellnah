@@ -5,9 +5,8 @@
 //! A word whose text cannot be established becomes an unknown argument, never a guess.
 
 use brush_parser::word::{
-    self, BraceExpressionMember, BraceExpressionOrText, Parameter, ParameterExpr,
-    ParameterTestType, ParameterTransformOp, SpecialParameter, TildeExpr, WordPiece,
-    WordPieceWithSource,
+    BraceExpressionMember, BraceExpressionOrText, Parameter, ParameterExpr, ParameterTestType,
+    ParameterTransformOp, SpecialParameter, TildeExpr, WordPiece, WordPieceWithSource,
 };
 
 use super::parse;
@@ -72,12 +71,12 @@ impl Walker<'_, '_> {
             return vec![vec![Arg::unknown()]];
         }
         let words = if mode == Mode::Single || self.dialect == Dialect::Sh {
-            vec![text.to_owned()]
+            Some(vec![text.to_owned()])
         } else {
-            match self.brace_words(text) {
-                Some(words) => words,
-                None => return vec![vec![Arg::unknown()]],
-            }
+            self.brace_words(text)
+        };
+        let Some(words) = words else {
+            return self.unlisted(state, text, mode);
         };
         let mut result: Vec<Vec<Arg>> = vec![Vec::new()];
         for word in words {
@@ -91,21 +90,25 @@ impl Walker<'_, '_> {
                 }
             }
             if next.len() > MAX_ALTERNATIVES {
-                return vec![vec![Arg::unknown()]];
+                return self.unlisted(state, text, mode);
             }
             result = next;
         }
         result
     }
 
+    /// Returns an unknown argument for a word whose alternatives cannot be listed, after walking
+    /// what it runs: brace expansion only repeats a substitution, so reading the word once as
+    /// written walks each.
+    fn unlisted(&mut self, state: &mut State, text: &str, mode: Mode) -> Vec<Vec<Arg>> {
+        self.expand_one(state, text, mode);
+        vec![vec![Arg::unknown()]]
+    }
+
     /// Returns the words brace expansion makes of a word, or `None` when there are too many
     /// or brush cannot read its braces.
     fn brace_words(&self, text: &str) -> Option<Vec<String>> {
-        match word::parse_brace_expansions(text, &parse::options(&self.dialect)) {
-            Ok(Some(pieces)) => brace_texts(&pieces),
-            Ok(None) => Some(vec![text.to_owned()]),
-            Err(_) => None,
-        }
+        brace_texts(&parse::braces(text, &self.dialect)?)
     }
 
     fn expand_one(&mut self, state: &mut State, text: &str, mode: Mode) -> Vec<Vec<Arg>> {
@@ -113,7 +116,7 @@ impl Walker<'_, '_> {
         if self.dialect == Dialect::Zsh && text.starts_with('=') && text.len() > 1 {
             return vec![vec![Arg::unknown()]];
         }
-        let Ok(pieces) = word::parse(text, &parse::options(&self.dialect)) else {
+        let Some(pieces) = parse::word(text, &self.dialect) else {
             self.opaque_here(state, "a word brush cannot read");
             return vec![vec![Arg::unknown()]];
         };
@@ -545,7 +548,7 @@ impl Walker<'_, '_> {
                 quoted,
             }]];
         }
-        if let Ok(pieces) = word::parse(text, &parse::options(&self.dialect)) {
+        if let Some(pieces) = parse::word(text, &self.dialect) {
             self.pieces(state, &pieces, quoted)
         } else {
             self.opaque_here(state, "a parameter operand brush cannot read");
