@@ -198,7 +198,7 @@ impl Behavior {
             .iter()
             .fold(self.reads_alone(), |read_only, child| {
                 read_only.and(match child {
-                    Child::Opaque(_) => Truth::Unknown,
+                    Child::Opaque(_) | Child::Interpreted(_) => Truth::Unknown,
                     Child::Command { .. } | Child::Code { .. } => Truth::No,
                 })
             })
@@ -330,6 +330,10 @@ pub(crate) enum Child {
     },
     /// Code the engine cannot analyze.
     Opaque(&'static str),
+    /// Code written out in the command, in a language the engine does not read, which an
+    /// interpreter runs in its own process: as opaque, but it changes only what the program's
+    /// words name, as a script it runs from a file does (ADR 20, X1).
+    Interpreted(&'static str),
 }
 
 impl Child {
@@ -413,7 +417,7 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     // command makes while it runs, when it gets any.
     let opaque = behavior.unread
         || behavior.children.iter().any(|child| match child {
-            Child::Opaque(_) => true,
+            Child::Opaque(_) | Child::Interpreted(_) => true,
             Child::Code { code, spawn, .. } => {
                 spawn.own_path || !matches!(code, Stream::Literal(_))
             }

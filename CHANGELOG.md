@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **An interpreter's code written in the command keeps later steps known (#358).** After `python3 -c 'print(1)'`, `node -e '…'` or a quoted here-document to `python3 -`, a push keeps its facts and later paths their answers, as after `python3 fix.py`; the call itself is still never allowed, and code the command makes or a shell runs still leaves every path unknown.
 - **On Linux, `sed -i` is read as GNU sed reads it (#364).** `sed -i -e '/a/d' -e '/b/d' README.md` writes only `README.md`, where the BSD reading also wrote `/b/d`; macOS keeps both readings, and `--in-place` has GNU's everywhere.
 - **`cp FILE /dev/null` writes the device itself (#362).** A copy or move lands inside its destination only where that may be a directory, so `cp README.md /dev/null` no longer asks about `/dev/null/README.md`; `mv README.md /dev/null` asks about replacing `/dev/null`.
 - **`git config` reads with `--show-origin`, `--type` and other display options are reads (#360).** `git config --show-origin --get core.hooksPath` and `git config --list --show-origin` have `git.config` `[]` and are `read_only`, where they were unknown; a write with `--type=bool` still names its key.

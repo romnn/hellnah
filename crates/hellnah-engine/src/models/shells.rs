@@ -26,15 +26,17 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
         "node" | "nodejs" => interpreter(
             args,
             stdin,
-            &["-e", "--eval", "-p", "--print"],
+            &["-e", "--eval"],
             &["-v", "--version", "-h", "--help"],
         ),
-        "perl" | "ruby" => interpreter(
+        "perl" => interpreter(
             args,
             stdin,
             &["-e", "-E"],
             &["-v", "--version", "-h", "--help"],
         ),
+        // Ruby's `-E` names an encoding.
+        "ruby" => interpreter(args, stdin, &["-e"], &["-v", "--version", "-h", "--help"]),
         _ => return None,
     };
     Some(behavior)
@@ -348,10 +350,9 @@ fn python(args: &[Arg], stdin: &Stream) -> Behavior {
         return match (option, value) {
             // Without a value Python stops with a usage error.
             (_, None) => Behavior::nothing(),
-            ('c', Some(code)) => opaque(
-                OPAQUE_CODE,
-                Truth::from_bool(!matches!(code, Arg::Literal(_))),
-            ),
+            ('c', Some(code)) => {
+                code_with_arguments(&code_stream(Some(&code)), after.unwrap_or_default())
+            }
             _ => Behavior {
                 effects: fallback(after.unwrap_or_default()).effects,
                 ..Behavior::nothing()
@@ -369,19 +370,23 @@ fn python(args: &[Arg], stdin: &Stream) -> Behavior {
 
 /// An interpreter for a language the engine does not read.
 ///
-/// A lone flag from `info` only prints, and an option from `code` gives the interpreter its code,
-/// as any other option may, which is opaque. Otherwise the first word names the script.
+/// A lone flag from `info` only prints, and an option from `code`, which takes the next word as
+/// the interpreter's code whatever it looks like, alone with that word gives all of it. Any
+/// other option may give code too, as words after the code may, since these read options after
+/// it, as `node -e CODE -i` then reads stdin, which is opaque. Otherwise the first word names
+/// the script.
 fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Behavior {
-    match args.split_first() {
-        Some((Arg::Literal(flag), [])) if info.contains(&flag.as_str()) => Behavior::nothing(),
-        Some((Arg::Literal(flag), rest)) if code.contains(&flag.as_str()) => {
-            let code = match rest.first() {
-                Some(Arg::Literal(code)) => Stream::Literal(code.clone()),
-                _ => Stream::Produced,
-            };
-            opaque(OPAQUE_CODE, dynamic(&code))
+    match args {
+        [Arg::Literal(flag)] if info.contains(&flag.as_str()) => Behavior::nothing(),
+        [Arg::Literal(flag), word, rest @ ..] if code.contains(&flag.as_str()) => {
+            let code = code_stream(Some(word));
+            if rest.is_empty() {
+                code_with_arguments(&code, &[])
+            } else {
+                opaque(OPAQUE_CODE, dynamic(&code).or(Truth::Unknown))
+            }
         }
-        Some((Arg::Literal(option), _)) if option.starts_with('-') && option != "-" => {
+        [Arg::Literal(option), ..] if option.starts_with('-') && option != "-" => {
             opaque(OPAQUE_CODE, Truth::Unknown)
         }
         _ => script(args, stdin),
@@ -396,11 +401,11 @@ fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Be
 /// file's name, and the words after it for options, and an empty word for stdin.
 fn script(args: &[Arg], stdin: &Stream) -> Behavior {
     match args.split_first() {
-        None => opaque(OPAQUE_CODE, dynamic(stdin)),
-        Some((Arg::Literal(dash), _)) if dash == "-" => opaque(OPAQUE_CODE, dynamic(stdin)),
-        Some((Arg::Literal(path), [])) if super::is_stdin(path) => {
-            opaque(OPAQUE_CODE, dynamic(stdin))
+        None => code_with_arguments(stdin, &[]),
+        Some((Arg::Literal(dash), arguments)) if dash == "-" => {
+            code_with_arguments(stdin, arguments)
         }
+        Some((Arg::Literal(path), [])) if super::is_stdin(path) => code_with_arguments(stdin, &[]),
         Some((script @ Arg::Literal(text), arguments))
             if !text.is_empty() && !super::is_stdin(text) =>
         {
@@ -417,6 +422,31 @@ fn script(args: &[Arg], stdin: &Stream) -> Behavior {
 /// Returns whether code is made while the command runs.
 fn dynamic(code: &Stream) -> Truth {
     Truth::from_bool(*code == Stream::Produced)
+}
+
+/// Returns the code a word gives an interpreter: its text when it is literal, and code the
+/// command makes otherwise.
+fn code_stream(word: Option<&Arg>) -> Stream {
+    match word {
+        Some(Arg::Literal(code)) => Stream::Literal(code.clone()),
+        _ => Stream::Produced,
+    }
+}
+
+/// Returns what an interpreter does with `code` and the words after it, the script's
+/// arguments: opaque, and where the code is written out in the command, it runs in the
+/// interpreter's own process and changes only the paths the arguments may name, as a script
+/// from a file does (ADR 31).
+fn code_with_arguments(code: &Stream, arguments: &[Arg]) -> Behavior {
+    if !matches!(code, Stream::Literal(_)) {
+        return opaque(OPAQUE_CODE, dynamic(code));
+    }
+    Behavior {
+        facts: vec![(DYNAMIC_CODE, Truth::No)],
+        effects: fallback(arguments).effects,
+        children: vec![Child::Interpreted(OPAQUE_CODE)],
+        ..Behavior::nothing()
+    }
 }
 
 fn opaque(reason: &'static str, dynamic: Truth) -> Behavior {

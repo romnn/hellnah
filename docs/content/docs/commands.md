@@ -508,7 +508,11 @@ goes to the harness, while a definite deny or ask elsewhere in the command still
 the harness.
 
 Later steps are decided on the files as the earlier ones leave them: a path a step's words change
-is unknown to the steps after it, and so is a link a failed `ln` was to make.
+is unknown to the steps after it, and so is a link a failed `ln` was to make. After code the
+command makes, or a shell's code it cannot read, every path is unknown. An interpreter's code
+written out in the command, as in `python3 -c 'print(1)'` or a quoted here-document to
+`python3 -`, runs in the interpreter's own process, so like a script it runs from a file it
+changes only what its other words name: `python3 -c '…' && git push` keeps the push's facts.
 
 ## What hellnah leaves to the sandbox
 

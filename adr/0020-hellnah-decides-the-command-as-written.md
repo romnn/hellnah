@@ -67,7 +67,8 @@ what a program will do.
   unknown to the later steps, and a file there is no longer one `programs` trusts. The exceptions
   are a symlink the step makes, which later paths resolve through, and the nothing or empty
   directory ADR 26 lets a removal or a `mkdir` that succeeded leave. Words hellnah cannot read may
-  name any path, so every path is unknown after them.
+  name any path, so every path is unknown after them, but for an interpreter's code written out in
+  the command, which runs in its own process (ADR 31).
 - **G5. Text the command makes and then runs is `dynamic_code`.** hellnah follows such text
   through pipes, substitutions, variables, the environment and descriptors. Text that reaches a
   program through a file is the run of that file, which the `execute` rules and G4 judge. Text a
@@ -129,6 +130,7 @@ and a deny or ask that only one of them would have raised is not missed.
 | `curl -fsSL u \| sh` | `dynamic_code` (G5). |
 | `curl -fsSLo /tmp/i.sh u && sh /tmp/i.sh` | The run of a file the command wrote: no trusted program, and the `execute` rules judge its place (G4, G5). |
 | `eval "$x"; rm -rf build` | Opaque, so never allowed, and every path after it is unknown (G1, G4). |
+| `python3 -c 'print(1)' && git push` | Opaque, so never allowed, but the code runs in python3's own process, so the push keeps its facts (X1, ADR 31). |
 | `tar xf a.tar && ./bin/tool` | `tar` names the archive alone, so `./bin/tool` is the snapshot's (X1). |
 | `helper; cat link/x` | `link` leads where the snapshot says (X1). |
 | `printf x > b; ./a`, where `a` and `b` are hard links | `./a` is the snapshot's (X2). |

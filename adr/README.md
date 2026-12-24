@@ -32,3 +32,4 @@
 | [28](0028-eval-of-a-programs-environment-edits-sets-variables.md) | `eval` of a program's environment edits sets variables, and is no dynamic code |
 | [29](0029-a-scripts-arguments-are-no-code.md) | A script's arguments are no code, and a value spliced into code stays dynamic |
 | [30](0030-repository-facts-hold-across-changes-git-does-not-read.md) | Repository facts hold across changes to paths git does not read |
+| [31](0031-an-interpreters-written-code-changes-only-what-its-words-name.md) | An interpreter's written code changes only what its words name |
