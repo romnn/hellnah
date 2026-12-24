@@ -26,7 +26,7 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
         "node" | "nodejs" => interpreter(
             args,
             stdin,
-            &["-e", "--eval", "-p", "--print"],
+            &["-e", "--eval"],
             &["-v", "--version", "-h", "--help"],
         ),
         "perl" => interpreter(
@@ -370,26 +370,18 @@ fn python(args: &[Arg], stdin: &Stream) -> Behavior {
 
 /// An interpreter for a language the engine does not read.
 ///
-/// A lone flag from `info` only prints, and an option from `code` gives the interpreter its code,
-/// as any other option may, which is opaque. Otherwise the first word names the script.
+/// A lone flag from `info` only prints, and an option from `code`, which takes the next word as
+/// the interpreter's code whatever it looks like, alone with that word gives all of it. Any
+/// other option may give code too, as words after the code may, since these read options after
+/// it, as `node -e CODE -i` then reads stdin, which is opaque. Otherwise the first word names
+/// the script.
 fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Behavior {
-    match args.split_first() {
-        Some((Arg::Literal(flag), [])) if info.contains(&flag.as_str()) => Behavior::nothing(),
-        // These read options after the code too, as `node -e CODE -i` reads stdin as more, so
-        // only code that ends the argv is all of it.
-        Some((Arg::Literal(flag), [Arg::Literal(word)]))
-            if code.contains(&flag.as_str()) && !word.starts_with('-') =>
-        {
-            code_with_arguments(&Stream::Literal(word.clone()), &[])
+    match args {
+        [Arg::Literal(flag)] if info.contains(&flag.as_str()) => Behavior::nothing(),
+        [Arg::Literal(flag), word] if code.contains(&flag.as_str()) => {
+            code_with_arguments(&code_stream(Some(word)), &[])
         }
-        Some((Arg::Literal(flag), rest)) if code.contains(&flag.as_str()) => match rest.first() {
-            // node's `-p` takes no word of its own, so `node -p -` reads its code from stdin.
-            Some(Arg::Literal(word)) if word.starts_with('-') => {
-                opaque(OPAQUE_CODE, Truth::Unknown)
-            }
-            first => opaque(OPAQUE_CODE, dynamic(&code_stream(first))),
-        },
-        Some((Arg::Literal(option), _)) if option.starts_with('-') && option != "-" => {
+        [Arg::Literal(option), ..] if option.starts_with('-') && option != "-" => {
             opaque(OPAQUE_CODE, Truth::Unknown)
         }
         _ => script(args, stdin),

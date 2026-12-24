@@ -24,10 +24,10 @@ changes none of these.
   but it changes nothing for the later steps beyond the paths the interpreter's other words name,
   which have the fallback's effects as a script's arguments do.
 - node, perl and ruby read options after a code option's word, as `node -e CODE -i` then reads
-  stdin as code, so their code counts only when it ends the argv; Python's `-c` ends its options.
-  Ruby's `-E` names an encoding, not code.
-- Code the command makes while it runs, which is `dynamic_code` (G5, ADR 29), and code a shell
-  runs, leave every later path unknown, as before.
+  stdin as code, so their code counts only for the option and its word alone: node's `-e` and
+  `--eval`, perl's `-e` and `-E`, and ruby's `-e`, each of which takes the next word whatever it
+  looks like. node's `-p` takes its word only where one follows, and ruby's `-E` names an
+  encoding, so they stay opaque. Python's `-c` ends its options.
 
 ## What this amends
 

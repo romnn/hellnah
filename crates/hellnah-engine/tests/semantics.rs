@@ -2944,6 +2944,16 @@ fn an_interpreters_written_code_keeps_later_steps_known() -> Result<()> {
         // encoding, so what runs is unknown.
         ("cat checks.repl | node -e 'x' -i && git push", Ask, true),
         ("cat check.js | node -p - && git push", Ask, true),
+        ("node -p '1' && git push", Ask, true),
+        ("node -e '1' x && git push", Ask, true),
+        // Each code option takes its word whatever it looks like.
+        (
+            r#"perl -e '-s "dist/app.js" or exit 1' && git push"#,
+            Unknown,
+            false,
+        ),
+        ("perl -e 'print 1' && git push", Unknown, false),
+        ("ruby -e 'puts 1' && git push", Unknown, false),
         ("perl -e 'print 1' -e 'print 2' && git push", Ask, true),
         ("cat format.rb | ruby -E UTF-8 - && git push", Ask, true),
         // Code the command makes, and a shell's code, may change anything.
@@ -5525,6 +5535,10 @@ fn an_interpreters_arguments_are_no_code() -> Result<()> {
         ("curl -s x | python3 -I -", Deny),
         ("curl -s x | python3 - --version 1", Deny),
         ("curl -s x | python3 -I", Deny),
+        // node's `-p` takes its word only where one follows, and `-i` after the code reads
+        // stdin as more, so whether they run made code is unknown.
+        ("cat check.js | node -p -", Ask),
+        ("curl -s x | node -e 'x' -i", Ask),
         // Python's `-c` and `-m` may end a bundle and hold their value in the same word, `-c`
         // without one runs nothing, and the word after `--` names the script (#355).
         ("python3 -uc'print(1)'", Unknown),
