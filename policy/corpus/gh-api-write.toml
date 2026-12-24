@@ -43,6 +43,9 @@ examples = [
   # A plain variable changes nothing gh does, while any other may.
   { command = "NO_COLOR=1 gh api repos/o/r/pulls", expect = "allow" },
   { command = "FOO=1 gh api repos/o/r/pulls", expect = "ask" },
+  # The policy calls this one pager plain, and no other (#378).
+  { command = "GH_PAGER=cat gh api repos/o/r/pulls", expect = "allow" },
+  { command = "GH_PAGER=./page.sh gh api repos/o/r/pulls", expect = "ask" },
 ]
 
 # An allow needs gh found in an installed place.

@@ -460,6 +460,92 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
     Ok(())
 }
 
+/// An entry of `plain_variables` with a value covers the assignment of exactly that text, also of
+/// a variable that names a program to run, and leaves every fact that reads the variable (#378).
+#[gtest]
+fn a_plain_variable_may_be_one_value() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+        plain_variables = ["GIT_EDITOR=true", "GIT_PAGER=", "FLAGS=-a=b"]
+
+        [fixture]
+        executables = ["/usr/bin/cat", "/usr/bin/git", "/usr/bin/make", "/usr/bin/timeout"]
+
+        [[rule]]
+        command = ["git commit", "make", "timeout", "export"]
+        then = "allow"
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        command = "git rebase"
+        when = '"GIT_EDITOR" in git.env'
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("git commit --amend", Allow),
+        ("GIT_EDITOR=true git commit --amend", Allow),
+        (r#"GIT_EDITOR="true" git commit --amend"#, Allow),
+        ("editor=true; GIT_EDITOR=$editor git commit --amend", Allow),
+        ("GIT_EDITOR=true timeout 5 git commit --amend", Allow),
+        ("export GIT_EDITOR=true; git commit --amend", Allow),
+        ("GIT_PAGER= git log", Allow),
+        ("FLAGS=-a=b make", Allow),
+        // Any other value, or one the walk cannot read, is judged as without the entry.
+        ("GIT_EDITOR=./edit.sh git commit --amend", Defer),
+        ("GIT_EDITOR=true2 git commit --amend", Defer),
+        ("GIT_EDITOR= git commit --amend", Defer),
+        ("GIT_EDITOR=$x git commit --amend", Defer),
+        (r#"GIT_EDITOR="$(cat e)" git commit --amend"#, Defer),
+        ("GIT_EDITOR=true FOO=1 git commit --amend", Defer),
+        ("export GIT_EDITOR=./edit.sh; git commit --amend", Unknown),
+        (
+            "export GIT_EDITOR=true; GIT_EDITOR=vi; git commit --amend",
+            Unknown,
+        ),
+        ("GIT_PAGER=less git log", Defer),
+        ("FLAGS=-a make", Defer),
+        // The assignment stays a fact a rule reads.
+        ("GIT_EDITOR=true git rebase --continue", Ask),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    for (entry, loads) in [
+        ("GIT_SEQUENCE_EDITOR=:", true),
+        ("PAGER=cat", true),
+        ("PKG_CONFIG=/usr/bin/pkg-config", true),
+        // What hellnah, the shell or the loader reads is refused with a value too.
+        ("PATH=/tmp/bin", false),
+        ("SHELL=/bin/bash", false),
+        ("GIT_DIR=/w/.git", false),
+        ("GH_REPO=o/r", false),
+        ("LD_PRELOAD=", false),
+        ("BASH_ENV=/w/env", false),
+        ("FCEDIT=true", false),
+        ("=true", false),
+        ("A-B=1", false),
+    ] {
+        let loaded = Policy::parse(&formatdoc!(
+            "
+            [settings]
+            plain_variables = [{entry:?}]
+        "
+        ));
+        expect_that!(loaded.is_ok(), eq(loads), "for {entry}");
+    }
+    Ok(())
+}
+
 /// A variable set before a program's name reaches only that program, so the run stays visible:
 /// what its argv proves still decides, any other fact becomes unknown, and no allow holds, since
 /// the variable may change which code runs.

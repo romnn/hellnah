@@ -7,7 +7,6 @@
 //! cannot follow, such as `eval` of unknown code or a loop over values it does not know, which
 //! is opaque.
 
-use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use brush_parser::ast;
@@ -18,7 +17,7 @@ use super::words::Mode;
 use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
 use crate::fs::{Filesystem, FsView};
 use crate::models;
-use crate::policy::Evaluator;
+use crate::policy::{Evaluator, PlainVariables};
 use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
 use crate::truth::Truth;
@@ -129,8 +128,16 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     }
 
     /// Returns the variables the policy calls plain.
-    pub(super) fn plain_variables(&self) -> &BTreeSet<String> {
+    pub(super) fn plain_variables(&self) -> &PlainVariables {
         self.evaluator.plain_variables()
+    }
+
+    /// Returns the first of the variables set that the policy does not call plain.
+    pub(super) fn unlisted_variable(&self, assigned: &[(String, Value)]) -> Option<String> {
+        assigned
+            .iter()
+            .find(|(name, value)| !self.plain_variables().covers(name, value))
+            .map(|(name, _)| name.clone())
     }
 
     /// Returns the assignments of variables for `program` that neither the policy calls plain
@@ -142,8 +149,8 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     ) -> Vec<(String, Value)> {
         assigned
             .iter()
-            .filter(|(name, _)| {
-                !self.plain_variables().contains(name) && !models::plain_for(program, name)
+            .filter(|(name, value)| {
+                !self.plain_variables().covers(name, value) && !models::plain_for(program, name)
             })
             .cloned()
             .collect()
@@ -221,7 +228,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 options: crate::models::options::Reading::Raw,
                 leading: crate::models::options::Leading::default(),
                 identity: Identity::Builtin,
-                assigned: Vec::new(),
+                unlisted: None,
             }),
             facts: vec![(crate::models::DYNAMIC_CODE, crate::truth::Truth::Yes)],
             lists: Vec::new(),
