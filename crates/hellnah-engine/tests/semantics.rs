@@ -4606,6 +4606,14 @@ fn readers_change_nothing() -> Result<()> {
                 }' README.md"},
             Allow,
         ),
+        (
+            indoc! {"
+                awk '{
+                  print
+                  over += $2 > 5
+                }' README.md"},
+            Allow,
+        ),
         ("awk '/[[:space:]]x/' README.md", Allow),
         // An awk program that may run something or read another file is opaque, as is one
         // from a file.

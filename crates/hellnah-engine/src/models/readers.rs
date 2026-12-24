@@ -455,7 +455,7 @@ fn awk(args: &[Arg]) -> Behavior {
 /// Strings, regular expressions and comments are skipped. A `/` starts a regular expression
 /// where an operand is expected and divides after one, and a program where the scan cannot
 /// tell, after `++`, `--` or `case`, or with a `/` in a bracket expression, reaches out too. A
-/// newline ends a statement only after an operand.
+/// newline ends a statement only after an operand or a bare `print`.
 fn awk_reaches_out(program: &str) -> bool {
     const ACTIONS: &[&str] = &["system", "getline", "close", "fflush", "ARGV", "SYMTAB"];
     let mut characters = program.chars().peekable();
@@ -478,7 +478,7 @@ fn awk_reaches_out(program: &str) -> bool {
                 last = Last::Operand;
             }
             '/' if last == Last::Unclear => return true,
-            '/' if last == Last::Operator => {
+            '/' if last != Last::Operand => {
                 if skip_regex(&mut characters).is_none() {
                     return true;
                 }
@@ -502,9 +502,9 @@ fn awk_reaches_out(program: &str) -> bool {
                 printing = None;
                 last = Last::Operator;
             }
-            // No awk continues a statement after an operand, and every awk may after anything
-            // else.
-            '\n' if last == Last::Operand => {
+            // No awk continues a statement after an operand or a bare `print`, and some awk may
+            // after anything else.
+            '\n' if matches!(last, Last::Operand | Last::Print) => {
                 printing = None;
                 last = Last::Operator;
             }
@@ -524,7 +524,7 @@ fn awk_reaches_out(program: &str) -> bool {
                 last = match word.as_str() {
                     "print" | "printf" => {
                         printing = Some(depth);
-                        Last::Operator
+                        Last::Print
                     }
                     "return" | "in" | "do" | "else" => Last::Operator,
                     // A keyword before a regular expression to gawk, and a name to the others.
@@ -545,7 +545,10 @@ fn awk_reaches_out(program: &str) -> bool {
 enum Last {
     /// An operand, after which `/` divides and a newline ends the statement.
     Operand,
-    /// An operator, keyword or the start, after which `/` starts a regular expression.
+    /// `print` or `printf`, after which `/` starts a regular expression and a newline ends the
+    /// statement.
+    Print,
+    /// An operator, another keyword or the start, after which `/` starts a regular expression.
     Operator,
     /// `++`, `--` or `case`, which may end an operand or start one.
     Unclear,
