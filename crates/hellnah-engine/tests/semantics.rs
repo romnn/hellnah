@@ -2943,6 +2943,7 @@ fn an_interpreters_written_code_keeps_later_steps_known() -> Result<()> {
         // node, perl and ruby read options after the code too, and ruby's `-E` names an
         // encoding, so what runs is unknown.
         ("cat checks.repl | node -e 'x' -i && git push", Ask, true),
+        ("cat check.js | node -p - && git push", Ask, true),
         ("perl -e 'print 1' -e 'print 2' && git push", Ask, true),
         ("cat format.rb | ruby -E UTF-8 - && git push", Ask, true),
         // Code the command makes, and a shell's code, may change anything.

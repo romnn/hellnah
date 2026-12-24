@@ -377,12 +377,18 @@ fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Be
         Some((Arg::Literal(flag), [])) if info.contains(&flag.as_str()) => Behavior::nothing(),
         // These read options after the code too, as `node -e CODE -i` reads stdin as more, so
         // only code that ends the argv is all of it.
-        Some((Arg::Literal(flag), [word])) if code.contains(&flag.as_str()) => {
-            code_with_arguments(&code_stream(Some(word)), &[])
+        Some((Arg::Literal(flag), [Arg::Literal(word)]))
+            if code.contains(&flag.as_str()) && !word.starts_with('-') =>
+        {
+            code_with_arguments(&Stream::Literal(word.clone()), &[])
         }
-        Some((Arg::Literal(flag), rest)) if code.contains(&flag.as_str()) => {
-            opaque(OPAQUE_CODE, dynamic(&code_stream(rest.first())))
-        }
+        Some((Arg::Literal(flag), rest)) if code.contains(&flag.as_str()) => match rest.first() {
+            // node's `-p` takes no word of its own, so `node -p -` reads its code from stdin.
+            Some(Arg::Literal(word)) if word.starts_with('-') => {
+                opaque(OPAQUE_CODE, Truth::Unknown)
+            }
+            first => opaque(OPAQUE_CODE, dynamic(&code_stream(first))),
+        },
         Some((Arg::Literal(option), _)) if option.starts_with('-') && option != "-" => {
             opaque(OPAQUE_CODE, Truth::Unknown)
         }
