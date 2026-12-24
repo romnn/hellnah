@@ -237,6 +237,7 @@ impl Behavior {
                 path: path.clone(),
                 recursion,
                 follow: true,
+                inside: false,
                 operation: Operation::Any,
             });
         }
@@ -257,6 +258,7 @@ impl Behavior {
                 path: path.clone(),
                 recursion: Recursion::No,
                 follow: true,
+                inside: false,
                 operation,
             });
         }
@@ -276,6 +278,7 @@ impl Behavior {
                 path: path.clone(),
                 recursion,
                 follow: false,
+                inside: false,
                 operation: Operation::Any,
             });
         }
@@ -300,6 +303,9 @@ pub(crate) struct EffectSpec {
     pub(crate) recursion: Recursion,
     /// Whether a final symlink is followed, as `cat` does and `rm` does not.
     pub(crate) follow: bool,
+    /// Whether the path is the name a source takes inside a destination that may not be a
+    /// directory, as `cp a DEST` writes `DEST/a` only where `DEST` is one, and nowhere else.
+    pub(crate) inside: bool,
     /// What the effect does to the filesystem.
     pub(crate) operation: Operation,
 }
@@ -621,6 +627,7 @@ pub(crate) fn fallback(args: &[Arg]) -> Behavior {
                 path,
                 recursion: Recursion::No,
                 follow: true,
+                inside: false,
                 operation: Operation::Any,
             });
         }

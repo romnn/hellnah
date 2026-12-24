@@ -102,6 +102,7 @@ pub(crate) fn decide_outcome(
                         path: Arg::Literal(file.path.clone()),
                         recursion,
                         follow,
+                        inside: false,
                         operation: Operation::Any,
                     };
                     shell::resolve_file_effect(&spec, &cwd, &view)

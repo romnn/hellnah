@@ -1246,6 +1246,7 @@ impl Walker<'_, '_> {
                 path: Arg::Literal(word.to_owned()),
                 recursion: Recursion::No,
                 follow: true,
+                inside: false,
                 operation: Operation::Any,
             });
             Identity::File(self.executable(state, word))
@@ -1684,8 +1685,9 @@ fn executed_place(view: &FsView<'_>, cwd: &Cwd, text: &str) -> Place {
 }
 
 /// Returns whether an effect only uses a device that holds no file data, such as
-/// `/dev/null`, which the filesystem must show to be a device: a read, or a write that opens
-/// the path, as a redirection or `cp` does, rather than replacing the name, as `mv` does.
+/// `/dev/null`, which the filesystem must show to be a device: a read, or a write through the
+/// name, as a redirection or `cp` opens it. A write that does not follow the final name acts on
+/// the name itself and replaces what is there, as `mv`, `ln` and `cp --remove-destination` do.
 ///
 /// The path is the object, or the text when an earlier change left the object unknown: only
 /// root may replace a node in `/dev`, so no change the command makes reaches these.
@@ -1709,22 +1711,6 @@ fn is_stream_device(view: &FsView<'_>, spec: &EffectSpec, text: &str, object: &P
         && view.is_device(&path)
 }
 
-/// Returns whether a resolved path goes through what the filesystem shows to be a regular file
-/// or a device, which has nothing below it.
-fn through_a_file(view: &FsView<'_>, path: &AbsPath) -> bool {
-    let mut directory = path.parent();
-    while directory != AbsPath::root() {
-        if matches!(
-            view.entry_of(&directory),
-            Some(Entry::File { .. } | Entry::Device)
-        ) {
-            return true;
-        }
-        directory = directory.parent();
-    }
-    false
-}
-
 /// Resolves an effect's path both as written and as the kernel will, or returns `None` when
 /// it acts on no file.
 pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) -> Option<Effect> {
@@ -1742,10 +1728,14 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
             if spec.operation != Operation::Touch && is_stream_device(view, spec, text, &object) {
                 return None;
             }
-            // The kernel reaches no path through a regular file or a device, as `cp f /dev/null`
-            // never writes `/dev/null/f`.
-            if let Place::Exact(path) = &object
-                && through_a_file(view, path)
+            // A name inside a destination is there only where the destination is a directory,
+            // as `cp f /dev/null` never writes `/dev/null/f`.
+            if spec.inside
+                && let Place::Exact(path) = &object
+                && matches!(
+                    view.entry_of(&path.parent()),
+                    Some(Entry::File { .. } | Entry::Device | Entry::Missing)
+                )
             {
                 return None;
             }
@@ -1877,6 +1867,7 @@ fn opens(paths: Vec<Arg>, kinds: &[EffectKind]) -> Vec<Vec<EffectSpec>> {
                     path: path.clone(),
                     recursion: Recursion::No,
                     follow: true,
+                    inside: false,
                     operation: Operation::Open,
                 })
                 .collect()

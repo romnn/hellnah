@@ -2814,12 +2814,15 @@ fn a_copy_lands_inside_only_a_directory() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        paths = ["/w/README.md", "/w/notes.txt", "/w/dir/"]
+        paths = ["/w/README.md", "/w/notes.txt", "/w/dir/", "/w/template.conf", "/w/docs"]
         devices = ["/dev/null"]
-        executables = ["/usr/bin/cp", "/usr/bin/mv", "/usr/bin/cat"]
+        links = { "/w/generated.conf" = "/dev/null" }
+        executables = ["/usr/bin/cp", "/usr/bin/mv", "/usr/bin/cat", "/usr/bin/git"]
+        repositories = [{ worktree = "/w" }]
 
         [let]
-        below_notes = ["/w/notes.txt/*"]
+        below = ["/w/notes.txt/*", "/w/dir/*", "/w/docs/*"]
+        generated = ["/w/generated.conf"]
 
         [[rule]]
         access = ["write", "delete"]
@@ -2828,7 +2831,7 @@ fn a_copy_lands_inside_only_a_directory() -> Result<()> {
 
         [[rule]]
         access = "write"
-        when = "inside(below_notes)"
+        when = "inside(below, generated)"
         then = "ask"
     "#})?;
     for (command, expected) in [
@@ -2836,10 +2839,18 @@ fn a_copy_lands_inside_only_a_directory() -> Result<()> {
         ("cp README.md /dev/null", Defer),
         ("mv README.md /dev/null", Ask),
         ("cp README.md notes.txt", Defer),
-        ("cp README.md dir", Defer),
+        // A directory takes the name inside it.
+        ("cp README.md dir", Ask),
+        ("cp README.md notes.txt dir", Ask),
+        ("cp -t dir README.md", Ask),
         // A destination of unknown kind may still be either.
         ("cp README.md /opt/x", Ask),
         (r#"cp README.md "$d""#, Unknown),
+        // Writing through a link to a device takes the stream; replacing the link does not.
+        ("cp template.conf generated.conf", Defer),
+        ("cp --remove-destination template.conf generated.conf", Ask),
+        // A program that may replace a file in the way of the path it writes still writes it.
+        ("git restore -- docs/README.md", Ask),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(
