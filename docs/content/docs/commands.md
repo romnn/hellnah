@@ -207,7 +207,8 @@ After `set -e` the shell ends where the clone fails, so `;` there has it too.
 
 Unlike `git.checkout`, the name holds across earlier git calls that change no remote: a switch,
 checkout, branch, merge, rebase, cherry-pick or revert with options hellnah reads, a fetch from a
-named remote, and `git worktree remove`. So
+named remote, a push that names its refspecs without `-u`, a gh call that changes only GitHub,
+such as `gh pr edit`, and `git worktree remove`. So
 `git switch -q main && git merge -q --ff-only origin/main && git branch -D feature` has it in every
 step. A `git remote` write, a `git config` write but one of identity keys alone, `user.name`,
 `user.email` and their `author.` and `committer.` twins, in the repository's own config, a

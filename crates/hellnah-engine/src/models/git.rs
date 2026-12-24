@@ -646,7 +646,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "ls-files" => (inspect(rest, LS_FILES), Vec::new()),
         "remote" => (remote(rest), Vec::new()),
         "checkout-index" => (read_with(rest, CHECKOUT_INDEX), checkout_index(rest)),
-        "push" => (read_with(rest, PUSH), Vec::new()),
+        "push" => (push(rest), Vec::new()),
         "reset" => (read_with(rest, RESET), reset(rest)),
         "checkout" => checkout(rest),
         "restore" => restore(rest),
@@ -738,17 +738,23 @@ const FETCH: &[Opt] = &[
 
 /// `git fetch`, which reads the repository its first operand names, which may be a path or a
 /// bundle as well as a remote, and changes no remote with only [`FETCH`]'s options; any other may
-/// name a program it runs.
+/// name a program it runs. A fetch whose refspecs write no local branch changes only
+/// remote-tracking refs, tags and `FETCH_HEAD`.
 fn fetch(args: &[Arg]) -> Behavior {
-    let Some(behavior) = local(args, FETCH) else {
+    let Some(mut behavior) = local(args, FETCH) else {
         return super::unread(args);
     };
-    let source = match &behavior.options {
-        Reading::Known(readings) => readings
-            .first()
-            .and_then(|parsed| parsed.operands().first().map(|&word| local_source(word))),
+    let operands = match &behavior.options {
+        Reading::Known(readings) => readings.first().map(Parsed::operands),
         _ => None,
     };
+    let source = operands
+        .as_ref()
+        .and_then(|operands| operands.first().map(|&word| local_source(word)));
+    if operands.is_some_and(|operands| fetches_into_tracking(operands.get(1..).unwrap_or_default()))
+    {
+        behavior.repository_change = Some(RepositoryChange::Tracking);
+    }
     // git reads a relative source from the top of the worktree, which the walk knows.
     let read = Behavior::nothing().on_each(
         EffectKind::Read,
@@ -757,6 +763,37 @@ fn fetch(args: &[Arg]) -> Behavior {
     );
     Behavior {
         from_top: read.effects,
+        ..behavior
+    }
+}
+
+/// Returns whether a fetch's refspecs write only remote-tracking refs, tags and `FETCH_HEAD`:
+/// each is `tag NAME` or writes only those, a refspec without a destination where the remote's
+/// own mapping places it.
+fn fetches_into_tracking(refspecs: &[&Arg]) -> bool {
+    let mut words = refspecs.iter();
+    while let Some(word) = words.next() {
+        match word.literal() {
+            Some("tag") if words.next().and_then(|name| name.literal()).is_some() => {}
+            Some(refspec) if refspec != "tag" && crate::repo::writes_tracking(refspec) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// `git push`, which changes the remote-tracking refs of what it pushes, and sets an upstream
+/// with `--set-upstream`, or with `push.autoSetupRemote` where it names no refspec.
+fn push(args: &[Arg]) -> Behavior {
+    let behavior = read_with(args, PUSH);
+    let tracking = match &behavior.options {
+        Reading::Known(readings) => readings.iter().all(|parsed| {
+            !parsed.uncertain() && !parsed.has("set-upstream") && parsed.operands().len() > 1
+        }),
+        _ => false,
+    };
+    Behavior {
+        repository_change: tracking.then_some(RepositoryChange::Tracking),
         ..behavior
     }
 }

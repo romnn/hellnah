@@ -451,6 +451,8 @@ enum Reach {
     /// Not at all.
     #[default]
     Nothing,
+    /// Its remote-tracking refs, tags and `FETCH_HEAD`, as a fetch or a push changes them.
+    Tracking,
     /// Its refs, `HEAD`, worktrees, branch settings and identity, and none of its remotes.
     Local,
     /// Anything.
@@ -544,6 +546,12 @@ impl Changes {
     pub(crate) fn change_repositories(&mut self) {
         self.repositories = Reach::Any;
         self.forget_clones();
+    }
+
+    /// Records that a git call may have changed a repository's remote-tracking refs, tags and
+    /// `FETCH_HEAD`, as a fetch or a push does, and nothing else of it.
+    pub(crate) fn change_tracking(&mut self) {
+        self.repositories = self.repositories.max(Reach::Tracking);
     }
 
     /// Records that a git call may have changed a repository's refs, `HEAD`, worktrees, branch
@@ -830,22 +838,23 @@ impl FsView<'_> {
     /// Returns which repository a git run acts on, or `None` when a step before it may have
     /// changed what git would report, as [`Self::state_kept`] tells.
     pub(crate) fn repository(&self, probe: &Probe) -> Option<Arc<Repo>> {
-        if !self.state_kept(probe) {
+        if !self.state_kept(probe, Reach::Tracking) {
             return None;
         }
         self.lookups.repository(self.fs, probe)
     }
 
     /// Returns whether what git reports of the repository at a probe's directory, its refs,
-    /// `HEAD`, settings and rebase state, is still what the snapshot shows: no step before ran a
-    /// git or gh call not shown to only read, or made a symlink, which may lead a file git reads
-    /// elsewhere, and [`Self::untouched`] holds for it.
-    fn state_kept(&self, probe: &Probe) -> bool {
+    /// `HEAD`, settings and rebase state, is still what the snapshot shows, but for what a
+    /// change within `reach` may have changed: no step before ran a git or gh call that may
+    /// change more, or made a symlink, which may lead a file git reads elsewhere, and
+    /// [`Self::untouched`] holds for it.
+    fn state_kept(&self, probe: &Probe, reach: Reach) -> bool {
         let changes = self.changes;
         if !changes.reach_repositories() {
             return true;
         }
-        changes.repositories == Reach::Nothing
+        changes.repositories <= reach
             && changes.may_keep_remotes()
             && self
                 .lookups
@@ -863,12 +872,15 @@ impl FsView<'_> {
     }
 
     /// Returns what a push from a git run's directory reads, with the local refs its sources
-    /// `names` may stand for, under the same conditions as [`Self::repository`].
+    /// `names` may stand for, under the same conditions as [`Self::repository`], and after a
+    /// fetch or a push only where [`PushState::holds_across_tracking`] holds.
     pub(crate) fn push(&self, probe: &Probe, names: &[String]) -> Option<Arc<PushState>> {
-        if !self.state_kept(probe) {
+        if !self.state_kept(probe, Reach::Tracking) {
             return None;
         }
-        self.lookups.push(self.fs, probe, names)
+        self.lookups.push(self.fs, probe, names).filter(|state| {
+            self.changes.repositories == Reach::Nothing || state.holds_across_tracking(names)
+        })
     }
 
     /// Returns the top of the worktree a git run acts on: the checkout a clone or init in the
@@ -993,7 +1005,7 @@ impl FsView<'_> {
     /// Returns what `git checkout NAME` from a git run's directory finds, under the same
     /// conditions as [`Self::repository`].
     pub(crate) fn checkout(&self, probe: &Probe, name: &str) -> Option<Arc<CheckoutState>> {
-        if !self.state_kept(probe) {
+        if !self.state_kept(probe, Reach::Nothing) {
             return None;
         }
         self.lookups.checkout(self.fs, probe, name)

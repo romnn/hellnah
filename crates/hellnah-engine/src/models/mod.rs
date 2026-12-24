@@ -599,9 +599,12 @@ pub(crate) enum RepositoryChange {
     /// The branch an unborn `HEAD` names, which a commit makes, and nothing where that branch
     /// is there.
     HeadBranch,
+    /// Its remote-tracking refs, tags and `FETCH_HEAD`, as a fetch into those alone, or a push
+    /// that names its refspecs and sets no upstream, changes them.
+    Tracking,
     /// Its refs, `HEAD`, worktrees, index, work tree, branch settings and identity, and none of
-    /// its remotes, as a switch, a merge, a fetch from a named remote or a `git config user.name`
-    /// changes them.
+    /// its remotes, as a switch, a merge, a fetch into a local branch or a
+    /// `git config user.name` changes them.
     Local,
     /// Anything.
     Any,

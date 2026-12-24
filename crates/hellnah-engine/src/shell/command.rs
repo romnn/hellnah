@@ -1153,7 +1153,7 @@ impl Walker<'_, '_> {
         let changes = match change {
             _ if read_only == Truth::Yes => false,
             RepositoryChange::Nothing => false,
-            RepositoryChange::Local | RepositoryChange::Any => true,
+            RepositoryChange::Tracking | RepositoryChange::Local | RepositoryChange::Any => true,
             RepositoryChange::HeadBranch => !probe
                 .and_then(|probe| self.view(state).push(probe, &[]))
                 .is_some_and(|push| {
@@ -1924,6 +1924,7 @@ fn record_changes(state: &mut State, effects: &[Effect], vouched: bool) {
 /// state beyond the paths it names, as `git checkout` rewrites the worktree.
 fn record_repository_change(state: &mut State, change: Option<RepositoryChange>) {
     match change {
+        Some(RepositoryChange::Tracking) => state.changes.change_tracking(),
         Some(RepositoryChange::HeadBranch | RepositoryChange::Local) => state.changes.change_refs(),
         Some(_) => state.changes.change_repositories(),
         None => {}

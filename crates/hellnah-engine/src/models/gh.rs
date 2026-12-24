@@ -127,10 +127,11 @@ fn dispatches(args: &[Arg], words: &[&str], partial: bool) -> bool {
 /// Returns what a gh call does, which runs the git its `PATH` finds to learn its repository,
 /// and at its start to tell which of its installed extensions are official.
 pub(super) fn behavior(args: &[Arg], stdin: &Stream) -> Behavior {
+    let behavior = command(args, stdin);
     Behavior {
         path_git: true,
-        repository_change: Some(RepositoryChange::Any),
-        ..command(args, stdin)
+        repository_change: Some(behavior.repository_change.unwrap_or(RepositoryChange::Any)),
+        ..behavior
     }
 }
 
@@ -235,6 +236,9 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
     };
     if changes_github(&words) {
         behavior.other_changes = Truth::Yes;
+    }
+    if only_on_github(&words) {
+        behavior.repository_change = Some(RepositoryChange::Nothing);
     }
     let partial = matches!(subcommand, Subcommand::Partial(_));
     let dispatches = dispatches(named, &words, partial);
@@ -497,6 +501,18 @@ fn changes_github(words: &[&str]) -> bool {
             | ["discussion", "create" | "edit" | "comment", ..]
             | ["agent-task", "create", ..]
     )
+}
+
+/// Returns whether a command changes nothing of the checkout it runs in, only GitHub, as
+/// `gh pr edit` does, unlike `gh pr merge` and `close`, which may delete or switch a local
+/// branch, `gh pr create`, which may push and add a remote, and `gh issue develop`, which may
+/// make a branch.
+fn only_on_github(words: &[&str]) -> bool {
+    match words {
+        ["pr", "edit" | "ready" | "comment" | "review", ..] => true,
+        ["issue", command, ..] => *command != "develop",
+        _ => false,
+    }
 }
 
 /// A gh command that publishes text: the options it reads and the fields it publishes.

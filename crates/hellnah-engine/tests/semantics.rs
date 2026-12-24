@@ -2823,6 +2823,88 @@ fn an_access_rule_reads_which_command_makes_the_change() -> Result<()> {
     Ok(())
 }
 
+/// A fetch into remote-tracking refs and tags, a push that names its refspecs and sets no
+/// upstream, and a gh call that changes only GitHub leave a later push its facts, but for what
+/// resolves through a tag or a remote-tracking ref, and a remote's `HEAD` a fetch may rewrite
+/// (#359).
+#[gtest]
+fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/.git/", "/v/.git/", "/u/.git/"]
+        executables = ["/usr/bin/git", "/usr/bin/gh"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/heads/other", "refs/heads/main", "refs/tags/v1", "refs/remotes/origin/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/v", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.followRemoteHEAD" = "always" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/u", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.fetch" = "+refs/heads/*:refs/heads/*" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+        ]
+
+        [[rule]]
+        command = "git push"
+        when = 'git.force || git.deleted != [] || git.pushed.exists(r, !r.startsWith("refs/heads/") || r == git.remote_default)'
+        then = "ask"
+    "#})?;
+    // The outcome, and whether every rule was settled.
+    for (command, expected, settled) in [
+        ("git fetch -q origin main && git push", Defer, true),
+        (
+            "git fetch --tags origin && git push origin other",
+            Defer,
+            true,
+        ),
+        ("git push origin feat; git push origin other", Defer, true),
+        ("git push origin feat && git push", Defer, true),
+        ("gh pr edit 1 --title x && git push", Defer, true),
+        ("gh pr ready 1; git push", Defer, true),
+        ("gh pr view 1; git push", Defer, true),
+        // The remote's `HEAD` holds, so a push to its default branch asks.
+        ("git fetch origin && git push origin main", Ask, true),
+        // A tag that is there stays the push's source, or git refuses the push.
+        ("git fetch --tags origin && git push origin v1", Ask, true),
+        ("git push origin feat && git push origin v1", Ask, true),
+        // A fetch may make the tag a push names.
+        ("git fetch --tags origin && git push origin v2", Ask, false),
+        // These change local branches, `HEAD` or an upstream.
+        (
+            "git fetch origin '+refs/heads/*:refs/heads/*' && git push",
+            Ask,
+            false,
+        ),
+        ("git switch main && git push", Ask, false),
+        ("git push -u origin feat; git push origin main", Ask, false),
+        ("gh pr merge 1 -d; git push", Ask, false),
+        // `followRemoteHEAD = always` lets a fetch rewrite the remote's `HEAD`.
+        (
+            "git -C /v fetch origin && git -C /v push origin feat",
+            Ask,
+            false,
+        ),
+        ("git -C /v push origin feat", Defer, true),
+        // The remote's fetch mapping writes local branches.
+        (
+            "git -C /u push origin feat && git -C /u push origin feat",
+            Ask,
+            false,
+        ),
+    ] {
+        let verdict = policy.decide_example(command);
+        let unsettled = verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.text.starts_with("could not rule out: "));
+        expect_that!(
+            (outcome(&verdict), !unsettled),
+            eq((expected, settled)),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// `git config`'s options that only choose how a value is shown or typed leave a read a read,
 /// and a write naming its key (#360).
 #[gtest]

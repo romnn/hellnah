@@ -194,6 +194,36 @@ impl PushState {
     pub(crate) fn value(&self, key: &str) -> Option<&str> {
         self.values(key).last().copied()
     }
+
+    /// Returns whether what a push reads here holds after a fetch or a push that changed only
+    /// remote-tracking refs, tags and `FETCH_HEAD`. Every source in `names` must name a ref
+    /// that is there, which such a change can only move, remove or make ambiguous, where git
+    /// refuses the push, while it may make a ref a missing name then finds. The remotes' fetch
+    /// mappings, through which both write, must write only those refs, and no remote's `HEAD`
+    /// may follow the remote's on every fetch; a fetch otherwise only makes a missing one,
+    /// which stays unknown.
+    pub(crate) fn holds_across_tracking(&self, names: &[String]) -> bool {
+        let there = |name: &String| {
+            name == "HEAD"
+                || ["refs/", "refs/tags/", "refs/heads/", "refs/remotes/"]
+                    .iter()
+                    .map(|prefix| format!("{prefix}{name}"))
+                    .chain([format!("refs/remotes/{name}/HEAD"), name.clone()])
+                    .any(|candidate| self.refs.iter().any(|(name, _)| *name == candidate))
+        };
+        let setting = |name: &str, suffix: &str| {
+            name.rsplit_once('.')
+                .is_some_and(|(_, key)| key.eq_ignore_ascii_case(suffix))
+        };
+        names.iter().all(there)
+            && self.config.iter().all(|(name, value)| {
+                let remote = name.starts_with("remote.");
+                !(remote && setting(name, "fetch") && !writes_tracking(value))
+                    && !((remote || name.starts_with("fetch."))
+                        && setting(name, "followRemoteHEAD")
+                        && value.eq_ignore_ascii_case("always"))
+            })
+    }
 }
 
 /// Returns whether two setting names name one setting: `section.subsection.key`, where only the
@@ -373,7 +403,17 @@ impl Lookups {
 
 /// The settings a push reads: its defaults, remotes and groups, branches' upstreams, URL
 /// rewrites, and whether it pushes submodules.
-const PUSH_SETTINGS: &str = r"^(push|remote|remotes|branch|url)\.|^submodule\.recurse$";
+const PUSH_SETTINGS: &str = r"^(push|remote|remotes|branch|url|fetch)\.|^submodule\.recurse$";
+
+/// Returns whether a refspec writes only remote-tracking refs, tags or `FETCH_HEAD`: it has no
+/// destination, which stores nothing, or one under `refs/remotes/` or `refs/tags/`.
+pub(crate) fn writes_tracking(refspec: &str) -> bool {
+    refspec.rsplit_once(':').is_none_or(|(_, destination)| {
+        destination.is_empty()
+            || destination.starts_with("refs/remotes/")
+            || destination.starts_with("refs/tags/")
+    })
+}
 
 /// Asks git what a push from a probe's directory reads, with the local refs `names` may stand
 /// for, and gives up at `deadline`. A name that is no plain ref name gives no answer.

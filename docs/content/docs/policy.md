@@ -382,7 +382,13 @@ lists every name and predicate it may use, with its type and the calls that prov
   one an include names, or a directory above one, or makes a symlink. They are unknown too after a
   git or gh call earlier in the command that does more than read, as in
   `git checkout main && git push`, but not after `git add` or `git commit`, which change none of
-  it, and when an option or a `GIT_*` variable points git elsewhere. Other changes, in the worktree
+  it, nor after `gh pr edit`, `ready`, `comment` or `review` or a `gh issue` command but
+  `develop`, which change only GitHub, and when an option or a `GIT_*` variable points git
+  elsewhere. A fetch into remote-tracking refs and tags, and a `git push` that names its refspecs
+  without `-u`, keep them too, and keep what a later push reads where every source it names is a
+  ref that is there, the remotes' fetch mappings write only remote-tracking refs and tags, and no
+  `followRemoteHEAD` is `always`, so `git fetch -q origin main && git push` and
+  `git push origin feat && git push origin v1` have their facts. Other changes, in the worktree
   too, keep them, so `cargo test && git push` reads the repository as it is;
 - `git.config`, the config keys a git call sets, and `git.env`, the variables the command line sets
   for it, both lists of strings, which [Commands]({{< ref "commands.md#facts" >}}) describes;
