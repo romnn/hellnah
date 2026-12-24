@@ -4927,6 +4927,86 @@ fn partial_models_leave_other_forms_alone() -> Result<()> {
     )
 }
 
+/// git's commands that only read, `git worktree list`, `check-ignore`, `show-ref` and others,
+/// are `read_only` and keep what a later push reads, while their forms that write are neither
+/// (#372).
+#[gtest]
+fn git_reads_keep_the_repository() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/a"]
+        executables = ["/usr/bin/git"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feature", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feature", "refs/heads/main"] },
+        ]
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "ask"
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+    "#};
+    let reads = [
+        "git worktree list",
+        "git worktree list --porcelain",
+        "git check-ignore -v a",
+        "git check-attr -a -- a",
+        "git show-ref",
+        "git show-ref --verify -q refs/heads/main",
+        "git symbolic-ref HEAD",
+        "git symbolic-ref --short -q HEAD",
+        "git reflog -3",
+        "git reflog show main",
+        "git reflog show --grep-reflog=checkout -1 HEAD",
+        "git diff-tree HEAD",
+        "git diff-tree -r --name-only HEAD",
+        "git cherry main",
+        "git range-diff main~1 main feature",
+        "git range-diff --no-notes --no-dual-color main~1 main feature",
+        "git count-objects -v",
+    ];
+    for read in reads {
+        assert_under(
+            policy,
+            &[
+                (read, Allow),
+                (&format!("{read}; git push origin feature"), Defer),
+            ],
+        )?;
+    }
+    // A form that writes is not `read_only`, and leaves the repository unknown.
+    for write in [
+        "git worktree add ../x",
+        "git reflog expire --all",
+        "git reflog delete HEAD@{1}",
+        "git symbolic-ref HEAD refs/heads/main",
+        "git symbolic-ref -d HEAD",
+        "git symbolic-ref -- $names",
+        "git diff-tree --output=x HEAD",
+        "git range-diff --ext-diff main~1 main feature",
+    ] {
+        let verdict =
+            Policy::parse(policy)?.decide_example(&format!("{write}; git push origin feature"));
+        expect_that!(
+            verdict
+                .reasons
+                .iter()
+                .any(|reason| reason.text.starts_with("could not rule out: ")),
+            eq(true),
+            "for {write:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// Allow needs every execution allowed and nothing opaque; wrappers need no allow of their own.
 #[gtest]
 fn allow_needs_the_whole_call() -> Result<()> {

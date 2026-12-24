@@ -480,8 +480,10 @@ with `access = ["unknown"]` covers.
   has. A wrapper that runs a command is `no` itself, but needs no allow of its own, so `timeout 5 ls` is
   allowed wherever `ls` is and `programs` holds `timeout`, while the access rules judge its own
   output and lock files;
-- git: `log`, `show`, `diff`, `status`, `rev-parse` and `ls-files` with the options that shape
-  what they print, `branch` when it lists, `remote` alone or with `-v`, `remote get-url`,
+- git: `log`, `show`, `diff`, `status`, `rev-parse`, `ls-files`, `check-ignore`, `check-attr`,
+  `show-ref`, `cherry`, `count-objects`, `diff-tree` and `range-diff` with the options that shape
+  what they print, `worktree list`, `symbolic-ref NAME`, `reflog` with `show`, `list`, `exists` or
+  the options of `log`, `branch` when it lists, `remote` alone or with `-v`, `remote get-url`,
   `remote show` with `-n` or without a name, and the `config` reads. `--output`, `--ext-diff`,
   `--textconv`, `--show-signature`, a format with a `%G` placeholder or a name the configuration
   defines, `branch --format`, a `branch --sort` key other than a name, date or object id, and
