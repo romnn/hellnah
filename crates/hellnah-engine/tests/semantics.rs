@@ -5539,6 +5539,8 @@ fn an_interpreters_arguments_are_no_code() -> Result<()> {
         // stdin as more, so whether they run made code is unknown.
         ("cat check.js | node -p -", Ask),
         ("curl -s x | node -e 'x' -i", Ask),
+        // The code option's word is made code, whatever follows it.
+        (r#"node -e "$(cat check.js)" -- dist"#, Deny),
         // Python's `-c` and `-m` may end a bundle and hold their value in the same word, `-c`
         // without one runs nothing, and the word after `--` names the script (#355).
         ("python3 -uc'print(1)'", Unknown),

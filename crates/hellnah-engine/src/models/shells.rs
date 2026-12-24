@@ -378,8 +378,13 @@ fn python(args: &[Arg], stdin: &Stream) -> Behavior {
 fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Behavior {
     match args {
         [Arg::Literal(flag)] if info.contains(&flag.as_str()) => Behavior::nothing(),
-        [Arg::Literal(flag), word] if code.contains(&flag.as_str()) => {
-            code_with_arguments(&code_stream(Some(word)), &[])
+        [Arg::Literal(flag), word, rest @ ..] if code.contains(&flag.as_str()) => {
+            let code = code_stream(Some(word));
+            if rest.is_empty() {
+                code_with_arguments(&code, &[])
+            } else {
+                opaque(OPAQUE_CODE, dynamic(&code).or(Truth::Unknown))
+            }
         }
         [Arg::Literal(option), ..] if option.starts_with('-') && option != "-" => {
             opaque(OPAQUE_CODE, Truth::Unknown)
