@@ -644,6 +644,15 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "status" => (inspect(rest, STATUS), Vec::new()),
         "rev-parse" => (inspect(rest, REV_PARSE), Vec::new()),
         "ls-files" => (inspect(rest, LS_FILES), Vec::new()),
+        "check-ignore" => (inspect(rest, CHECK_IGNORE), Vec::new()),
+        "check-attr" => (inspect(rest, CHECK_ATTR), Vec::new()),
+        "show-ref" => (inspect(rest, SHOW_REF), Vec::new()),
+        "cherry" => (inspect(rest, CHERRY), Vec::new()),
+        "count-objects" => (inspect(rest, COUNT_OBJECTS), Vec::new()),
+        "diff-tree" => (inspect(rest, &DIFF_TREE), Vec::new()),
+        "range-diff" => (inspect(rest, &RANGE_DIFF), Vec::new()),
+        "symbolic-ref" => (symbolic_ref(rest), Vec::new()),
+        "reflog" => (reflog(rest), Vec::new()),
         "remote" => (remote(rest), Vec::new()),
         "checkout-index" => (read_with(rest, CHECKOUT_INDEX), checkout_index(rest)),
         "push" => (push(rest), Vec::new()),
@@ -855,6 +864,7 @@ fn worktree(args: &[Arg]) -> Behavior {
         })
     };
     match (command.literal(), parsed.operands().as_slice()) {
+        (Some("list"), _) => inspect(rest, WORKTREE_LIST),
         (Some("remove"), [path]) if !parsed.uncertain() && spelled(path) => {
             let path = (*path).clone();
             Behavior {
@@ -871,6 +881,34 @@ fn worktree(args: &[Arg]) -> Behavior {
         }
         .on_each(EffectKind::Delete, [&Arg::unknown()], Recursion::Physical),
         _ => fallback(args),
+    }
+}
+
+/// `git symbolic-ref NAME`, which reads the ref `NAME` points to; with a second word it sets
+/// it, and with `-d` deletes it, which the fallback leaves unknown.
+fn symbolic_ref(args: &[Arg]) -> Behavior {
+    let parsed = git_parse(args, SYMBOLIC_REF);
+    if parsed.uncertain() || parsed.operands().len() != 1 {
+        return read_with(args, SYMBOLIC_REF);
+    }
+    Behavior {
+        options: Reading::Known(vec![parsed]),
+        ..Behavior::complete()
+    }
+}
+
+/// `git reflog`, `git reflog show` with the options of `git log`, `git reflog list` and
+/// `git reflog exists`, which read; `expire`, `delete`, `drop` and `write` change the reflogs,
+/// which the fallback leaves unknown.
+fn reflog(args: &[Arg]) -> Behavior {
+    match args.split_first() {
+        Some((first, rest)) => match first.literal() {
+            Some("show") => inspect(rest, &LOG),
+            Some("list" | "exists") => inspect(rest, &[]),
+            Some("expire" | "delete" | "drop" | "write") | None => fallback(args),
+            Some(_) => inspect(args, &LOG),
+        },
+        None => Behavior::complete(),
     }
 }
 
@@ -2161,6 +2199,39 @@ static DIFF: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     [DIFF_OPTIONS, &own].concat()
 });
 
+/// The options of `git diff-tree`: the diff options, and those that pick the trees it compares
+/// and print the commits.
+static DIFF_TREE: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let own = [
+        short('r', Takes::Nothing),
+        short('t', Takes::Nothing),
+        long("root", Takes::Nothing),
+        long("merge-base", Takes::Nothing),
+        long("stdin", Takes::Nothing),
+        short('m', Takes::Nothing),
+        short('c', Takes::Nothing),
+        long("cc", Takes::Nothing),
+        long("combined-all-paths", Takes::Nothing),
+        long("no-commit-id", Takes::Nothing),
+        short('v', Takes::Nothing),
+        long("pretty", Takes::Optional),
+        long("format", Takes::Optional),
+        long("always", Takes::Nothing),
+    ];
+    [DIFF_OPTIONS, &own].concat()
+});
+
+/// The options of `git range-diff`: the diff options, and those that pair the commits.
+static RANGE_DIFF: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let own = [
+        long("creation-factor", Takes::Value),
+        long("no-dual-color", Takes::Nothing),
+        long("left-only", Takes::Nothing),
+        long("right-only", Takes::Nothing),
+    ];
+    [DIFF_OPTIONS, &own].concat()
+});
+
 /// The options of `git format-patch` agents give: those that name and number the files it
 /// writes, a count such as `-3`, and the diff options but those it spells otherwise, `-p` being
 /// `--no-stat` and `-s` `--signoff` here.
@@ -2268,6 +2339,67 @@ const LS_FILES: &[Opt] = &[
     long("sparse", Takes::Nothing),
     long("format", Takes::Value),
     long("with-tree", Takes::Value),
+];
+
+/// The options of `git worktree list`.
+const WORKTREE_LIST: &[Opt] = &[
+    long("porcelain", Takes::Nothing),
+    both('v', "verbose", Takes::Nothing),
+    long("expire", Takes::Value),
+    short('z', Takes::Nothing),
+];
+
+/// The options of `git check-ignore`, which reads the ignore files for the paths it names.
+const CHECK_IGNORE: &[Opt] = &[
+    QUIET,
+    both('v', "verbose", Takes::Nothing),
+    long("stdin", Takes::Nothing),
+    short('z', Takes::Nothing),
+    both('n', "non-matching", Takes::Nothing),
+    long("index", Takes::Nothing),
+];
+
+/// The options of `git check-attr`, whose words are attributes and the paths it names.
+const CHECK_ATTR: &[Opt] = &[
+    both('a', "all", Takes::Nothing),
+    long("cached", Takes::Nothing),
+    long("stdin", Takes::Nothing),
+    short('z', Takes::Nothing),
+    long("source", Takes::Value),
+];
+
+/// The options of `git show-ref`; `--exclude-existing` reads ref names from stdin.
+const SHOW_REF: &[Opt] = &[
+    long("head", Takes::Nothing),
+    both('d', "dereference", Takes::Nothing),
+    both('s', "hash", Takes::Optional),
+    long("abbrev", Takes::Optional),
+    long("tags", Takes::Nothing),
+    long("branches", Takes::Nothing),
+    long("heads", Takes::Nothing),
+    long("verify", Takes::Nothing),
+    long("exists", Takes::Nothing),
+    QUIET,
+    long("exclude-existing", Takes::Optional),
+];
+
+/// The options of `git cherry`.
+const CHERRY: &[Opt] = &[
+    both('v', "verbose", Takes::Nothing),
+    long("abbrev", Takes::Optional),
+];
+
+/// The options of `git count-objects`.
+const COUNT_OBJECTS: &[Opt] = &[
+    both('v', "verbose", Takes::Nothing),
+    both('H', "human-readable", Takes::Nothing),
+];
+
+/// The options of `git symbolic-ref` that read the ref it names.
+const SYMBOLIC_REF: &[Opt] = &[
+    QUIET,
+    long("short", Takes::Nothing),
+    long("recurse", Takes::Nothing),
 ];
 
 /// The options of `git commit`, from git 2.56, its hidden ones included.
