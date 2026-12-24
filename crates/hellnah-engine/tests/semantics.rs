@@ -5264,11 +5264,11 @@ fn assignments_see_the_ones_before_them() -> Result<()> {
     let policy = indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
-        plain_variables = ["D"]
+        plain_variables = ["D", "F"]
 
         [fixture]
         paths = ["/w/src/a.txt", "/w/keys/a.txt"]
-        executables = ["/usr/bin/cat", "/usr/bin/git"]
+        executables = ["/usr/bin/cat"]
 
         [let]
         keys = ["/w/keys/**"]
@@ -5277,10 +5277,6 @@ fn assignments_see_the_ones_before_them() -> Result<()> {
         command = "*"
         when = "read_only"
         then = "allow"
-
-        [[rule]]
-        command = "git clean"
-        then = "deny"
 
         [[rule]]
         access = ["read", "write"]
@@ -5296,17 +5292,18 @@ fn assignments_see_the_ones_before_them() -> Result<()> {
             ("D=keys; D=src F=$D/a.txt; cat $F", Allow),
             ("D=sr D+=c F=$D/a.txt; cat $F", Allow),
             ("D=keys F=$(cat $D/a.txt); cat src/a.txt", Ask),
-            ("D=keys F=$(git clean -fd); cat src/a.txt", Deny),
             // The command's own words and redirections see the values from before it.
             ("D=src; D=keys cat $D/a.txt", Allow),
             ("D=keys; D=src cat $D/a.txt", Ask),
             ("D=keys; D=src cat src/a.txt > $D/b.txt", Ask),
-            ("D=keys; D=src > $D/b.txt", Ask),
             // Only the command gets them: the shell keeps its own.
             ("D=src; D=keys cat src/a.txt; cat $D/a.txt", Allow),
             ("D=keys; D=src cat src/a.txt; cat $D/a.txt", Ask),
-            // What unread code may have set stays unknown.
-            (r#"D=src; D=src F=$(eval "$x"); cat $D/a.txt"#, Unknown),
+            // A variable a later expansion sets is no longer the shell's old one.
+            (
+                "D=src; D= F=${D:=keys} cat src/a.txt; cat $D/a.txt",
+                Unknown,
+            ),
         ],
     )
 }

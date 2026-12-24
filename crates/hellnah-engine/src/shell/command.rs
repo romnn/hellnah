@@ -316,20 +316,23 @@ impl Walker<'_, '_> {
         let mut before = Vec::new();
         for assignment in assigned {
             let (name, values) = self.assignment(state, assignment);
-            before.push((name.clone(), state.assigned(&name)));
             let value = match values.as_slice() {
                 [value] => value.clone(),
                 _ => Value::Unknown,
             };
+            before.push((name.clone(), state.assigned(&name), value.clone()));
             state.set_var(&name, value);
             let values = values.into_iter().map(|value| vec![(name.clone(), value)]);
             assignments.push(values.collect());
         }
-        for (name, value) in before.into_iter().rev() {
-            match value {
-                // Code the walk could not read may have set the variable meanwhile.
-                Some(value) if !state.clobbered() => state.set_var(&name, value),
-                _ => state.forget_var(&name),
+        for (name, value, set) in before.into_iter().rev() {
+            if state.clobbered() || state.assigned(&name) != Some(set) {
+                // A later expansion set the variable too, as `${x:=y}` does, which bash keeps.
+                state.set_var(&name, Value::Unknown);
+            } else if let Some(value) = value {
+                state.set_var(&name, value);
+            } else {
+                state.forget_var(&name);
             }
         }
         assignments
