@@ -26,12 +26,11 @@ command such as `gh pr edit` changes nothing of the checkout it runs in.
   `git push` with a parse it reads, no `--set-upstream`, a refspec it names, since
   `push.autoSetupRemote` sets an upstream only on a push that names none, and nothing it deletes,
   so no `--delete`, `--prune`, `--mirror` or `:dst` refspec, since a deletion removes the
-  remote-tracking ref too, which a remote's `HEAD` may name. Either holds only in a repository
-  with no submodule, whose worktree shows no `.gitmodules` and whose common git directory no
-  `modules`, since git may fetch or push a submodule with its own refspecs and settings, which
-  may prune. `git fetch origin`, `--all`, a refspec with a
-  destination, a fetch that prunes, and any such call in a repository with submodules stay a
-  local change.
+  remote-tracking ref too, which a remote's `HEAD` may name. Either holds for the repository it
+  acts in, by its common git directory, alone: git may fetch or push a submodule with its own
+  refspecs and settings, which may prune, so every other repository's refs are unknown after
+  it, and such calls in two repositories make a local change. `git fetch origin`, `--all`, a
+  refspec with a destination and a fetch that prunes stay a local change.
 - After such a change, a later call keeps what git reports of the repository, and a push keeps
   what it reads only where every source it names is `HEAD` or one local branch, as git's own
   source lookup finds it. A ref the change adds can only make such a name ambiguous, where git
@@ -57,9 +56,8 @@ command such as `gh pr edit` changes nothing of the checkout it runs in.
 - `git fetch origin && git push`, `git fetch -q origin main && git push origin v1`,
   `git push -u origin feat; git push origin main` and `git switch main && git push` leave the push
   unknown.
-- In a repository with submodules, a fetch or a push before a push leaves it unknown, as before.
-  A submodule cloned by hand into a path the superproject records, with neither, is one agents
-  do not set up (X7).
+- A push in a submodule after a fetch in its superproject, or in any other repository than the
+  fetch's or the earlier push's, stays unknown.
 
 ## References
 

@@ -431,6 +431,9 @@ pub(crate) struct Changes {
     /// How far the git and gh calls that ran may have changed a repository's state beyond the
     /// paths recorded, as a `git checkout` may.
     repositories: Reach,
+    /// The repository, by its common git directory, whose refs a change of [`Reach::Tracking`]
+    /// added or moved; every other repository's are unknown after it.
+    tracked: Option<Box<AbsPath>>,
 }
 
 /// Returns whether a path names what belongs to the process that opens it: `/proc/self`,
@@ -549,9 +552,18 @@ impl Changes {
         self.forget_clones();
     }
 
-    /// Records that a git call may have added or moved a repository's refs, as a fetch of named
-    /// refs or a push does, and changed nothing else of it.
-    pub(crate) fn change_tracking(&mut self) {
+    /// Records that a git call may have added or moved the refs of the repository whose common
+    /// git directory is `repository`, as a fetch of named refs or a push does, and changed
+    /// nothing else of it; a second repository's makes it a local change.
+    pub(crate) fn change_tracking(&mut self, repository: AbsPath) {
+        if self
+            .tracked
+            .as_ref()
+            .is_some_and(|tracked| **tracked != repository)
+        {
+            self.change_refs();
+        }
+        self.tracked = Some(Box::new(repository));
         self.repositories = self.repositories.max(Reach::Tracking);
     }
 
@@ -716,6 +728,13 @@ impl Changes {
             .map(|(path, made)| (path.clone(), made.clone()))
             .collect();
         self.repositories = self.repositories.max(other.repositories);
+        self.tracked = match (self.tracked.take(), &other.tracked) {
+            (Some(mine), Some(theirs)) if mine != *theirs => {
+                self.change_refs();
+                None
+            }
+            (mine, theirs) => mine.or_else(|| theirs.clone()),
+        };
         if other.everything {
             self.record_everything();
         } else if !self.everything {
@@ -874,13 +893,21 @@ impl FsView<'_> {
 
     /// Returns what a push from a git run's directory reads, with the local refs its sources
     /// `names` may stand for, under the same conditions as [`Self::repository`], and after a
-    /// fetch or a push only where [`PushState::names_branches`] holds.
+    /// fetch or a push only in the repository it acted in and where
+    /// [`PushState::names_branches`] holds.
     pub(crate) fn push(&self, probe: &Probe, names: &[String]) -> Option<Arc<PushState>> {
         if !self.state_kept(probe, Reach::Tracking) {
             return None;
         }
         self.lookups.push(self.fs, probe, names).filter(|state| {
-            self.changes.repositories == Reach::Nothing || state.names_branches(names)
+            self.changes.repositories == Reach::Nothing
+                || (state.names_branches(names)
+                    && self
+                        .lookups
+                        .repository(self.fs, probe)
+                        .is_some_and(|repository| {
+                            self.changes.tracked.as_deref() == Some(&repository.common_dir)
+                        }))
         })
     }
 

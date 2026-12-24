@@ -2932,48 +2932,42 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
         );
     }
     // git may fetch or push a submodule with its own refspecs and settings, which may prune its
-    // remote-tracking refs.
-    let submodules_policy = indoc! {r#"
+    // remote-tracking refs, so a push in another repository than the fetch's keeps nothing.
+    let submodules = Policy::parse(indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
 
         [fixture]
-        paths = ["/w/.git/", "/w/.gitmodules"]
+        paths = ["/w/.git/", "/w/.gitmodules", "/w/deps/lib/.git/"]
         executables = ["/usr/bin/git"]
         repositories = [
           { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/w/deps/lib", head = "refs/heads/feat", config = { "remote.origin.url" = "l", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/master"] },
         ]
 
         [[rule]]
         command = "git push"
         when = 'git.pushed.exists(r, r == git.remote_default)'
         then = "ask"
-    "#};
-    let submodules = Policy::parse(submodules_policy)?;
-    let verdict = submodules.decide_example("git fetch -q origin main && git push");
-    expect_that!(
-        verdict
+    "#})?;
+    for (command, settled) in [
+        ("git -C deps/lib push", true),
+        ("git fetch -q origin main && git push", true),
+        ("git fetch -q origin main && git -C deps/lib push", false),
+        ("git push origin feat && git -C deps/lib push", false),
+    ] {
+        let verdict = submodules.decide_example(command);
+        let unsettled = verdict
             .reasons
             .iter()
-            .any(|reason| reason.text.starts_with("could not rule out: ")),
-        eq(true),
-        "{:?}",
-        verdict.reasons
-    );
-    // A sparse checkout may leave `.gitmodules` out, but not the git directory of a submodule
-    // it has.
-    let sparse =
-        Policy::parse(&submodules_policy.replace("/w/.gitmodules", "/w/.git/modules/lib/"))?;
-    let verdict = sparse.decide_example("git fetch -q origin main && git push");
-    expect_that!(
-        verdict
-            .reasons
-            .iter()
-            .any(|reason| reason.text.starts_with("could not rule out: ")),
-        eq(true),
-        "{:?}",
-        verdict.reasons
-    );
+            .any(|reason| reason.text.starts_with("could not rule out: "));
+        expect_that!(
+            !unsettled,
+            eq(settled),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
 
     // A name that is a branch and a tag is no source git pushes, but a change that removes the
     // tag makes it the branch, which a forcing mapping then pushes, so such a source is unknown
