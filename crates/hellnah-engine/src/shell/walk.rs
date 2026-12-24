@@ -133,7 +133,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     }
 
     /// Returns the first of the variables set that the policy does not call plain.
-    pub(super) fn unlisted(&self, assigned: &[(String, Value)]) -> Option<String> {
+    pub(super) fn unlisted_variable(&self, assigned: &[(String, Value)]) -> Option<String> {
         assigned
             .iter()
             .find(|(name, value)| !self.plain_variables().covers(name, value))
