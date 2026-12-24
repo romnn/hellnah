@@ -4589,6 +4589,16 @@ fn readers_change_nothing() -> Result<()> {
         (r#"awk '{ print "a > b" }' README.md"#, Allow),
         ("awk '{ print ($1 > 3) }' README.md", Allow),
         ("awk '{ n = $1 / 2; print n }' README.md", Allow),
+        // A newline ends a `print` unless a comma continues it.
+        (
+            indoc! {"
+                awk '{
+                  print $1
+                  over += $2 > 5
+                }' README.md"},
+            Allow,
+        ),
+        ("awk '/[[:space:]]x/' README.md", Allow),
         // An awk program that may run something or read another file is opaque, as is one
         // from a file.
         (r#"awk '{ print > "out" }' README.md"#, Unknown),
@@ -4599,6 +4609,28 @@ fn readers_change_nothing() -> Result<()> {
         (r#"awk '"date" | getline d' README.md"#, Unknown),
         (r#"awk 'BEGIN { system("ls") }' README.md"#, Unknown),
         ("awk '{ x++ / 2 }' README.md", Unknown),
+        // A continued line, a class in a bracket expression and a `case` hide no output.
+        (
+            indoc! {r#"
+            awk '{ r = $2 \
+                 / $3
+                 print $1, r > "out" }' README.md"#},
+            Unknown,
+        ),
+        (
+            r#"awk '/[[:space:]/#]/ { print > "x" }' README.md"#,
+            Unknown,
+        ),
+        (
+            r#"awk '{ switch ($0) { case /^#/: print > "x" } }' README.md"#,
+            Unknown,
+        ),
+        (
+            indoc! {r#"
+                awk '{ print $1,
+                  $2 > "x" }' README.md"#},
+            Unknown,
+        ),
         ("awk '{system($0)}' README.md", Unknown),
         ("awk -v f=x '{ARGV[1] = f} 1' README.md", Unknown),
         ("awk -f prog.awk README.md", Unknown),

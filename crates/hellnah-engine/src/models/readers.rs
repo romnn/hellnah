@@ -457,28 +457,31 @@ fn awk(args: &[Arg]) -> Behavior {
 /// tell, after `++` or `--`, or with a `/` in a bracket expression, reaches out too.
 fn awk_reaches_out(program: &str) -> bool {
     const ACTIONS: &[&str] = &["system", "getline", "close", "fflush", "ARGV", "SYMTAB"];
-    /// The kinds of token a `/` may follow, which decide what it means.
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Last {
-        /// An operand, after which `/` divides.
-        Operand,
-        /// An operator, keyword or the start, after which `/` starts a regular expression.
-        Operator,
-        /// `++` or `--`, which may end an operand or start one.
-        Unclear,
-    }
     let mut characters = program.chars().peekable();
     let mut last = Last::Operator;
     let mut depth = 0_usize;
     // The parentheses a `print` or `printf` statement started at, while one runs.
     let mut printing: Option<usize> = None;
+    // Whether the last token was a `,`, `&&` or `||`, after which a newline continues the
+    // statement.
+    let mut continues = false;
     while let Some(character) = characters.next() {
+        if !character.is_whitespace() {
+            continues = matches!(character, ',' | '&');
+        }
         match character {
+            // A line that a backslash continues goes on as one.
+            '\\' if characters.peek() == Some(&'\n') => {
+                characters.next();
+            }
             '#' => {
                 for next in characters.by_ref() {
                     if next == '\n' {
                         break;
                     }
+                }
+                if !continues {
+                    printing = None;
                 }
                 last = Last::Operator;
             }
@@ -497,6 +500,7 @@ fn awk_reaches_out(program: &str) -> bool {
             }
             '|' if characters.peek() == Some(&'|') => {
                 characters.next();
+                continues = true;
                 last = Last::Operator;
             }
             '|' | '@' => return true,
@@ -509,28 +513,25 @@ fn awk_reaches_out(program: &str) -> bool {
                 depth = depth.saturating_sub(1);
                 last = Last::Operand;
             }
-            // A newline may continue a statement after a comma, so only these end one.
             ';' | '{' | '}' => {
                 printing = None;
                 last = Last::Operator;
             }
-            '\n' => last = Last::Operator,
+            '\n' => {
+                if !continues {
+                    printing = None;
+                }
+                last = Last::Operator;
+            }
             '+' | '-' if characters.peek() == Some(&character) => {
                 characters.next();
                 last = Last::Unclear;
             }
             ']' => last = Last::Operand,
-            character
-                if character.is_ascii_alphanumeric() || character == '_' || character == '.' =>
-            {
+            character if in_word(character) => {
                 let mut word = String::from(character);
-                while let Some(&next) = characters.peek() {
-                    if next.is_ascii_alphanumeric() || next == '_' || next == '.' {
-                        word.push(next);
-                        characters.next();
-                    } else {
-                        break;
-                    }
+                while let Some(next) = characters.next_if(|&next| in_word(next)) {
+                    word.push(next);
                 }
                 if ACTIONS.contains(&word.as_str()) {
                     return true;
@@ -540,7 +541,7 @@ fn awk_reaches_out(program: &str) -> bool {
                         printing = Some(depth);
                         Last::Operator
                     }
-                    "return" | "in" | "do" | "else" => Last::Operator,
+                    "return" | "in" | "do" | "else" | "case" => Last::Operator,
                     _ => Last::Operand,
                 };
             }
@@ -551,7 +552,24 @@ fn awk_reaches_out(program: &str) -> bool {
     false
 }
 
-/// Skips an awk string after its opening quote, or returns `None` where it does not end.
+/// The kinds of token a `/` in an awk program may follow, which decide what it means.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Last {
+    /// An operand, after which `/` divides.
+    Operand,
+    /// An operator, keyword or the start, after which `/` starts a regular expression.
+    Operator,
+    /// `++` or `--`, which may end an operand or start one.
+    Unclear,
+}
+
+/// Returns whether a character belongs to an awk name, keyword or number.
+fn in_word(character: char) -> bool {
+    character.is_ascii_alphanumeric() || character == '_' || character == '.'
+}
+
+/// Skips an awk string after its opening quote, or returns `None` where it does not end on its
+/// line, as no string does.
 fn skip_string(characters: &mut Peekable<Chars<'_>>) -> Option<()> {
     loop {
         match characters.next()? {
@@ -559,13 +577,14 @@ fn skip_string(characters: &mut Peekable<Chars<'_>>) -> Option<()> {
                 characters.next();
             }
             '"' => return Some(()),
+            '\n' => return None,
             _ => {}
         }
     }
 }
 
 /// Skips an awk regular expression after its opening slash, or returns `None` where it does not
-/// end, or where a `/` in a bracket expression may end it to some builds.
+/// end on its line, as no regular expression does, so that a division taken for one is opaque.
 fn skip_regex(characters: &mut Peekable<Chars<'_>>) -> Option<()> {
     loop {
         match characters.next()? {
@@ -573,13 +592,33 @@ fn skip_regex(characters: &mut Peekable<Chars<'_>>) -> Option<()> {
                 characters.next();
             }
             '/' => return Some(()),
-            '[' => loop {
-                match characters.next()? {
-                    ']' => break,
-                    '/' => return None,
-                    _ => {}
+            '[' => skip_bracket(characters)?,
+            '\n' => return None,
+            _ => {}
+        }
+    }
+}
+
+/// Skips a bracket expression in an awk regular expression after its `[`, with a leading `]`
+/// and its `[:class:]`, `[.x.]` and `[=x=]` parts, or returns `None` where a `/` falls inside it,
+/// which ends the expression to some builds and not to others.
+fn skip_bracket(characters: &mut Peekable<Chars<'_>>) -> Option<()> {
+    characters.next_if_eq(&'^');
+    characters.next_if_eq(&']');
+    loop {
+        match characters.next()? {
+            ']' => return Some(()),
+            '/' | '\n' => return None,
+            '[' if matches!(characters.peek(), Some(':' | '.' | '=')) => {
+                let kind = characters.next()?;
+                loop {
+                    match characters.next()? {
+                        '/' | '\n' => return None,
+                        next if next == kind && characters.next_if_eq(&']').is_some() => break,
+                        _ => {}
+                    }
                 }
-            },
+            }
             _ => {}
         }
     }
