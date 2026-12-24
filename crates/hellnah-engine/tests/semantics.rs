@@ -2823,10 +2823,9 @@ fn an_access_rule_reads_which_command_makes_the_change() -> Result<()> {
     Ok(())
 }
 
-/// A fetch into remote-tracking refs and tags, a push that names its refspecs and sets no
-/// upstream, and a gh call that changes only GitHub leave a later push its facts, but for what
-/// resolves through a tag or a remote-tracking ref, and a remote's `HEAD` a fetch may rewrite
-/// (#359).
+/// A fetch of named refs and a push that names its refspecs and sets no upstream only add and
+/// move refs, so a later push whose sources are `HEAD` or one local branch each keeps its facts,
+/// and a gh call that changes only GitHub changes no repository (#359).
 #[gtest]
 fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -2834,12 +2833,10 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        paths = ["/w/.git/", "/v/.git/", "/u/.git/"]
+        paths = ["/w/.git/"]
         executables = ["/usr/bin/git", "/usr/bin/gh"]
         repositories = [
           { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/heads/other", "refs/heads/main", "refs/tags/v1", "refs/remotes/origin/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
-          { worktree = "/v", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.followRemoteHEAD" = "always" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
-          { worktree = "/u", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.fetch" = "+refs/heads/*:refs/heads/*" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
         ]
 
         [[rule]]
@@ -2851,7 +2848,7 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
     for (command, expected, settled) in [
         ("git fetch -q origin main && git push", Defer, true),
         (
-            "git fetch --tags origin && git push origin other",
+            "git fetch --tags origin main && git push origin other",
             Defer,
             true,
         ),
@@ -2861,13 +2858,38 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
         ("gh pr ready 1; git push", Defer, true),
         ("gh pr view 1; git push", Defer, true),
         // The remote's `HEAD` holds, so a push to its default branch asks.
-        ("git fetch origin && git push origin main", Ask, true),
-        // A tag that is there stays the push's source, or git refuses the push.
-        ("git fetch --tags origin && git push origin v1", Ask, true),
-        ("git push origin feat && git push origin v1", Ask, true),
-        // A fetch may make the tag a push names.
-        ("git fetch --tags origin && git push origin v2", Ask, false),
-        // These change local branches, `HEAD` or an upstream.
+        (
+            "git fetch -q origin main && git push origin main",
+            Ask,
+            true,
+        ),
+        // A fetch or a push may add or move a tag or a remote-tracking ref a source names.
+        ("git fetch -q origin main && git push origin v1", Ask, false),
+        (
+            "git fetch -q origin main && git push origin tag v1",
+            Ask,
+            false,
+        ),
+        ("git push origin feat && git push origin v1", Ask, false),
+        ("git fetch -q origin main && git push origin v2", Ask, false),
+        (
+            "git fetch -q origin main && git push origin origin/feat:refs/heads/x",
+            Ask,
+            false,
+        ),
+        // These may prune refs, move a remote's `HEAD`, or change local branches, `HEAD` or an
+        // upstream.
+        ("git fetch origin && git push", Ask, false),
+        (
+            "git fetch --prune origin && git push origin feat",
+            Ask,
+            false,
+        ),
+        (
+            "git fetch origin main:refs/remotes/origin/main && git push",
+            Ask,
+            false,
+        ),
         (
             "git fetch origin '+refs/heads/*:refs/heads/*' && git push",
             Ask,
@@ -2876,19 +2898,7 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
         ("git switch main && git push", Ask, false),
         ("git push -u origin feat; git push origin main", Ask, false),
         ("gh pr merge 1 -d; git push", Ask, false),
-        // `followRemoteHEAD = always` lets a fetch rewrite the remote's `HEAD`.
-        (
-            "git -C /v fetch origin && git -C /v push origin feat",
-            Ask,
-            false,
-        ),
-        ("git -C /v push origin feat", Defer, true),
-        // The remote's fetch mapping writes local branches.
-        (
-            "git -C /u push origin feat && git -C /u push origin feat",
-            Ask,
-            false,
-        ),
+        ("gh issue develop 1 -c; git push", Ask, false),
     ] {
         let verdict = policy.decide_example(command);
         let unsettled = verdict
@@ -2898,6 +2908,39 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
         expect_that!(
             (outcome(&verdict), !unsettled),
             eq((expected, settled)),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    // A name that is a branch and a tag is no source git pushes, but a fetch that prunes the
+    // tag makes it the branch, which a forcing mapping then pushes.
+    let ambiguous = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/.git/"]
+        executables = ["/usr/bin/git"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+refs/heads/*:refs/heads/*" }, refs = ["refs/heads/feat", "refs/heads/v2.4", "refs/tags/v2.4"] },
+        ]
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "ask"
+    "#})?;
+    for (command, expected) in [
+        ("git push origin v2.4", Defer),
+        (
+            "git fetch -q --prune-tags origin main && git push origin v2.4",
+            Ask,
+        ),
+    ] {
+        let verdict = ambiguous.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
             "for {command:?}: {:?}",
             verdict.reasons
         );

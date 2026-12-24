@@ -508,11 +508,25 @@ fn changes_github(words: &[&str]) -> bool {
 /// branch, `gh pr create`, which may push and add a remote, and `gh issue develop`, which may
 /// make a branch.
 fn only_on_github(words: &[&str]) -> bool {
-    match words {
-        ["pr", "edit" | "ready" | "comment" | "review", ..] => true,
-        ["issue", command, ..] => *command != "develop",
-        _ => false,
-    }
+    matches!(
+        words,
+        ["pr", "edit" | "ready" | "comment" | "review", ..]
+            | [
+                "issue",
+                "create"
+                    | "edit"
+                    | "comment"
+                    | "close"
+                    | "reopen"
+                    | "lock"
+                    | "unlock"
+                    | "pin"
+                    | "unpin"
+                    | "transfer"
+                    | "delete",
+                ..
+            ]
+    )
 }
 
 /// A gh command that publishes text: the options it reads and the fields it publishes.

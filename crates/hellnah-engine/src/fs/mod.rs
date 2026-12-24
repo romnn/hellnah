@@ -451,7 +451,8 @@ enum Reach {
     /// Not at all.
     #[default]
     Nothing,
-    /// Its remote-tracking refs, tags and `FETCH_HEAD`, as a fetch or a push changes them.
+    /// Refs it adds or moves, as a fetch of named refs or a push does, and never `HEAD`, the
+    /// config or a remote's `HEAD`.
     Tracking,
     /// Its refs, `HEAD`, worktrees, branch settings and identity, and none of its remotes.
     Local,
@@ -548,8 +549,8 @@ impl Changes {
         self.forget_clones();
     }
 
-    /// Records that a git call may have changed a repository's remote-tracking refs, tags and
-    /// `FETCH_HEAD`, as a fetch or a push does, and nothing else of it.
+    /// Records that a git call may have added or moved a repository's refs, as a fetch of named
+    /// refs or a push does, and changed nothing else of it.
     pub(crate) fn change_tracking(&mut self) {
         self.repositories = self.repositories.max(Reach::Tracking);
     }
@@ -873,13 +874,13 @@ impl FsView<'_> {
 
     /// Returns what a push from a git run's directory reads, with the local refs its sources
     /// `names` may stand for, under the same conditions as [`Self::repository`], and after a
-    /// fetch or a push only where [`PushState::holds_across_tracking`] holds.
+    /// fetch or a push only where [`PushState::names_branches`] holds.
     pub(crate) fn push(&self, probe: &Probe, names: &[String]) -> Option<Arc<PushState>> {
         if !self.state_kept(probe, Reach::Tracking) {
             return None;
         }
         self.lookups.push(self.fs, probe, names).filter(|state| {
-            self.changes.repositories == Reach::Nothing || state.holds_across_tracking(names)
+            self.changes.repositories == Reach::Nothing || state.names_branches(names)
         })
     }
 

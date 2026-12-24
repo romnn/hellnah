@@ -18,26 +18,26 @@ command such as `gh pr edit` changes nothing of the checkout it runs in.
 
 ## Decision
 
-- A git call may also change a repository's remote-tracking refs, tags and `FETCH_HEAD` alone, a
-  reach between nothing and a local change. A trusted git does so in `git fetch` with ADR 24's
-  options when each refspec is `tag NAME` or has no destination or one under `refs/remotes/` or
-  `refs/tags/`, and in `git push` with a parse it reads, no `--set-upstream`, and a refspec it
-  names, since `push.autoSetupRemote` sets an upstream only on a push that names none.
+- A git call may also add or move a repository's refs and change nothing else of it: not `HEAD`,
+  the config, or a remote's `HEAD`, a reach between nothing and a local change. A trusted git does
+  so in `git fetch` with ADR 24's options and at least one refspec, each without `:`, which git
+  stores where the remote's mapping puts it and which leaves the refs it does not fetch alone, and
+  in `git push` with a parse it reads, no `--set-upstream`, and a refspec it names, since
+  `push.autoSetupRemote` sets an upstream only on a push that names none. `git fetch origin`,
+  `--all` and a refspec with a destination stay a local change, since they may prune refs or move
+  a remote's `HEAD`.
 - After such a change, a later call keeps what git reports of the repository, and a push keeps
-  what it reads where nothing the change may have done can matter to it: every source it names
-  is a ref that is there, which the change can only move, remove or make ambiguous, where git
-  refuses the push, while a missing name may become a ref, as a fetched tag does; every remote's
-  fetch mapping, through which a fetch and a push write, writes only remote-tracking refs or
-  tags; and no `followRemoteHEAD` is `always`, so a fetch only makes a remote's missing `HEAD`,
-  which stays unknown. The refs stay as the snapshot shows them: leaving one out would read as
-  absent, which a push mapping takes for "applies to nothing". What a checkout reads of a name,
-  which remote-tracking branches may make a revision, stays unknown.
-- gh's `pr edit`, `pr ready`, `pr comment`, `pr review` and `issue` commands but `issue develop`
-  change no repository. Every other gh call that may write still may change anything:
+  what it reads only where every source it names is `HEAD` or one local branch, as git's own
+  source lookup finds it. A ref the change adds can only make such a name ambiguous, where git
+  refuses the push, while it may make a missing name a ref, a tag move, or a name that is two
+  refs one. Every other source, a tag, an object id or a remote-tracking ref, leaves the push
+  unknown. `git.remote_default` holds, since no such change touches a remote's `HEAD`. What a
+  checkout reads of a name stays unknown.
+- gh's `pr edit`, `pr ready`, `pr comment`, `pr review`, and the `issue` commands that write
+  (`create`, `edit`, `comment`, `close`, `reopen`, `lock`, `unlock`, `pin`, `unpin`, `transfer`,
+  `delete`) change no repository. Every other gh call that may write still may change anything:
   `gh pr merge` and `gh pr close` may delete or switch a branch, `gh pr create` may push and add
-  a remote, and `gh issue develop` may make a branch.
-- A fetch into a local branch, a push with `--set-upstream` or that names no refspec, a switch and
-  a rebase stay ADR 24's local change or more.
+  a remote, and `gh issue develop` may make one.
 
 ## What this amends
 
@@ -46,15 +46,14 @@ command such as `gh pr edit` changes nothing of the checkout it runs in.
 
 ## Consequences
 
-- `git fetch -q origin main && git push`, `git push origin feat; git push origin other`,
-  `git push origin main && git push origin v1` and `gh pr ready 1; git push` keep the push's
-  facts, while `git fetch --tags origin && git push origin v2`, for a tag `v2` not there yet,
-  leaves the push unknown.
-- A remote's `HEAD` a fetch with `--prune` leaves dangling, after the remote renamed its default
-  branch in the same command, keeps the old name; that needs a rename between two steps of one
-  command.
-- `git fetch origin '+refs/heads/*:refs/heads/*' && git push`, `git switch main && git push` and
-  `git push -u origin feat; git push origin main` still leave the push with no facts.
+- `git fetch -q origin main && git push`, `git push origin feat; git push origin other` and
+  `gh pr ready 1; git push` keep the push's facts.
+- `git fetch origin && git push`, `git fetch -q origin main && git push origin v1`,
+  `git push -u origin feat; git push origin main` and `git switch main && git push` leave the push
+  unknown.
+- A branch that a remote's fetch mapping into `refs/heads/` removes, or a local receiver's push
+  replaces with a tag of its name in the same step, needs a mapping or a receiver set up for it
+  (X6, X7).
 
 ## References
 
