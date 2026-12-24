@@ -1227,20 +1227,10 @@ fn writes(parsed: &Parsed) -> bool {
 /// Returns whether the parsed request can only send a GET.
 fn only_reads(parsed: &Parsed) -> Truth {
     let operands = parsed.operands();
-    if parsed.ended_options() || operands.len() != 1 {
+    let [endpoint] = operands.as_slice() else {
         return Truth::No;
-    }
-    let Some(endpoint) = operands.first().and_then(|operand| operand.literal()) else {
-        return Truth::Unknown;
     };
-    let path = endpoint
-        .split('?')
-        .next()
-        .unwrap_or_default()
-        .trim_matches('/')
-        .to_lowercase();
-    // A full URL can reach another host, and GraphQL is always a POST.
-    if endpoint.contains("://") || path == "graphql" || !fixed_shape(endpoint) {
+    if parsed.ended_options() {
         return Truth::No;
     }
     let present = |name: &str| {
@@ -1254,7 +1244,7 @@ fn only_reads(parsed: &Parsed) -> Truth {
     if present("input") || present("hostname") || present("cache") {
         return Truth::No;
     }
-    let mut result = Truth::Yes;
+    let mut result = is_rest(endpoint);
     for item in &parsed.items {
         let Item::Flag { option, value, .. } = item else {
             continue;
@@ -1293,53 +1283,29 @@ const SAFE_HEADERS: &[&str] = &[
     "x-github-api-version",
 ];
 
-/// Returns whether filling in the endpoint's placeholders keeps it a REST path.
+/// Returns whether gh reads an endpoint as a path of its own host's REST API, or sends nothing.
 ///
-/// gh fills placeholders anywhere in the endpoint before it checks for `://` and graphql.
-/// A filled-in owner or repo holds no `/`, and a branch neither `:` nor `//`.
-/// So with a literal first segment, placeholders that are whole later segments, none in the
-/// query, and no literal `//`, the endpoint keeps its first segment and cannot become a URL.
-fn fixed_shape(endpoint: &str) -> bool {
-    let (path, query) = endpoint.split_once('?').unwrap_or((endpoint, ""));
-    let mut segments = path.trim_matches('/').split('/');
-    let first = segments.next().unwrap_or_default();
-    if endpoint.contains("//") || has_placeholder(query) || has_placeholder(first) {
-        return false;
+/// The first segment settles it, so the rest may be unknown or hold placeholders, which gh fills
+/// before it reads the endpoint. gh sends a GraphQL query only where the whole endpoint is
+/// `graphql`. It takes an endpoint with `://` anywhere as a URL, whose scheme ends in the first
+/// `:` before any `/` or `?`; without a scheme it sends nothing.
+fn is_rest(endpoint: &Arg) -> Truth {
+    let (start, complete) = match endpoint {
+        Arg::Literal(endpoint) => (endpoint, true),
+        Arg::Unknown {
+            prefix,
+            one_word: true,
+            ..
+        } => (prefix, false),
+        _ => return Truth::Unknown,
+    };
+    let start = start.trim_start_matches('/');
+    let first = start.split(['/', '?']).next().unwrap_or_default();
+    if !complete && first.len() == start.len() {
+        return Truth::Unknown;
     }
-    segments.all(|segment| !has_placeholder(segment) || is_placeholder(segment))
-}
-
-/// Returns whether gh's placeholder pattern `:(owner|repo|branch)\b|\{[a-z]+\}` occurs.
-fn has_placeholder(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    (0..bytes.len()).any(|start| {
-        let rest = text.get(start..).unwrap_or_default();
-        let colon = ["owner", "repo", "branch"].iter().any(|name| {
-            rest.strip_prefix(':')
-                .and_then(|after| after.strip_prefix(name))
-                .is_some_and(|after| {
-                    !after.starts_with(|character: char| {
-                        character.is_ascii_alphanumeric() || character == '_'
-                    })
-                })
-        });
-        colon || brace_placeholder_length(rest).is_some()
-    })
-}
-
-/// Returns the length of a `{name}` placeholder at the start of `text`.
-fn brace_placeholder_length(text: &str) -> Option<usize> {
-    let inner = text.strip_prefix('{')?;
-    let length = inner.find('}')?;
-    let name = inner.get(..length)?;
-    (!name.is_empty() && name.chars().all(|character| character.is_ascii_lowercase()))
-        .then_some(length + 2)
-}
-
-/// Returns whether a whole segment is one placeholder.
-fn is_placeholder(segment: &str) -> bool {
-    matches!(segment, ":owner" | ":repo" | ":branch")
-        || brace_placeholder_length(segment) == Some(segment.len())
+    // A placeholder is `{owner}` or `:owner`, and may become any name.
+    Truth::from_bool(first != "graphql" && !first.contains([':', '{']))
 }
 
 /// Returns whether a jq filter reads the environment through `$ENV` or `env`.
@@ -1380,17 +1346,39 @@ fn header_name(header: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{fixed_shape, reads_environment};
+    use super::{is_rest, reads_environment};
+    use crate::execution::Arg;
+    use crate::truth::Truth;
 
-    /// Placeholders may only be whole segments after a literal first segment.
+    /// The first segment settles where gh sends a request, whether or not the rest is known.
     #[test]
-    fn endpoint_shapes() {
-        assert!(fixed_shape("repos/:owner/:repo/pulls"));
-        assert!(fixed_shape("repos/{owner}/{repo}/issues?per_page=5"));
-        assert!(!fixed_shape(":owner/x"));
-        assert!(!fixed_shape("repos/x:owner/y"));
-        assert!(!fixed_shape("repos/a//b"));
-        assert!(!fixed_shape("repos/a?ref={branch}"));
+    fn endpoints_go_to_the_rest_api() {
+        let known = |text: &str| Arg::Literal(text.to_owned());
+        let starts = |text: &str| Arg::Unknown {
+            prefix: text.to_owned(),
+            one_word: true,
+            edits: false,
+        };
+        for (endpoint, expected) in [
+            (known("user"), Truth::Yes),
+            (known("repos/:owner/:repo/pulls"), Truth::Yes),
+            (known("repos/{owner}/x{repo}?ref={branch}"), Truth::Yes),
+            (known("search/issues?q=https://example.com"), Truth::Yes),
+            (starts("repos/"), Truth::Yes),
+            (starts("/user?page="), Truth::Yes),
+            (known("graphql"), Truth::No),
+            (known("{owner}"), Truth::No),
+            (known(":owner/x"), Truth::No),
+            (known("https://example.com/repos"), Truth::No),
+            (starts("https://api.github.com/"), Truth::No),
+            (starts("{owner}/"), Truth::No),
+            (starts("https:"), Truth::Unknown),
+            (starts("repos"), Truth::Unknown),
+            (starts("/"), Truth::Unknown),
+            (starts(""), Truth::Unknown),
+        ] {
+            assert_eq!(is_rest(&endpoint), expected, "{endpoint:?}");
+        }
     }
 
     /// `$ENV` and the `env` builtin read the environment; a field named env does not.

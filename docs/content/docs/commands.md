@@ -495,8 +495,9 @@ with `access = ["unknown"]` covers.
   clone's lazy fetch is trusted as bookkeeping;
 - gh: `pr view`, `pr list`, `pr status`, `pr checks`, `pr diff`, `issue view`, `issue list`,
   `run view`, `run list` and `repo view`, without `--web`, and `gh api` with a request it proves
-  only reads, without `--cache`. A merge, a new pull request or issue, a comment, an edit, a
-  workflow run and an `api` request that is no plain GET are `no`;
+  only reads, without `--cache`, also where only the start of a quoted endpoint is known, as in
+  `gh api "repos/o/r/actions/jobs/$job/logs"`. A merge, a new pull request or issue, a comment,
+  an edit, a workflow run and an `api` request that is no plain GET are `no`;
 - kubectl: `get` without `--raw`, `describe`, `logs`, `top`, `events`, `explain`, `api-resources`,
   `api-versions`, `version`, `cluster-info` without a dump to files, `wait`, `auth can-i` and
   `whoami`, `config view`, `get-contexts` and `current-context`, and `rollout status` and
