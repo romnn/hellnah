@@ -4984,10 +4984,12 @@ fn git_reads_keep_the_repository() -> Result<()> {
         "git symbolic-ref --short -q HEAD",
         "git reflog -3",
         "git reflog show main",
+        "git reflog show --grep-reflog=checkout -1 HEAD",
         "git diff-tree HEAD",
         "git diff-tree -r --name-only HEAD",
         "git cherry main",
         "git range-diff main~1 main feature",
+        "git range-diff --no-notes --no-dual-color main~1 main feature",
         "git count-objects -v",
     ];
     for read in reads {
@@ -5006,6 +5008,7 @@ fn git_reads_keep_the_repository() -> Result<()> {
         "git reflog delete HEAD@{1}",
         "git symbolic-ref HEAD refs/heads/main",
         "git symbolic-ref -d HEAD",
+        "git symbolic-ref -- $names",
         "git diff-tree --output=x HEAD",
         "git range-diff --ext-diff main~1 main feature",
     ] {

@@ -855,6 +855,9 @@ fn worktree(args: &[Arg]) -> Behavior {
     let Some((command, rest)) = args.split_first() else {
         return fallback(args);
     };
+    if command.literal() == Some("list") {
+        return inspect(rest, WORKTREE_LIST);
+    }
     let parsed = git_parse(rest, REMOVE);
     let spelled = |path: &Arg| {
         path.literal().is_some_and(|path| {
@@ -864,7 +867,6 @@ fn worktree(args: &[Arg]) -> Behavior {
         })
     };
     match (command.literal(), parsed.operands().as_slice()) {
-        (Some("list"), _) => inspect(rest, WORKTREE_LIST),
         (Some("remove"), [path]) if !parsed.uncertain() && spelled(path) => {
             let path = (*path).clone();
             Behavior {
@@ -888,12 +890,16 @@ fn worktree(args: &[Arg]) -> Behavior {
 /// it, and with `-d` deletes it, which the fallback leaves unknown.
 fn symbolic_ref(args: &[Arg]) -> Behavior {
     let parsed = git_parse(args, SYMBOLIC_REF);
-    if parsed.uncertain() || parsed.operands().len() != 1 {
-        return read_with(args, SYMBOLIC_REF);
-    }
+    // An expansion may split into the two words that set the ref.
+    let reads =
+        !parsed.uncertain() && matches!(parsed.operands().as_slice(), [name] if name.is_one_word());
     Behavior {
         options: Reading::Known(vec![parsed]),
-        ..Behavior::complete()
+        ..if reads {
+            Behavior::complete()
+        } else {
+            fallback(args)
+        }
     }
 }
 
@@ -2139,6 +2145,7 @@ static LOG: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         long("author", Takes::Value),
         long("committer", Takes::Value),
         long("grep", Takes::Value),
+        long("grep-reflog", Takes::Value),
         both('i', "regexp-ignore-case", Takes::Nothing),
         both('E', "extended-regexp", Takes::Nothing),
         both('F', "fixed-strings", Takes::Nothing),
@@ -2225,7 +2232,8 @@ static DIFF_TREE: LazyLock<Vec<Opt>> = LazyLock::new(|| {
 static RANGE_DIFF: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     let own = [
         long("creation-factor", Takes::Value),
-        long("no-dual-color", Takes::Nothing),
+        long("dual-color", Takes::Nothing),
+        long("notes", Takes::Optional),
         long("left-only", Takes::Nothing),
         long("right-only", Takes::Nothing),
     ];
