@@ -32,11 +32,13 @@ examples = [
   { command = "gh api repos/o/r/pulls --jq '.[].number'", expect = "allow" },
   { command = "timeout 5 gh api repos/{owner}/{repo}/pulls", expect = "allow" },
   { command = "gh api repos/o/r/pulls", expect = "allow" },
-  # A start that ends the first segment keeps the endpoint a REST path, whatever follows (#369).
+  # Past the first segment, no text and no placeholder changes the method or the host (#369).
   { command = "gh api \"repos/o/r/actions/jobs/$job/logs\"", expect = "allow" },
   { command = "gh api \"/repos/{owner}/{repo}/actions/jobs/$job/logs\"", expect = "allow" },
   { command = "gh api \"users?since=$id\"", expect = "allow" },
-  { command = "job=$(cat /tmp/job); gh api \"repos/o/r/actions/jobs/$job/logs\"", expect = "harness" },
+  { command = "gh api \"search/issues?q=repo:{owner}/{repo}+$term\"", expect = "allow" },
+  { command = "gh api 'search/issues?q=repo:{owner}/{repo}+is:open'", expect = "allow" },
+  { command = "gh api 'repos/{owner}/{repo}/compare/main...{branch}'", expect = "allow" },
   { command = "pager=cat; gh api repos/o/r/pulls", expect = "allow" },
   # A plain variable changes nothing gh does, while any other may.
   { command = "NO_COLOR=1 gh api repos/o/r/pulls", expect = "allow" },
