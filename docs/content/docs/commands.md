@@ -199,9 +199,9 @@ checkout's remotes, read as `git.checkout` is and unknown where it is:
 
 A clone in the same command gives the checkout it makes its source's repository: the one a
 github.com URL names, or the one a local repository's remotes name, read before the clone. That
-holds for a fresh path, with no option but those that pick what it fetches and how much it prints,
-such as `-q`, `-b` and `--depth`, only where the clone succeeded, and until a later step but a
-commit may change it. So `git clone -q /data/work /data/land && cd /data/land && git checkout -b land HEAD`
+holds for a fresh path, with no option but those that pick what it fetches, how it stores it and
+how much it prints, such as `-q`, `-b`, `--depth` and `--shared`, only where the clone succeeded,
+and until a later step but a commit may change it. So `git clone -q /data/work /data/land && cd /data/land && git checkout -b land HEAD`
 has it, and the same with `;` does not: after a failed clone the checkout runs where the shell is.
 After `set -e` the shell ends where the clone fails, so `;` there has it too.
 

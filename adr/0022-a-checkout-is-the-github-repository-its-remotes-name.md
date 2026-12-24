@@ -36,8 +36,8 @@ name.
   URL names, or the one a local repository's remotes name, read before the clone. This narrows G7
   for that one fact, at that one path, and only:
   - for a trusted git with no option before the subcommand, a clone with literal source and
-    destination and only options that pick what it fetches and how much it prints, so that the
-    new checkout's only remote is its source;
+    destination and only options that pick what it fetches, how a local clone stores it (#367)
+    and how much it prints, so that the new checkout's only remote is its source;
   - for a destination absent in the snapshot and after the steps before, since a clone into a
     directory that is there may fail and leave it as it was, and when no earlier step may have
     changed what git gives the clone, as a URL rewrite would, under ADR 23's conditions (#352);

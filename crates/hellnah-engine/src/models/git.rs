@@ -2918,7 +2918,7 @@ fn rewritten(state: &PushState) -> bool {
 }
 
 /// The options of `git clone` that leave the new checkout's remotes as its source's: those that
-/// pick what it fetches and checks out, and how much it prints.
+/// pick what it fetches and checks out, how a local clone stores it, and how much it prints.
 const CLONE: &[Opt] = &[
     both('q', "quiet", Takes::Nothing),
     both('v', "verbose", Takes::Nothing),
@@ -2933,6 +2933,9 @@ const CLONE: &[Opt] = &[
     long("no-single-branch", Takes::Nothing),
     long("no-tags", Takes::Nothing),
     long("filter", Takes::Value),
+    both('l', "local", Takes::Nothing),
+    both('s', "shared", Takes::Nothing),
+    long("no-hardlinks", Takes::Nothing),
 ];
 
 /// The options of `git init` that leave a new repository's config as git writes it; a template

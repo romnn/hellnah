@@ -3747,6 +3747,12 @@ fn checkouts_name_their_repository() -> Result<()> {
               { command = "git clone -q /data/work /data/work-land; cd /data/work-land; git checkout -q -b land 0f653fb4", expect = "ask" },
               { command = "git clone -q https://github.com/owner/helm-schema.git /data/new && cd /data/new && git checkout -q -b land HEAD", expect = "harness" },
               { command = "git clone -q /data/work /data/used; cd /data/used; git checkout -q -b land HEAD", expect = "ask" },
+              # How a local clone stores its objects leaves its source its only remote (#367).
+              { command = "git clone -q --shared /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
+              { command = "git clone -q -s /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
+              { command = "git clone -q --local /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
+              { command = "git clone -ql /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
+              { command = "git clone -q --no-hardlinks /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
               # Steps that change only files outside the source, the destination and the files
               # git reads settings from keep what the clone gives (#352).
               { command = "cp /tmp/a /tmp/b && git clone -q /data/work /data/new && cd /data/new && git checkout -q -b land 0f653fb4", expect = "harness" },
@@ -3786,7 +3792,7 @@ fn checkouts_name_their_repository() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(31));
+    expect_that!(corpus.cases().len(), eq(36));
     Ok(())
 }
 
