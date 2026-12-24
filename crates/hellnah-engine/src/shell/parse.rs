@@ -61,9 +61,9 @@ pub(crate) fn openers(code: &str) -> usize {
     characters + operators + keywords
 }
 
-/// Returns the [`openers`] in code outside its here-document bodies and the single-quoted parts
-/// of its words, which the parser keeps as text, as brush's tokenizer finds them, or in all of
-/// it when the tokenizer rejects it.
+/// Returns the [`openers`] in code outside its here-document bodies and the quoted parts of its
+/// words, which the parser keeps as text, as brush's tokenizer finds them, or in all of it when
+/// the tokenizer rejects it.
 ///
 /// Only code over the bound is tokenized; the walk checks again any part of a body it parses.
 fn structural_openers(code: &str, options: &ParserOptions) -> usize {
@@ -96,7 +96,7 @@ fn structural_openers(code: &str, options: &ParserOptions) -> usize {
                 return all;
             };
             texts.extend(
-                single_quoted(word)
+                quoted(word)
                     .into_iter()
                     .map(|(from, to)| (start + from, start + to)),
             );
@@ -118,32 +118,37 @@ fn structural_openers(code: &str, options: &ParserOptions) -> usize {
     openers(&outside)
 }
 
-/// Returns the byte ranges of a word's single-quoted parts, quotes included, which the shell
-/// reads as text. It stops at the first expansion that may hold quotes of its own, `$(`, `${`,
-/// a backtick or a `$'` string, so that the rest of the word counts.
-fn single_quoted(word: &str) -> Vec<(usize, usize)> {
+/// Returns the byte ranges of a word's quoted parts, quotes included, which the shell reads as
+/// text. It reads the word only up to its first `$` or backtick, before which brush's tokenizer
+/// and the shell agree on every quote, so that the rest of the word counts.
+fn quoted(word: &str) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
-    let mut characters = word.char_indices().peekable();
-    let mut double = false;
+    let mut characters = word.char_indices();
     while let Some((index, character)) = characters.next() {
         match character {
+            '$' | '`' => break,
             '\\' => {
                 characters.next();
             }
-            '`' => break,
-            '$' if characters
-                .peek()
-                .is_some_and(|&(_, next)| matches!(next, '(' | '{' | '\'')) =>
-            {
-                break;
-            }
-            '"' => double = !double,
-            '\'' if !double => {
+            '\'' => {
                 let end = characters
                     .find(|&(_, next)| next == '\'')
                     .map_or(word.len(), |(end, _)| end + 1);
                 ranges.push((index, end));
             }
+            '"' => loop {
+                match characters.next() {
+                    Some((_, '\\')) => {
+                        characters.next();
+                    }
+                    Some((end, '"')) => {
+                        ranges.push((index, end + 1));
+                        break;
+                    }
+                    Some((_, '$' | '`')) | None => return ranges,
+                    Some(_) => {}
+                }
+            },
             _ => {}
         }
     }
@@ -296,11 +301,23 @@ mod tests {
         assert!(parse(&keywords, &Dialect::Bash).is_none());
         let quoted = "( echo ')' ".repeat(70);
         assert!(parse(&quoted, &Dialect::Bash).is_none());
-        // Single-quoted text nests nothing, but an expansion in double quotes may.
-        let message = format!("git commit -m '{}'", "(x) ".repeat(70));
-        assert!(parse(&message, &Dialect::Bash).is_some());
-        let substitutions = format!(r#"echo "{}x{}""#, "$(echo ".repeat(70), ")".repeat(70));
-        assert!(parse(&substitutions, &Dialect::Bash).is_none());
+        // Quoted text nests nothing, but an expansion in double quotes may, and so may what
+        // follows a `$` that opens one after a line continuation.
+        let nested = format!("$(( {}1{} ))", "(".repeat(70), ")".repeat(70));
+        for (code, parses) in [
+            (format!("git commit -m '{}'", "(x) ".repeat(70)), true),
+            (format!(r#"git commit -m "{}""#, "(x) ".repeat(70)), true),
+            (format!(r#"echo "{nested}""#), false),
+            (format!(r#"echo "$['"']"{nested}"#), false),
+            (
+                indoc::formatdoc! {r#"
+                echo "$\
+                (echo '"')"{nested}"#},
+                false,
+            ),
+        ] {
+            assert_eq!(parse(&code, &Dialect::Bash).is_some(), parses, "{code}");
+        }
         // A line continuation inside a keyword, which only escapes show.
         // ast-grep-ignore: rust-multiline-string-needs-indoc
         let continued = "i\\\nf true; then ".repeat(70);
