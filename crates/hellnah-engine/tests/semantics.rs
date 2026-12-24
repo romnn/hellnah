@@ -2863,6 +2863,12 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
             Ask,
             true,
         ),
+        // `--delete` names remote refs, not sources.
+        (
+            "git fetch -q origin main && git push origin --delete refs/heads/stale",
+            Ask,
+            true,
+        ),
         // A fetch or a push may add or move a tag or a remote-tracking ref a source names.
         ("git fetch -q origin main && git push origin v1", Ask, false),
         (
@@ -2885,6 +2891,19 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
             Ask,
             false,
         ),
+        (
+            "git fetch --prune origin main && git push origin feat",
+            Ask,
+            false,
+        ),
+        // A push that deletes removes the remote-tracking ref too, which a remote's `HEAD` may
+        // name.
+        (
+            "git push origin --delete old && git push origin feat",
+            Ask,
+            false,
+        ),
+        ("git push origin :old && git push origin feat", Ask, false),
         (
             "git fetch origin main:refs/remotes/origin/main && git push",
             Ask,
@@ -2912,8 +2931,9 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
             verdict.reasons
         );
     }
-    // A name that is a branch and a tag is no source git pushes, but a fetch that prunes the
-    // tag makes it the branch, which a forcing mapping then pushes.
+    // A name that is a branch and a tag is no source git pushes, but a change that removes the
+    // tag makes it the branch, which a forcing mapping then pushes, so such a source is unknown
+    // after any change to the refs.
     let ambiguous = Policy::parse(indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
@@ -2930,17 +2950,22 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
         when = "git.force"
         then = "ask"
     "#})?;
-    for (command, expected) in [
-        ("git push origin v2.4", Defer),
+    for (command, expected, settled) in [
+        ("git push origin v2.4", Defer, true),
         (
-            "git fetch -q --prune-tags origin main && git push origin v2.4",
+            "git fetch -q origin main && git push origin v2.4",
             Ask,
+            false,
         ),
     ] {
         let verdict = ambiguous.decide_example(command);
+        let unsettled = verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.text.starts_with("could not rule out: "));
         expect_that!(
-            outcome(&verdict),
-            eq(expected),
+            (outcome(&verdict), !unsettled),
+            eq((expected, settled)),
             "for {command:?}: {:?}",
             verdict.reasons
         );

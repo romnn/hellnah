@@ -738,7 +738,7 @@ const FETCH: &[Opt] = &[
 
 /// `git fetch`, which reads the repository its first operand names, which may be a path or a
 /// bundle as well as a remote, and changes no remote with only [`FETCH`]'s options; any other may
-/// name a program it runs. A fetch of named refs only adds and moves refs.
+/// name a program it runs. A fetch of named refs that prunes nothing only adds and moves refs.
 fn fetch(args: &[Arg]) -> Behavior {
     let Some(mut behavior) = local(args, FETCH) else {
         return super::unread(args);
@@ -751,14 +751,23 @@ fn fetch(args: &[Arg]) -> Behavior {
         .as_ref()
         .and_then(|operands| operands.first().map(|&word| local_source(word)));
     // Named refs without a destination go where the remote's mapping puts them, and a fetch of
-    // them leaves the refs it does not fetch, a remote's `HEAD` among them, as they are.
+    // them that prunes nothing leaves the refs it does not fetch, a remote's `HEAD` among them,
+    // as they are.
     let refspecs = operands.as_ref().and_then(|operands| operands.get(1..));
-    if refspecs.is_some_and(|refspecs| {
-        !refspecs.is_empty()
-            && refspecs
-                .iter()
-                .all(|refspec| refspec.literal().is_some_and(|text| !text.contains(':')))
-    }) {
+    let prunes = match &behavior.options {
+        Reading::Known(readings) => readings
+            .iter()
+            .any(|parsed| parsed.has("prune") || parsed.has("prune-tags")),
+        _ => true,
+    };
+    if !prunes
+        && refspecs.is_some_and(|refspecs| {
+            !refspecs.is_empty()
+                && refspecs
+                    .iter()
+                    .all(|refspec| refspec.literal().is_some_and(|text| !text.contains(':')))
+        })
+    {
         behavior.repository_change = Some(RepositoryChange::Tracking);
     }
     // git reads a relative source from the top of the worktree, which the walk knows.
@@ -774,12 +783,27 @@ fn fetch(args: &[Arg]) -> Behavior {
 }
 
 /// `git push`, which changes the remote-tracking refs of what it pushes, and sets an upstream
-/// with `--set-upstream`, or with `push.autoSetupRemote` where it names no refspec.
+/// with `--set-upstream`, or with `push.autoSetupRemote` where it names no refspec. One that
+/// names its refspecs, sets no upstream and deletes nothing only adds and moves refs.
 fn push(args: &[Arg]) -> Behavior {
     let behavior = read_with(args, PUSH);
+    // One that deletes removes the remote-tracking refs of what it deletes too.
+    let deletes = |parsed: &Parsed| {
+        ["delete", "prune", "mirror"]
+            .iter()
+            .any(|option| parsed.has(option))
+            || parsed.operands().iter().skip(1).any(|refspec| {
+                refspec
+                    .literal()
+                    .is_none_or(|text| text.trim_start_matches('+').starts_with(':'))
+            })
+    };
     let tracking = match &behavior.options {
         Reading::Known(readings) => readings.iter().all(|parsed| {
-            !parsed.uncertain() && !parsed.has("set-upstream") && parsed.operands().len() > 1
+            !parsed.uncertain()
+                && !parsed.has("set-upstream")
+                && parsed.operands().len() > 1
+                && !deletes(parsed)
         }),
         _ => false,
     };
@@ -2563,6 +2587,10 @@ pub(crate) struct Push {
 
 /// Returns the sources a push's refspecs name, which the repository must resolve.
 pub(crate) fn push_sources(parsed: &Parsed) -> Vec<String> {
+    // `--delete` takes its words for the remote refs it deletes.
+    if parsed.has("delete") {
+        return Vec::new();
+    }
     let operands = parsed.operands();
     operands
         .get(1..)

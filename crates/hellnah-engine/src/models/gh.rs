@@ -486,21 +486,11 @@ fn named_repository(named: &str, host: Option<&str>) -> Option<String> {
 
 /// Returns whether a command changes something on GitHub, as merging a pull request does.
 fn changes_github(words: &[&str]) -> bool {
-    matches!(
-        words,
-        [
-            "pr",
-            "merge" | "create" | "close" | "reopen" | "comment" | "edit" | "review" | "ready",
-            ..
-        ] | [
-            "issue",
-            "create" | "close" | "reopen" | "comment" | "edit",
-            ..
-        ] | ["workflow", "run", ..]
-            | ["run", "rerun" | "cancel", ..]
-            | ["discussion", "create" | "edit" | "comment", ..]
-            | ["agent-task", "create", ..]
-    )
+    only_on_github(words)
+        || matches!(
+            words,
+            ["pr", "merge" | "create" | "close", ..] | ["agent-task", "create", ..]
+        )
 }
 
 /// Returns whether a command changes nothing of the checkout it runs in, only GitHub, as
@@ -510,7 +500,7 @@ fn changes_github(words: &[&str]) -> bool {
 fn only_on_github(words: &[&str]) -> bool {
     matches!(
         words,
-        ["pr", "edit" | "ready" | "comment" | "review", ..]
+        ["pr", "edit" | "ready" | "comment" | "review" | "reopen", ..]
             | [
                 "issue",
                 "create"
@@ -526,6 +516,9 @@ fn only_on_github(words: &[&str]) -> bool {
                     | "delete",
                 ..
             ]
+            | ["workflow", "run", ..]
+            | ["run", "rerun" | "cancel", ..]
+            | ["discussion", "create" | "edit" | "comment", ..]
     )
 }
 
