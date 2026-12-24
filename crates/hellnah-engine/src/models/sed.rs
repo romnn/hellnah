@@ -12,7 +12,7 @@
 
 use super::files::{HELP, VERSION, gnu, informational};
 use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, Invocation, literal};
+use super::{Behavior, Child, Invocation, fallback, literal, opaque};
 use crate::execution::{Arg, EffectKind, Recursion};
 use crate::truth::Truth;
 
@@ -58,7 +58,7 @@ const BSD: &[Opt] = &[
 /// BSD way too, whose options end at the first operand.
 fn sed(args: &[Arg], bsd: bool) -> Behavior {
     let gnu_parse = gnu(args, GNU);
-    let mut behavior = reading(gnu_parse.as_ref(), false);
+    let mut behavior = reading(args, gnu_parse.as_ref(), false);
     let mut readings = gnu_parse.map(|gnu| vec![gnu]);
     // BSD sed rejects an argv with a long option where an option stands, and then does nothing.
     if let Some(bsd_parse) = bsd
@@ -66,7 +66,7 @@ fn sed(args: &[Arg], bsd: bool) -> Behavior {
         .filter(|parsed| !parsed.rejected())
     {
         let certain = (!bsd_parse.uncertain()).then_some(bsd_parse);
-        let bsd = reading(certain.as_ref(), true);
+        let bsd = reading(args, certain.as_ref(), true);
         behavior.effects.extend(bsd.effects);
         behavior.children.extend(bsd.children);
         behavior.other_changes = behavior.other_changes.or(bsd.other_changes);
@@ -93,9 +93,9 @@ fn bsd_parse(args: &[Arg]) -> Parsed {
 
 /// What `sed` does under one parse of its options, BSD's when `bsd` is set, where `None` is a
 /// parse that failed.
-fn reading(parsed: Option<&Parsed>, bsd: bool) -> Behavior {
+fn reading(args: &[Arg], parsed: Option<&Parsed>, bsd: bool) -> Behavior {
     let Some(parsed) = parsed else {
-        return opaque();
+        return opaque(args, "a sed option the model does not read");
     };
     if informational(parsed) {
         return Behavior::nothing();
@@ -135,6 +135,7 @@ fn reading(parsed: Option<&Parsed>, bsd: bool) -> Behavior {
         behavior.children.push(Child::Opaque(
             "a sed script that is not literal, or uses a command the model does not read",
         ));
+        behavior.effects.extend(fallback(args).effects);
         return behavior;
     };
     let reads: Vec<Arg> = script.reads.iter().map(|path| literal(path)).collect();
@@ -156,13 +157,6 @@ fn backup(file: &Arg, suffix: &Arg) -> Arg {
             literal(&format!("{file}{suffix}"))
         }
         _ => Arg::unknown(),
-    }
-}
-
-fn opaque() -> Behavior {
-    Behavior {
-        children: vec![Child::Opaque("a sed option the model does not read")],
-        ..Behavior::nothing()
     }
 }
 
@@ -509,9 +503,10 @@ mod tests {
     #[test]
     fn bsd_reads_in_place_edits() {
         let written = |args: &[&str]| -> Vec<String> {
-            let parsed = bsd_parse(&words(args));
+            let args = words(args);
+            let parsed = bsd_parse(&args);
             assert!(!parsed.uncertain(), "{args:?}");
-            reading(Some(&parsed), true)
+            reading(&args, Some(&parsed), true)
                 .effects
                 .iter()
                 .filter(|effect| effect.kind == EffectKind::Write)

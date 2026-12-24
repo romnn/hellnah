@@ -14,7 +14,7 @@ use std::str::Chars;
 
 use super::files::{HELP, VERSION, informational};
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, fallback, fallback_tree};
+use super::{Behavior, fallback, fallback_tree};
 use crate::execution::{Arg, EffectKind, Recursion};
 
 /// Returns the behavior of a reading program, or `None` when the name is not one.
@@ -616,8 +616,5 @@ fn skip_bracket(characters: &mut Peekable<Chars<'_>>) -> Option<()> {
 }
 
 fn opaque_awk(args: &[Arg]) -> Behavior {
-    Behavior {
-        children: vec![Child::Opaque("an awk program that may run commands")],
-        ..fallback(args)
-    }
+    super::opaque(args, "an awk program that may run commands")
 }

@@ -1,0 +1,45 @@
+# 35. An opaque child changes only what its program's words name
+
+**Status:** accepted · **Date:** 2026-12-24
+
+## Context
+
+A program hellnah has no model of, such as `cargo test`, changes the paths its words name, and
+what else it does is its own (ADR 20, X1), so a later push keeps its facts. A program hellnah does
+have a model of, but whose call the model does not read in full, such as `node --test` or
+`mise exec -- cargo test`, made every path unknown instead, so knowing more about a program
+answered worse: an ordinary push after its tests asked (#404). ADR 31 had mended this for the code
+an interpreter's words write out, with a kind of child of its own.
+
+What a shell runs in itself, as `eval "$x"` does, may change its directory, `PATH`, functions and
+variables. A child process changes none of these.
+
+## Decision
+
+- Code the walk does not read that runs in a process of its own keeps the call from an allow, and
+  changes for the later steps only the paths its program's words name. A model that gives up on a
+  call gives its words the fallback's effects, as a program without a model has.
+- Every path is unknown after such a child where what it runs may be text the command makes: where
+  a word is unknown, its standard input is another command's output, or a variable it gets is.
+- An interpreter's code written out in the command is one such child, and its text names no path.
+- Code the shell itself runs and the walk does not read still leaves everything unknown.
+
+## What this amends
+
+- **ADR 20, G4.** Every path is unknown after words hellnah cannot read only where they, or the
+  code they stand for, are text of unknown content.
+- **ADR 31** is superseded: its rule holds for every opaque child, whatever options the interpreter
+  reads before or after the code.
+
+## Consequences
+
+- `node --test && git push`, `python3 -m pytest && git push` and `mise exec -- cargo test && git
+  push` keep the push's facts, so a force push after them is still denied.
+- `python3 -c "$x"`, `sh -c "$x"`, `curl … | python3 -` and `eval "$x"` still leave every later path
+  unknown.
+- A program that moves a branch without a git or gh call in the words hellnah reads, as a
+  `node release.js` may, leaves the push's facts as they were, as `cargo test` does (X1).
+
+## References
+
+- #404, #358; ADR 20, ADR 29, ADR 31

@@ -162,6 +162,12 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         state.passes_made_text(&self.context.exported, self.plain_variables())
     }
 
+    /// Returns whether the programs a state starts may run text the command makes: what they get
+    /// of it, or an environment that code the walk could not read, or a wrapper, left unknown.
+    pub(super) fn may_pass_code(&self, state: &State) -> bool {
+        state.clobbered() || self.passes_made_text(state)
+    }
+
     /// Returns whether the programs a state starts may get another environment than the shell
     /// started with, beyond the variables the policy calls plain.
     pub(super) fn environment_changed(&self, state: &State) -> bool {
@@ -241,15 +247,21 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         self.emit(state, &Execution::Run(Box::new(run)));
     }
 
-    /// Records an opaque execution in a child process, which may have changed any file but not
-    /// this shell.
-    pub(super) fn opaque_child(&mut self, state: &mut State, reason: &str) {
+    /// Records an opaque execution in a child process, which changes nothing in this shell, and of
+    /// the files only what its program's words name.
+    pub(super) fn unread_child(&mut self, state: &State, reason: &str) {
         self.emit(
             state,
             &Execution::Opaque {
                 reason: reason.to_owned(),
             },
         );
+    }
+
+    /// Records an opaque execution in a child process whose code or words the walk does not know,
+    /// which may have changed any file but not this shell.
+    pub(super) fn opaque_child(&mut self, state: &mut State, reason: &str) {
+        self.unread_child(state, reason);
         state.changes.record_everything();
     }
 

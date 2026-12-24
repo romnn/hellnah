@@ -1,6 +1,6 @@
 # 31. An interpreter's written code changes only what its words name
 
-**Status:** accepted · **Date:** 2026-12-24
+**Status:** superseded by [ADR 35](0035-an-opaque-child-changes-only-what-its-words-name.md) · **Date:** 2026-12-24
 
 ## Context
 

@@ -35,3 +35,4 @@
 | [31](0031-an-interpreters-written-code-changes-only-what-its-words-name.md) | An interpreter's written code changes only what its words name |
 | [32](0032-a-fetch-a-push-and-github-calls-keep-a-pushs-facts.md) | A fetch, a push and GitHub calls keep a push's facts |
 | [33](0033-an-access-rule-may-read-which-command-makes-the-change.md) | An access rule may read which command makes the change |
+| [35](0035-an-opaque-child-changes-only-what-its-words-name.md) | An opaque child changes only what its program's words name |

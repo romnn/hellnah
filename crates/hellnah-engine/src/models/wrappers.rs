@@ -106,8 +106,11 @@ fn informational(parsed: &Parsed) -> bool {
     parsed.has("help") || parsed.has("version")
 }
 
-fn opaque(reason: &'static str) -> Behavior {
-    Behavior::wrapper(vec![Child::Opaque(reason)])
+fn opaque(args: &[Arg], reason: &'static str) -> Behavior {
+    Behavior {
+        transparent: true,
+        ..super::opaque(args, reason)
+    }
 }
 
 /// Returns the operands, which are the command and its arguments.
@@ -163,7 +166,7 @@ fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
         both('h', "help", Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("uv run options the model does not read");
+        return opaque(args, "uv run options the model does not read");
     };
     if parsed.has("help") {
         return Behavior::nothing();
@@ -175,7 +178,7 @@ fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
     if first.literal().is_some_and(|word| word.contains("://")) {
         return Behavior {
             facts: vec![(super::DYNAMIC_CODE, Truth::Yes)],
-            ..opaque("uv run downloads a script and runs it")
+            ..opaque(args, "uv run downloads a script and runs it")
         };
     }
     if parsed.has("module") {
@@ -233,7 +236,7 @@ fn timeout(args: &[Arg], stdin: &Stream) -> Behavior {
         return run(command.to_vec(), stdin);
     }
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("timeout options the model does not read");
+        return opaque(args, "timeout options the model does not read");
     };
     if informational(&parsed) {
         return Behavior::nothing();
@@ -259,7 +262,7 @@ fn nice(args: &[Arg], stdin: &Stream) -> Behavior {
         _ => args,
     };
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("nice options the model does not read");
+        return opaque(args, "nice options the model does not read");
     };
     if informational(&parsed) {
         return Behavior::nothing();
@@ -292,7 +295,7 @@ fn chrt(args: &[Arg], stdin: &Stream) -> Behavior {
         both('V', "version", Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("chrt options the model does not read");
+        return opaque(args, "chrt options the model does not read");
     };
     let words = command(&parsed);
     if informational(&parsed) {
@@ -315,7 +318,7 @@ fn chrt(args: &[Arg], stdin: &Stream) -> Behavior {
                 run(rest.to_vec(), stdin)
             }
             Some(_) => run(words, stdin),
-            None => opaque("chrt's first word may be a priority or the command"),
+            None => opaque(args, "chrt's first word may be a priority or the command"),
         },
         None => Behavior::nothing(),
     }
@@ -332,7 +335,7 @@ fn taskset(args: &[Arg], stdin: &Stream) -> Behavior {
         both('V', "version", Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("taskset options the model does not read");
+        return opaque(args, "taskset options the model does not read");
     };
     let words = command(&parsed);
     if informational(&parsed) {
@@ -359,7 +362,7 @@ fn ionice(args: &[Arg], stdin: &Stream) -> Behavior {
         both('V', "version", Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("ionice options the model does not read");
+        return opaque(args, "ionice options the model does not read");
     };
     if informational(&parsed) {
         return Behavior::nothing();
@@ -404,7 +407,7 @@ fn prlimit(args: &[Arg], stdin: &Stream) -> Behavior {
         both('V', "version", Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("prlimit options the model does not read");
+        return opaque(args, "prlimit options the model does not read");
     };
     if informational(&parsed) {
         return Behavior::nothing();
@@ -430,7 +433,7 @@ fn choom(args: &[Arg], stdin: &Stream) -> Behavior {
         both('V', "version", Takes::Nothing),
     ];
     let Some(parsed) = permuted_options(args, OPTIONS) else {
-        return opaque("choom options the model does not read");
+        return opaque(args, "choom options the model does not read");
     };
     if informational(&parsed) {
         return Behavior::nothing();
@@ -474,7 +477,7 @@ fn setarch(args: &[Arg], stdin: &Stream) -> Behavior {
         both('V', "version", Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("setarch options the model does not read");
+        return opaque(args, "setarch options the model does not read");
     };
     let words = command(&parsed);
     if informational(&parsed) {
@@ -484,7 +487,7 @@ fn setarch(args: &[Arg], stdin: &Stream) -> Behavior {
         return Behavior::complete();
     }
     if words.is_empty() {
-        return opaque("setarch without a program runs a shell");
+        return opaque(args, "setarch without a program runs a shell");
     }
     run(words, stdin)
 }
@@ -505,7 +508,7 @@ fn systemd_inhibit(args: &[Arg], stdin: &Stream) -> Behavior {
         VERSION,
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("systemd-inhibit options the model does not read");
+        return opaque(args, "systemd-inhibit options the model does not read");
     };
     let words = command(&parsed);
     if parsed.has("list") {
@@ -553,7 +556,7 @@ fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         return None;
     };
     let Some(parsed) = wrapper_options(rest, STAT) else {
-        return Some(opaque("perf options the model does not read"));
+        return Some(opaque(args, "perf options the model does not read"));
     };
     if informational(&parsed) {
         return Some(Behavior::nothing());
@@ -624,7 +627,7 @@ fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         return None;
     };
     let Some(parsed) = permuted_options(rest, EXEC) else {
-        return Some(opaque("mise exec options the model does not read"));
+        return Some(opaque(args, "mise exec options the model does not read"));
     };
     if informational(&parsed) {
         return Some(Behavior::nothing());
@@ -660,7 +663,7 @@ fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
 /// `nohup COMMAND`, which writes the command's output to `nohup.out` when that is a terminal.
 fn nohup(args: &[Arg], stdin: &Stream) -> Behavior {
     let Some(parsed) = wrapper_options(args, &[HELP, VERSION]) else {
-        return opaque("nohup options the model does not read");
+        return opaque(args, "nohup options the model does not read");
     };
     let words = command(&parsed);
     if informational(&parsed) || words.is_empty() {
@@ -689,7 +692,7 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         VERSION,
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("env options the model does not read");
+        return opaque(args, "env options the model does not read");
     };
     if informational(&parsed) {
         return Behavior::nothing();
@@ -705,7 +708,7 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         .count();
     let words = words.get(assignments..).unwrap_or_default();
     if words.first().is_some_and(|word| word.literal().is_none()) {
-        return opaque("env runs a command whose name is not literal");
+        return opaque(args, "env runs a command whose name is not literal");
     }
     if words.is_empty() {
         return Behavior::nothing();
@@ -765,7 +768,7 @@ fn sudo(args: &[Arg], stdin: &Stream) -> Behavior {
         both('h', "help", Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("sudo options the model does not read");
+        return opaque(args, "sudo options the model does not read");
     };
     let words = command(&parsed);
     if parsed.has("edit") {
@@ -810,7 +813,7 @@ fn stdbuf(args: &[Arg], stdin: &Stream) -> Behavior {
         VERSION,
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("stdbuf options the model does not read");
+        return opaque(args, "stdbuf options the model does not read");
     };
     if informational(&parsed) {
         return Behavior::nothing();
@@ -838,7 +841,7 @@ fn watch(args: &[Arg]) -> Behavior {
         both('v', "version", Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("watch options the model does not read");
+        return opaque(args, "watch options the model does not read");
     };
     let words = command(&parsed);
     if informational(&parsed) || words.is_empty() {
@@ -873,7 +876,7 @@ fn time(args: &[Arg], stdin: &Stream) -> Behavior {
         both('V', "version", Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("time options the model does not read");
+        return opaque(args, "time options the model does not read");
     };
     if informational(&parsed) {
         return Behavior::nothing();
@@ -906,7 +909,7 @@ fn strace(args: &[Arg], stdin: &Stream) -> Behavior {
         short('V', Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("strace options the model does not read");
+        return opaque(args, "strace options the model does not read");
     };
     if parsed.has("h") || parsed.has("V") {
         return Behavior::nothing();
@@ -919,7 +922,7 @@ fn strace(args: &[Arg], stdin: &Stream) -> Behavior {
         .count()
         > 1;
     if per_process && !parsed.values("o").is_empty() {
-        return opaque("strace -ff writes files whose names hold process ids");
+        return opaque(args, "strace -ff writes files whose names hold process ids");
     }
     let words = command(&parsed);
     let traces_only = parsed.values("e").iter().all(|expression| {
@@ -938,7 +941,10 @@ fn strace(args: &[Arg], stdin: &Stream) -> Behavior {
             .is_none_or(|text| text.starts_with(['|', '!']))
     });
     if !traces_only || pipes {
-        return opaque("strace runs the command differently or pipes its trace to a program");
+        return opaque(
+            args,
+            "strace runs the command differently or pipes its trace to a program",
+        );
     }
     run(words, stdin).on_each(EffectKind::Write, outputs, Recursion::No)
 }
@@ -956,7 +962,7 @@ fn setsid(args: &[Arg], stdin: &Stream) -> Behavior {
         both('V', "version", Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("setsid options the model does not read");
+        return opaque(args, "setsid options the model does not read");
     };
     if informational(&parsed) {
         return Behavior::nothing();
@@ -985,7 +991,7 @@ fn flock(args: &[Arg], stdin: &Stream) -> Behavior {
         both('V', "version", Takes::Nothing),
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("flock options the model does not read");
+        return opaque(args, "flock options the model does not read");
     };
     if informational(&parsed) {
         return Behavior::nothing();
@@ -1006,7 +1012,7 @@ fn flock(args: &[Arg], stdin: &Stream) -> Behavior {
             return Behavior::nothing();
         }
         (Some("-c" | "--command") | None, _) => {
-            return opaque("flock may run words the model cannot place as code");
+            return opaque(args, "flock may run words the model cannot place as code");
         }
         (Some(_), _) => run(rest.to_vec(), stdin),
     };
@@ -1037,7 +1043,7 @@ fn systemd_run(args: &[Arg]) -> Behavior {
         VERSION,
     ];
     let Some(parsed) = wrapper_options(args, OPTIONS) else {
-        return opaque("systemd-run options the model does not read");
+        return opaque(args, "systemd-run options the model does not read");
     };
     let words = command(&parsed);
     if informational(&parsed) || words.is_empty() {
@@ -1076,14 +1082,14 @@ fn screen(args: &[Arg]) -> Behavior {
     let words = match args {
         [Arg::Literal(flag), rest @ ..] if flag == "-dm" => rest,
         [Arg::Literal(flag), name, rest @ ..] if flag == "-dmS" && name.is_one_word() => rest,
-        _ => return opaque("screen runs a command the model cannot place"),
+        _ => return opaque(args, "screen runs a command the model cannot place"),
     };
     match words {
         [Arg::Literal(first), second, ..] if !first.starts_with('-') && second.is_one_word() => {
             // The command's input is the session's terminal, and it runs detached.
             run(words.to_vec(), &Stream::Unknown)
         }
-        _ => opaque("screen runs a command the model cannot place"),
+        _ => opaque(args, "screen runs a command the model cannot place"),
     }
 }
 
@@ -1114,7 +1120,7 @@ fn script(args: &[Arg]) -> Behavior {
         },
     );
     if parsed.uncertain() || parsed.ended_options() {
-        return opaque("script options the model does not read");
+        return opaque(args, "script options the model does not read");
     }
     if informational(&parsed) {
         return Behavior::nothing();
@@ -1122,7 +1128,10 @@ fn script(args: &[Arg]) -> Behavior {
     let operands = parsed.operands();
     let codes = parsed.values("command");
     let (Some(word), [] | [_]) = (codes.last(), operands.as_slice()) else {
-        return opaque("script runs an interactive shell or words the model does not read");
+        return opaque(
+            args,
+            "script runs an interactive shell or words the model does not read",
+        );
     };
     let typescript = literal("typescript");
     let file = operands.first().copied().unwrap_or(&typescript);
@@ -1168,7 +1177,7 @@ fn micromux(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
     ];
     // A word the model cannot place may name `exec`.
     let Some(global) = wrapper_options(args, GLOBAL) else {
-        return Some(opaque("micromux options the model does not read"));
+        return Some(opaque(args, "micromux options the model does not read"));
     };
     let words = command(&global);
     let (Some("exec"), [_, rest @ ..]) = (words.first().and_then(Arg::literal), words.as_slice())
@@ -1179,7 +1188,10 @@ fn micromux(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         return None;
     }
     let Some(parsed) = wrapper_options(rest, EXEC) else {
-        return Some(opaque("micromux exec options the model does not read"));
+        return Some(opaque(
+            args,
+            "micromux exec options the model does not read",
+        ));
     };
     let words = command(&parsed);
     if parsed.has("help") || words.is_empty() {

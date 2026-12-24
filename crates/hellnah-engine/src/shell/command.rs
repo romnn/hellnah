@@ -919,9 +919,8 @@ impl Walker<'_, '_> {
         // A model describes the program it is named after, which only a trusted file is, so
         // another file may run as code the text the command makes.
         let vouched = self.trusted(&identity);
-        if (!vouched && models::gets_made_text(args, stdin))
-            || (!builtin && self.passes_made_text(&state))
-        {
+        let gets_made_text = models::gets_made_text(args, stdin);
+        if (!vouched && gets_made_text) || (!builtin && self.may_pass_code(&state)) {
             may_run_made_text(&mut facts);
         }
         // A variable set for the program alone may change what it does.
@@ -996,14 +995,14 @@ impl Walker<'_, '_> {
         // A variable set for a program also reaches the programs it starts, which the walk
         // reads without it.
         let reaches_children = !unplain.is_empty() && !behavior.children.is_empty();
+        let mut children = behavior.children;
         // A builtin runs in the shell, which no environment variable redirects.
         if !builtin && (shell_reads_one || reaches_children || self.environment_changed(&state)) {
-            self.opaque_child(
-                &mut state,
-                "the command sets environment variables, which can change what a program runs",
-            );
+            let reason =
+                "the command sets environment variables, which can change what a program runs";
+            children.insert(0, Child::Opaque(reason));
         }
-        self.run_children(&mut state, behavior.children, &unplain);
+        self.run_children(&mut state, children, &unplain, gets_made_text);
         let stdout = printed(behavior.stdout, vouched && plain);
         ProgramRun::new(state, stdout, &made, known)
     }
@@ -1476,27 +1475,25 @@ impl Walker<'_, '_> {
         state: &mut State,
         children: Vec<Child>,
         assigned: &[(String, Value)],
+        gets_made_text: bool,
     ) {
         let made = assigned
             .iter()
             .any(|(_, value)| matches!(value, Value::Unknown | Value::Integer));
         for child in children {
-            self.run_child(state, child, made);
+            self.run_child(state, child, made, gets_made_text);
         }
     }
 
-    fn run_child(&mut self, state: &mut State, child: Child, made: bool) {
+    fn run_child(&mut self, state: &mut State, child: Child, made: bool, gets_made_text: bool) {
+        // Code the walk does not read may be text the command makes, which may name any file.
+        let unknown_code = made || gets_made_text || self.passes_made_text(state);
         // A child inherits the environment and the descriptors, so whatever made text they may
         // carry.
-        let made = made || self.passes_made_text(state);
+        let made = made || self.may_pass_code(state);
         match child {
-            Child::Opaque(reason) => self.opaque_child(state, reason),
-            Child::Interpreted(reason) => self.emit(
-                state,
-                &Execution::Opaque {
-                    reason: reason.to_owned(),
-                },
-            ),
+            Child::Opaque(reason) if unknown_code => self.opaque_child(state, reason),
+            Child::Opaque(reason) => self.unread_child(state, reason),
             Child::Command { argv, stdin, spawn } => {
                 let Some((first, args)) = argv.split_first() else {
                     return;

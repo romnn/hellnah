@@ -273,7 +273,7 @@ impl State {
 
     /// Returns whether programs this shell starts may get text the command makes, which they
     /// may run as code: through a descriptor above 2 or the environment, as a value the walk
-    /// cannot read in a variable this shell exports, or after code it could not analyze ran.
+    /// cannot read in a variable this shell exports.
     /// A variable the policy calls plain carries no code, whatever its value.
     pub(crate) fn passes_made_text(
         &self,
@@ -284,8 +284,7 @@ impl State {
             (self.exported.contains(name) || exported.contains(name))
                 && !self.unexported.contains(name)
         };
-        self.clobbered
-            || self.made_input
+        self.made_input
             || self.vars.iter().any(|(name, value)| {
                 exports(name)
                     && matches!(value, Value::Unknown | Value::Integer)
