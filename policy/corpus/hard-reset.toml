@@ -6,7 +6,7 @@ workspace = "/w"
 home = "/h"
 path = "/usr/bin:/bin"
 fixture.paths = ["/w/.git/HEAD"]
-fixture.executables = ["/usr/bin/git", "/usr/bin/timeout"]
+fixture.executables = ["/usr/bin/git", "/usr/bin/timeout", "/usr/bin/chrt", "/usr/bin/taskset"]
 examples = [
   { command = "git reset --hard", expect = "ask" },
   # `$mode` may be `--hard`, so hellnah cannot tell, and asks.
@@ -27,6 +27,9 @@ examples = [
   { command = "git clean -n", expect = "harness" },
   { command = "git checkout -b feature", expect = "harness" },
   { command = "git status", expect = "harness" },
+  # Launchers that only change how the command is scheduled run it.
+  { command = "chrt -i 0 git reset --hard", expect = "ask" },
+  { command = "taskset -c 0 git reset --hard", expect = "ask" },
 ]
 
 # A checkout that switches to a branch or a commit keeps the changes git tracks, since it refuses

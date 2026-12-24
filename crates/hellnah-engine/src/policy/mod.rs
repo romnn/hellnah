@@ -1337,6 +1337,9 @@ mod tests {
     fn options_are_checked() {
         let error = |text: &str| Policy::parse(text).map(|_| ()).unwrap_err().to_string();
         assert!(Policy::parse(r#"options."docker  compose" = { "-f" = 1 }"#).is_ok());
+        // A model that reads some of a program's commands leaves the others to a table.
+        assert!(Policy::parse(r#"options."mise run" = { "-j" = 1 }"#).is_ok());
+        assert!(Policy::parse(r#"options."perf report" = { "-i" = 1 }"#).is_ok());
         assert!(error(r#"options.git = { "-C" = 1 }"#).contains("has a model"));
         assert!(error(r#"options.python3 = { "-m" = 1 }"#).contains("has a model"));
         assert!(error(r#"options."uv run" = { "--frozen" = 0 }"#).contains("has a model"));

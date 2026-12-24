@@ -4839,6 +4839,94 @@ fn wrappers_hide_nothing() -> Result<()> {
     ])
 }
 
+/// A launcher that only changes scheduling, limits or placement is transparent, one that does
+/// more needs an allow of its own, and a form that acts on a running process runs nothing and
+/// reads only where it shows what it finds (#370).
+#[gtest]
+fn scheduling_launchers_read_their_forms() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/notes.txt"]
+        executables = [
+          "/usr/bin/cat", "/usr/bin/nice", "/usr/bin/chrt", "/usr/bin/taskset",
+          "/usr/bin/ionice", "/usr/bin/prlimit", "/usr/bin/choom", "/usr/bin/setarch",
+          "/usr/bin/systemd-inhibit", "/usr/bin/perf", "/usr/bin/mise",
+        ]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("nice -n 19 cat notes.txt", Allow),
+            ("chrt -i 0 nice -n 19 cat notes.txt", Allow),
+            ("chrt -i 0 -- cat notes.txt", Allow),
+            ("taskset 03 ionice -c 3 cat notes.txt", Allow),
+            ("prlimit --nofile=64 cat notes.txt", Allow),
+            ("systemd-inhibit cat notes.txt", Defer),
+            ("perf stat -- cat notes.txt", Defer),
+            // An environment the model cannot read, or a shell, is opaque.
+            ("mise exec -- cat notes.txt", Unknown),
+            ("setarch x86_64", Unknown),
+            ("chrt -p 1234", Allow),
+            ("taskset -p 1234", Allow),
+            ("ionice -p 1234", Allow),
+            ("prlimit -p 1234", Allow),
+            ("choom -p 1234", Allow),
+            (r#"taskset -p -- "$pid""#, Allow),
+            ("prlimit -p 1234 --nofile", Allow),
+            ("ionice", Allow),
+            ("chrt -m", Allow),
+            ("systemd-inhibit --list", Allow),
+            ("setarch --show", Allow),
+            // An expansion may split into several words, the last of them a process id.
+            ("taskset -p -- $pids", Defer),
+            ("chrt -i -p 0 1234", Defer),
+            ("taskset -p 03 1234", Defer),
+            ("ionice -c 3 -p 1234", Defer),
+            ("prlimit -p 1234 --nofile=64", Defer),
+            ("choom -n 100 -p 1234", Defer),
+        ],
+    )
+}
+
+/// A model of some of a program's forms leaves the others as they are without one, so a policy
+/// that allows the program still allows them (#370).
+#[gtest]
+fn partial_models_leave_other_forms_alone() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/mise", "/usr/bin/perf", "/usr/bin/cargo"]
+
+        [[rule]]
+        command = ["mise", "perf"]
+        then = "allow"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("mise --version", Allow),
+            ("mise --silent run build", Allow),
+            ("mise --help exec -- cargo build", Allow),
+            ("perf record -o p.data -- cargo build", Allow),
+            ("perf stat -p 1234", Allow),
+            ("perf stat record -o p.data -- cargo build", Allow),
+            ("perf stat rep -i p.data", Allow),
+            ("mise exec -- cargo build", Unknown),
+            ("perf stat -- cargo build", Defer),
+        ],
+    )
+}
+
 /// Allow needs every execution allowed and nothing opaque; wrappers need no allow of their own.
 #[gtest]
 fn allow_needs_the_whole_call() -> Result<()> {
@@ -6452,7 +6540,10 @@ const LAUNCHERS: &str = indoc! {r#"
       "/usr/bin/git", "/usr/bin/sudo", "/usr/bin/cargo", "/usr/bin/rm", "/usr/bin/ls",
       "/usr/bin/cat", "/usr/bin/bash", "/usr/bin/nohup", "/usr/bin/timeout",
       "/usr/bin/setsid", "/usr/bin/flock", "/usr/bin/systemd-run", "/usr/bin/screen",
-      "/usr/bin/script", "/usr/bin/micromux", "/usr/bin/tmux",
+      "/usr/bin/script", "/usr/bin/micromux", "/usr/bin/tmux", "/usr/bin/chrt",
+      "/usr/bin/taskset", "/usr/bin/ionice", "/usr/bin/prlimit", "/usr/bin/choom",
+      "/usr/bin/setarch", "/usr/bin/linux64", "/usr/bin/systemd-inhibit", "/usr/bin/perf",
+      "/usr/bin/mise",
     ]
 
     [[rule]]
@@ -6681,6 +6772,24 @@ fn launchers_run_their_command() -> Result<()> {
         "micromux exec -- git clean -fd",
         "micromux -v exec --session x git clean -fd",
         "micromux --log-level debug exec -- git clean -fd",
+        // Launchers that change scheduling, limits or placement, and those that do more (#370)
+        "chrt -i 0 git clean -fd",
+        "chrt -i git clean -fd",
+        "taskset -c 0 git clean -fd",
+        "taskset -c 0 bash -c 'git clean -fd'",
+        "ionice -c 3 git clean -fd",
+        "prlimit --nofile=64 git clean -fd",
+        "choom -n 0 -- git clean -fd",
+        "setarch -R git clean -fd",
+        "setarch x86_64 -R git clean -fd",
+        "linux64 git clean -fd",
+        "systemd-inhibit git clean -fd",
+        "perf stat -- git clean -fd",
+        "mise exec -- git clean -fd",
+        "mise x node@24 -- git clean -fd",
+        "mise x -c 'git clean -fd'",
+        "mise -C /w x -- git clean -fd",
+        "mise --silent exec -- git clean -fd",
         // tmux's commands that start a pane or a job, by name, alias or prefix
         "tmux -L agent-x new-session -d 'git clean -fd'",
         "tmux -L agent-x new -d -s x -n w 'git clean -fd'",
@@ -6720,6 +6829,8 @@ fn launchers_run_their_command() -> Result<()> {
         ("tmux -L agent-x new-window 'sudo ls'", Ask),
         // flock creates its lock file, and script writes its typescript.
         ("flock /etc/l cargo build", Ask),
+        // perf stat writes only the last `-o`.
+        ("perf stat -o /etc/a.txt -o stats.txt -- cargo build", Defer),
         ("script -qc 'cargo build' /etc/log", Ask),
         // The code is also read as zsh, which may start in another directory, so a path rule
         // cannot rule it out.
