@@ -4580,8 +4580,25 @@ fn readers_change_nothing() -> Result<()> {
         ("awk '{print}' n=1 README.md", Allow),
         // `--check` reads the files a checksum list names.
         ("sha256sum -c sums.txt", Unknown),
+        // `>` compares outside `print`, `||` is an operator, and strings and regular
+        // expressions hold text (#375).
+        ("awk 'NR>5' README.md", Allow),
+        ("awk 'NR>=5 && NR<=9' README.md", Allow),
+        ("awk '$1 == 3 || $2 == 4' README.md", Allow),
+        ("awk '$2 ~ /a|b/' README.md", Allow),
+        (r#"awk '{ print "a > b" }' README.md"#, Allow),
+        ("awk '{ print ($1 > 3) }' README.md", Allow),
+        ("awk '{ n = $1 / 2; print n }' README.md", Allow),
         // An awk program that may run something or read another file is opaque, as is one
         // from a file.
+        (r#"awk '{ print > "out" }' README.md"#, Unknown),
+        (r#"awk '{ print | "sh" }' README.md"#, Unknown),
+        ("awk '{ print $1 > $2 }' README.md", Unknown),
+        (r#"awk '{ printf "%s", $1 >> "x" }' README.md"#, Unknown),
+        (r#"awk '{ printf("%s", $1) > "x" }' README.md"#, Unknown),
+        (r#"awk '"date" | getline d' README.md"#, Unknown),
+        (r#"awk 'BEGIN { system("ls") }' README.md"#, Unknown),
+        ("awk '{ x++ / 2 }' README.md", Unknown),
         ("awk '{system($0)}' README.md", Unknown),
         ("awk -v f=x '{ARGV[1] = f} 1' README.md", Unknown),
         ("awk -f prog.awk README.md", Unknown),

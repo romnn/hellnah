@@ -9,6 +9,9 @@
 //! and GNU's options may follow operands, so their flags count wherever they are. A `-` may be
 //! a file, so it is read as one too.
 
+use std::iter::Peekable;
+use std::str::Chars;
+
 use super::files::{HELP, VERSION, informational};
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, fallback, fallback_tree};
@@ -409,18 +412,14 @@ fn which(args: &[Arg]) -> Behavior {
 }
 
 /// `awk`, which reads the files it names when its program is literal and runs, pipes,
-/// redirects, includes and reaches nothing else.
+/// redirects, includes and reaches nothing else, as [`awk_reaches_out`] reads it.
 ///
 /// Any other program, one from `-f`, or an option the table does not hold may run commands or
-/// read other files, so it is opaque; so is a program with a `>`, even one that only compares,
-/// one that names `ARGV` or `SYMTAB`, which can make it read any file, and an operand that is
-/// not a literal file name, since some builds read an option there. An operand such as `n=1`
-/// may assign a variable, but is read as a file too.
+/// read other files, so it is opaque; so is an operand that is not a literal file name, since
+/// some builds read an option there. An operand such as `n=1` may assign a variable, but is
+/// read as a file too.
 fn awk(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[short('F', Takes::Value), short('v', Takes::Value)];
-    const ACTIONS: &[&str] = &[
-        "system", "getline", "close", "fflush", "ARGV", "SYMTAB", "|", ">", "@",
-    ];
     // awk's options end at its program, so a later `-F` is a file.
     let parsed = parse(
         args,
@@ -437,7 +436,7 @@ fn awk(args: &[Arg]) -> Behavior {
     let readable = !parsed.uncertain()
         && program
             .literal()
-            .is_some_and(|program| !ACTIONS.iter().any(|action| program.contains(action)))
+            .is_some_and(|program| !awk_reaches_out(program))
         // An option after the program is one to some builds.
         && files
             .iter()
@@ -446,6 +445,144 @@ fn awk(args: &[Arg]) -> Behavior {
         return opaque_awk(args);
     }
     Behavior::complete().on_each(EffectKind::Read, files.iter().copied(), Recursion::No)
+}
+
+/// Returns whether an awk program may run a command, write a file or read one its operands do
+/// not name, as its tokens show: `system`, `getline`, `close`, `fflush`, `ARGV` or `SYMTAB`, an
+/// `@` directive or indirect call, a single `|`, and a `>` or `>>` that a `print` or `printf`
+/// statement holds outside parentheses, where POSIX reads it as output; elsewhere `>` compares.
+///
+/// Strings, regular expressions and comments are skipped. A `/` starts a regular expression
+/// where an operand is expected and divides after one, and a program where the scan cannot
+/// tell, after `++` or `--`, or with a `/` in a bracket expression, reaches out too.
+fn awk_reaches_out(program: &str) -> bool {
+    const ACTIONS: &[&str] = &["system", "getline", "close", "fflush", "ARGV", "SYMTAB"];
+    /// The kinds of token a `/` may follow, which decide what it means.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Last {
+        /// An operand, after which `/` divides.
+        Operand,
+        /// An operator, keyword or the start, after which `/` starts a regular expression.
+        Operator,
+        /// `++` or `--`, which may end an operand or start one.
+        Unclear,
+    }
+    let mut characters = program.chars().peekable();
+    let mut last = Last::Operator;
+    let mut depth = 0_usize;
+    // The parentheses a `print` or `printf` statement started at, while one runs.
+    let mut printing: Option<usize> = None;
+    while let Some(character) = characters.next() {
+        match character {
+            '#' => {
+                for next in characters.by_ref() {
+                    if next == '\n' {
+                        break;
+                    }
+                }
+                last = Last::Operator;
+            }
+            '"' => {
+                if skip_string(&mut characters).is_none() {
+                    return true;
+                }
+                last = Last::Operand;
+            }
+            '/' if last == Last::Unclear => return true,
+            '/' if last == Last::Operator => {
+                if skip_regex(&mut characters).is_none() {
+                    return true;
+                }
+                last = Last::Operand;
+            }
+            '|' if characters.peek() == Some(&'|') => {
+                characters.next();
+                last = Last::Operator;
+            }
+            '|' | '@' => return true,
+            '>' if printing == Some(depth) => return true,
+            '(' => {
+                depth += 1;
+                last = Last::Operator;
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+                last = Last::Operand;
+            }
+            // A newline may continue a statement after a comma, so only these end one.
+            ';' | '{' | '}' => {
+                printing = None;
+                last = Last::Operator;
+            }
+            '\n' => last = Last::Operator,
+            '+' | '-' if characters.peek() == Some(&character) => {
+                characters.next();
+                last = Last::Unclear;
+            }
+            ']' => last = Last::Operand,
+            character
+                if character.is_ascii_alphanumeric() || character == '_' || character == '.' =>
+            {
+                let mut word = String::from(character);
+                while let Some(&next) = characters.peek() {
+                    if next.is_ascii_alphanumeric() || next == '_' || next == '.' {
+                        word.push(next);
+                        characters.next();
+                    } else {
+                        break;
+                    }
+                }
+                if ACTIONS.contains(&word.as_str()) {
+                    return true;
+                }
+                last = match word.as_str() {
+                    "print" | "printf" => {
+                        printing = Some(depth);
+                        Last::Operator
+                    }
+                    "return" | "in" | "do" | "else" => Last::Operator,
+                    _ => Last::Operand,
+                };
+            }
+            character if character.is_whitespace() => {}
+            _ => last = Last::Operator,
+        }
+    }
+    false
+}
+
+/// Skips an awk string after its opening quote, or returns `None` where it does not end.
+fn skip_string(characters: &mut Peekable<Chars<'_>>) -> Option<()> {
+    loop {
+        match characters.next()? {
+            '\\' => {
+                characters.next();
+            }
+            '"' => return Some(()),
+            _ => {}
+        }
+    }
+}
+
+/// Skips an awk regular expression after its opening slash, or returns `None` where it does not
+/// end, or where a `/` in a bracket expression may end it to some builds.
+fn skip_regex(characters: &mut Peekable<Chars<'_>>) -> Option<()> {
+    loop {
+        match characters.next()? {
+            '\\' => {
+                characters.next();
+            }
+            '/' => return Some(()),
+            '[' => loop {
+                match characters.next()? {
+                    ']' => break,
+                    '/' => return None,
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+    }
 }
 
 fn opaque_awk(args: &[Arg]) -> Behavior {
