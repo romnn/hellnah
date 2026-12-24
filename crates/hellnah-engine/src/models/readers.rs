@@ -27,8 +27,11 @@ pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
         "file" => reads(args, FILE),
         "realpath" => reads(args, REALPATH),
         "md5sum" | "sha1sum" | "sha224sum" | "sha256sum" | "sha384sum" | "sha512sum" | "b2sum" => {
-            checksums(args)
+            checksums(args, GNU_CHECKSUMS)
         }
+        // macOS's own: Perl's `shasum` and BSD's `md5`.
+        "shasum" => checksums(args, SHASUM),
+        "md5" => checksums(args, MD5),
         "du" => du(args),
         "which" => which(args),
         "awk" | "gawk" | "mawk" | "nawk" => awk(args),
@@ -285,25 +288,45 @@ fn may_name_options(arg: &Arg) -> bool {
     }
 }
 
-/// `md5sum` and the other checksum programs, which with `--check` read the files a checksum
-/// file lists, whatever they are.
-fn checksums(args: &[Arg]) -> Behavior {
-    const OPTIONS: &[Opt] = &[
-        both('b', "binary", Takes::Nothing),
-        both('c', "check", Takes::Nothing),
-        both('t', "text", Takes::Nothing),
-        both('z', "zero", Takes::Nothing),
-        both('w', "warn", Takes::Nothing),
-        both('l', "length", Takes::Value),
-        long("tag", Takes::Nothing),
-        long("quiet", Takes::Nothing),
-        long("status", Takes::Nothing),
-        long("strict", Takes::Nothing),
-        long("ignore-missing", Takes::Nothing),
-        HELP,
-        VERSION,
-    ];
-    let Some(reading) = reading(args, OPTIONS) else {
+/// The options of GNU's `md5sum` and the other checksum programs.
+const GNU_CHECKSUMS: &[Opt] = &[
+    both('b', "binary", Takes::Nothing),
+    both('c', "check", Takes::Nothing),
+    both('t', "text", Takes::Nothing),
+    both('z', "zero", Takes::Nothing),
+    both('w', "warn", Takes::Nothing),
+    both('l', "length", Takes::Value),
+    long("tag", Takes::Nothing),
+    long("quiet", Takes::Nothing),
+    long("status", Takes::Nothing),
+    long("strict", Takes::Nothing),
+    long("ignore-missing", Takes::Nothing),
+    HELP,
+    VERSION,
+];
+
+/// The options of `shasum` that only choose the algorithm and how it reads its files.
+const SHASUM: &[Opt] = &[
+    both('a', "algorithm", Takes::Value),
+    both('b', "binary", Takes::Nothing),
+    both('c', "check", Takes::Nothing),
+    both('t', "text", Takes::Nothing),
+    HELP,
+    VERSION,
+];
+
+/// The options of BSD's `md5` that only shape what it prints, and `-s`, which sums its value
+/// as text.
+const MD5: &[Opt] = &[
+    short('q', Takes::Nothing),
+    short('r', Takes::Nothing),
+    short('s', Takes::Value),
+];
+
+/// `md5sum`, `shasum`, `md5` and the other checksum programs, given the options they read
+/// alike, which with `--check` read the files a checksum file lists, whatever they are.
+fn checksums(args: &[Arg], options: &'static [Opt]) -> Behavior {
+    let Some(reading) = reading(args, options) else {
         return fallback(args);
     };
     if reading.informational {
