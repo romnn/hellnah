@@ -33,7 +33,7 @@ use crate::request::Action;
 #[cfg(test)]
 pub(crate) use corpus::World;
 pub use corpus::{Case, CorpusFile};
-pub(crate) use evaluate::{Evaluator, Outcome, Traced, combine};
+pub(crate) use evaluate::{Evaluator, Outcome, Traced, combine, runs};
 pub use examples::ExampleFailure;
 pub(crate) use locations::{Locations, PROGRAMS};
 pub use settings::{CodexSettings, HarnessSettings, Mode, Settings};
@@ -897,36 +897,37 @@ fn command_subject(label: &str, commands: &[String]) -> Result<Subject, Problem>
     if commands.is_empty() {
         return Err(invalid(label.to_owned(), "`command` must name a program"));
     }
-    let mut named = Vec::new();
-    for command in commands {
-        let mut words = command.split_whitespace().map(str::to_owned);
-        let program = words
-            .next()
-            .ok_or_else(|| invalid(label.to_owned(), "`command` must name a program"))?;
-        let subcommand: Vec<String> = words.collect();
-        // Leading words end at the first option, so a rule naming one would never match.
-        if let Some(option) = subcommand.iter().find(|word| word.starts_with('-')) {
-            return Err(invalid(
-                label.to_owned(),
-                format!("{command:?} names the option {option:?}; test it with `flag()` in `when`"),
-            ));
-        }
-        // git's model reads one subcommand word, so a rule naming more would never match.
-        if program == "git" && subcommand.len() > 1 {
-            return Err(invalid(
-                label.to_owned(),
-                format!(
-                    "{command:?} names words after git's subcommand; test them with `arg()` in \
-                     `when`"
-                ),
-            ));
-        }
-        named.push(Named {
-            program,
-            subcommand,
-        });
-    }
+    let named = commands
+        .iter()
+        .map(|command| named_command(command).map_err(|problem| invalid(label.to_owned(), problem)))
+        .collect::<Result<_, _>>()?;
     Ok(Subject::Commands(named))
+}
+
+/// Reads one command a rule names, a program and its subcommand words, as a `command` rule and
+/// `by()` take it.
+pub(crate) fn named_command(command: &str) -> Result<Named, String> {
+    let mut words = command.split_whitespace().map(str::to_owned);
+    let program = words
+        .next()
+        .ok_or_else(|| "`command` must name a program".to_owned())?;
+    let subcommand: Vec<String> = words.collect();
+    // Leading words end at the first option, so a rule naming one would never match.
+    if let Some(option) = subcommand.iter().find(|word| word.starts_with('-')) {
+        return Err(format!(
+            "{command:?} names the option {option:?}; test it with `flag()` in `when`"
+        ));
+    }
+    // git's model reads one subcommand word, so a rule naming more would never match.
+    if program == "git" && subcommand.len() > 1 {
+        return Err(format!(
+            "{command:?} names words after git's subcommand; test them with `arg()` in `when`"
+        ));
+    }
+    Ok(Named {
+        program,
+        subcommand,
+    })
 }
 
 /// Reads a rule's `access` kinds.

@@ -91,6 +91,8 @@ pub(crate) enum Predicate {
     Inside,
     /// Whether the access reaches a path in none of these locations.
     Outside,
+    /// Whether the program that makes the change is one of these commands.
+    By,
 }
 
 /// The name of the call that runs a check, a program of the user's, which no predicate's rules
@@ -106,6 +108,7 @@ impl Predicate {
             "arg" => Some(Self::Arg),
             "inside" => Some(Self::Inside),
             "outside" => Some(Self::Outside),
+            "by" => Some(Self::By),
             _ => None,
         }
     }
@@ -118,6 +121,7 @@ impl Predicate {
             Self::Arg => "arg",
             Self::Inside => "inside",
             Self::Outside => "outside",
+            Self::By => "by",
         }
     }
 
@@ -131,7 +135,7 @@ impl Predicate {
     pub(crate) fn unavailable(self, subject: &Subject) -> Option<String> {
         match (self, subject) {
             (Self::Flag | Self::Value | Self::Arg, Subject::Commands(_) | Subject::Every)
-            | (Self::Inside | Self::Outside, Subject::Access(_)) => None,
+            | (Self::Inside | Self::Outside | Self::By, Subject::Access(_)) => None,
             (_, Subject::Call) => Some(CALL_READS_CHECKS.to_owned()),
             (Self::Flag | Self::Value | Self::Arg, Subject::Access(_)) => Some(format!(
                 "`{}()` reads a command's words; an `access` rule is about a path",
@@ -141,6 +145,11 @@ impl Predicate {
                 "`{}()` reads an access's path; use it in an `access` rule",
                 self.name()
             )),
+            (Self::By, Subject::Commands(_) | Subject::Every) => Some(
+                "`by()` names the command an access comes from; a `command` rule names its \
+                 command itself"
+                    .to_owned(),
+            ),
             (_, Subject::Tools(_)) => Some(TOOL_READS_CHECKS.to_owned()),
         }
     }
@@ -368,11 +377,7 @@ pub(crate) fn is_name(name: &str) -> bool {
 
 /// The names built into hellnah, which no `[let]` list may take.
 pub(crate) fn is_built_in(name: &str) -> bool {
-    name == WRITABLE
-        || name == CHECK
-        || is_name(name)
-        || is_location(name)
-        || Predicate::named(name).is_some()
+    name == WRITABLE || name == CHECK || is_name(name) || is_location(name)
 }
 
 /// Returns the name a spelling such as `git.force` stands for and its type, or why the subject
@@ -544,6 +549,7 @@ pub fn reference(program: Option<&str>) -> Vec<Reference> {
         ("arg(glob, …)", Predicate::Arg),
         ("inside(location, …)", Predicate::Inside),
         ("outside(location, …)", Predicate::Outside),
+        ("by(command, …)", Predicate::By),
     ] {
         let kind = if predicate == Predicate::Value {
             Type::String

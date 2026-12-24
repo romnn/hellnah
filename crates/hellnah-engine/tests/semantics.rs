@@ -2754,6 +2754,66 @@ fn a_push_keeps_its_facts_across_changes_git_does_not_read() -> Result<()> {
     Ok(())
 }
 
+/// `by()` lets an access rule leave out the command whose own checks cover a change, as git's
+/// cover removing a worktree, while every other program's change, and the shell's own
+/// redirection on that command, still meets it (#365).
+#[gtest]
+fn an_access_rule_reads_which_command_makes_the_change() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/.git/", "/w/README.md", "/app-fix/.git", "/app-fix/README.md"]
+        executables = ["/usr/bin/git", "/usr/bin/rm"]
+        repositories = [{ worktree = "/w" }]
+
+        [let]
+        git_directories = ["**/.git", "**/.git/**"]
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = 'inside(git_directories) && outside(tmp) && !by("git worktree")'
+        then = "ask"
+        reason = "Writing into .git/ bypasses git's own safeguards."
+    "#})?;
+    for (command, expected) in [
+        ("git worktree remove ../app-fix", Defer),
+        ("git -C /w worktree remove ../app-fix", Defer),
+        ("rm -rf ../app-fix", Ask),
+        ("echo x > .git/HEAD", Ask),
+        // The shell writes the redirection, not git.
+        ("git worktree remove ../app-fix 2> .git/log", Ask),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    let on_a_command = Policy::parse(indoc! {r#"
+        [[rule]]
+        command = "git"
+        when = 'by("git")'
+        then = "ask"
+    "#});
+    expect_that!(on_a_command.is_err(), eq(true));
+    // A list may take a predicate's name, which a condition only calls.
+    let list = Policy::parse(indoc! {r#"
+        [let]
+        by = ["alice"]
+
+        [[rule]]
+        command = "gh pr list"
+        when = 'value("--author") in by'
+        then = "ask"
+    "#});
+    expect_that!(list.err().map(|err| err.to_string()), none());
+    Ok(())
+}
+
 /// `git config`'s options that only choose how a value is shown or typed leave a read a read,
 /// and a write naming its key (#360).
 #[gtest]

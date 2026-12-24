@@ -149,6 +149,9 @@ pub(crate) enum View<'a> {
     /// One path an execution acts on.
     Access {
         effect: &'a Effect,
+        /// The execution, whose program `by()` reads.
+        run: &'a Run,
+        policy: &'a Policy,
         locations: &'a Locations,
         fs: &'a FsView<'a>,
         origin: &'a Origin<'a>,
@@ -316,14 +319,11 @@ impl Condition {
                 } => compared(option, *comparison, text, view),
                 Kind::Predicate(predicate, arguments) => {
                     // `flag()` and `value()` read their arguments as option spellings, `arg()`
-                    // as globs.
-                    let spelled = if matches!(
-                        predicate,
-                        Predicate::Flag | Predicate::Value | Predicate::Arg
-                    ) {
-                        self.spelled(arguments)
-                    } else {
+                    // as globs, `by()` as commands.
+                    let spelled = if predicate.takes_locations() {
                         Vec::new()
+                    } else {
+                        self.spelled(arguments)
                     };
                     answer(*predicate, arguments, &spelled, view)
                 }
@@ -797,8 +797,16 @@ fn answer(
         (Predicate::Arg, View::Run { run, named, .. }) => {
             arg(spelled, run, *named).map(Value::Bool)
         }
+        (Predicate::By, View::Access { run, policy, .. }) => known(
+            spelled
+                .iter()
+                .filter_map(|command| crate::policy::named_command(command).ok())
+                .fold(Truth::No, |by, named| {
+                    by.or(crate::policy::runs(policy, &named, run))
+                }),
+        ),
         (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
-        | (Predicate::Inside | Predicate::Outside, View::Run { .. })
+        | (Predicate::Inside | Predicate::Outside | Predicate::By, View::Run { .. })
         | (_, View::Call { .. }) => None,
     }
 }
