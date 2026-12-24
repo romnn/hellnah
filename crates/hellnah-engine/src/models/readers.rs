@@ -454,7 +454,8 @@ fn awk(args: &[Arg]) -> Behavior {
 ///
 /// Strings, regular expressions and comments are skipped. A `/` starts a regular expression
 /// where an operand is expected and divides after one, and a program where the scan cannot
-/// tell, after `++` or `--`, or with a `/` in a bracket expression, reaches out too.
+/// tell, after `++`, `--` or `case`, or with a `/` in a bracket expression, reaches out too. A
+/// newline ends a statement only after an operand.
 fn awk_reaches_out(program: &str) -> bool {
     const ACTIONS: &[&str] = &["system", "getline", "close", "fflush", "ARGV", "SYMTAB"];
     let mut characters = program.chars().peekable();
@@ -462,29 +463,14 @@ fn awk_reaches_out(program: &str) -> bool {
     let mut depth = 0_usize;
     // The parentheses a `print` or `printf` statement started at, while one runs.
     let mut printing: Option<usize> = None;
-    // Whether the last token was a `,`, `&&` or `||`, after which a newline continues the
-    // statement.
-    let mut continues = false;
     while let Some(character) = characters.next() {
-        if !character.is_whitespace() {
-            continues = matches!(character, ',' | '&');
-        }
         match character {
             // A line that a backslash continues goes on as one.
             '\\' if characters.peek() == Some(&'\n') => {
                 characters.next();
             }
-            '#' => {
-                for next in characters.by_ref() {
-                    if next == '\n' {
-                        break;
-                    }
-                }
-                if !continues {
-                    printing = None;
-                }
-                last = Last::Operator;
-            }
+            // A comment runs to its newline, which then counts as any other.
+            '#' => while characters.next_if(|&next| next != '\n').is_some() {},
             '"' => {
                 if skip_string(&mut characters).is_none() {
                     return true;
@@ -500,7 +486,6 @@ fn awk_reaches_out(program: &str) -> bool {
             }
             '|' if characters.peek() == Some(&'|') => {
                 characters.next();
-                continues = true;
                 last = Last::Operator;
             }
             '|' | '@' => return true,
@@ -517,10 +502,10 @@ fn awk_reaches_out(program: &str) -> bool {
                 printing = None;
                 last = Last::Operator;
             }
-            '\n' => {
-                if !continues {
-                    printing = None;
-                }
+            // No awk continues a statement after an operand, and every awk may after anything
+            // else.
+            '\n' if last == Last::Operand => {
+                printing = None;
                 last = Last::Operator;
             }
             '+' | '-' if characters.peek() == Some(&character) => {
@@ -541,7 +526,9 @@ fn awk_reaches_out(program: &str) -> bool {
                         printing = Some(depth);
                         Last::Operator
                     }
-                    "return" | "in" | "do" | "else" | "case" => Last::Operator,
+                    "return" | "in" | "do" | "else" => Last::Operator,
+                    // A keyword before a regular expression to gawk, and a name to the others.
+                    "case" => Last::Unclear,
                     _ => Last::Operand,
                 };
             }
@@ -552,14 +539,15 @@ fn awk_reaches_out(program: &str) -> bool {
     false
 }
 
-/// The kinds of token a `/` in an awk program may follow, which decide what it means.
+/// The kinds of token an awk program's next `/` or newline may follow, which decide what it
+/// means.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Last {
-    /// An operand, after which `/` divides.
+    /// An operand, after which `/` divides and a newline ends the statement.
     Operand,
     /// An operator, keyword or the start, after which `/` starts a regular expression.
     Operator,
-    /// `++` or `--`, which may end an operand or start one.
+    /// `++`, `--` or `case`, which may end an operand or start one.
     Unclear,
 }
 

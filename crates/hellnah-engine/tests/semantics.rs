@@ -4598,6 +4598,14 @@ fn readers_change_nothing() -> Result<()> {
                 }' README.md"},
             Allow,
         ),
+        (
+            indoc! {"
+                awk '{
+                  print $1 # first
+                  over += $2 > 5
+                }' README.md"},
+            Allow,
+        ),
         ("awk '/[[:space:]]x/' README.md", Allow),
         // An awk program that may run something or read another file is opaque, as is one
         // from a file.
@@ -4629,6 +4637,30 @@ fn readers_change_nothing() -> Result<()> {
             indoc! {r#"
                 awk '{ print $1,
                   $2 > "x" }' README.md"#},
+            Unknown,
+        ),
+        // A newline continues a statement after anything but an operand, a comment included.
+        (
+            indoc! {r#"
+                awk '{ print $1, # first
+                  $3 > "out" }' README.md"#},
+            Unknown,
+        ),
+        (
+            indoc! {r#"
+                awk '{ print NF ?
+                  $0 :
+                  "x" > "f" }' README.md"#},
+            Unknown,
+        ),
+        (
+            indoc! {r#"
+                awk '{ print $1 +
+                  $2 > "out" }' README.md"#},
+            Unknown,
+        ),
+        (
+            r#"awk '{ print $1, case / $3 > ("x" int(n / 1000)) }' README.md"#,
             Unknown,
         ),
         ("awk '{system($0)}' README.md", Unknown),
