@@ -27,8 +27,9 @@ command such as `gh pr edit` changes nothing of the checkout it runs in.
   `push.autoSetupRemote` sets an upstream only on a push that names none, and nothing it deletes,
   so no `--delete`, `--prune`, `--mirror` or `:dst` refspec, since a deletion removes the
   remote-tracking ref too, which a remote's `HEAD` may name. Either holds only in a repository
-  whose worktree shows no `.gitmodules`, since git may fetch or push a submodule with its own
-  refspecs and settings, which may prune. `git fetch origin`, `--all`, a refspec with a
+  with no submodule, whose worktree shows no `.gitmodules` and whose common git directory no
+  `modules`, since git may fetch or push a submodule with its own refspecs and settings, which
+  may prune. `git fetch origin`, `--all`, a refspec with a
   destination, a fetch that prunes, and any such call in a repository with submodules stay a
   local change.
 - After such a change, a later call keeps what git reports of the repository, and a push keeps
@@ -57,6 +58,8 @@ command such as `gh pr edit` changes nothing of the checkout it runs in.
   `git push -u origin feat; git push origin main` and `git switch main && git push` leave the push
   unknown.
 - In a repository with submodules, a fetch or a push before a push leaves it unknown, as before.
+  A submodule cloned by hand into a path the superproject records, with neither, is one agents
+  do not set up (X7).
 
 ## References
 

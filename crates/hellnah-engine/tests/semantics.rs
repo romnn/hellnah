@@ -2933,7 +2933,7 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
     }
     // git may fetch or push a submodule with its own refspecs and settings, which may prune its
     // remote-tracking refs.
-    let submodules = Policy::parse(indoc! {r#"
+    let submodules_policy = indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
 
@@ -2948,8 +2948,23 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
         command = "git push"
         when = 'git.pushed.exists(r, r == git.remote_default)'
         then = "ask"
-    "#})?;
+    "#};
+    let submodules = Policy::parse(submodules_policy)?;
     let verdict = submodules.decide_example("git fetch -q origin main && git push");
+    expect_that!(
+        verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.text.starts_with("could not rule out: ")),
+        eq(true),
+        "{:?}",
+        verdict.reasons
+    );
+    // A sparse checkout may leave `.gitmodules` out, but not the git directory of a submodule
+    // it has.
+    let sparse =
+        Policy::parse(&submodules_policy.replace("/w/.gitmodules", "/w/.git/modules/lib/"))?;
+    let verdict = sparse.decide_example("git fetch -q origin main && git push");
     expect_that!(
         verdict
             .reasons

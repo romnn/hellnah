@@ -1138,7 +1138,8 @@ impl Walker<'_, '_> {
     /// nothing where the branch its `HEAD` names is there or `HEAD` is detached; on an unborn
     /// `HEAD` a commit may make the branch, which every worktree of the repository sees, and
     /// changes no config. A fetch or a push that only adds and moves refs does so only in a
-    /// repository with no `.gitmodules`, since git may fetch or push a submodule with its own
+    /// repository with no submodule, which a `.gitmodules` declares or whose git directory
+    /// `modules` in the common git directory keeps, since git may fetch or push one with its own
     /// refspecs and settings; elsewhere it is a local change. Any other call may change
     /// anything.
     fn changes_repositories(
@@ -1157,9 +1158,14 @@ impl Walker<'_, '_> {
         let change = match change {
             RepositoryChange::Tracking
                 if !probe
-                    .and_then(|probe| view.worktree(probe))
-                    .is_some_and(|worktree| {
-                        view.entry_of(&worktree.child(".gitmodules")) == Some(Entry::Missing)
+                    .and_then(|probe| view.repository(probe))
+                    .is_some_and(|repository| {
+                        [
+                            repository.worktree.child(".gitmodules"),
+                            repository.common_dir.child("modules"),
+                        ]
+                        .iter()
+                        .all(|path| view.entry_of(path) == Some(Entry::Missing))
                     }) =>
             {
                 RepositoryChange::Local
