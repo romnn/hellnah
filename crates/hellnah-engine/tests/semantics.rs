@@ -2885,6 +2885,22 @@ fn a_standard_stream_is_the_commands_own() -> Result<()> {
             verdict.reasons
         );
     }
+    // Where `/dev/fd` is a directory, as on macOS, what it lists is the command's too.
+    let directory = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/dev/fd/0", "/dev/fd/1", "/dev/fd/2"]
+
+        [[rule]]
+        command = "echo"
+        when = 'arg("/dev/fd/9")'
+        then = "ask"
+        else = "allow"
+    "#})?;
+    let verdict = directory.decide_example("{ echo /dev/fd/*; } 9< /dev/null");
+    expect_that!(outcome(&verdict), eq(Ask), "{:?}", verdict.reasons);
     Ok(())
 }
 

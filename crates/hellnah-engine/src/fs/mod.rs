@@ -791,7 +791,8 @@ impl FsView<'_> {
     /// Returns the names the snapshot lists in a directory, unknown in one of the process's
     /// own, as [`Self::entry`] is.
     fn list(&self, path: &AbsPath) -> Option<Rc<[String]>> {
-        if per_process(path) {
+        // What a directory lists lies below it, so `/dev/fd`'s list is the process's own too.
+        if per_process(path) || path.as_str() == "/dev/fd" {
             return None;
         }
         self.lookups.list(self.fs, path)
