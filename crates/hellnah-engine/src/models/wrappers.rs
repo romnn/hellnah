@@ -600,7 +600,6 @@ fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         long("raw", Takes::Nothing),
         long("locked", Takes::Nothing),
         long("silent", Takes::Nothing),
-        both('h', "help", Takes::Nothing),
     ];
     const EXEC: &[Opt] = &[
         both('c', "command", Takes::Value),

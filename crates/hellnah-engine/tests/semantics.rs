@@ -4916,6 +4916,7 @@ fn partial_models_leave_other_forms_alone() -> Result<()> {
         &[
             ("mise --version", Allow),
             ("mise --silent run build", Allow),
+            ("mise --help exec -- cargo build", Allow),
             ("perf record -o p.data -- cargo build", Allow),
             ("perf stat -p 1234", Allow),
             ("perf stat record -o p.data -- cargo build", Allow),
