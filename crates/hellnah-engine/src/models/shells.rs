@@ -174,7 +174,7 @@ fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'sta
 fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
     let options = match shell_options(args, dialect) {
         Ok(options) => options,
-        Err((reason, dynamic)) => return opaque(reason, dynamic),
+        Err((reason, dynamic)) => return opaque(args, reason, dynamic),
     };
     let ShellOptions {
         command_mode,
@@ -383,11 +383,11 @@ fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Be
             if rest.is_empty() {
                 code_with_arguments(&code, &[])
             } else {
-                opaque(OPAQUE_CODE, dynamic(&code).or(Truth::Unknown))
+                opaque(args, OPAQUE_CODE, dynamic(&code).or(Truth::Unknown))
             }
         }
         [Arg::Literal(option), ..] if option.starts_with('-') && option != "-" => {
-            opaque(OPAQUE_CODE, Truth::Unknown)
+            opaque(args, OPAQUE_CODE, Truth::Unknown)
         }
         _ => script(args, stdin),
     }
@@ -415,7 +415,7 @@ fn script(args: &[Arg], stdin: &Stream) -> Behavior {
             }
             .on_each(EffectKind::Execute, [script], &Recursion::No)
         }
-        _ => opaque(OPAQUE_CODE, Truth::Unknown),
+        _ => opaque(args, OPAQUE_CODE, Truth::Unknown),
     }
 }
 
@@ -434,25 +434,14 @@ fn code_stream(word: Option<&Arg>) -> Stream {
 }
 
 /// Returns what an interpreter does with `code` and the words after it, the script's
-/// arguments: opaque, and where the code is written out in the command, it runs in the
-/// interpreter's own process and changes only the paths the arguments may name, as a script
-/// from a file does (ADR 31).
+/// arguments, which alone may name paths, as they may for a script from a file.
 fn code_with_arguments(code: &Stream, arguments: &[Arg]) -> Behavior {
-    if !matches!(code, Stream::Literal(_)) {
-        return opaque(OPAQUE_CODE, dynamic(code));
-    }
-    Behavior {
-        facts: vec![(DYNAMIC_CODE, Truth::No)],
-        effects: fallback(arguments).effects,
-        children: vec![Child::Interpreted(OPAQUE_CODE)],
-        ..Behavior::nothing()
-    }
+    opaque(arguments, OPAQUE_CODE, dynamic(code))
 }
 
-fn opaque(reason: &'static str, dynamic: Truth) -> Behavior {
+fn opaque(args: &[Arg], reason: &'static str, dynamic: Truth) -> Behavior {
     Behavior {
         facts: vec![(DYNAMIC_CODE, dynamic)],
-        children: vec![Child::Opaque(reason)],
-        ..Behavior::nothing()
+        ..super::opaque(args, reason)
     }
 }

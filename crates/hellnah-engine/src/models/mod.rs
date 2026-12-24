@@ -202,7 +202,7 @@ impl Behavior {
             .iter()
             .fold(self.reads_alone(), |read_only, child| {
                 read_only.and(match child {
-                    Child::Opaque(_) | Child::Interpreted(_) => Truth::Unknown,
+                    Child::Opaque(_) => Truth::Unknown,
                     Child::Command { .. } | Child::Code { .. } => Truth::No,
                 })
             })
@@ -347,12 +347,9 @@ pub(crate) enum Child {
         /// Whether the shell starts with errexit on, as `-e` turns it on.
         errexit: bool,
     },
-    /// Code the engine cannot analyze.
+    /// Code the engine cannot analyze, which runs in a process of its own. The model gives what
+    /// the program's words name as effects, and anything else it changes is its own (ADR 35).
     Opaque(&'static str),
-    /// Code written out in the command, in a language the engine does not read, which an
-    /// interpreter runs in its own process: as opaque, but it changes only what the program's
-    /// words name, as a script it runs from a file does (ADR 20, X1).
-    Interpreted(&'static str),
 }
 
 impl Child {
@@ -436,7 +433,7 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     // command makes while it runs, when it gets any.
     let opaque = behavior.unread
         || behavior.children.iter().any(|child| match child {
-            Child::Opaque(_) | Child::Interpreted(_) => true,
+            Child::Opaque(_) => true,
             Child::Code { code, spawn, .. } => {
                 spawn.own_path || !matches!(code, Stream::Literal(_))
             }
@@ -680,6 +677,15 @@ pub(crate) fn fallback(args: &[Arg]) -> Behavior {
         }
     }
     behavior
+}
+
+/// A call whose model does not read what it runs: opaque, with the [`fallback`]'s effects on the
+/// paths its words may name.
+pub(crate) fn opaque(args: &[Arg], reason: &'static str) -> Behavior {
+    Behavior {
+        children: vec![Child::Opaque(reason)],
+        ..fallback(args)
+    }
 }
 
 /// What a program that can walk the tree below its operands does with an argv its model

@@ -347,10 +347,7 @@ fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
     }
     let searches = search || (!listing && !types);
     if exported.contains("RIPGREP_CONFIG_PATH") && !parsed.has("no-config") {
-        return Behavior {
-            children: vec![Child::Opaque("rg reads options from RIPGREP_CONFIG_PATH")],
-            ..Behavior::nothing()
-        };
+        return super::opaque(args, "rg reads options from RIPGREP_CONFIG_PATH");
     }
     // The first operand is the pattern, unless `-e`, `-f` or `--files` stands for it.
     let has_pattern =
