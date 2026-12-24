@@ -2815,6 +2815,59 @@ fn git_config_reads_its_display_and_type_options() -> Result<()> {
     Ok(())
 }
 
+/// `/dev/stderr`, `/dev/fd/2` and the like name the command's own descriptors, not those of the
+/// process that runs hellnah, here one whose output goes to a log outside the workspace: a write
+/// through one is the harness's stream, as `>&2` is, or a file a redirection of the command
+/// names (#363).
+#[gtest]
+fn a_standard_stream_is_the_commands_own() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/notes.txt", "/home/u/hellnah.log"]
+        links = {
+          "/dev/stdin" = "/proc/self/fd/0", "/dev/stdout" = "/proc/self/fd/1",
+          "/dev/stderr" = "/proc/self/fd/2", "/dev/fd" = "/proc/self/fd", "/proc/self" = "/proc/4242",
+          "/proc/4242/fd/1" = "/home/u/hellnah.log", "/proc/4242/fd/2" = "/home/u/hellnah.log",
+        }
+        executables = ["/usr/bin/tee", "/usr/bin/cat", "/usr/bin/mv"]
+        repositories = [{ worktree = "/w" }]
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
+
+        [[rule]]
+        command = ["echo", "tee", "cat", "mv"]
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("echo x >&2", Allow),
+        ("echo x > /dev/stderr", Allow),
+        ("echo x >> /dev/stdout", Allow),
+        ("echo x > /dev/fd/2", Allow),
+        ("echo x > /proc/self/fd/2", Allow),
+        ("echo x | tee /dev/stderr", Allow),
+        ("cat /dev/stdin", Allow),
+        // The redirection names the file the descriptor writes.
+        ("{ echo x > /dev/stderr; } 2> /etc/x", Ask),
+        // `mv` replaces the name itself.
+        ("mv notes.txt /dev/stderr", Ask),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// A copy or move lands inside its destination only where that may be a directory: the kernel
 /// reaches nothing below a regular file or a device, so `cp f /dev/null` writes the device
 /// itself, which takes the stream, while `mv` replaces it (#362).

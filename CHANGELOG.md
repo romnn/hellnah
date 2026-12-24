@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`/dev/stderr`, `/dev/stdout` and `/dev/fd/N` are the command's own streams (#363).** `echo x > /dev/stderr` and `… | tee /dev/stderr` get the answer `echo x >&2` gets, wherever hellnah's own output goes; a file a redirection sends the stream to is still a write to that file.
 - **An interpreter's code written in the command keeps later steps known (#358).** After `python3 -c 'print(1)'`, `node -e '…'` or a quoted here-document to `python3 -`, a push keeps its facts and later paths their answers, as after `python3 fix.py`; the call itself is still never allowed, and code the command makes or a shell runs still leaves every path unknown.
 - **On Linux, `sed -i` is read as GNU sed reads it (#364).** `sed -i -e '/a/d' -e '/b/d' README.md` writes only `README.md`, where the BSD reading also wrote `/b/d`; macOS keeps both readings, and `--in-place` has GNU's everywhere.
 - **`cp FILE /dev/null` writes the device itself (#362).** A copy or move lands inside its destination only where that may be a directory, so `cp README.md /dev/null` no longer asks about `/dev/null/README.md`; `mv README.md /dev/null` asks about replacing `/dev/null`.

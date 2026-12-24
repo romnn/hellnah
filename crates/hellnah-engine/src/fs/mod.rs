@@ -1052,6 +1052,8 @@ impl FsView<'_> {
     ///
     /// Symlinks are resolved component by component and `..` is applied after each one.
     /// The final component is followed only for `follow_final`, or when the text ends in `/`.
+    /// What lies through `/proc/self`, `/proc/thread-self` or `/dev/fd` is the opening
+    /// process's own, the command's, which hellnah's process cannot read for it.
     pub(crate) fn resolve(&self, text: &str, follow_final: bool) -> Option<AbsPath> {
         let follow_final = follow_final || text.ends_with('/');
         let mut pending: Vec<String> = text
@@ -1076,6 +1078,12 @@ impl FsView<'_> {
             if pending.is_empty() && !follow_final {
                 current = next;
                 continue;
+            }
+            if matches!(
+                next.as_str(),
+                "/proc/self" | "/proc/thread-self" | "/dev/fd"
+            ) {
+                return None;
             }
             let entry = match self.changes.made.get(&next) {
                 Some(made) => made.entry(),
