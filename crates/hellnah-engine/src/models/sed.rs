@@ -1,10 +1,10 @@
 //! A model for `sed`, which reads its files, rewrites them under `-i`, and reads, writes or
 //! runs what its script names.
 //!
-//! GNU sed takes `-i`'s suffix only attached, and the sed of macOS and FreeBSD takes the next
-//! word, so where the platform's sed is that one an argv is read both ways and gets the effects
-//! of both. Linux ships GNU sed, or busybox or the uutils port, and OpenBSD and NetBSD a sed,
-//! that take it attached as GNU's does.
+//! GNU sed takes `-i`'s suffix only attached, and BSD sed takes the next word and ends its
+//! options at the first operand, so where the platform's sed may be BSD's an argv is read both
+//! ways and gets the effects of both. Linux ships GNU sed, or busybox or the uutils port, which
+//! read it as GNU's does.
 //! A script is read with GNU's syntax, which accepts every script BSD's does, and under the BSD
 //! reading GNU's own commands, such as `e`, are errors.
 //! It is read only when it is literal and every command is one the model lists; a script from
@@ -37,15 +37,10 @@ const GNU: &[Opt] = &[
     VERSION,
 ];
 
-/// Whether the platform's sed is the BSD sed of macOS and FreeBSD.
-const BSD_SED: bool = cfg!(any(
-    target_os = "macos",
-    target_os = "freebsd",
-    target_os = "dragonfly",
-));
+/// Whether the platform's sed may be BSD's: anywhere but Linux, and Windows, where sed is GNU's.
+const BSD_SED: bool = !cfg!(any(target_os = "linux", target_os = "windows"));
 
-/// The same options as BSD sed reads them, where `-i` takes the next word as its suffix. BSD
-/// sed reads no long option, and the long names are here only to tell one apart.
+/// The same options as BSD sed reads them, where `-i` takes the next word as its suffix.
 const BSD: &[Opt] = &[
     both('n', "quiet", Takes::Nothing),
     long("silent", Takes::Nothing),
@@ -65,15 +60,13 @@ const BSD: &[Opt] = &[
 /// whose options end at the first operand.
 fn sed(args: &[Arg]) -> Behavior {
     let gnu_parse = gnu(args, GNU);
-    // BSD sed fails on a long option, which leaves GNU's reading alone.
-    let Some(bsd_parse) = BSD_SED
-        .then(|| bsd(args))
-        .filter(|parsed| !parsed.as_ref().is_some_and(spells_long))
-    else {
+    // A sed that rejects the argv does nothing, which leaves GNU's reading alone.
+    if !BSD_SED || bsd_rejects(args) {
         let mut behavior = reading(gnu_parse.as_ref(), false);
         behavior.options = gnu_parse.map_or(Reading::Unknown, |gnu| Reading::Known(vec![gnu]));
         return behavior;
-    };
+    }
+    let bsd_parse = bsd(args);
     let mut behavior = reading(gnu_parse.as_ref(), false);
     let bsd = reading(bsd_parse.as_ref(), true);
     behavior.effects.extend(bsd.effects);
@@ -100,12 +93,23 @@ fn bsd(args: &[Arg]) -> Option<Parsed> {
     .filter(|parsed| !parsed.uncertain())
 }
 
-/// Returns whether a parse places a long option, which BSD sed does not read.
-fn spells_long(parsed: &Parsed) -> bool {
-    parsed
-        .items
-        .iter()
-        .any(|item| matches!(item, Item::Flag { word, .. } if word.starts_with("--")))
+/// Returns whether BSD sed, which reads no long option, rejects an argv: one has a long option
+/// where the words before it are options alone, as BSD's parse places them, and not their
+/// values or the script.
+fn bsd_rejects(args: &[Arg]) -> bool {
+    args.iter().enumerate().any(|(at, arg)| {
+        arg.literal()
+            .is_some_and(|word| word.starts_with("--") && word != "--")
+            && args.get(..at).and_then(bsd).is_some_and(|before| {
+                before.items.iter().all(|item| match item {
+                    // An option that still needs its value takes the long word as that.
+                    Item::Flag { option, value, .. } => {
+                        value.is_some() || option.takes != Takes::Value
+                    }
+                    Item::Operand(_) | Item::EndOfOptions => false,
+                })
+            })
+    })
 }
 
 /// What `sed` does under one parse of its options, BSD's when `bsd` is set, where `None` is a
@@ -511,7 +515,7 @@ impl Reader {
 
 #[cfg(test)]
 mod tests {
-    use super::{Script, bsd, read_script, reading, spells_long};
+    use super::{Script, bsd, bsd_rejects, read_script, reading};
     use crate::execution::{Arg, EffectKind};
 
     /// BSD sed's `-i` takes the next word as its suffix and edits the files after the script,
@@ -539,9 +543,24 @@ mod tests {
         );
         assert_eq!(written(&["-i", "", "/a/d", "settings"]), ["settings"]);
         assert_eq!(written(&["-i", ".bak", "$d", "f"]), ["f", "f.bak"]);
-        assert!(spells_long(&parse(&["--in-place=.bak", "$d", "f"])));
-        // After the script every word is a file, even one that looks like a long option.
-        assert!(!spells_long(&parse(&["-i", "", "$d", "--x"])));
+        let words = |words: &[&str]| -> Vec<Arg> {
+            words
+                .iter()
+                .map(|&word| Arg::Literal(word.to_owned()))
+                .collect()
+        };
+        assert!(bsd_rejects(&words(&["--in-place=.bak", "$d", "f"])));
+        assert!(bsd_rejects(&words(&[
+            "-e",
+            "/draft/d",
+            "--in-place",
+            "--",
+            "-draft.md"
+        ])));
+        // A long word that is an option's value, or a file after the script, is no option.
+        assert!(!bsd_rejects(&words(&["-e", "--x", "f"])));
+        assert!(!bsd_rejects(&words(&["-i", "", "$d", "--x"])));
+        assert!(!bsd_rejects(&words(&["--", "$d", "--x"])));
     }
 
     fn files(reads: &[&str], writes: &[&str]) -> Script {

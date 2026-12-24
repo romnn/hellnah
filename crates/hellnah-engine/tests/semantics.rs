@@ -1128,11 +1128,7 @@ fn narrowed_searches_walk_physically() -> Result<()> {
 /// (#364).
 #[gtest]
 fn sed_reads_both_ways() -> Result<()> {
-    let bsd = cfg!(any(
-        target_os = "macos",
-        target_os = "freebsd",
-        target_os = "dragonfly"
-    ));
+    let bsd = !cfg!(any(target_os = "linux", target_os = "windows"));
     let on_bsd = |expected| if bsd { expected } else { Defer };
     assert_decisions(&[
         ("sed -i s/a/b/ ../x", Ask),

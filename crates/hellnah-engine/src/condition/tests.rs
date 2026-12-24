@@ -1979,14 +1979,10 @@ fn arg_reads_placed_arguments() {
             r#"arg("d")"#,
             "sed",
             "sed p -e d",
-            if cfg!(any(
-                target_os = "macos",
-                target_os = "freebsd",
-                target_os = "dragonfly"
-            )) {
-                Truth::Unknown
-            } else {
+            if cfg!(any(target_os = "linux", target_os = "windows")) {
                 Truth::No
+            } else {
+                Truth::Unknown
             },
         ),
         // No glob matches anything.
