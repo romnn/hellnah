@@ -1424,6 +1424,12 @@ impl Walker<'_, '_> {
         let made = made || self.passes_made_text(state);
         match child {
             Child::Opaque(reason) => self.opaque_child(state, reason),
+            Child::Interpreted(reason) => self.emit(
+                state,
+                &Execution::Opaque {
+                    reason: reason.to_owned(),
+                },
+            ),
             Child::Command { argv, stdin, spawn } => {
                 let Some((first, args)) = argv.split_first() else {
                     return;

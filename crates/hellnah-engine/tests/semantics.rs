@@ -2885,6 +2885,78 @@ fn a_copy_lands_inside_only_a_directory() -> Result<()> {
     Ok(())
 }
 
+/// An interpreter's code written out in the command is opaque, so nothing allows the call, but
+/// it runs in the interpreter's own process and changes only what its words name, as a script
+/// from a file does (X1), while code the command makes, and a shell's, leave every later path
+/// unknown (#358).
+#[gtest]
+fn an_interpreters_written_code_keeps_later_steps_known() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/README.md", "/w/fix.py", "/w/.env"]
+        executables = [
+          "/usr/bin/git", "/usr/bin/python3", "/usr/bin/node", "/usr/bin/cat", "/usr/bin/sh",
+        ]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/remotes/origin/feat"] },
+        ]
+
+        [let]
+        secrets = ["/w/.env"]
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "deny"
+
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "ask"
+
+        [[rule]]
+        command = ["python3", "cat"]
+        then = "allow"
+    "#})?;
+    let heredoc = indoc! {"
+        python3 - <<'EOF'
+        print(1)
+        EOF
+        git push"};
+    // The outcome, and whether a rule was left unsettled.
+    for (command, expected, unsettled) in [
+        ("python3 fix.py && git push", Defer, false),
+        ("python3 -c 'print(1)' && git push", Unknown, false),
+        ("node -e '1' && git push", Unknown, false),
+        (heredoc, Unknown, false),
+        ("python3 -c 'print(1)'; cat README.md", Unknown, false),
+        ("python3 fix.py; cat README.md", Allow, false),
+        ("python3 -c 'print(1)' && git push -f", Deny, false),
+        // The code itself stays unread, so nothing allows it.
+        ("python3 -c 'print(1)'", Unknown, false),
+        // Code the command makes, and a shell's code, may change anything.
+        (r#"python3 -c "$x" && git push"#, Ask, true),
+        (r#"sh -c "$x"; git push"#, Ask, true),
+        (r#"eval "$x"; git push"#, Unknown, false),
+    ] {
+        let verdict = policy.decide_example(command);
+        let open = verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.text.starts_with("could not rule out: "));
+        expect_that!(
+            (outcome(&verdict), open),
+            eq((expected, unsettled)),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// `arg()` matches a call's arguments, its words that are neither options nor their values,
 /// against globs: true when one matches, false when none can, unknown when one is unknown.
 #[gtest]
