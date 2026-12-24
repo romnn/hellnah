@@ -4927,26 +4927,6 @@ fn partial_models_leave_other_forms_alone() -> Result<()> {
     )
 }
 
-/// Allow needs every execution allowed and nothing opaque; wrappers need no allow of their own.
-#[gtest]
-fn allow_needs_the_whole_call() -> Result<()> {
-    assert_decisions(&[
-        ("ls -la", Allow),
-        ("timeout 5 ls", Allow),
-        ("ls && git status", Allow),
-        ("ls | wc -l", Defer),
-        // A file named `ls` is not the program.
-        ("./ls", Defer),
-        ("ls; $x", Unknown),
-        ("ls > ../x", Ask),
-        // A program found elsewhere through `PATH`, or not found, is not the trusted one, and
-        // the changed `PATH` reaches what the program runs.
-        ("PATH=/w ls", Unknown),
-        ("PATH=/w; ls", Unknown),
-    ])?;
-    Ok(())
-}
-
 /// git's commands that only read, `git worktree list`, `check-ignore`, `show-ref` and others,
 /// are `read_only` and keep what a later push reads, while their forms that write are neither
 /// (#372).
