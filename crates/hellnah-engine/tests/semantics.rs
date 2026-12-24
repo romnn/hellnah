@@ -4866,6 +4866,7 @@ fn scheduling_launchers_read_their_forms() -> Result<()> {
         &[
             ("nice -n 19 cat notes.txt", Allow),
             ("chrt -i 0 nice -n 19 cat notes.txt", Allow),
+            ("chrt -i 0 -- cat notes.txt", Allow),
             ("taskset 03 ionice -c 3 cat notes.txt", Allow),
             ("prlimit --nofile=64 cat notes.txt", Allow),
             ("systemd-inhibit cat notes.txt", Defer),
@@ -4878,6 +4879,14 @@ fn scheduling_launchers_read_their_forms() -> Result<()> {
             ("ionice -p 1234", Allow),
             ("prlimit -p 1234", Allow),
             ("choom -p 1234", Allow),
+            (r#"taskset -p -- "$pid""#, Allow),
+            ("prlimit -p 1234 --nofile", Allow),
+            ("ionice", Allow),
+            ("chrt -m", Allow),
+            ("systemd-inhibit --list", Allow),
+            ("setarch --show", Allow),
+            // An expansion may split into several words, the last of them a process id.
+            ("taskset -p -- $pids", Defer),
             ("chrt -i -p 0 1234", Defer),
             ("taskset -p 03 1234", Defer),
             ("ionice -c 3 -p 1234", Defer),
@@ -6747,6 +6756,8 @@ fn launchers_run_their_command() -> Result<()> {
         "perf stat -- git clean -fd",
         "mise exec -- git clean -fd",
         "mise x node@24 -- git clean -fd",
+        "mise x -c 'git clean -fd'",
+        "mise -C /w x -- git clean -fd",
         // tmux's commands that start a pane or a job, by name, alias or prefix
         "tmux -L agent-x new-session -d 'git clean -fd'",
         "tmux -L agent-x new -d -s x -n w 'git clean -fd'",
@@ -6789,6 +6800,10 @@ fn launchers_run_their_command() -> Result<()> {
         ("flock /etc/l cargo build", Ask),
         ("perf record -o /etc/p.data -- cargo build", Ask),
         ("cd /etc && perf record -- cargo build", Ask),
+        // perf writes only the last `-o`, and with no command, what it counts system-wide.
+        ("perf stat -o /etc/a.txt -o stats.txt -- cargo build", Defer),
+        ("perf stat -a -I 1000 -o /etc/stats.txt", Ask),
+        ("perf stat record -o p.data -- cargo build", Unknown),
         ("script -qc 'cargo build' /etc/log", Ask),
         // The code is also read as zsh, which may start in another directory, so a path rule
         // cannot rule it out.

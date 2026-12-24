@@ -85,6 +85,12 @@ fn options_until(args: &[Arg], options: &'static [Opt], stop_at_operand: bool) -
     (!parsed.uncertain()).then_some(parsed)
 }
 
+/// Returns whether `words` are surely one word, as a process id alone is, and not a list an
+/// expansion may split into several.
+fn one_operand(words: &[Arg]) -> bool {
+    matches!(words, [word] if word.is_one_word())
+}
+
 /// What a launcher does when it acts on running processes instead of running a command: it
 /// prints what it shows, or `sets` something the model does not read.
 fn on_processes(sets: bool, args: &[Arg]) -> Behavior {
@@ -261,9 +267,9 @@ fn nice(args: &[Arg], stdin: &Stream) -> Behavior {
     run(command(&parsed), stdin)
 }
 
-/// `chrt [POLICY] [PRIORITY] COMMAND`, which runs the command under a scheduling policy, with
-/// the priority a number before it. `chrt -p PID` shows a process's policy, and sets it given
-/// a policy or a priority, and `-m` shows the priorities.
+/// `chrt [POLICY] [PRIORITY] [--] COMMAND`, which runs the command under a scheduling policy,
+/// with the priority a number before it. `chrt -p PID` shows a process's policy, and sets it
+/// given a policy or a priority, and `-m` shows the priorities.
 fn chrt(args: &[Arg], stdin: &Stream) -> Behavior {
     const POLICIES: &[&str] = &["batch", "deadline", "ext", "fifo", "idle", "other", "rr"];
     const OPTIONS: &[Opt] = &[
@@ -289,16 +295,23 @@ fn chrt(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("chrt options the model does not read");
     };
     let words = command(&parsed);
-    if informational(&parsed) || parsed.has("max") {
+    if informational(&parsed) {
         return Behavior::nothing();
+    }
+    if parsed.has("max") {
+        return Behavior::complete();
     }
     if parsed.has("pid") {
         let policy = POLICIES.iter().any(|name| parsed.has(name));
-        return on_processes(policy || words.len() > 1, args);
+        return on_processes(policy || !one_operand(&words), args);
     }
     match words.split_first() {
         Some((first, rest)) => match first.literal() {
             Some(word) if word.bytes().all(|byte| byte.is_ascii_digit()) => {
+                let rest = match rest.split_first() {
+                    Some((Arg::Literal(separator), command)) if separator == "--" => command,
+                    _ => rest,
+                };
                 run(rest.to_vec(), stdin)
             }
             Some(_) => run(words, stdin),
@@ -326,14 +339,14 @@ fn taskset(args: &[Arg], stdin: &Stream) -> Behavior {
         return Behavior::nothing();
     }
     if parsed.has("pid") {
-        return on_processes(words.len() > 1, args);
+        return on_processes(!one_operand(&words), args);
     }
     run(words.get(1..).unwrap_or_default().to_vec(), stdin)
 }
 
-/// `ionice [-c CLASS] [-n LEVEL] COMMAND`, which runs the command in an I/O scheduling class.
-/// With `-p`, `-P` or `-u` it acts on running processes, which it shows, and sets given a class
-/// or a level.
+/// `ionice [-c CLASS] [-n LEVEL] COMMAND`, which runs the command in an I/O scheduling class,
+/// and alone shows its own. With `-p`, `-P` or `-u` it acts on running processes, which it
+/// shows, and sets given a class or a level.
 fn ionice(args: &[Arg], stdin: &Stream) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('c', "class", Takes::Value),
@@ -354,12 +367,16 @@ fn ionice(args: &[Arg], stdin: &Stream) -> Behavior {
     if ["pid", "pgid", "uid"].iter().any(|name| parsed.has(name)) {
         return on_processes(parsed.has("class") || parsed.has("classdata"), args);
     }
-    run(command(&parsed), stdin)
+    let words = command(&parsed);
+    if words.is_empty() && parsed.items.is_empty() {
+        return Behavior::complete();
+    }
+    run(words, stdin)
 }
 
 /// `prlimit [--RESOURCE=LIMIT]... COMMAND`, which runs the command under the limits it names.
-/// With `-p` it acts on a running process, which it shows the limits of, and may set them
-/// with any resource.
+/// With `-p` it acts on a running process, whose limits it shows, and sets those given a
+/// value.
 fn prlimit(args: &[Arg], stdin: &Stream) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('c', "core", Takes::Optional),
@@ -395,7 +412,8 @@ fn prlimit(args: &[Arg], stdin: &Stream) -> Behavior {
     if parsed.has("pid") {
         // Only a resource takes an optional value.
         let limits = parsed.items.iter().any(|item| {
-            matches!(item, Item::Flag { option, .. } if matches!(option.takes, Takes::Optional))
+            matches!(item, Item::Flag { option, value: Some(_), .. }
+                if matches!(option.takes, Takes::Optional))
         });
         return on_processes(limits, args);
     }
@@ -433,7 +451,7 @@ fn after_arch(args: &[Arg]) -> &[Arg] {
 }
 
 /// `setarch [ARCH] [FLAGS] PROGRAM`, given the words after the architecture, which runs the
-/// program with a changed personality, or a shell without one.
+/// program with a changed personality, or a shell without one; `--list` and `--show` print.
 fn setarch(args: &[Arg], stdin: &Stream) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('B', "32bit", Takes::Nothing),
@@ -450,6 +468,8 @@ fn setarch(args: &[Arg], stdin: &Stream) -> Behavior {
         long("uname-2.6", Takes::Nothing),
         both('v', "verbose", Takes::Nothing),
         long("list", Takes::Nothing),
+        long("show", Takes::Optional),
+        both('p', "pid", Takes::Value),
         both('h', "help", Takes::Nothing),
         both('V', "version", Takes::Nothing),
     ];
@@ -457,8 +477,11 @@ fn setarch(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("setarch options the model does not read");
     };
     let words = command(&parsed);
-    if informational(&parsed) || parsed.has("list") {
+    if informational(&parsed) {
         return Behavior::nothing();
+    }
+    if parsed.has("list") || parsed.has("show") {
+        return Behavior::complete();
     }
     if words.is_empty() {
         return opaque("setarch without a program runs a shell");
@@ -485,7 +508,10 @@ fn systemd_inhibit(args: &[Arg], stdin: &Stream) -> Behavior {
         return opaque("systemd-inhibit options the model does not read");
     };
     let words = command(&parsed);
-    if informational(&parsed) || parsed.has("list") || words.is_empty() {
+    if parsed.has("list") {
+        return Behavior::complete();
+    }
+    if informational(&parsed) || words.is_empty() {
         return Behavior::nothing();
     }
     Behavior {
@@ -494,10 +520,10 @@ fn systemd_inhibit(args: &[Arg], stdin: &Stream) -> Behavior {
     }
 }
 
-/// `perf stat COMMAND` and `perf record COMMAND`, which run the command and count or sample
-/// it, so an allow needs perf allowed too. `perf stat -o FILE` writes its counts there, and
-/// `perf record` its samples to `perf.data`, or `-o FILE`, keeping an earlier one as
-/// `FILE.old`.
+/// `perf stat [COMMAND]` and `perf record [COMMAND]`, which run the command, if any, and count
+/// or sample it, or what `-a` or `-p` name, so an allow needs perf allowed too. `perf stat -o
+/// FILE` writes its counts there, and `perf record` its samples to `perf.data`, or `-o FILE`,
+/// after it moves an earlier one to `FILE.old`.
 ///
 /// perf's other commands have no model, so the result is `None` for them.
 fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
@@ -512,6 +538,8 @@ fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         long("append", Takes::Nothing),
         both('I', "interval-print", Takes::Value),
         both('C', "cpu", Takes::Value),
+        both('p', "pid", Takes::Value),
+        both('t', "tid", Takes::Value),
         both('B', "big-num", Takes::Nothing),
         both('j', "json-output", Takes::Nothing),
         both('M', "metrics", Takes::Value),
@@ -524,12 +552,14 @@ fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
     ];
     const RECORD: &[Opt] = &[
         both('e', "event", Takes::Value),
-        both('g', "call-graph-dwarf", Takes::Nothing),
+        short('g', Takes::Nothing),
         long("call-graph", Takes::Value),
         both('F', "freq", Takes::Value),
         both('c', "count", Takes::Value),
         both('a', "all-cpus", Takes::Nothing),
         both('C', "cpu", Takes::Value),
+        both('p', "pid", Takes::Value),
+        both('t', "tid", Takes::Value),
         both('o', "output", Takes::Value),
         both('q', "quiet", Takes::Nothing),
         both('v', "verbose", Takes::Nothing),
@@ -544,31 +574,64 @@ fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
     let Some(parsed) = wrapper_options(rest, options) else {
         return Some(opaque("perf options the model does not read"));
     };
-    let words = command(&parsed);
-    if informational(&parsed) || words.is_empty() {
+    if informational(&parsed) {
         return Some(Behavior::nothing());
     }
-    let mut outputs: Vec<Arg> = parsed.values("output").into_iter().cloned().collect();
-    if record {
-        let data = outputs.pop().unwrap_or_else(|| literal("perf.data"));
-        match data.literal() {
-            Some("-") => {}
-            Some(name) => outputs.extend([literal(&format!("{name}.old")), data]),
-            None => return Some(opaque("perf record writes files the model cannot name")),
-        }
+    let words = command(&parsed);
+    // `perf stat record` and `perf stat report`, or a prefix of three letters or more, are
+    // perf's own commands.
+    let own = words.first().and_then(Arg::literal).is_some_and(|word| {
+        word.len() >= 3
+            && ["record", "report"]
+                .iter()
+                .any(|name| name.starts_with(word))
+    });
+    if own && !record {
+        return Some(opaque("perf stat runs a command of its own"));
     }
-    Some(Behavior {
-        transparent: false,
-        ..run(words, stdin).on_each(EffectKind::Write, &outputs, Recursion::No)
-    })
+    let output = match parsed.values("output").last() {
+        Some(output) => Some((*output).clone()),
+        None => record.then(|| literal("perf.data")),
+    };
+    let mut behavior = if words.is_empty() {
+        Behavior::complete()
+    } else {
+        Behavior {
+            transparent: false,
+            ..run(words, stdin)
+        }
+    };
+    if let Some(output) = output.filter(|output| output.literal() != Some("-")) {
+        if record {
+            let Some(name) = output.literal() else {
+                return Some(opaque("perf record moves a file the model cannot name"));
+            };
+            let backup = literal(&format!("{name}.old"));
+            behavior = behavior
+                .on_each_link(EffectKind::Delete, [&output], Recursion::Physical)
+                .on_each_link(EffectKind::Write, [&backup], Recursion::Physical);
+        }
+        behavior = behavior.on_each_operation(EffectKind::Write, Operation::Open, [&output]);
+    }
+    Some(behavior)
 }
 
-/// `mise exec [TOOL@VERSION]... -- COMMAND` and `mise x`, which may install the tools and run
-/// the command with the environment the project's config sets, so it adds an opaque child.
+/// `mise exec [TOOL@VERSION]... -- COMMAND` and `mise exec -c CODE`, or `mise x`, which may
+/// install the tools and run the command, or the code with the user's shell, with the
+/// environment the project's config sets, so it adds an opaque child. `-C DIR`, before or
+/// after `exec`, runs it in that directory.
 ///
 /// mise's other commands have no model, so the result is `None` for them.
 fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
+    const GLOBAL: &[Opt] = &[
+        both('C', "cd", Takes::Value),
+        both('E', "env", Takes::Value),
+        both('q', "quiet", Takes::Nothing),
+        both('v', "verbose", Takes::Nothing),
+        both('y', "yes", Takes::Nothing),
+    ];
     const EXEC: &[Opt] = &[
+        both('c', "command", Takes::Value),
         both('j', "jobs", Takes::Value),
         long("raw", Takes::Nothing),
         long("fresh-env", Takes::Nothing),
@@ -581,7 +644,14 @@ fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         both('y', "yes", Takes::Nothing),
         both('h', "help", Takes::Nothing),
     ];
-    let (Some("exec" | "x"), [_, rest @ ..]) = (args.first().and_then(Arg::literal), args) else {
+    // A word the model cannot place may name `exec`.
+    let Some(global) = wrapper_options(args, GLOBAL) else {
+        return Some(opaque("mise options the model does not read"));
+    };
+    let words = command(&global);
+    let (Some("exec" | "x"), [_, rest @ ..]) =
+        (words.first().and_then(Arg::literal), words.as_slice())
+    else {
         return None;
     };
     let Some(parsed) = permuted_options(rest, EXEC) else {
@@ -590,27 +660,31 @@ fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
     if informational(&parsed) {
         return Some(Behavior::nothing());
     }
-    let (_, words) = parsed.split_operands();
-    if words.is_empty() {
-        return Some(opaque("mise exec without a command after -- runs a shell"));
-    }
-    let cwd = parsed
-        .values("cd")
-        .last()
+    let cwd = [&parsed, &global]
+        .iter()
+        .find_map(|options| options.values("cd").last().copied())
         .map_or(ChildCwd::Inherit, |directory| {
-            ChildCwd::Dir((*directory).clone())
+            ChildCwd::Dir(directory.clone())
         });
-    Some(Behavior::wrapper(vec![
-        Child::Opaque("mise exec runs the command with the environment its config sets"),
-        Child::Command {
+    let spawn = Spawn {
+        cwd,
+        own_path: true,
+        ..Spawn::INHERIT
+    };
+    let (_, words) = parsed.split_operands();
+    let child = match (parsed.values("command").as_slice(), words.as_slice()) {
+        ([word], []) => code(word, Shell::User, spawn),
+        ([], [_, ..]) => Child::Command {
             argv: words.into_iter().cloned().collect(),
             stdin: stdin.clone(),
-            spawn: Spawn {
-                cwd,
-                own_path: true,
-                ..Spawn::INHERIT
-            },
+            spawn,
         },
+        // mise refuses both, and needs one.
+        _ => return Some(Behavior::nothing()),
+    };
+    Some(Behavior::wrapper(vec![
+        Child::Opaque("mise exec runs the command with the environment its config sets"),
+        child,
     ]))
 }
 

@@ -15,8 +15,6 @@ examples = [
   { command = "git reset origin/main --hard", expect = "ask" },
   { command = "git -C repo reset --hard", expect = "ask" },
   { command = "timeout 5 git reset --hard", expect = "ask" },
-  { command = "chrt -i 0 git reset --hard", expect = "ask" },
-  { command = "taskset -c 0 git reset --hard", expect = "ask" },
   { command = "bash -c 'git reset --hard'", expect = "ask" },
   { command = "git stash && git reset --hard", expect = "ask" },
   { command = "git checkout -- .", expect = "ask" },
@@ -29,6 +27,9 @@ examples = [
   { command = "git clean -n", expect = "harness" },
   { command = "git checkout -b feature", expect = "harness" },
   { command = "git status", expect = "harness" },
+  # Launchers that only change how the command is scheduled run it.
+  { command = "chrt -i 0 git reset --hard", expect = "ask" },
+  { command = "taskset -c 0 git reset --hard", expect = "ask" },
 ]
 
 # A checkout that switches to a branch or a commit keeps the changes git tracks, since it refuses

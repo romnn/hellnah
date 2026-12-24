@@ -163,6 +163,8 @@ const KNOWN: &[Known] = &[
     git("hard-reset.toml", 15, RESET_MOVING),
     git("hard-reset.toml", 17, RESET),
     git("hard-reset.toml", 18, RESET),
+    git("hard-reset.toml", 31, RESET),
+    git("hard-reset.toml", 32, RESET),
     below(20),
     below(21),
     git("hard-reset.toml", 22, &[r#"Write("/w/tracked")"#]),
