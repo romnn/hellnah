@@ -237,7 +237,8 @@ impl<'a> Walk<'a> {
             Predicate::Inside | Predicate::Outside => {
                 (crate::policy::check_pattern, "is a location")
             }
-            Predicate::Value => return Ok(()),
+            // `by()` reads its lists' commands where it compiles them.
+            Predicate::Value | Predicate::By => return Ok(()),
         };
         for entry in self.lets.get(name).into_iter().flatten() {
             check(entry)
@@ -341,6 +342,19 @@ impl<'a> Walk<'a> {
                     check_glob(text).map_err(|problem| reject(argument, problem))?;
                     written.push(Argument::Text(text.to_string()));
                 }
+                Expr::Literal(LiteralValue::String(text)) if predicate == Predicate::By => {
+                    let named = crate::policy::named_command(text)
+                        .map_err(|problem| reject(argument, problem))?;
+                    written.push(Argument::Command(named));
+                }
+                Expr::Ident(name) if predicate == Predicate::By && self.lets.contains_key(name) => {
+                    for entry in self.lets.get(name).into_iter().flatten() {
+                        let named = crate::policy::named_command(entry).map_err(|problem| {
+                            reject(argument, format!("`{name}` holds commands here: {problem}"))
+                        })?;
+                        written.push(Argument::Command(named));
+                    }
+                }
                 // The option alone, whose value the call returns.
                 Expr::Literal(LiteralValue::String(text))
                     if predicate == Predicate::Value && !text.contains('=') =>
@@ -376,6 +390,7 @@ impl<'a> Walk<'a> {
                         Predicate::Flag => "options in quotes or `[let]` lists",
                         Predicate::Value => "one option in quotes, without a value",
                         Predicate::Arg => "globs in quotes or `[let]` lists",
+                        Predicate::By => "commands in quotes or `[let]` lists",
                         Predicate::Inside | Predicate::Outside => {
                             "locations: `[let]` lists or built-in locations"
                         }
@@ -503,6 +518,8 @@ pub(crate) enum Argument {
     Let(String),
     /// A location: one hellnah knows itself, such as `workspace`, or a `[let]` list.
     Location(String),
+    /// A command `by()` names, in quotes or in a `[let]` list, read when the policy loads.
+    Command(crate::policy::Named),
 }
 
 /// Returns the user's predicate of an `all` or `exists` expansion with one variable.

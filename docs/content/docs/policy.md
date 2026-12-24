@@ -200,6 +200,26 @@ examples = [
   effect of a program `hellnah` has no model for.
 - **`inside()`** holds when the path is in any of the lists or locations it names, and
   **`outside()`** when it is in none of them for certain.
+- **`by()`** holds when the program that makes the change is one of the commands it names, each
+  as a `command` rule names one. It is false for a change a tool or a redirection makes, which no
+  program makes, and unknown where the program's words may make it the command. So a rule on
+  git's own files can leave out the command whose own checks already cover them:
+
+  ```hellnah
+  [let]
+  git_directories = ["**/.git/**"]
+
+  [[rule]]
+  access = ["write", "delete"]
+  when = 'inside(git_directories) && outside(tmp) && !by("git worktree")'
+  then = "ask"
+  reason = "Writing into .git/ bypasses git's own safeguards."
+  ```
+
+  `git worktree remove ../app-fix` then goes to the harness, since git refuses to remove a
+  worktree with changes without `--force`, while `rm -rf ../app-fix` and
+  `git worktree remove ../app-fix 2> .git/log` still ask. git's model reads one subcommand word,
+  so a `command = "git worktree"` rule can ask on `arg("remove") && flag("--force")`.
 - An access rule answers `deny` or `ask`; an allow takes evidence about the whole command.
 
 `inside()` and `outside()` are not each other's negation, so a policy that writes `!` before

@@ -209,7 +209,7 @@ impl<'policy> Evaluator<'policy> {
                 // Each entry the run matches reads the condition with its own subcommand.
                 Subject::Commands(entries) => {
                     for named in entries {
-                        let words = self.words(named, run);
+                        let words = runs(self.policy, named, run);
                         if words != Truth::No {
                             let view = run_view(Some(named), words == Truth::Yes);
                             reached =
@@ -249,6 +249,8 @@ impl<'policy> Evaluator<'policy> {
                         if kind != Truth::No {
                             let view = View::Access {
                                 effect,
+                                run,
+                                policy,
                                 locations: self.locations,
                                 fs: view,
                                 origin,
@@ -394,21 +396,6 @@ impl<'policy> Evaluator<'policy> {
         reached
     }
 
-    /// Returns whether a rule entry names the program that runs, with its subcommand.
-    fn words(&self, named: &Named, run: &Run) -> Truth {
-        run.program
-            .as_ref()
-            .filter(|actual| actual.name == named.program)
-            .map_or(Truth::No, |actual| {
-                if models::has_model(&actual.name) {
-                    subcommand_match(&actual.subcommand, &named.subcommand)
-                } else {
-                    let arities = self.policy.arities();
-                    arities.words(&actual.name, &actual.args, &named.subcommand)
-                }
-            })
-    }
-
     /// Returns the decision for this reading and how each rule matched it.
     pub(crate) fn finish(self) -> Outcome {
         let decision = if !self.denials.is_empty() {
@@ -494,6 +481,24 @@ fn subcommand_match(actual: &Subcommand, wanted: &[String]) -> Truth {
         Subcommand::Partial(words) if wanted.starts_with(words) => Truth::Unknown,
         Subcommand::Partial(_) => Truth::No,
     }
+}
+
+/// Returns whether a run is the command a rule names: `Yes` where it surely is, `Unknown` where
+/// its words may make it so. A redirection's and a tool's runs have no program, so they are no
+/// command.
+pub(crate) fn runs(policy: &Policy, named: &Named, run: &Run) -> Truth {
+    run.program
+        .as_ref()
+        .filter(|actual| actual.name == named.program)
+        .map_or(Truth::No, |actual| {
+            if models::has_model(&actual.name) {
+                subcommand_match(&actual.subcommand, &named.subcommand)
+            } else {
+                policy
+                    .arities()
+                    .words(&actual.name, &actual.args, &named.subcommand)
+            }
+        })
 }
 
 /// Combines the outcomes of every reading: deny and ask take the union, and allow requires

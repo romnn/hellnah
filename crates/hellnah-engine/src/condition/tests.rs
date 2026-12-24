@@ -1753,6 +1753,8 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
     let run = runs("cat README.md").into_iter().next().or_fail()?;
     let answer = both.evaluate(&View::Access {
         effect: run.effects.first().or_fail()?,
+        run: &run,
+        policy: &policy,
         locations: &locations,
         fs: &fs,
         origin: &origin(&request("cat", &world)),
@@ -1767,6 +1769,8 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         let effect = run.effects.first().or_fail()?;
         let answer = condition.evaluate(&View::Access {
             effect,
+            run: &run,
+            policy: &policy,
             locations: &locations,
             fs: &fs,
             origin: &origin(&request("cat", &world)),
@@ -1862,6 +1866,8 @@ fn queries_run_only_when_read_and_list_each_directory_once() -> Result<()> {
         .or_fail()?;
         let answer = condition.evaluate(&View::Access {
             effect,
+            run: &run,
+            policy: &policy,
             locations: &locations,
             fs: &fs,
             origin: &origin(&request("cat", &world)),

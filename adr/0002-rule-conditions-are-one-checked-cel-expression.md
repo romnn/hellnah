@@ -50,13 +50,15 @@ these bad forms", so an option nobody listed falls to `else`.
 - hellnah's predicates: `flag()`, `value()` and `arg()` for a `command` rule, and `inside()` and
   `outside()` for an `access` rule's path. `flag()` and `arg()` take strings in quotes or `[let]`
   lists and mean "any of", `value()` takes one option in quotes and gives its value, and
-  `inside()` and `outside()` take `[let]` lists and built-in locations; and `check()` for any rule
+  `inside()` and `outside()` take `[let]` lists and built-in locations; `by()`, for an `access`
+  rule, the command the change comes from ([ADR 33](0033-an-access-rule-may-read-which-command-makes-the-change.md));
+  and `check()` for any rule
   with a condition, which runs a program of the user's, given as its argv in strings or as the
   name of a `[checks]` entry, which holds the argv and an optional timeout and runs beside the
   file that declares it, and is true when it answers `yes`, false for `no` and unknown for
   `unknown` (#105). A check reads the call and the rule's subject as versioned JSON on stdin,
   and any other answer, exit status or a timeout fails the evaluation, which denies, outside
-  CEL's logic, so `!` and `||` cannot read a failure as an answer. These six are all the load
+  CEL's logic, so `!` and `||` cannot read a failure as an answer. These seven are all the load
   accepts;
 - typed names: those every call has, such as `flags`, `args`, `read_only` and `dynamic_code`, and
   names in a namespace of the program that provides them, such as `git.force`, `git.pushed`,

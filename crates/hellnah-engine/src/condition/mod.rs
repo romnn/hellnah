@@ -149,6 +149,9 @@ pub(crate) enum View<'a> {
     /// One path an execution acts on.
     Access {
         effect: &'a Effect,
+        /// The execution, whose program `by()` reads.
+        run: &'a Run,
+        policy: &'a Policy,
         locations: &'a Locations,
         fs: &'a FsView<'a>,
         origin: &'a Origin<'a>,
@@ -236,7 +239,7 @@ impl Condition {
             })
             .filter_map(|argument| match argument {
                 Argument::Location(name) => Some(name.as_str()),
-                Argument::Let(_) | Argument::Text(_) => None,
+                Argument::Let(_) | Argument::Text(_) | Argument::Command(_) => None,
             })
     }
 
@@ -421,6 +424,7 @@ impl Condition {
             .flat_map(|argument| match argument {
                 Argument::Text(text) | Argument::Location(text) => vec![text.clone()],
                 Argument::Let(name) => self.lets.get(name).cloned().unwrap_or_default(),
+                Argument::Command(_) => Vec::new(),
             })
             .collect()
     }
@@ -789,7 +793,7 @@ fn answer(
                 .iter()
                 .filter_map(|argument| match argument {
                     Argument::Location(name) => Some(name.clone()),
-                    Argument::Let(_) | Argument::Text(_) => None,
+                    Argument::Let(_) | Argument::Text(_) | Argument::Command(_) => None,
                 })
                 .collect();
             known(located(predicate, &names, effect, locations, fs))
@@ -797,8 +801,17 @@ fn answer(
         (Predicate::Arg, View::Run { run, named, .. }) => {
             arg(spelled, run, *named).map(Value::Bool)
         }
+        (Predicate::By, View::Access { run, policy, .. }) => known(
+            arguments
+                .iter()
+                .filter_map(|argument| match argument {
+                    Argument::Command(named) => Some(crate::policy::runs(policy, named, run)),
+                    Argument::Text(_) | Argument::Let(_) | Argument::Location(_) => None,
+                })
+                .fold(Truth::No, Truth::or),
+        ),
         (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
-        | (Predicate::Inside | Predicate::Outside, View::Run { .. })
+        | (Predicate::Inside | Predicate::Outside | Predicate::By, View::Run { .. })
         | (_, View::Call { .. }) => None,
     }
 }
