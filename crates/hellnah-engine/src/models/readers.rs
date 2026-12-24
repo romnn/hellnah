@@ -27,8 +27,12 @@ pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
         "file" => reads(args, FILE),
         "realpath" => reads(args, REALPATH),
         "md5sum" | "sha1sum" | "sha224sum" | "sha256sum" | "sha384sum" | "sha512sum" | "b2sum" => {
-            checksums(args)
+            checksums(args, reading(args, GNU_CHECKSUMS))
         }
+        // Perl's `shasum` is one program everywhere; BSD's `md5` stops at its first operand
+        // only in older builds.
+        "shasum" => checksums(args, permuted(args, SHASUM)),
+        "md5" => checksums(args, reading(args, MD5)),
         "du" => du(args),
         "which" => which(args),
         "awk" | "gawk" | "mawk" | "nawk" => awk(args),
@@ -53,26 +57,40 @@ struct Reading {
 
 /// Reads an argv both ways, or returns `None` when a word's meaning is unknown.
 fn reading(args: &[Arg], options: &'static [Opt]) -> Option<Reading> {
-    let read = |stop_at_operand| {
-        let parsed = parse(
-            args,
-            &Syntax {
-                style: Style::Gnu,
-                options,
-                stop_at_operand,
-            },
-        );
-        (!parsed.uncertain()).then_some(parsed)
-    };
-    let gnu = read(false)?;
-    let bsd = read(true)?;
-    let mut files: Vec<Arg> = gnu.operands().into_iter().cloned().collect();
+    let gnu = permuted(args, options)?;
+    let bsd = syntax(args, options, true)?;
+    let mut files = gnu.files;
     files.extend(bsd.operands().into_iter().cloned());
     Some(Reading {
         informational: informational(&bsd),
-        flags: gnu,
+        flags: gnu.flags,
         files,
     })
+}
+
+/// Reads an argv as a program that takes options anywhere reads it, or returns `None` when a
+/// word's meaning is unknown.
+fn permuted(args: &[Arg], options: &'static [Opt]) -> Option<Reading> {
+    let parsed = syntax(args, options, false)?;
+    Some(Reading {
+        informational: informational(&parsed),
+        files: parsed.operands().into_iter().cloned().collect(),
+        flags: parsed,
+    })
+}
+
+/// Parses an argv in GNU's syntax, whose options end at the first operand where
+/// `stop_at_operand` holds, or returns `None` when a word's meaning is unknown.
+fn syntax(args: &[Arg], options: &'static [Opt], stop_at_operand: bool) -> Option<Parsed> {
+    let parsed = parse(
+        args,
+        &Syntax {
+            style: Style::Gnu,
+            options,
+            stop_at_operand,
+        },
+    );
+    (!parsed.uncertain()).then_some(parsed)
 }
 
 /// A program that reads the files it names.
@@ -285,25 +303,45 @@ fn may_name_options(arg: &Arg) -> bool {
     }
 }
 
-/// `md5sum` and the other checksum programs, which with `--check` read the files a checksum
-/// file lists, whatever they are.
-fn checksums(args: &[Arg]) -> Behavior {
-    const OPTIONS: &[Opt] = &[
-        both('b', "binary", Takes::Nothing),
-        both('c', "check", Takes::Nothing),
-        both('t', "text", Takes::Nothing),
-        both('z', "zero", Takes::Nothing),
-        both('w', "warn", Takes::Nothing),
-        both('l', "length", Takes::Value),
-        long("tag", Takes::Nothing),
-        long("quiet", Takes::Nothing),
-        long("status", Takes::Nothing),
-        long("strict", Takes::Nothing),
-        long("ignore-missing", Takes::Nothing),
-        HELP,
-        VERSION,
-    ];
-    let Some(reading) = reading(args, OPTIONS) else {
+/// The options of GNU's `md5sum` and the other checksum programs.
+const GNU_CHECKSUMS: &[Opt] = &[
+    both('b', "binary", Takes::Nothing),
+    both('c', "check", Takes::Nothing),
+    both('t', "text", Takes::Nothing),
+    both('z', "zero", Takes::Nothing),
+    both('w', "warn", Takes::Nothing),
+    both('l', "length", Takes::Value),
+    long("tag", Takes::Nothing),
+    long("quiet", Takes::Nothing),
+    long("status", Takes::Nothing),
+    long("strict", Takes::Nothing),
+    long("ignore-missing", Takes::Nothing),
+    HELP,
+    VERSION,
+];
+
+/// The options of `shasum` that only choose the algorithm and how it reads its files.
+const SHASUM: &[Opt] = &[
+    both('a', "algorithm", Takes::Value),
+    both('b', "binary", Takes::Nothing),
+    both('c', "check", Takes::Nothing),
+    both('t', "text", Takes::Nothing),
+    both('h', "help", Takes::Nothing),
+    both('v', "version", Takes::Nothing),
+];
+
+/// The options of BSD's `md5` that only shape what it prints, and `-s`, which sums its value
+/// as text.
+const MD5: &[Opt] = &[
+    short('q', Takes::Nothing),
+    short('r', Takes::Nothing),
+    short('s', Takes::Value),
+];
+
+/// `md5sum`, `shasum`, `md5` and the other checksum programs, given how they read the argv,
+/// which with `--check` read the files a checksum file lists, whatever they are.
+fn checksums(args: &[Arg], reading: Option<Reading>) -> Behavior {
+    let Some(reading) = reading else {
         return fallback(args);
     };
     if reading.informational {

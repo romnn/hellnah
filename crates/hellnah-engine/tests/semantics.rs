@@ -4532,11 +4532,15 @@ fn readers_change_nothing() -> Result<()> {
         executables = [
           "/usr/bin/cat", "/usr/bin/nl", "/usr/bin/stat", "/usr/bin/du", "/usr/bin/awk",
           "/usr/bin/sha256sum", "/usr/bin/basename", "/usr/bin/which", "/usr/bin/column",
+          "/usr/bin/shasum", "/usr/bin/md5",
         ]
         paths = ["/w/README.md", "/w/src/a.rs", "/h/.ssh/id_ed25519"]
 
         [[rule]]
-        command = ["cat", "nl", "stat", "du", "awk", "sha256sum", "basename", "which", "column"]
+        command = [
+          "cat", "nl", "stat", "du", "awk", "sha256sum", "basename", "which", "column", "shasum",
+          "md5",
+        ]
         then = "allow"
 
         [[rule]]
@@ -4549,6 +4553,18 @@ fn readers_change_nothing() -> Result<()> {
         ("stat README.md && cat README.md", Allow),
         ("du -sh src; cat src/a.rs", Allow),
         ("sha256sum README.md; cat README.md", Allow),
+        // `shasum` and `md5` read the files they name (#368), but `-s` sums its value as
+        // text, and Perl's options may follow a file, so `-a 256` there names none and only
+        // `cd` is left to the harness.
+        ("shasum -a 256 README.md; cat README.md", Allow),
+        ("md5 README.md; cat README.md", Allow),
+        ("md5 -q -s ~/.ssh/id_ed25519", Allow),
+        ("cd ~/.ssh && shasum /w/README.md -a 256", Defer),
+        ("shasum -a 256 ~/.ssh/id_ed25519", Ask),
+        ("md5 -r ~/.ssh/id_ed25519", Ask),
+        ("shasum -c sums.txt", Unknown),
+        // An option the table does not read leaves the fallback, whose effect is unknown.
+        ("md5 -x ~/.ssh/id_ed25519", Unknown),
         ("basename /w/README.md; cat README.md", Allow),
         ("which cat; cat README.md", Allow),
         ("awk '{print $1}' README.md; cat README.md", Allow),
