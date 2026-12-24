@@ -396,7 +396,6 @@ impl<'policy> Evaluator<'policy> {
         reached
     }
 
-    /// Returns whether a rule entry names the program that runs, with its subcommand.
     /// Returns the decision for this reading and how each rule matched it.
     pub(crate) fn finish(self) -> Outcome {
         let decision = if !self.denials.is_empty() {

@@ -58,7 +58,7 @@ these bad forms", so an option nobody listed falls to `else`.
   file that declares it, and is true when it answers `yes`, false for `no` and unknown for
   `unknown` (#105). A check reads the call and the rule's subject as versioned JSON on stdin,
   and any other answer, exit status or a timeout fails the evaluation, which denies, outside
-  CEL's logic, so `!` and `||` cannot read a failure as an answer. These six are all the load
+  CEL's logic, so `!` and `||` cannot read a failure as an answer. These seven are all the load
   accepts;
 - typed names: those every call has, such as `flags`, `args`, `read_only` and `dynamic_code`, and
   names in a namespace of the program that provides them, such as `git.force`, `git.pushed`,

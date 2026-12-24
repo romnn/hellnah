@@ -237,8 +237,8 @@ impl<'a> Walk<'a> {
             Predicate::Inside | Predicate::Outside => {
                 (crate::policy::check_pattern, "is a location")
             }
-            Predicate::By => (check_command, "holds commands"),
-            Predicate::Value => return Ok(()),
+            // `by()` reads its lists' commands where it compiles them.
+            Predicate::Value | Predicate::By => return Ok(()),
         };
         for entry in self.lets.get(name).into_iter().flatten() {
             check(entry)
@@ -343,8 +343,17 @@ impl<'a> Walk<'a> {
                     written.push(Argument::Text(text.to_string()));
                 }
                 Expr::Literal(LiteralValue::String(text)) if predicate == Predicate::By => {
-                    check_command(text).map_err(|problem| reject(argument, problem))?;
-                    written.push(Argument::Text(text.to_string()));
+                    let named = crate::policy::named_command(text)
+                        .map_err(|problem| reject(argument, problem))?;
+                    written.push(Argument::Command(named));
+                }
+                Expr::Ident(name) if predicate == Predicate::By && self.lets.contains_key(name) => {
+                    for entry in self.lets.get(name).into_iter().flatten() {
+                        let named = crate::policy::named_command(entry).map_err(|problem| {
+                            reject(argument, format!("`{name}` holds commands here: {problem}"))
+                        })?;
+                        written.push(Argument::Command(named));
+                    }
                 }
                 // The option alone, whose value the call returns.
                 Expr::Literal(LiteralValue::String(text))
@@ -509,6 +518,8 @@ pub(crate) enum Argument {
     Let(String),
     /// A location: one hellnah knows itself, such as `workspace`, or a `[let]` list.
     Location(String),
+    /// A command `by()` names, in quotes or in a `[let]` list, read when the policy loads.
+    Command(crate::policy::Named),
 }
 
 /// Returns the user's predicate of an `all` or `exists` expansion with one variable.
@@ -540,11 +551,6 @@ fn macro_body(comprehension: &ComprehensionExpr) -> Option<&IdedExpr> {
 
 /// Checks one entry of a `[let]` list a predicate takes, returning why it is wrong.
 type Validate = fn(&str) -> Result<(), String>;
-
-/// Returns why a text is no command a rule can name, if it is not.
-fn check_command(text: &str) -> Result<(), String> {
-    crate::policy::named_command(text).map(drop)
-}
 
 /// Returns why a text is no glob an argument can match, if it is not.
 fn check_glob(text: &str) -> Result<(), String> {

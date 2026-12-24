@@ -2769,11 +2769,12 @@ fn an_access_rule_reads_which_command_makes_the_change() -> Result<()> {
         repositories = [{ worktree = "/w" }]
 
         [let]
-        git_directories = ["**/.git", "**/.git/**"]
+        git_directories = ["**/.git/**"]
+        git_at_work = ["git worktree"]
 
         [[rule]]
         access = ["write", "delete"]
-        when = 'inside(git_directories) && outside(tmp) && !by("git worktree")'
+        when = 'inside(git_directories) && outside(tmp) && !by(git_at_work)'
         then = "ask"
         reason = "Writing into .git/ bypasses git's own safeguards."
     "#})?;
@@ -2800,6 +2801,14 @@ fn an_access_rule_reads_which_command_makes_the_change() -> Result<()> {
         then = "ask"
     "#});
     expect_that!(on_a_command.is_err(), eq(true));
+    // `"*"` is a `command` rule's subject alone, not a command `by()` can name.
+    let every = Policy::parse(indoc! {r#"
+        [[rule]]
+        access = "write"
+        when = 'inside(workspace) && !by("*")'
+        then = "ask"
+    "#});
+    expect_that!(every.is_err(), eq(true));
     // A list may take a predicate's name, which a condition only calls.
     let list = Policy::parse(indoc! {r#"
         [let]

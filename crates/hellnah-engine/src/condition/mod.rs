@@ -239,7 +239,7 @@ impl Condition {
             })
             .filter_map(|argument| match argument {
                 Argument::Location(name) => Some(name.as_str()),
-                Argument::Let(_) | Argument::Text(_) => None,
+                Argument::Let(_) | Argument::Text(_) | Argument::Command(_) => None,
             })
     }
 
@@ -319,11 +319,14 @@ impl Condition {
                 } => compared(option, *comparison, text, view),
                 Kind::Predicate(predicate, arguments) => {
                     // `flag()` and `value()` read their arguments as option spellings, `arg()`
-                    // as globs, `by()` as commands.
-                    let spelled = if predicate.takes_locations() {
-                        Vec::new()
-                    } else {
+                    // as globs.
+                    let spelled = if matches!(
+                        predicate,
+                        Predicate::Flag | Predicate::Value | Predicate::Arg
+                    ) {
                         self.spelled(arguments)
+                    } else {
+                        Vec::new()
                     };
                     answer(*predicate, arguments, &spelled, view)
                 }
@@ -421,6 +424,7 @@ impl Condition {
             .flat_map(|argument| match argument {
                 Argument::Text(text) | Argument::Location(text) => vec![text.clone()],
                 Argument::Let(name) => self.lets.get(name).cloned().unwrap_or_default(),
+                Argument::Command(_) => Vec::new(),
             })
             .collect()
     }
@@ -789,7 +793,7 @@ fn answer(
                 .iter()
                 .filter_map(|argument| match argument {
                     Argument::Location(name) => Some(name.clone()),
-                    Argument::Let(_) | Argument::Text(_) => None,
+                    Argument::Let(_) | Argument::Text(_) | Argument::Command(_) => None,
                 })
                 .collect();
             known(located(predicate, &names, effect, locations, fs))
@@ -798,12 +802,13 @@ fn answer(
             arg(spelled, run, *named).map(Value::Bool)
         }
         (Predicate::By, View::Access { run, policy, .. }) => known(
-            spelled
+            arguments
                 .iter()
-                .filter_map(|command| crate::policy::named_command(command).ok())
-                .fold(Truth::No, |by, named| {
-                    by.or(crate::policy::runs(policy, &named, run))
-                }),
+                .filter_map(|argument| match argument {
+                    Argument::Command(named) => Some(crate::policy::runs(policy, named, run)),
+                    Argument::Text(_) | Argument::Let(_) | Argument::Location(_) => None,
+                })
+                .fold(Truth::No, Truth::or),
         ),
         (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
         | (Predicate::Inside | Predicate::Outside | Predicate::By, View::Run { .. })

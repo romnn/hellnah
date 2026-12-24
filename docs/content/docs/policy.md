@@ -207,7 +207,7 @@ examples = [
 
   ```hellnah
   [let]
-  git_directories = ["**/.git", "**/.git/**"]
+  git_directories = ["**/.git/**"]
 
   [[rule]]
   access = ["write", "delete"]

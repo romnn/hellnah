@@ -112,7 +112,7 @@ pub(crate) struct Rule {
 
 /// A program a rule names, with the subcommand its model reads or, for a program whose model
 /// reads none, the words its argv starts with.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Named {
     pub(crate) program: String,
     pub(crate) subcommand: Vec<String>,
@@ -911,6 +911,9 @@ pub(crate) fn named_command(command: &str) -> Result<Named, String> {
     let program = words
         .next()
         .ok_or_else(|| "`command` must name a program".to_owned())?;
+    if program == "*" {
+        return Err(r#"`"*"` names every command, as a `command` rule's subject alone"#.to_owned());
+    }
     let subcommand: Vec<String> = words.collect();
     // Leading words end at the first option, so a rule naming one would never match.
     if let Some(option) = subcommand.iter().find(|word| word.starts_with('-')) {
