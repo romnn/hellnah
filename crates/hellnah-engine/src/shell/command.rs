@@ -178,28 +178,15 @@ impl Walker<'_, '_> {
         } else {
             Mode::Fields
         };
-        let mut assignments = Vec::new();
+        let mut assigned = Vec::new();
         let mut words: Vec<Vec<Vec<Arg>>> = Vec::new();
         let mut redirects = Vec::new();
-        // Whether every assignment is certain to succeed, which makes a command of only
-        // assignments succeed: a failed command substitution, a read-only variable or an
-        // array subscript can make it fail.
-        let mut assignments_succeed = !state.clobbered();
         let prefix = command.prefix.iter().flat_map(|prefix| &prefix.0);
         let suffix = command.suffix.iter().flat_map(|suffix| &suffix.0);
         for item in prefix {
             match item {
                 ast::CommandPrefixOrSuffixItem::AssignmentWord(assignment, _) => {
-                    assignments_succeed &= match (&assignment.name, &assignment.value) {
-                        (
-                            ast::AssignmentName::VariableName(name),
-                            ast::AssignmentValue::Scalar(word),
-                        ) => !is_read_only(name) && !word.value.contains(['`', '$']),
-                        _ => false,
-                    };
-                    let (name, values) = self.assignment(&mut state, assignment);
-                    let values = values.into_iter().map(|value| vec![(name.clone(), value)]);
-                    assignments.push(values.collect());
+                    assigned.push(assignment);
                 }
                 other => self.item(&mut state, other, word_mode, &mut words, &mut redirects),
             }
@@ -215,6 +202,20 @@ impl Walker<'_, '_> {
                 other => self.item(&mut state, other, word_mode, &mut words, &mut redirects),
             }
         }
+        // Whether every assignment is certain to succeed, which makes a command of only
+        // assignments succeed: a failed command substitution, a read-only variable or an
+        // array subscript can make it fail.
+        let assignments_succeed = !state.clobbered()
+            && assigned
+                .iter()
+                .all(|assignment| match (&assignment.name, &assignment.value) {
+                    (
+                        ast::AssignmentName::VariableName(name),
+                        ast::AssignmentValue::Scalar(word),
+                    ) => !is_read_only(name) && !word.value.contains(['`', '$']),
+                    _ => false,
+                });
+        let assignments = self.assignments(&mut state, &assigned);
         // The shell performs redirections itself, before and whatever the command does.
         let redirected = self.redirects(&mut state, &redirects);
         let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
@@ -303,8 +304,39 @@ impl Walker<'_, '_> {
         ran.stdout
     }
 
+    /// Expands a command's assignments from left to right, each with the ones before it set, and
+    /// returns the values each may set. The variables are then as they were, since only the
+    /// command the assignments come before gets them.
+    fn assignments(
+        &mut self,
+        state: &mut State,
+        assigned: &[&ast::Assignment],
+    ) -> Vec<Vec<Vec<(String, Value)>>> {
+        let mut assignments = Vec::new();
+        let mut before = Vec::new();
+        for assignment in assigned {
+            let (name, values) = self.assignment(state, assignment);
+            before.push((name.clone(), state.assigned(&name)));
+            let value = match values.as_slice() {
+                [value] => value.clone(),
+                _ => Value::Unknown,
+            };
+            state.set_var(&name, value);
+            let values = values.into_iter().map(|value| vec![(name.clone(), value)]);
+            assignments.push(values.collect());
+        }
+        for (name, value) in before.into_iter().rev() {
+            match value {
+                // Code the walk could not read may have set the variable meanwhile.
+                Some(value) if !state.clobbered() => state.set_var(&name, value),
+                _ => state.forget_var(&name),
+            }
+        }
+        assignments
+    }
+
     /// Expands an assignment and returns the variable name and the values it may set.
-    pub(super) fn assignment(
+    fn assignment(
         &mut self,
         state: &mut State,
         assignment: &ast::Assignment,

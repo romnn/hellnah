@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **An assignment sees the ones before it in the same command (#406).** After `D=src F=$D/a.txt`, `$F` is `src/a.txt`, where it was read with the `$D` from before the command.
 - **`plain_variables` can name a variable together with one value (#378).** With `"GIT_EDITOR=true"` in the list, `GIT_EDITOR=true git commit --amend` is decided as `git commit --amend` is, and any other editor as before.
 - **A command in a word with more than 64 brace alternatives meets the rules (#407).** `echo {1..100}$(git clean -fd)` was allowed by a rule on `echo` alone.
 - **Quoted text and comments no longer count toward the limit on how deeply code nests (#376).** A long commit message or awk program in quotes keeps the call readable, and a deny on another step of it holds.
