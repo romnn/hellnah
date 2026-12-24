@@ -418,6 +418,14 @@ run:
   `watch`, whose command gets its own rules. `sudo`, and `env` when it changes the environment, also
   keep the call from being allowed, since the command then runs as another user or with variables
   `hellnah` does not see;
+- launchers that only change how the command is scheduled, limited or placed: `chrt`, `taskset`,
+  `ionice`, `prlimit`, `choom`, and `setarch` with `linux32` and `linux64`. Their command gets its
+  own rules, and they need no allow of their own. Their forms that act on a running process, such
+  as `chrt -p PID` or `taskset -p MASK PID`, run nothing, and only read where they show what they
+  find. `systemd-inhibit`, and `perf stat` and `perf record`, which writes `perf.data` or the file
+  `-o` names, keeping an earlier one as `perf.data.old`, run their command too, but need an allow of
+  their own, and `mise exec -- COMMAND` runs it with the environment its config sets, which keeps
+  the call from being allowed;
 - launchers, whose command gets its own rules the same way: `setsid`, `screen -dm` and `screen -dmS NAME`,
   `flock FILE COMMAND` and `flock FILE -c CODE`, which also opens the lock file for writing,
   `script -c CODE [FILE]`, which writes `FILE` or `typescript`, and tmux's `new-session`,
@@ -468,8 +476,9 @@ with `access = ["unknown"]` covers.
   `apt-cache show`, `policy` and `depends` with package names. Any other action, option or word,
   such as `dpkg -i`, `apt-cache -o` or a package file `./x.deb`, is left unread;
 - the command that `timeout`, `nice`, `stdbuf`, `watch`, `xargs`, `nohup`, `env` that leaves the
-  environment alone, `time`, `strace`, `setsid`, `screen -dm`, `flock` and `script -c` run. A
-  wrapper that runs a command is `no` itself, but needs no allow of its own, so `timeout 5 ls` is
+  environment alone, `time`, `strace`, `setsid`, `screen -dm`, `flock`, `script -c` and the
+  scheduling launchers run, and the forms of the scheduling launchers that show what a process
+  has. A wrapper that runs a command is `no` itself, but needs no allow of its own, so `timeout 5 ls` is
   allowed wherever `ls` is and `programs` holds `timeout`, while the access rules judge its own
   output and lock files;
 - git: `log`, `show`, `diff`, `status`, `rev-parse` and `ls-files` with the options that shape

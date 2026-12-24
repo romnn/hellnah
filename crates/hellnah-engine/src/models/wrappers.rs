@@ -18,6 +18,17 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
     let behavior = match invocation.name {
         "timeout" => timeout(args, stdin),
         "nice" => nice(args, stdin),
+        "chrt" => chrt(args, stdin),
+        "taskset" => taskset(args, stdin),
+        "ionice" => ionice(args, stdin),
+        "prlimit" => prlimit(args, stdin),
+        "choom" => choom(args, stdin),
+        // `setarch ARCH` names the architecture that `linux32` and `linux64` are named after.
+        "setarch" => setarch(after_arch(args), stdin),
+        "linux32" | "linux64" => setarch(args, stdin),
+        "systemd-inhibit" => systemd_inhibit(args, stdin),
+        "perf" => return perf(args, stdin),
+        "mise" => return mise(args, stdin),
         "nohup" => nohup(args, stdin),
         "env" => env(args, stdin),
         "sudo" => sudo(args, stdin),
@@ -53,15 +64,35 @@ const VERSION: Opt = long("version", Takes::Nothing);
 /// Reads a wrapper's options, which end at its first operand, or returns `None` when the
 /// reading is uncertain.
 fn wrapper_options(args: &[Arg], options: &'static [Opt]) -> Option<Parsed> {
+    options_until(args, options, true)
+}
+
+/// Reads options that end at `--` alone, as GNU's getopt permutes them, or returns `None` when
+/// the reading is uncertain.
+fn permuted_options(args: &[Arg], options: &'static [Opt]) -> Option<Parsed> {
+    options_until(args, options, false)
+}
+
+fn options_until(args: &[Arg], options: &'static [Opt], stop_at_operand: bool) -> Option<Parsed> {
     let parsed = parse(
         args,
         &Syntax {
             style: Style::Gnu,
             options,
-            stop_at_operand: true,
+            stop_at_operand,
         },
     );
     (!parsed.uncertain()).then_some(parsed)
+}
+
+/// What a launcher does when it acts on running processes instead of running a command: it
+/// prints what it shows, or `sets` something the model does not read.
+fn on_processes(sets: bool, args: &[Arg]) -> Behavior {
+    if sets {
+        super::unread(args)
+    } else {
+        Behavior::complete()
+    }
 }
 
 /// Returns whether a reading only asks for help or the version, which runs nothing.
@@ -228,6 +259,359 @@ fn nice(args: &[Arg], stdin: &Stream) -> Behavior {
         return Behavior::nothing();
     }
     run(command(&parsed), stdin)
+}
+
+/// `chrt [POLICY] [PRIORITY] COMMAND`, which runs the command under a scheduling policy, with
+/// the priority a number before it. `chrt -p PID` shows a process's policy, and sets it given
+/// a policy or a priority, and `-m` shows the priorities.
+fn chrt(args: &[Arg], stdin: &Stream) -> Behavior {
+    const POLICIES: &[&str] = &["batch", "deadline", "ext", "fifo", "idle", "other", "rr"];
+    const OPTIONS: &[Opt] = &[
+        both('b', "batch", Takes::Nothing),
+        both('d', "deadline", Takes::Nothing),
+        both('e', "ext", Takes::Nothing),
+        both('f', "fifo", Takes::Nothing),
+        both('i', "idle", Takes::Nothing),
+        both('o', "other", Takes::Nothing),
+        both('r', "rr", Takes::Nothing),
+        both('R', "reset-on-fork", Takes::Nothing),
+        both('T', "sched-runtime", Takes::Value),
+        both('P', "sched-period", Takes::Value),
+        both('D', "sched-deadline", Takes::Value),
+        both('a', "all-tasks", Takes::Nothing),
+        both('m', "max", Takes::Nothing),
+        both('p', "pid", Takes::Nothing),
+        both('v', "verbose", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+        both('V', "version", Takes::Nothing),
+    ];
+    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+        return opaque("chrt options the model does not read");
+    };
+    let words = command(&parsed);
+    if informational(&parsed) || parsed.has("max") {
+        return Behavior::nothing();
+    }
+    if parsed.has("pid") {
+        let policy = POLICIES.iter().any(|name| parsed.has(name));
+        return on_processes(policy || words.len() > 1, args);
+    }
+    match words.split_first() {
+        Some((first, rest)) => match first.literal() {
+            Some(word) if word.bytes().all(|byte| byte.is_ascii_digit()) => {
+                run(rest.to_vec(), stdin)
+            }
+            Some(_) => run(words, stdin),
+            None => opaque("chrt's first word may be a priority or the command"),
+        },
+        None => Behavior::nothing(),
+    }
+}
+
+/// `taskset MASK COMMAND`, which runs the command on the CPUs the mask, or with `-c` the list,
+/// names. `taskset -p PID` shows a process's CPUs, and `taskset -p MASK PID` sets them.
+fn taskset(args: &[Arg], stdin: &Stream) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('a', "all-tasks", Takes::Nothing),
+        both('p', "pid", Takes::Nothing),
+        both('c', "cpu-list", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+        both('V', "version", Takes::Nothing),
+    ];
+    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+        return opaque("taskset options the model does not read");
+    };
+    let words = command(&parsed);
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    if parsed.has("pid") {
+        return on_processes(words.len() > 1, args);
+    }
+    run(words.get(1..).unwrap_or_default().to_vec(), stdin)
+}
+
+/// `ionice [-c CLASS] [-n LEVEL] COMMAND`, which runs the command in an I/O scheduling class.
+/// With `-p`, `-P` or `-u` it acts on running processes, which it shows, and sets given a class
+/// or a level.
+fn ionice(args: &[Arg], stdin: &Stream) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('c', "class", Takes::Value),
+        both('n', "classdata", Takes::Value),
+        both('p', "pid", Takes::Value),
+        both('P', "pgid", Takes::Value),
+        both('u', "uid", Takes::Value),
+        both('t', "ignore", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+        both('V', "version", Takes::Nothing),
+    ];
+    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+        return opaque("ionice options the model does not read");
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    if ["pid", "pgid", "uid"].iter().any(|name| parsed.has(name)) {
+        return on_processes(parsed.has("class") || parsed.has("classdata"), args);
+    }
+    run(command(&parsed), stdin)
+}
+
+/// `prlimit [--RESOURCE=LIMIT]... COMMAND`, which runs the command under the limits it names.
+/// With `-p` it acts on a running process, which it shows the limits of, and may set them
+/// with any resource.
+fn prlimit(args: &[Arg], stdin: &Stream) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('c', "core", Takes::Optional),
+        both('d', "data", Takes::Optional),
+        both('e', "nice", Takes::Optional),
+        both('f', "fsize", Takes::Optional),
+        both('i', "sigpending", Takes::Optional),
+        both('l', "memlock", Takes::Optional),
+        both('m', "rss", Takes::Optional),
+        both('n', "nofile", Takes::Optional),
+        both('q', "msgqueue", Takes::Optional),
+        both('r', "rtprio", Takes::Optional),
+        both('s', "stack", Takes::Optional),
+        both('t', "cpu", Takes::Optional),
+        both('u', "nproc", Takes::Optional),
+        both('v', "as", Takes::Optional),
+        both('x', "locks", Takes::Optional),
+        both('y', "rttime", Takes::Optional),
+        both('p', "pid", Takes::Value),
+        both('o', "output", Takes::Value),
+        long("noheadings", Takes::Nothing),
+        long("raw", Takes::Nothing),
+        long("verbose", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+        both('V', "version", Takes::Nothing),
+    ];
+    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+        return opaque("prlimit options the model does not read");
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    if parsed.has("pid") {
+        // Only a resource takes an optional value.
+        let limits = parsed.items.iter().any(|item| {
+            matches!(item, Item::Flag { option, .. } if matches!(option.takes, Takes::Optional))
+        });
+        return on_processes(limits, args);
+    }
+    run(command(&parsed), stdin)
+}
+/// `choom -n SCORE [--] COMMAND`, which runs the command with an OOM-killer score adjustment.
+/// Its options may follow the command's first word, as GNU's getopt permutes them. With `-p`
+/// it shows a process's score, and sets it with `-n`.
+fn choom(args: &[Arg], stdin: &Stream) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('n', "adjust", Takes::Value),
+        both('p', "pid", Takes::Value),
+        both('h', "help", Takes::Nothing),
+        both('V', "version", Takes::Nothing),
+    ];
+    let Some(parsed) = permuted_options(args, OPTIONS) else {
+        return opaque("choom options the model does not read");
+    };
+    if informational(&parsed) {
+        return Behavior::nothing();
+    }
+    if parsed.has("pid") {
+        return on_processes(parsed.has("adjust"), args);
+    }
+    run(command(&parsed), stdin)
+}
+
+/// Returns the words after `setarch`'s architecture, which is its first word unless that is an
+/// option.
+fn after_arch(args: &[Arg]) -> &[Arg] {
+    match args.split_first() {
+        Some((Arg::Literal(arch), rest)) if !arch.starts_with('-') => rest,
+        _ => args,
+    }
+}
+
+/// `setarch [ARCH] [FLAGS] PROGRAM`, given the words after the architecture, which runs the
+/// program with a changed personality, or a shell without one.
+fn setarch(args: &[Arg], stdin: &Stream) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        both('B', "32bit", Takes::Nothing),
+        both('F', "fdpic-funcptrs", Takes::Nothing),
+        both('I', "short-inode", Takes::Nothing),
+        both('L', "addr-compat-layout", Takes::Nothing),
+        both('R', "addr-no-randomize", Takes::Nothing),
+        both('S', "whole-seconds", Takes::Nothing),
+        both('T', "sticky-timeouts", Takes::Nothing),
+        both('X', "read-implies-exec", Takes::Nothing),
+        both('Z', "mmap-page-zero", Takes::Nothing),
+        both('3', "3gb", Takes::Nothing),
+        long("4gb", Takes::Nothing),
+        long("uname-2.6", Takes::Nothing),
+        both('v', "verbose", Takes::Nothing),
+        long("list", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+        both('V', "version", Takes::Nothing),
+    ];
+    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+        return opaque("setarch options the model does not read");
+    };
+    let words = command(&parsed);
+    if informational(&parsed) || parsed.has("list") {
+        return Behavior::nothing();
+    }
+    if words.is_empty() {
+        return opaque("setarch without a program runs a shell");
+    }
+    run(words, stdin)
+}
+
+/// `systemd-inhibit COMMAND`, which runs the command while it holds a lock that delays
+/// shutdown, sleep or idling, so an allow needs it allowed too; `--list` shows the locks.
+fn systemd_inhibit(args: &[Arg], stdin: &Stream) -> Behavior {
+    const OPTIONS: &[Opt] = &[
+        long("what", Takes::Value),
+        long("who", Takes::Value),
+        long("why", Takes::Value),
+        long("mode", Takes::Value),
+        long("no-ask-password", Takes::Nothing),
+        long("no-pager", Takes::Nothing),
+        long("no-legend", Takes::Nothing),
+        long("list", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+        VERSION,
+    ];
+    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+        return opaque("systemd-inhibit options the model does not read");
+    };
+    let words = command(&parsed);
+    if informational(&parsed) || parsed.has("list") || words.is_empty() {
+        return Behavior::nothing();
+    }
+    Behavior {
+        transparent: false,
+        ..run(words, stdin)
+    }
+}
+
+/// `perf stat COMMAND` and `perf record COMMAND`, which run the command and count or sample
+/// it, so an allow needs perf allowed too. `perf stat -o FILE` writes its counts there, and
+/// `perf record` its samples to `perf.data`, or `-o FILE`, keeping an earlier one as
+/// `FILE.old`.
+///
+/// perf's other commands have no model, so the result is `None` for them.
+fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
+    const STAT: &[Opt] = &[
+        both('e', "event", Takes::Value),
+        both('r', "repeat", Takes::Value),
+        both('d', "detailed", Takes::Nothing),
+        both('a', "all-cpus", Takes::Nothing),
+        both('A', "no-aggr", Takes::Nothing),
+        both('x', "field-separator", Takes::Value),
+        both('o', "output", Takes::Value),
+        long("append", Takes::Nothing),
+        both('I', "interval-print", Takes::Value),
+        both('C', "cpu", Takes::Value),
+        both('B', "big-num", Takes::Nothing),
+        both('j', "json-output", Takes::Nothing),
+        both('M', "metrics", Takes::Value),
+        long("per-core", Takes::Nothing),
+        long("per-socket", Takes::Nothing),
+        long("per-thread", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing),
+        both('v', "verbose", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+    ];
+    const RECORD: &[Opt] = &[
+        both('e', "event", Takes::Value),
+        both('g', "call-graph-dwarf", Takes::Nothing),
+        long("call-graph", Takes::Value),
+        both('F', "freq", Takes::Value),
+        both('c', "count", Takes::Value),
+        both('a', "all-cpus", Takes::Nothing),
+        both('C', "cpu", Takes::Value),
+        both('o', "output", Takes::Value),
+        both('q', "quiet", Takes::Nothing),
+        both('v', "verbose", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+    ];
+    let (options, record) = match args.first().and_then(Arg::literal) {
+        Some("stat") => (STAT, false),
+        Some("record") => (RECORD, true),
+        _ => return None,
+    };
+    let rest = args.get(1..).unwrap_or_default();
+    let Some(parsed) = wrapper_options(rest, options) else {
+        return Some(opaque("perf options the model does not read"));
+    };
+    let words = command(&parsed);
+    if informational(&parsed) || words.is_empty() {
+        return Some(Behavior::nothing());
+    }
+    let mut outputs: Vec<Arg> = parsed.values("output").into_iter().cloned().collect();
+    if record {
+        let data = outputs.pop().unwrap_or_else(|| literal("perf.data"));
+        match data.literal() {
+            Some("-") => {}
+            Some(name) => outputs.extend([literal(&format!("{name}.old")), data]),
+            None => return Some(opaque("perf record writes files the model cannot name")),
+        }
+    }
+    Some(Behavior {
+        transparent: false,
+        ..run(words, stdin).on_each(EffectKind::Write, &outputs, Recursion::No)
+    })
+}
+
+/// `mise exec [TOOL@VERSION]... -- COMMAND` and `mise x`, which may install the tools and run
+/// the command with the environment the project's config sets, so it adds an opaque child.
+///
+/// mise's other commands have no model, so the result is `None` for them.
+fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
+    const EXEC: &[Opt] = &[
+        both('j', "jobs", Takes::Value),
+        long("raw", Takes::Nothing),
+        long("fresh-env", Takes::Nothing),
+        long("no-deps", Takes::Nothing),
+        long("locked", Takes::Nothing),
+        both('C', "cd", Takes::Value),
+        both('E', "env", Takes::Value),
+        both('q', "quiet", Takes::Nothing),
+        both('v', "verbose", Takes::Nothing),
+        both('y', "yes", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+    ];
+    let (Some("exec" | "x"), [_, rest @ ..]) = (args.first().and_then(Arg::literal), args) else {
+        return None;
+    };
+    let Some(parsed) = permuted_options(rest, EXEC) else {
+        return Some(opaque("mise exec options the model does not read"));
+    };
+    if informational(&parsed) {
+        return Some(Behavior::nothing());
+    }
+    let (_, words) = parsed.split_operands();
+    if words.is_empty() {
+        return Some(opaque("mise exec without a command after -- runs a shell"));
+    }
+    let cwd = parsed
+        .values("cd")
+        .last()
+        .map_or(ChildCwd::Inherit, |directory| {
+            ChildCwd::Dir((*directory).clone())
+        });
+    Some(Behavior::wrapper(vec![
+        Child::Opaque("mise exec runs the command with the environment its config sets"),
+        Child::Command {
+            argv: words.into_iter().cloned().collect(),
+            stdin: stdin.clone(),
+            spawn: Spawn {
+                cwd,
+                own_path: true,
+                ..Spawn::INHERIT
+            },
+        },
+    ]))
 }
 
 /// `nohup COMMAND`, which writes the command's output to `nohup.out` when that is a terminal.

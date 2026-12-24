@@ -6,7 +6,7 @@ workspace = "/w"
 home = "/h"
 path = "/usr/bin:/bin"
 fixture.paths = ["/w/.git/HEAD"]
-fixture.executables = ["/usr/bin/git", "/usr/bin/timeout"]
+fixture.executables = ["/usr/bin/git", "/usr/bin/timeout", "/usr/bin/chrt", "/usr/bin/taskset"]
 examples = [
   { command = "git reset --hard", expect = "ask" },
   # `$mode` may be `--hard`, so hellnah cannot tell, and asks.
@@ -15,6 +15,8 @@ examples = [
   { command = "git reset origin/main --hard", expect = "ask" },
   { command = "git -C repo reset --hard", expect = "ask" },
   { command = "timeout 5 git reset --hard", expect = "ask" },
+  { command = "chrt -i 0 git reset --hard", expect = "ask" },
+  { command = "taskset -c 0 git reset --hard", expect = "ask" },
   { command = "bash -c 'git reset --hard'", expect = "ask" },
   { command = "git stash && git reset --hard", expect = "ask" },
   { command = "git checkout -- .", expect = "ask" },
