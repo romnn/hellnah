@@ -5096,42 +5096,6 @@ fn git_reads_keep_the_repository() -> Result<()> {
     Ok(())
 }
 
-/// Single-quoted text counts toward no bound on how deeply code nests, so a long message keeps
-/// the call readable, while code that does nest that deep, in a `bash -c` string too, stays
-/// opaque (#376).
-#[gtest]
-fn quoted_text_nests_nothing() -> Result<()> {
-    let policy = indoc! {r#"
-        [settings]
-        programs = ["/usr/bin/*"]
-
-        [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/bash"]
-
-        [[rule]]
-        command = "git clean"
-        then = "deny"
-
-        [[rule]]
-        command = "git commit"
-        then = "allow"
-    "#};
-    let message = "(x) ".repeat(65);
-    let nested = format!("{}git clean -fd{}", "( ".repeat(65), " )".repeat(65));
-    assert_under(
-        policy,
-        &[
-            (&format!("git commit -m '{message}'"), Allow),
-            (&format!("git clean -fd; git commit -m '{message}'"), Deny),
-            (
-                &format!(r#"git clean -fd; git commit -m "{message}""#),
-                Deny,
-            ),
-            (&format!("bash -c '{nested}'"), Unknown),
-        ],
-    )
-}
-
 /// Quoted text counts toward no bound on how deeply code nests, so a long message keeps
 /// the call readable, while code that does nest that deep, in a `bash -c` string too, stays
 /// opaque (#376).
