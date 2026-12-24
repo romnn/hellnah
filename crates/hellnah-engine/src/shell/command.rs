@@ -1742,13 +1742,15 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
                 return None;
             }
             // A name inside a destination is there only where the destination is a directory,
-            // as `cp f /dev/null` never writes `/dev/null/f`.
+            // as `cp f /dev/null` never writes `/dev/null/f`, nor `cp f /dev/stdout` a name in
+            // the command's own stream.
             if spec.inside
                 && let Place::Exact(path) = &object
-                && matches!(
-                    view.entry_of(&path.parent()),
-                    Some(Entry::File { .. } | Entry::Device | Entry::Missing)
-                )
+                && (models::descriptor(path.parent().as_str()).is_some()
+                    || matches!(
+                        view.entry_of(&path.parent()),
+                        Some(Entry::File { .. } | Entry::Device | Entry::Missing)
+                    ))
             {
                 return None;
             }

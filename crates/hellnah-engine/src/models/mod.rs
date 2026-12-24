@@ -544,8 +544,12 @@ pub(crate) fn descriptor(path: &str) -> Option<u32> {
         _ => path
             .strip_prefix("/dev/fd/")
             .or_else(|| path.strip_prefix("/proc/self/fd/"))
-            .filter(|number| number.bytes().all(|byte| byte.is_ascii_digit()))
-            .and_then(|number| number.parse().ok()),
+            .and_then(|number| {
+                number
+                    .parse()
+                    .ok()
+                    .filter(|descriptor: &u32| descriptor.to_string() == number)
+            }),
     }
 }
 

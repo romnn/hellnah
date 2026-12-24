@@ -433,6 +433,18 @@ pub(crate) struct Changes {
     repositories: Reach,
 }
 
+/// Returns whether a path names what belongs to the process that opens it: its descriptors,
+/// directory and other state below `/proc/self`, `/proc/thread-self` and `/dev/fd`.
+fn per_process(path: &AbsPath) -> bool {
+    ["/proc/self", "/proc/thread-self", "/dev/fd"]
+        .iter()
+        .any(|root| {
+            path.as_str()
+                .strip_prefix(root)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+}
+
 /// How far earlier git and gh calls may have changed a repository's state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Reach {
@@ -767,8 +779,12 @@ pub(crate) struct FsView<'a> {
 }
 
 impl FsView<'_> {
-    /// Returns what the snapshot shows at a resolved path, whatever the command changed.
+    /// Returns what the snapshot shows at a resolved path, whatever the command changed, which
+    /// is unknown at a name of the process's own, since hellnah's process would answer.
     pub(crate) fn entry(&self, path: &AbsPath) -> Option<Entry> {
+        if per_process(path) {
+            return None;
+        }
         self.lookups.entry(self.fs, path)
     }
 
@@ -1052,8 +1068,8 @@ impl FsView<'_> {
     ///
     /// Symlinks are resolved component by component and `..` is applied after each one.
     /// The final component is followed only for `follow_final`, or when the text ends in `/`.
-    /// What lies through `/proc/self`, `/proc/thread-self` or `/dev/fd` is the opening
-    /// process's own, the command's, which hellnah's process cannot read for it.
+    /// A path through `/proc/self`, `/proc/thread-self` or `/dev/fd` is the name below it as
+    /// written: what lies there is the opening process's own, the command's.
     pub(crate) fn resolve(&self, text: &str, follow_final: bool) -> Option<AbsPath> {
         let follow_final = follow_final || text.ends_with('/');
         let mut pending: Vec<String> = text
@@ -1075,15 +1091,9 @@ impl FsView<'_> {
             }
             let next = current.child(&component);
             // A last component that is not followed is itself, whatever it is now.
-            if pending.is_empty() && !follow_final {
+            if (pending.is_empty() && !follow_final) || per_process(&next) {
                 current = next;
                 continue;
-            }
-            if matches!(
-                next.as_str(),
-                "/proc/self" | "/proc/thread-self" | "/dev/fd"
-            ) {
-                return None;
             }
             let entry = match self.changes.made.get(&next) {
                 Some(made) => made.entry(),

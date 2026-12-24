@@ -2831,9 +2831,13 @@ fn a_standard_stream_is_the_commands_own() -> Result<()> {
           "/dev/stdin" = "/proc/self/fd/0", "/dev/stdout" = "/proc/self/fd/1",
           "/dev/stderr" = "/proc/self/fd/2", "/dev/fd" = "/proc/self/fd", "/proc/self" = "/proc/4242",
           "/proc/4242/fd/1" = "/home/u/hellnah.log", "/proc/4242/fd/2" = "/home/u/hellnah.log",
+          "/w/build.log" = "/dev/stderr",
         }
-        executables = ["/usr/bin/tee", "/usr/bin/cat", "/usr/bin/mv"]
+        executables = ["/usr/bin/tee", "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/cp", "/usr/bin/ls"]
         repositories = [{ worktree = "/w" }]
+
+        [let]
+        devices = ["/dev/**"]
 
         [[rule]]
         access = ["write", "delete"]
@@ -2841,7 +2845,12 @@ fn a_standard_stream_is_the_commands_own() -> Result<()> {
         then = "ask"
 
         [[rule]]
-        command = ["echo", "tee", "cat", "mv"]
+        access = "list"
+        when = "outside(devices)"
+        then = "ask"
+
+        [[rule]]
+        command = ["echo", "tee", "cat", "mv", "cp", "ls"]
         then = "allow"
     "#})?;
     for (command, expected) in [
@@ -2852,6 +2861,9 @@ fn a_standard_stream_is_the_commands_own() -> Result<()> {
         ("echo x > /proc/self/fd/2", Allow),
         ("echo x | tee /dev/stderr", Allow),
         ("cat /dev/stdin", Allow),
+        ("echo x | tee build.log", Allow),
+        ("cp notes.txt /dev/stdout", Allow),
+        ("ls /dev/fd", Allow),
         // The redirection names the file the descriptor writes.
         ("{ echo x > /dev/stderr; } 2> /etc/x", Ask),
         // `mv` replaces the name itself.
