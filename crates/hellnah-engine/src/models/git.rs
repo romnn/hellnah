@@ -1239,6 +1239,9 @@ fn checkout(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
         Truth::No
     } else if parsed.has("patch") {
         Truth::Unknown
+    } else if parsed.has("detach") && !parsed.has("merge") && parsed.values("conflict").is_empty() {
+        // Its operand is a commit, and git refuses to switch where a change would be lost.
+        Truth::No
     } else {
         pathspecs(&parsed)
     };

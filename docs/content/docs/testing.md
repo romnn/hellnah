@@ -50,8 +50,9 @@ examples = [
   (`paths`, `executables`, `links`, `devices`, `fifos`, `files`, files with what they hold such as
   `{ "/w/msg" = "fix: typo\n" }`) and the git `repositories`. Each
   repository is a `worktree` with its `git_dir` when it is not `<worktree>/.git`, its main
-  `checkout` when it is not the worktree, and the `head`, `config` and `refs` git reports, such as
-  `config = { "remote.origin.url" = "git@github.com:me/app.git" }`.
+  `checkout` when it is not the worktree, the `head`, `config` and `refs` git reports, such as
+  `config = { "remote.origin.url" = "git@github.com:me/app.git" }`, and the object ids of its
+  `commits` as a checkout names them, such as `commits = ["0123abc"]`.
   A directory in no repository is in none.
 - **Nothing is assumed.** A field left out is one the harness did not report: `HOME` and `PATH` are
   unknown, the workspace has no root, and the filesystem holds only the working directory, the

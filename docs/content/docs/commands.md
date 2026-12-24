@@ -67,9 +67,10 @@ These programs have their own:
 
 `git.discards_changes` of `git checkout NAME`, with `NAME` its only word, is `no` where the
 repository shows that git reads `NAME` as a revision and switches to it: a branch, tag or other ref
-of that name, or the one remote-tracking branch the fetch mappings give it, which git makes a new
-branch from. Otherwise, and after an earlier step that may
-change the refs, such as `git fetch`, it is unknown.
+of that name, the object id of a commit, or the one remote-tracking branch the fetch mappings
+give it, which git makes a new branch from. Otherwise, and after an earlier step that may change
+the refs, such as `git fetch`, it is unknown. With `--detach`, whose words are commits, it is `no`
+unless `-f` or `--merge` is given.
 
 Apart from that checkout, a fact is `no` only where the command itself settles it, whatever the
 program's configuration says. Where configuration can decide it, the fact is unknown.

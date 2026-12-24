@@ -28,3 +28,28 @@ examples = [
   { command = "git checkout -b feature", expect = "harness" },
   { command = "git status", expect = "harness" },
 ]
+
+# A checkout that switches to a branch or a commit keeps every change, since git refuses where one
+# would be lost.
+[[scenario]]
+cwd = "/w"
+workspace = "/w"
+home = "/h"
+path = "/usr/bin:/bin"
+fixture.paths = ["/w/notes"]
+fixture.executables = ["/usr/bin/git"]
+fixture.repositories = [
+  { worktree = "/w", head = "refs/heads/feature", refs = ["refs/heads/feature", "refs/heads/main"], commits = ["0123abc"] },
+]
+examples = [
+  { command = "git checkout -q main", expect = "harness" },
+  { command = "git checkout -q -b x 0123abc", expect = "harness" },
+  { command = "git checkout -q --detach main", expect = "harness" },
+  { command = "git checkout -q --detach 0123abc", expect = "harness" },
+  { command = "git checkout -q 0123abc", expect = "harness" },
+  { command = "git checkout -q -f --detach 0123abc", expect = "ask" },
+  # `--merge` may merge changes into the switch, and a word that names no commit may be a path.
+  { command = "git checkout -q --merge --detach main", expect = "ask" },
+  { command = "git checkout -q notes", expect = "ask" },
+  { command = "git checkout -q 4567def", expect = "ask" },
+]
