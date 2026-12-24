@@ -714,7 +714,12 @@ impl Walker<'_, '_> {
                 "command" | "builtin" | "exec" => {
                     match modifier_options(&name, args) {
                         Some(Modified::Run(rest)) => args = rest,
-                        Some(Modified::LookupOnly) => return Ran::both(vec![state]),
+                        Some(Modified::LookupOnly) => {
+                            let (outcomes, stdout) = self
+                                .run_program(state, "command", args, true, &[], stdin)
+                                .outcomes();
+                            return Ran { outcomes, stdout };
+                        }
                         None => {
                             let reason = "a precommand modifier option the walk does not follow";
                             return self.stop(state, reason);
@@ -2036,7 +2041,7 @@ fn open_facts(
 enum Modified<'a> {
     /// The command in these words.
     Run(&'a [Arg]),
-    /// Nothing: `command -v` only looks a name up.
+    /// `command` itself, which with `-v` only looks names up.
     LookupOnly,
 }
 

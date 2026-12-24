@@ -42,7 +42,9 @@ pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
         "readelf" | "llvm-readelf" => binutils(args, READELF, None),
         "nm" | "llvm-nm" => binutils(args, NM, Some("a.out")),
         // They print what they compute from their words.
-        "basename" | "dirname" => Behavior::complete(),
+        // Of `command`, only `command -v` and `-V` get here; the walk runs any other as the words
+        // after it.
+        "basename" | "command" | "dirname" => Behavior::complete(),
         _ => return None,
     };
     Some(behavior)

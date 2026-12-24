@@ -25,6 +25,9 @@ use crate::truth::Truth;
 #[derive(Clone, Debug)]
 pub(crate) struct Outcome {
     pub(crate) verdict: Verdict,
+    /// Whether the reading ran nothing an allow could cover and nothing that keeps the call from
+    /// one, as zsh runs nothing where a glob matches no file.
+    pub(crate) idle: bool,
     /// How surely the call reached the branches of the rules it was decided under, before
     /// answers and the trust in programs apply, which a rule's examples read when it is alone.
     pub(crate) reached: Reached,
@@ -405,12 +408,13 @@ impl<'policy> Evaluator<'policy> {
         } else {
             Decision::LetHarnessDecide
         };
+        let idle = decision == Decision::LetHarnessDecide && self.undecided.is_empty();
         let reasons = match decision {
             Decision::AlwaysDeny => self.denials.0,
             Decision::AskUser => self.asks.0,
             // Every answer but an allow says why; an allow needs a program of the call's own,
             // which wrappers and the shell's own steps are not.
-            Decision::LetHarnessDecide if self.undecided.is_empty() => vec![Reason::plain(
+            Decision::LetHarnessDecide if idle => vec![Reason::plain(
                 "the call runs no program but wrappers and the shell's own steps",
             )],
             Decision::LetHarnessDecide => self.undecided.into_iter().map(Reason::plain).collect(),
@@ -418,6 +422,7 @@ impl<'policy> Evaluator<'policy> {
         };
         Outcome {
             verdict: Verdict { decision, reasons },
+            idle,
             reached: self.reached,
             trace: self.trace,
         }
@@ -500,10 +505,12 @@ pub(crate) fn runs(policy: &Policy, named: &Named, run: &Run) -> Truth {
 }
 
 /// Combines the outcomes of every reading: deny and ask take the union, and allow requires
-/// every reading to allow.
+/// every reading that is not idle to allow. Idle readings answer only where all of them are.
 pub(crate) fn combine(outcomes: Vec<Outcome>) -> Outcome {
+    let idle = outcomes.iter().all(|outcome| outcome.idle);
     let decision = outcomes
         .iter()
+        .filter(|outcome| outcome.idle == idle)
         .map(|outcome| outcome.verdict.decision)
         .max()
         .unwrap_or(Decision::LetHarnessDecide);
@@ -512,6 +519,7 @@ pub(crate) fn combine(outcomes: Vec<Outcome>) -> Outcome {
             decision,
             reasons: Vec::new(),
         },
+        idle,
         reached: Reached::NEITHER,
         trace: None,
     };
@@ -520,7 +528,7 @@ pub(crate) fn combine(outcomes: Vec<Outcome>) -> Outcome {
         if let Some(trace) = outcome.trace {
             combined.trace.get_or_insert_default().extend(trace);
         }
-        if outcome.verdict.decision == decision {
+        if outcome.idle == idle && outcome.verdict.decision == decision {
             for reason in outcome.verdict.reasons {
                 add(&mut combined.verdict.reasons, reason);
             }
