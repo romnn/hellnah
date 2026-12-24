@@ -4,7 +4,6 @@
 
 - **A command in a word with more than 64 brace alternatives meets the rules (#407).** `echo {1..100}$(git clean -fd)` was allowed by a rule on `echo` alone.
 - **Quoted text and comments no longer count toward the limit on how deeply code nests (#376).** A long commit message or awk program in quotes keeps the call readable, and a deny on another step of it holds.
-- **Single-quoted text no longer counts toward the limit on how deeply code nests (#376).** A long commit message or awk program in single quotes keeps the call readable, and a deny on another step of it holds.
 - **`gh api "repos/o/r/actions/jobs/$job/logs"` is read as a GET (#369).** So is an endpoint with a placeholder in its query or in part of a segment, as in `search/issues?q=repo:{owner}/{repo}`.
 - **An awk program is opaque only where it may run, pipe or write (#375).** `>` that compares, `||`, and `|` or `>` inside a string or regular expression no longer make `awk 'NR>5'` and the like opaque.
 - **`git worktree list`, `check-ignore`, `check-attr`, `show-ref`, `symbolic-ref NAME`, `reflog`, `diff-tree`, `cherry`, `range-diff` and `count-objects` are `read_only` (#372).** A push after them keeps what it reads; their forms that write, such as `reflog expire`, are not.
