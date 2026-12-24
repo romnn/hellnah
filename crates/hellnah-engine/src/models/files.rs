@@ -311,8 +311,32 @@ fn backs_up(parsed: &Parsed) -> bool {
     let disabled = parsed
         .values("backup")
         .last()
-        .is_some_and(|control| matches!(control.literal(), Some("none" | "off")));
+        .and_then(|control| control.literal())
+        .is_some_and(turns_backups_off);
     !disabled && (parsed.has("backup") || parsed.has("b") || !parsed.values("suffix").is_empty())
+}
+
+/// Returns whether a `--backup` control turns backups off, as GNU reads it: by its name, or by
+/// a start that only the names meaning the same take.
+fn turns_backups_off(control: &str) -> bool {
+    /// Each control's names, `none` and `off` turning backups off.
+    const CONTROLS: [&[&str]; 4] = [
+        &["none", "off"],
+        &["numbered", "t"],
+        &["existing", "nil"],
+        &["simple", "never"],
+    ];
+    let matching: Vec<usize> = CONTROLS
+        .iter()
+        .enumerate()
+        .filter(|(_, names)| names.iter().any(|name| name.starts_with(control)))
+        .map(|(index, _)| index)
+        .collect();
+    let exact = CONTROLS.iter().position(|names| names.contains(&control));
+    match exact {
+        Some(index) => index == 0,
+        None => matching == [0],
+    }
 }
 
 /// Returns the sources of `cp`, `mv` or `ln`, the paths they may land on, and how many of the

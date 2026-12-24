@@ -2849,6 +2849,9 @@ fn a_copy_lands_inside_only_a_directory() -> Result<()> {
         // Writing through a link to a device takes the stream; replacing the link does not.
         ("cp template.conf generated.conf", Defer),
         ("cp --remove-destination template.conf generated.conf", Ask),
+        ("cp --backup template.conf generated.conf", Ask),
+        // `no` is `none`'s start alone, which turns backups off.
+        ("cp --backup=no template.conf generated.conf", Defer),
         // A program that may replace a file in the way of the path it writes still writes it.
         ("git restore -- docs/README.md", Ask),
     ] {
