@@ -520,12 +520,11 @@ fn systemd_inhibit(args: &[Arg], stdin: &Stream) -> Behavior {
     }
 }
 
-/// `perf stat [COMMAND]` and `perf record [COMMAND]`, which run the command, if any, and count
-/// or sample it, or what `-a` or `-p` name, so an allow needs perf allowed too. `perf stat -o
-/// FILE` writes its counts there, and `perf record` its samples to `perf.data`, or `-o FILE`,
-/// after it moves an earlier one to `FILE.old`.
+/// `perf stat COMMAND`, which runs the command and counts it, so an allow needs perf allowed
+/// too, and writes its counts to the last `-o FILE`.
 ///
-/// perf's other commands have no model, so the result is `None` for them.
+/// perf's other commands, `perf stat` without a command and its own `perf stat record` and
+/// `report` have no model, so the result is `None` for them.
 fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
     const STAT: &[Opt] = &[
         both('e', "event", Takes::Value),
@@ -550,70 +549,32 @@ fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         both('v', "verbose", Takes::Nothing),
         both('h', "help", Takes::Nothing),
     ];
-    const RECORD: &[Opt] = &[
-        both('e', "event", Takes::Value),
-        short('g', Takes::Nothing),
-        long("call-graph", Takes::Value),
-        both('F', "freq", Takes::Value),
-        both('c', "count", Takes::Value),
-        both('a', "all-cpus", Takes::Nothing),
-        both('C', "cpu", Takes::Value),
-        both('p', "pid", Takes::Value),
-        both('t', "tid", Takes::Value),
-        both('o', "output", Takes::Value),
-        both('q', "quiet", Takes::Nothing),
-        both('v', "verbose", Takes::Nothing),
-        both('h', "help", Takes::Nothing),
-    ];
-    let (options, record) = match args.first().and_then(Arg::literal) {
-        Some("stat") => (STAT, false),
-        Some("record") => (RECORD, true),
-        _ => return None,
+    let (Some("stat"), [_, rest @ ..]) = (args.first().and_then(Arg::literal), args) else {
+        return None;
     };
-    let rest = args.get(1..).unwrap_or_default();
-    let Some(parsed) = wrapper_options(rest, options) else {
+    let Some(parsed) = wrapper_options(rest, STAT) else {
         return Some(opaque("perf options the model does not read"));
     };
     if informational(&parsed) {
         return Some(Behavior::nothing());
     }
     let words = command(&parsed);
-    // `perf stat record` and `perf stat report`, or a prefix of three letters or more, are
-    // perf's own commands.
-    let own = words.first().and_then(Arg::literal).is_some_and(|word| {
-        word.len() >= 3
-            && ["record", "report"]
-                .iter()
-                .any(|name| name.starts_with(word))
-    });
-    if own && !record {
-        return Some(opaque("perf stat runs a command of its own"));
+    let own = words
+        .first()
+        .and_then(Arg::literal)
+        .is_some_and(|word| ["record", "report"].contains(&word));
+    if words.is_empty() || own {
+        return None;
     }
-    let output = match parsed.values("output").last() {
-        Some(output) => Some((*output).clone()),
-        None => record.then(|| literal("perf.data")),
-    };
-    let mut behavior = if words.is_empty() {
-        Behavior::complete()
-    } else {
-        Behavior {
-            transparent: false,
-            ..run(words, stdin)
-        }
-    };
-    if let Some(output) = output.filter(|output| output.literal() != Some("-")) {
-        if record {
-            let Some(name) = output.literal() else {
-                return Some(opaque("perf record moves a file the model cannot name"));
-            };
-            let backup = literal(&format!("{name}.old"));
-            behavior = behavior
-                .on_each_link(EffectKind::Delete, [&output], Recursion::Physical)
-                .on_each_link(EffectKind::Write, [&backup], Recursion::Physical);
-        }
-        behavior = behavior.on_each_operation(EffectKind::Write, Operation::Open, [&output]);
-    }
-    Some(behavior)
+    let outputs = parsed
+        .values("output")
+        .last()
+        .copied()
+        .filter(|output| output.literal() != Some("-"));
+    Some(Behavior {
+        transparent: false,
+        ..run(words, stdin).on_each_operation(EffectKind::Write, Operation::Open, outputs)
+    })
 }
 
 /// `mise exec [TOOL@VERSION]... -- COMMAND` and `mise exec -c CODE`, or `mise x`, which may
@@ -644,10 +605,8 @@ fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         both('y', "yes", Takes::Nothing),
         both('h', "help", Takes::Nothing),
     ];
-    // A word the model cannot place may name `exec`.
-    let Some(global) = wrapper_options(args, GLOBAL) else {
-        return Some(opaque("mise options the model does not read"));
-    };
+    // Options before another mise command are not this model's to read.
+    let global = wrapper_options(args, GLOBAL)?;
     let words = command(&global);
     let (Some("exec" | "x"), [_, rest @ ..]) =
         (words.first().and_then(Arg::literal), words.as_slice())

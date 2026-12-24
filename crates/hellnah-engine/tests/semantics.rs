@@ -4896,6 +4896,35 @@ fn scheduling_launchers_read_their_forms() -> Result<()> {
     )
 }
 
+/// A model of some of a program's forms leaves the others as they are without one, so a policy
+/// that allows the program still allows them (#370).
+#[gtest]
+fn partial_models_leave_other_forms_alone() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/mise", "/usr/bin/perf", "/usr/bin/cargo"]
+
+        [[rule]]
+        command = ["mise", "perf"]
+        then = "allow"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("mise --version", Allow),
+            ("mise --silent run build", Allow),
+            ("perf record -o p.data -- cargo build", Allow),
+            ("perf stat -p 1234", Allow),
+            ("perf stat record -o p.data -- cargo build", Allow),
+            ("mise exec -- cargo build", Unknown),
+            ("perf stat -- cargo build", Defer),
+        ],
+    )
+}
+
 /// Allow needs every execution allowed and nothing opaque; wrappers need no allow of their own.
 #[gtest]
 fn allow_needs_the_whole_call() -> Result<()> {
@@ -6795,15 +6824,10 @@ fn launchers_run_their_command() -> Result<()> {
         ("tmux -L agent-x new-session -d -s x", Allow),
         ("setsid sudo ls", Ask),
         ("tmux -L agent-x new-window 'sudo ls'", Ask),
-        // flock creates its lock file, script writes its typescript, and perf record its
-        // samples, keeping the last ones beside them.
+        // flock creates its lock file, and script writes its typescript.
         ("flock /etc/l cargo build", Ask),
-        ("perf record -o /etc/p.data -- cargo build", Ask),
-        ("cd /etc && perf record -- cargo build", Ask),
-        // perf writes only the last `-o`, and with no command, what it counts system-wide.
+        // perf stat writes only the last `-o`.
         ("perf stat -o /etc/a.txt -o stats.txt -- cargo build", Defer),
-        ("perf stat -a -I 1000 -o /etc/stats.txt", Ask),
-        ("perf stat record -o p.data -- cargo build", Unknown),
         ("script -qc 'cargo build' /etc/log", Ask),
         // The code is also read as zsh, which may start in another directory, so a path rule
         // cannot rule it out.

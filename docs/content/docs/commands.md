@@ -422,10 +422,9 @@ run:
   `ionice`, `prlimit`, `choom`, and `setarch` with `linux32` and `linux64`. Their command gets its
   own rules, and they need no allow of their own. Their forms that act on a running process, such
   as `chrt -p PID` or `taskset -p MASK PID`, run nothing, and only read where they show what they
-  find. `systemd-inhibit`, and `perf stat` and `perf record`, which writes `perf.data` or the file
-  `-o` names, keeping an earlier one as `perf.data.old`, run their command too, but need an allow of
-  their own, and `mise exec -- COMMAND` and `mise exec -c CODE` run it with the environment the
-  config sets, which keeps the call from being allowed;
+  find. `systemd-inhibit`, and `perf stat`, which writes the file `-o` names, run their command
+  too, but need an allow of their own, and `mise exec -- COMMAND` and `mise exec -c CODE` run it
+  with the environment the config sets, which keeps the call from being allowed;
 - launchers, whose command gets its own rules the same way: `setsid`, `screen -dm` and `screen -dmS NAME`,
   `flock FILE COMMAND` and `flock FILE -c CODE`, which also opens the lock file for writing,
   `script -c CODE [FILE]`, which writes `FILE` or `typescript`, and tmux's `new-session`,

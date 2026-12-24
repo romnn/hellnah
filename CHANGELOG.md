@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Rules apply to the command that `chrt`, `taskset`, `ionice`, `prlimit`, `choom`, `setarch`, `systemd-inhibit`, `perf stat`, `perf record` and `mise exec` run (#370).** The scheduling launchers need no allow of their own, and `chrt -p PID` and the like only read.
+- **Rules apply to the command that `chrt`, `taskset`, `ionice`, `prlimit`, `choom`, `setarch`, `systemd-inhibit`, `perf stat` and `mise exec` run (#370).** The scheduling launchers need no allow of their own, and `chrt -p PID` and the like only read.
 - **`git checkout --detach` and a checkout of a commit id keep changes (#366).** `git.discards_changes` is `no` for them, as for a checkout of a branch.
 - **`shasum` and `md5` read the files they name, as `sha256sum` does (#368).** On macOS, `shasum -a 256 FILE` and `md5 FILE` are `read_only` and keep later steps' facts.
 - **A clone made with `--shared`, `--local` or `--no-hardlinks` gives its checkout its source's repository (#367).** `git.repo` and `git.remotes` hold for it as for a plain clone.
