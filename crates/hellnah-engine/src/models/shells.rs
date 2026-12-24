@@ -29,12 +29,14 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
             &["-e", "--eval", "-p", "--print"],
             &["-v", "--version", "-h", "--help"],
         ),
-        "perl" | "ruby" => interpreter(
+        "perl" => interpreter(
             args,
             stdin,
             &["-e", "-E"],
             &["-v", "--version", "-h", "--help"],
         ),
+        // Ruby's `-E` names an encoding.
+        "ruby" => interpreter(args, stdin, &["-e"], &["-v", "--version", "-h", "--help"]),
         _ => return None,
     };
     Some(behavior)
@@ -373,10 +375,14 @@ fn python(args: &[Arg], stdin: &Stream) -> Behavior {
 fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Behavior {
     match args.split_first() {
         Some((Arg::Literal(flag), [])) if info.contains(&flag.as_str()) => Behavior::nothing(),
-        Some((Arg::Literal(flag), rest)) if code.contains(&flag.as_str()) => code_with_arguments(
-            &code_stream(rest.first()),
-            rest.get(1..).unwrap_or_default(),
-        ),
+        // These read options after the code too, as `node -e CODE -i` reads stdin as more, so
+        // only code that ends the argv is all of it.
+        Some((Arg::Literal(flag), [word])) if code.contains(&flag.as_str()) => {
+            code_with_arguments(&code_stream(Some(word)), &[])
+        }
+        Some((Arg::Literal(flag), rest)) if code.contains(&flag.as_str()) => {
+            opaque(OPAQUE_CODE, dynamic(&code_stream(rest.first())))
+        }
         Some((Arg::Literal(option), _)) if option.starts_with('-') && option != "-" => {
             opaque(OPAQUE_CODE, Truth::Unknown)
         }

@@ -18,11 +18,14 @@ changes none of these.
 
 ## Decision
 
-- Code an interpreter such as `python3`, `node`, `perl` or `ruby` runs that is written out in the
-  command, an option's literal word or a literal stdin such as a quoted here-document, stays
-  opaque, so nothing allows the call, but it changes nothing for the later steps beyond the paths
-  the interpreter's other words name, which have the fallback's effects as a script's arguments
-  do.
+- Code an interpreter such as `python3`, `node`, `perl` or `ruby` runs whose text hellnah reads,
+  a code option's word or stdin such as a quoted here-document, as written in the command or
+  expanded from the environment the harness reports, stays opaque, so nothing allows the call,
+  but it changes nothing for the later steps beyond the paths the interpreter's other words name,
+  which have the fallback's effects as a script's arguments do.
+- node, perl and ruby read options after a code option's word, as `node -e CODE -i` then reads
+  stdin as code, so their code counts only when it ends the argv; Python's `-c` ends its options.
+  Ruby's `-E` names an encoding, not code.
 - Code the command makes while it runs, which is `dynamic_code` (G5, ADR 29), and code a shell
   runs, leave every later path unknown, as before.
 

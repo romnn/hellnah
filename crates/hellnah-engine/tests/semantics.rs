@@ -2898,7 +2898,8 @@ fn an_interpreters_written_code_keeps_later_steps_known() -> Result<()> {
         [fixture]
         paths = ["/w/README.md", "/w/fix.py", "/w/.env"]
         executables = [
-          "/usr/bin/git", "/usr/bin/python3", "/usr/bin/node", "/usr/bin/cat", "/usr/bin/sh",
+          "/usr/bin/git", "/usr/bin/python3", "/usr/bin/node", "/usr/bin/perl", "/usr/bin/ruby",
+          "/usr/bin/cat", "/usr/bin/sh",
         ]
         repositories = [
           { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/remotes/origin/feat"] },
@@ -2913,7 +2914,7 @@ fn an_interpreters_written_code_keeps_later_steps_known() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        access = "read"
+        access = ["read", "unknown"]
         when = "inside(secrets)"
         then = "ask"
 
@@ -2937,6 +2938,13 @@ fn an_interpreters_written_code_keeps_later_steps_known() -> Result<()> {
         ("python3 -c 'print(1)' && git push -f", Deny, false),
         // The code itself stays unread, so nothing allows it.
         ("python3 -c 'print(1)'", Unknown, false),
+        // The words after the code may name paths, as a script's arguments may.
+        ("python3 -c 'pass' .env", Ask, false),
+        // node, perl and ruby read options after the code too, and ruby's `-E` names an
+        // encoding, so what runs is unknown.
+        ("cat checks.repl | node -e 'x' -i && git push", Ask, true),
+        ("perl -e 'print 1' -e 'print 2' && git push", Ask, true),
+        ("cat format.rb | ruby -E UTF-8 - && git push", Ask, true),
         // Code the command makes, and a shell's code, may change anything.
         (r#"python3 -c "$x" && git push"#, Ask, true),
         (r#"sh -c "$x"; git push"#, Ask, true),
