@@ -80,8 +80,10 @@ them:
 - `git.config`, the config keys the call sets: through `-c` and `--config-env`, and the key a
   `git config` write such as `git config user.email x`, `set`, `--add` or `--unset` names. Keys are
   written as git writes them, the section and variable name in lowercase, so
-  `-c User.Name=x` gives `user.name`. A variable whose name starts with `GIT_CONFIG` leaves it
-  unknown, since it may pass settings too;
+  `-c User.Name=x` gives `user.name`. A read, with `--get`, `--list` or a name alone, gives
+  `[]`, also with options that only choose how values are shown or typed, such as
+  `--show-origin`, `--name-only`, `-z`, `--type=bool` or `--default`. A variable whose name
+  starts with `GIT_CONFIG` leaves it unknown, since it may pass settings too;
 - `git.env`, the variables the command line sets for the call, such as `GIT_AUTHOR_NAME`.
 
 git's identity variables, `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_AUTHOR_DATE` and their

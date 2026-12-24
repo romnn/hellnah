@@ -1329,6 +1329,21 @@ const CONFIG_OPTIONS: &[Opt] = &[
     long("replace-all", Takes::Nothing),
     long("unset", Takes::Nothing),
     long("unset-all", Takes::Nothing),
+    // These only choose how a value is shown or typed.
+    long("show-origin", Takes::Nothing),
+    long("show-scope", Takes::Nothing),
+    long("name-only", Takes::Nothing),
+    both('z', "null", Takes::Nothing),
+    long("includes", Takes::Nothing),
+    both('t', "type", Takes::Value),
+    long("no-type", Takes::Nothing),
+    long("bool", Takes::Nothing),
+    long("int", Takes::Nothing),
+    long("bool-or-int", Takes::Nothing),
+    long("bool-or-str", Takes::Nothing),
+    long("path", Takes::Nothing),
+    long("expiry-date", Takes::Nothing),
+    long("default", Takes::Value),
 ];
 
 /// The options that select a read form of `git config`.
