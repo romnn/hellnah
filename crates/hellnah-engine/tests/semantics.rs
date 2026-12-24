@@ -4919,6 +4919,7 @@ fn partial_models_leave_other_forms_alone() -> Result<()> {
             ("perf record -o p.data -- cargo build", Allow),
             ("perf stat -p 1234", Allow),
             ("perf stat record -o p.data -- cargo build", Allow),
+            ("perf stat rep -i p.data", Allow),
             ("mise exec -- cargo build", Unknown),
             ("perf stat -- cargo build", Defer),
         ],
@@ -6787,6 +6788,7 @@ fn launchers_run_their_command() -> Result<()> {
         "mise x node@24 -- git clean -fd",
         "mise x -c 'git clean -fd'",
         "mise -C /w x -- git clean -fd",
+        "mise --silent exec -- git clean -fd",
         // tmux's commands that start a pane or a job, by name, alias or prefix
         "tmux -L agent-x new-session -d 'git clean -fd'",
         "tmux -L agent-x new -d -s x -n w 'git clean -fd'",

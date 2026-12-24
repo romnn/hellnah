@@ -559,10 +559,13 @@ fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         return Some(Behavior::nothing());
     }
     let words = command(&parsed);
-    let own = words
-        .first()
-        .and_then(Arg::literal)
-        .is_some_and(|word| ["record", "report"].contains(&word));
+    // perf takes a prefix of three letters or more for its own commands.
+    let own = words.first().and_then(Arg::literal).is_some_and(|word| {
+        word.len() >= 3
+            && ["record", "report"]
+                .iter()
+                .any(|name| name.starts_with(word))
+    });
     if words.is_empty() || own {
         return None;
     }
@@ -587,9 +590,17 @@ fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
     const GLOBAL: &[Opt] = &[
         both('C', "cd", Takes::Value),
         both('E', "env", Takes::Value),
+        both('j', "jobs", Takes::Value),
         both('q', "quiet", Takes::Nothing),
         both('v', "verbose", Takes::Nothing),
         both('y', "yes", Takes::Nothing),
+        long("no-config", Takes::Nothing),
+        long("no-env", Takes::Nothing),
+        long("no-hooks", Takes::Nothing),
+        long("raw", Takes::Nothing),
+        long("locked", Takes::Nothing),
+        long("silent", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
     ];
     const EXEC: &[Opt] = &[
         both('c', "command", Takes::Value),
