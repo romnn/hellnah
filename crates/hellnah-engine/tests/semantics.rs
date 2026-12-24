@@ -2850,6 +2850,11 @@ fn a_standard_stream_is_the_commands_own() -> Result<()> {
         then = "ask"
 
         [[rule]]
+        command = "echo"
+        when = 'arg("/proc/self/fd/9")'
+        then = "ask"
+
+        [[rule]]
         command = ["echo", "tee", "cat", "mv", "cp", "ls"]
         then = "allow"
     "#})?;
@@ -2863,7 +2868,10 @@ fn a_standard_stream_is_the_commands_own() -> Result<()> {
         ("cat /dev/stdin", Allow),
         ("echo x | tee build.log", Allow),
         ("cp notes.txt /dev/stdout", Allow),
-        ("ls /dev/fd", Allow),
+        // `/dev/fd` leads to the process's own `/proc/self/fd` on Linux.
+        ("ls /dev/fd", Ask),
+        // What a glob finds there is the command's, not hellnah's.
+        ("{ echo /proc/self/fd/*; } 9< /dev/null", Ask),
         // The redirection names the file the descriptor writes.
         ("{ echo x > /dev/stderr; } 2> /etc/x", Ask),
         // `mv` replaces the name itself.

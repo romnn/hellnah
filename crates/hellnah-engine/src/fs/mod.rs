@@ -433,14 +433,14 @@ pub(crate) struct Changes {
     repositories: Reach,
 }
 
-/// Returns whether a path names what belongs to the process that opens it: its descriptors,
-/// directory and other state below `/proc/self`, `/proc/thread-self` and `/dev/fd`.
+/// Returns whether a path names what belongs to the process that opens it: `/proc/self`,
+/// `/proc/thread-self` and what lies below them, and the descriptors below `/dev/fd`, which
+/// is itself a link to `/proc/self/fd` on Linux and a directory elsewhere.
 fn per_process(path: &AbsPath) -> bool {
-    ["/proc/self", "/proc/thread-self", "/dev/fd"]
-        .iter()
-        .any(|root| {
-            path.as_str()
-                .strip_prefix(root)
+    let path = path.as_str();
+    path.strip_prefix("/dev/fd/").is_some()
+        || ["/proc/self", "/proc/thread-self"].iter().any(|root| {
+            path.strip_prefix(root)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         })
 }
@@ -788,7 +788,12 @@ impl FsView<'_> {
         self.lookups.entry(self.fs, path)
     }
 
+    /// Returns the names the snapshot lists in a directory, unknown in one of the process's
+    /// own, as [`Self::entry`] is.
     fn list(&self, path: &AbsPath) -> Option<Rc<[String]>> {
+        if per_process(path) {
+            return None;
+        }
         self.lookups.list(self.fs, path)
     }
 
@@ -1043,7 +1048,7 @@ impl FsView<'_> {
     /// Returns the text of the regular file at a resolved path, as [`Lookups::text`] reads it,
     /// when no earlier step named the path.
     pub(crate) fn text(&self, path: &AbsPath) -> Option<Rc<str>> {
-        if !self.unchanged(path) {
+        if !self.unchanged(path) || per_process(path) {
             return None;
         }
         self.lookups.text(self.fs, path)
@@ -1068,8 +1073,8 @@ impl FsView<'_> {
     ///
     /// Symlinks are resolved component by component and `..` is applied after each one.
     /// The final component is followed only for `follow_final`, or when the text ends in `/`.
-    /// A path through `/proc/self`, `/proc/thread-self` or `/dev/fd` is the name below it as
-    /// written: what lies there is the opening process's own, the command's.
+    /// A path through `/proc/self`, `/proc/thread-self` or into `/dev/fd` is the name as
+    /// written from there on: what lies there is the opening process's own, the command's.
     pub(crate) fn resolve(&self, text: &str, follow_final: bool) -> Option<AbsPath> {
         let follow_final = follow_final || text.ends_with('/');
         let mut pending: Vec<String> = text
