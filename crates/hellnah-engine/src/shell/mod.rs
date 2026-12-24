@@ -17,8 +17,8 @@ use crate::policy::Evaluator;
 use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
 
-pub(crate) use state::shell_reads;
 use state::{Cwd, Function, State};
+pub(crate) use state::{Value, shell_reads};
 use walk::Walker;
 
 /// Returns the working directory a harness reports, as the shell starts in it.

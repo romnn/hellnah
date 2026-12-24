@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::fs::Changes;
 use crate::path::Place;
+use crate::policy::PlainVariables;
 use crate::truth::Truth;
 
 /// A function the shell defines.
@@ -256,7 +257,7 @@ impl State {
     pub(crate) fn environment_changed(
         &self,
         exported: &BTreeSet<String>,
-        plain: &BTreeSet<String>,
+        plain: &PlainVariables,
     ) -> bool {
         let inherited = |name: &&String| exported.contains(*name) || may_be_special(name);
         self.clobbered
@@ -264,7 +265,10 @@ impl State {
                 .exported
                 .iter()
                 .chain(self.vars.keys().filter(inherited))
-                .any(|name| !matches!(name.as_str(), "PWD" | "OLDPWD") && !plain.contains(name))
+                .any(|name| {
+                    let value = self.vars.get(name).unwrap_or(&Value::Unknown);
+                    !matches!(name.as_str(), "PWD" | "OLDPWD") && !plain.covers(name, value)
+                })
     }
 
     /// Returns whether programs this shell starts may get text the command makes, which they
@@ -274,17 +278,18 @@ impl State {
     pub(crate) fn passes_made_text(
         &self,
         exported: &BTreeSet<String>,
-        plain: &BTreeSet<String>,
+        plain: &PlainVariables,
     ) -> bool {
         let exports = |name: &String| {
             (self.exported.contains(name) || exported.contains(name))
                 && !self.unexported.contains(name)
-                && !plain.contains(name)
         };
         self.clobbered
             || self.made_input
             || self.vars.iter().any(|(name, value)| {
-                exports(name) && matches!(value, Value::Unknown | Value::Integer)
+                exports(name)
+                    && matches!(value, Value::Unknown | Value::Integer)
+                    && !plain.covers(name, value)
             })
     }
 

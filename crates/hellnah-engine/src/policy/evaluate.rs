@@ -11,7 +11,7 @@
 //! is a builtin or a file in the `programs` location, and no restriction is left undecided;
 //! otherwise it is left to the harness.
 
-use super::{Locations, Named, Policy, Rule};
+use super::{Locations, Named, PlainVariables, Policy, Rule};
 use crate::condition::{Origin, Subject, View};
 use crate::decision::{Decision, Reason, Verdict};
 use crate::execution::{EffectKind, Execution, Identity, Program, Run, Subcommand};
@@ -20,7 +20,6 @@ use crate::models;
 use crate::path::Place;
 use crate::request::{Action, Dialect};
 use crate::truth::Truth;
-use std::collections::BTreeSet;
 
 /// The decision for a call and how far it reached each rule's branches.
 #[derive(Clone, Debug)]
@@ -291,8 +290,7 @@ impl<'policy> Evaluator<'policy> {
                 format!("`{}` may run a file outside `programs`", program.name),
             );
         }
-        let plain = self.plain_variables();
-        if let Some(name) = program.assigned.iter().find(|name| !plain.contains(*name)) {
+        if let Some(name) = program.assigned.first() {
             self.all_allowed = false;
             add(
                 &mut self.undecided,
@@ -319,7 +317,7 @@ impl<'policy> Evaluator<'policy> {
     }
 
     /// Returns the variables the policy calls plain, which change what no command does.
-    pub(crate) const fn plain_variables(&self) -> &'policy BTreeSet<String> {
+    pub(crate) const fn plain_variables(&self) -> &'policy PlainVariables {
         &self.policy.plain_variables
     }
 

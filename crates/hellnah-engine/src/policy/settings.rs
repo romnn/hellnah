@@ -5,6 +5,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::shell::Value;
+
 /// Whether the hook answers a harness, or only records what it would answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -49,7 +51,7 @@ pub struct Settings {
     /// Environment variables that change what no command does, such as `RUST_LOG`, whose
     /// assignment leaves a command as decidable as without it.
     #[serde(default)]
-    pub(crate) plain_variables: BTreeSet<String>,
+    pub(crate) plain_variables: PlainVariables,
     /// Claude Code's settings.
     #[serde(default)]
     pub claude: HarnessSettings,
@@ -67,6 +69,20 @@ pub struct Settings {
     pub pi: HarnessSettings,
 }
 
+/// The variables a policy calls plain: `NAME`, whatever its value, or `NAME=value`, with that
+/// value alone.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct PlainVariables(BTreeSet<String>);
+
+impl PlainVariables {
+    /// Returns whether the policy calls a variable with this value plain.
+    pub(crate) fn covers(&self, name: &str, value: &Value) -> bool {
+        self.0.contains(name)
+            || matches!(value, Value::Literal(text) if self.0.contains(&format!("{name}={text}")))
+    }
+}
+
 impl Settings {
     /// Returns why the settings are not valid, if they are not.
     pub(super) fn check(&self) -> Result<(), String> {
@@ -82,10 +98,14 @@ impl Settings {
                 return Err(format!("log {log:?} must not be a `*.toml` file"));
             }
         }
-        if let Some(name) = self.plain_variables.iter().find(|name| !may_be_plain(name)) {
+        let refused = |entry: &&String| match entry.split_once('=') {
+            Some((name, _)) => !names_program(name) && !may_be_plain(name),
+            None => !may_be_plain(entry),
+        };
+        if let Some(entry) = self.plain_variables.0.iter().find(refused) {
             return Err(format!(
-                "plain_variables cannot hold {name:?}: it is no variable name, or the shell or \
-                 the loader reads it to decide what runs"
+                "plain_variables cannot hold {entry:?}: it names no variable, or one that the \
+                 shell or the loader reads to decide what runs"
             ));
         }
         let harnesses = [
@@ -106,23 +126,41 @@ impl Settings {
     }
 }
 
-/// Returns whether a policy may declare a variable plain: a variable name that neither hellnah
-/// reads for itself nor the shell, the dynamic loader or a program reads to choose what runs.
+/// Returns whether a variable only names a program for other programs to start, so that its value
+/// settles what it does.
+fn names_program(name: &str) -> bool {
+    matches!(
+        name,
+        "BROWSER"
+            | "EDITOR"
+            | "FCEDIT"
+            | "GH_BROWSER"
+            | "GH_EDITOR"
+            | "GH_PAGER"
+            | "GIT_EDITOR"
+            | "GIT_PAGER"
+            | "GIT_SEQUENCE_EDITOR"
+            | "KUBE_EDITOR"
+            | "PAGER"
+            | "VISUAL"
+    )
+}
+
+/// Returns whether a policy may declare a variable plain whatever its value: a variable name that
+/// neither hellnah reads for itself nor the shell, the dynamic loader or a program reads to choose
+/// what runs.
 fn may_be_plain(name: &str) -> bool {
     // The names hellnah reads, which keep their meaning however a policy calls them.
     const READ: &[&str] = &["POSIXLY_CORRECT", "RIPGREP_CONFIG_PATH"];
     const READ_PREFIXES: &[&str] = &["GH_", "GIT_", "KUBE"];
-    // The names that choose code: the shells', the loader's, and the programs a program runs.
+    // The names that choose code: the shells' and the loader's.
     const RUNS: &[&str] = &[
         "BASH_CMDS",
         "BASH_ENV",
         "BASH_LOADABLES_PATH",
         "BASHOPTS",
-        "BROWSER",
-        "EDITOR",
         "ENV",
         "EXECIGNORE",
-        "FCEDIT",
         "FIGNORE",
         "FPATH",
         "GCONV_PATH",
@@ -132,12 +170,10 @@ fn may_be_plain(name: &str) -> bool {
         "MODULE_PATH",
         "NLSPATH",
         "NULLCMD",
-        "PAGER",
         "PROMPT_COMMAND",
         "PS4",
         "READNULLCMD",
         "SHELLOPTS",
-        "VISUAL",
         "ZDOTDIR",
     ];
     const RUNS_PREFIXES: &[&str] = &["DYLD_", "LD_", "MALLOC_"];
@@ -146,6 +182,7 @@ fn may_be_plain(name: &str) -> bool {
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
         && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+        && !names_program(name)
         && !crate::shell::shell_reads(name)
         && !crate::request::REPORTED.contains(&name)
         && !READ.contains(&name)

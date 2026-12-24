@@ -12,7 +12,7 @@ mod examples;
 mod locations;
 mod settings;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -36,6 +36,7 @@ pub use corpus::{Case, CorpusFile};
 pub(crate) use evaluate::{Evaluator, Outcome, Traced, combine, runs};
 pub use examples::ExampleFailure;
 pub(crate) use locations::{Locations, PROGRAMS};
+pub(crate) use settings::PlainVariables;
 pub use settings::{CodexSettings, HarnessSettings, Mode, Settings};
 
 /// A loaded and validated policy.
@@ -49,7 +50,7 @@ pub struct Policy {
     /// How many words the options of programs without a model take.
     arities: Arities,
     /// The variables whose assignment changes what no command does.
-    plain_variables: BTreeSet<String>,
+    plain_variables: PlainVariables,
     rules: Vec<Rule>,
 }
 

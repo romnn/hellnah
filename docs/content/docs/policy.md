@@ -56,8 +56,8 @@ programs = ["/bin/*", "/usr/bin/*", "/usr/local/bin/*", "/opt/homebrew/Cellar/*/
 # Every decision is appended here, one JSON object per line.
 log = "~/.local/state/hellnah/decisions.jsonl"
 # Variables that change what no command does, so `RUST_LOG=debug cargo test` is decided as
-# `cargo test` is.
-plain_variables = ["RUST_LOG", "NO_COLOR", "CI"]
+# `cargo test` is, and `GIT_EDITOR=true git commit --amend` as without the editor.
+plain_variables = ["RUST_LOG", "NO_COLOR", "CI", "GIT_EDITOR=true"]
 
 # A harness in log-only mode is told nothing: the call goes on, and the decision is only logged.
 [settings.codex]
@@ -69,12 +69,14 @@ mode = "log_only"
 - `log`: an absolute path, or one under `~/`. `hellnah` logs every call it decides while it is
   set, and [log-only mode]({{< ref "log-only.md" >}}) shows what each line holds.
 - `plain_variables`: variables whose assignment, before a program's name or in the shell, changes
-  what no command does, whatever its value. Any other assignment keeps a command from being
-  allowed, since a variable may change which code a program runs. The assignment still reaches
-  every fact that reads it, such as `git.env`. The list cannot hold a variable `hellnah` reads
-  itself, such as `SHELL` or one starting with `GIT_`, `GH_` or `KUBE`, nor one the shell, the
-  dynamic loader or a program reads to choose what runs, such as `PATH`, `BASH_ENV`, `LD_PRELOAD`
-  or `EDITOR`. For any other, the list is your word that it changes nothing.
+  what no command does. `"NAME"` covers any value, and `"NAME=value"` exactly that one. Any other
+  assignment keeps a command from being allowed, since a variable may change which code a program
+  runs. The assignment still reaches every fact that reads it, such as `git.env`. The list cannot
+  hold a variable `hellnah` reads itself, such as `SHELL` or one starting with `GIT_`, `GH_` or
+  `KUBE`, nor one the shell or the dynamic loader reads to choose what runs, such as `PATH`,
+  `BASH_ENV` or `LD_PRELOAD`. One that names an editor, a pager or a browser, such as
+  `GIT_EDITOR`, `GH_PAGER` or `EDITOR`, needs a value. For any other, the list is your word that
+  it changes nothing.
 - `[settings.<harness>]`, for `claude`, `codex`, `agy`, `opencode` and `pi`: `mode` is `"answer"`,
   the default, or `"log_only"`, which needs `log`. For Codex alone, `approve_escalations = true`
   approves a call that leaves the sandbox, or an MCP call Codex would ask about, when the policy

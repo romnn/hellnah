@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`plain_variables` can name a variable together with one value (#378).** With `"GIT_EDITOR=true"` in the list, `GIT_EDITOR=true git commit --amend` is decided as `git commit --amend` is, and any other editor as before.
 - **A command in a word with more than 64 brace alternatives meets the rules (#407).** `echo {1..100}$(git clean -fd)` was allowed by a rule on `echo` alone.
 - **Quoted text and comments no longer count toward the limit on how deeply code nests (#376).** A long commit message or awk program in quotes keeps the call readable, and a deny on another step of it holds.
 - **`gh api "repos/o/r/actions/jobs/$job/logs"` is read as a GET (#369).** So is an endpoint with a placeholder in its query or in part of a segment, as in `search/issues?q=repo:{owner}/{repo}`.

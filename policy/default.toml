@@ -16,13 +16,13 @@
 # `harness` for none.
 
 [settings]
+# Variables whose assignment changes what no command does, so `RUST_LOG=debug cargo test` is
+# decided as `cargo test` is. An entry with a value covers that value alone.
+plain_variables = ["NO_COLOR", "RUST_BACKTRACE", "RUST_LOG", "GH_PAGER=cat", "GIT_EDITOR=true"]
 # Installed programs: the only files an allow may run, and files that running by path is no
 # different from running by name.
 # A program matches by the file a symlink to it leads to, and Homebrew links its programs from
 # its cellar.
-# Variables whose assignment changes what no command does, so `RUST_LOG=debug cargo test` is
-# decided as `cargo test` is.
-plain_variables = ["NO_COLOR", "RUST_BACKTRACE", "RUST_LOG"]
 programs = [
   "/bin/*",
   "/sbin/*",

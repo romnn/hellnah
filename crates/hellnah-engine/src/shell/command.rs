@@ -902,7 +902,7 @@ impl Walker<'_, '_> {
             options: behavior.options,
             leading: behavior.leading,
             identity,
-            assigned: names,
+            assigned: self.unlisted(assigned),
         };
         // Only the program a model describes looks its repository up as the model says.
         let repository = behavior.repository.as_ref().filter(|_| vouched);
