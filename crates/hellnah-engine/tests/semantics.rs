@@ -4553,10 +4553,13 @@ fn readers_change_nothing() -> Result<()> {
         ("stat README.md && cat README.md", Allow),
         ("du -sh src; cat src/a.rs", Allow),
         ("sha256sum README.md; cat README.md", Allow),
-        // macOS's checksum programs read their files as GNU's do (#368).
+        // `shasum` and `md5` read the files they name (#368), but `-s` sums its value as
+        // text, and Perl's options may follow a file, so `-a 256` there names none and only
+        // `cd` is left to the harness.
         ("shasum -a 256 README.md; cat README.md", Allow),
         ("md5 README.md; cat README.md", Allow),
-        ("md5 -q -s hello; cat README.md", Allow),
+        ("md5 -q -s ~/.ssh/id_ed25519", Allow),
+        ("cd ~/.ssh && shasum /w/README.md -a 256", Defer),
         ("shasum -a 256 ~/.ssh/id_ed25519", Ask),
         ("md5 -r ~/.ssh/id_ed25519", Ask),
         ("shasum -c sums.txt", Unknown),
