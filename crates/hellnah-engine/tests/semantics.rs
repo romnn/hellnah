@@ -1138,8 +1138,10 @@ fn sed_reads_both_ways() -> Result<()> {
         ("sed -i -e '/a/d' settings", Defer),
         ("sed -i -e '/a/d' -e '/b/d' settings", on_bsd(Ask)),
         ("sed -i -e 's/a/b/' -e '/b/d' settings", on_bsd(Ask)),
-        // `--in-place` is GNU's alone.
+        // `--in-place` is GNU's alone, and BSD sed rejects any long option where an option
+        // stands.
         ("sed --in-place -e '/a/d' -e '/b/d' settings", Defer),
+        ("sed -e '/a/d' --in-place -- -draft.md", Defer),
         (r"sed -n '1i\header' settings", Defer),
         ("sed 'r ../x' settings", Defer),
         ("sed -f script.sed settings", Unknown),

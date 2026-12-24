@@ -155,6 +155,7 @@ impl Behavior {
                     placed: None,
                     words: 0,
                     operands_at: Vec::new(),
+                    rejected: false,
                 },
                 words: 0,
             },
