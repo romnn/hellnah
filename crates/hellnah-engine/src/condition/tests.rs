@@ -1973,8 +1973,18 @@ fn arg_reads_placed_arguments() {
             Truth::Unknown,
         ),
         (r#"arg("x")"#, "tar", "tar tf sample.tar", Truth::No),
-        // BSD sed's options end at its script, GNU's do not.
-        (r#"arg("d")"#, "sed", "sed p -e d", Truth::Unknown),
+        // BSD sed's options end at its script, GNU's do not, so where sed is BSD's the readings
+        // disagree.
+        (
+            r#"arg("d")"#,
+            "sed",
+            "sed p -e d",
+            if cfg!(any(target_os = "linux", target_os = "windows")) {
+                Truth::No
+            } else {
+                Truth::Unknown
+            },
+        ),
         // No glob matches anything.
         (
             "arg(empty)",

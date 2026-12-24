@@ -108,6 +108,9 @@ pub(crate) enum Style {
     Git,
     /// Go's pflag, as gh uses it: no abbreviations, and `--name=false` for a switch.
     Pflag,
+    /// POSIX `getopt`, as BSD sed reads its argv: short options alone, so a long one where an
+    /// option stands makes the program reject the argv.
+    Posix,
 }
 
 /// How a program reads its argv.
@@ -147,6 +150,8 @@ pub(crate) struct Parsed {
     pub(crate) words: usize,
     /// Where each operand is among those words, in order.
     pub(crate) operands_at: Vec<usize>,
+    /// Whether the program rejects the argv, at a word placed for certain, so it does nothing.
+    pub(crate) rejected: bool,
 }
 
 impl Parsed {
@@ -164,6 +169,20 @@ impl Parsed {
     /// Returns whether some word's meaning is unknown, which makes every fact unknown.
     pub(crate) const fn uncertain(&self) -> bool {
         self.placed.is_some()
+    }
+
+    /// Records that the program rejects the argv at the next word, where every word before it
+    /// was placed for certain; past an unknown word that is only a guess.
+    fn reject(&mut self) {
+        if self.placed.is_none() {
+            self.rejected = true;
+        }
+        self.mark_uncertain();
+    }
+
+    /// Returns whether the program surely rejects the argv, and so does nothing.
+    pub(crate) const fn rejected(&self) -> bool {
+        self.rejected
     }
 
     /// Returns the items placed for certain, before any word whose meaning is unknown.
@@ -596,6 +615,10 @@ fn long_option(
     next: Option<&Arg>,
     parsed: &mut Parsed,
 ) -> usize {
+    if syntax.style == Style::Posix {
+        parsed.reject();
+        return 0;
+    }
     let mut negated = false;
     // git resolves an abbreviation among its `no-` names and the negations of every other
     // option at once, and some options refuse negation, so only an exact `--no-name` is read.
@@ -859,6 +882,57 @@ mod tests {
             vec![&Arg::Literal("main".to_owned())]
         );
         assert_eq!(parsed.operands(), vec![&Arg::Literal("origin".to_owned())]);
+    }
+
+    /// POSIX `getopt` rejects a long option where an option stands, a literal one or an unknown
+    /// word with a long option's start, while a value that looks like one, `--`, and any word
+    /// after the first operand read as before; past an unknown word a rejection is only a guess.
+    #[test]
+    fn posix_rejects_long_options() {
+        const POSIX: Syntax = Syntax {
+            style: Style::Posix,
+            options: &[
+                both('e', "expression", Takes::Value),
+                both('i', "in-place", Takes::Value),
+                both('n', "quiet", Takes::Nothing),
+            ],
+            stop_at_operand: true,
+        };
+        let unknown = |prefix: &str| Arg::Unknown {
+            prefix: prefix.to_owned(),
+            one_word: true,
+            edits: false,
+        };
+        let with = |text: &str, arg: Arg, after: &str| {
+            let mut args = words(text);
+            args.push(arg);
+            args.extend(words(after));
+            args
+        };
+        // (argv, rejected, uncertain)
+        for (args, rejected, uncertain) in [
+            (words("--x p f"), true, true),
+            (words("-n --expression=p f"), true, true),
+            (words("-e p --in-place -- -f"), true, true),
+            (with("", unknown("--expression="), "-i -e p f"), true, true),
+            (words("-e --x f"), false, false),
+            (words("-i --in-place p f"), false, false),
+            (words("-n -- p --x"), false, false),
+            (words("p --x"), false, false),
+            (with("", unknown(""), "--x p"), false, true),
+        ] {
+            let parsed = parse(&args, &POSIX);
+            assert_eq!(
+                (parsed.rejected(), parsed.uncertain()),
+                (rejected, uncertain),
+                "{args:?}"
+            );
+            let gnu = Syntax {
+                style: Style::Gnu,
+                ..POSIX
+            };
+            assert!(!parse(&args, &gnu).rejected(), "{args:?}");
+        }
     }
 
     /// An ambiguous abbreviation, an unknown option or a word that may be one is uncertain.

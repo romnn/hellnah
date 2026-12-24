@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **On Linux, `sed -i` is read as GNU sed reads it (#364).** `sed -i -e '/a/d' -e '/b/d' README.md` writes only `README.md`, where the BSD reading also wrote `/b/d`; macOS keeps both readings, and `--in-place` has GNU's everywhere.
 - **`cp FILE /dev/null` writes the device itself (#362).** A copy or move lands inside its destination only where that may be a directory, so `cp README.md /dev/null` no longer asks about `/dev/null/README.md`; `mv README.md /dev/null` asks about replacing `/dev/null`.
 - **`git config` reads with `--show-origin`, `--type` and other display options are reads (#360).** `git config --show-origin --get core.hooksPath` and `git config --list --show-origin` have `git.config` `[]` and are `read_only`, where they were unknown; a write with `--type=bool` still names its key.
 - **`git SUBCOMMAND -h` is read as printing usage (#361).** With `-h` as its only word, one of git's own commands prints its usage, so a rule on that subcommand no longer asks about it; `git grep -h TODO` is still a grep.

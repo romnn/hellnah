@@ -1123,14 +1123,25 @@ fn narrowed_searches_walk_physically() -> Result<()> {
     Ok(())
 }
 
-/// sed's argv is read as GNU and BSD read it, so `-i ''` may be BSD's empty suffix, and its
-/// script is read only as far as the model lists its commands.
+/// sed's argv is read as GNU reads it, and as BSD does where sed is BSD's, so there `-i ''` may
+/// be BSD's empty suffix, and its script is read only as far as the model lists its commands
+/// (#364).
 #[gtest]
 fn sed_reads_both_ways() -> Result<()> {
+    let bsd = !cfg!(any(target_os = "linux", target_os = "windows"));
+    let on_bsd = |expected| if bsd { expected } else { Defer };
     assert_decisions(&[
         ("sed -i s/a/b/ ../x", Ask),
         ("sed -i.bak s/a/b/ build/out.o", Defer),
-        ("sed -i '' 's/a/b/w ../x' settings", Ask),
+        ("sed -i '' 's/a/b/w ../x' settings", on_bsd(Ask)),
+        // BSD's `-i` takes the next word, `-e`, as its suffix, which makes `/b/d` a file.
+        ("sed -i -e '/a/d' settings", Defer),
+        ("sed -i -e '/a/d' -e '/b/d' settings", on_bsd(Ask)),
+        ("sed -i -e 's/a/b/' -e '/b/d' settings", on_bsd(Ask)),
+        // `--in-place` is GNU's alone, and BSD sed rejects any long option where an option
+        // stands.
+        ("sed --in-place -e '/a/d' -e '/b/d' settings", Defer),
+        ("sed -e '/a/d' --in-place -- -draft.md", Defer),
         (r"sed -n '1i\header' settings", Defer),
         ("sed 'r ../x' settings", Defer),
         ("sed -f script.sed settings", Unknown),

@@ -1,8 +1,10 @@
 //! A model for `sed`, which reads its files, rewrites them under `-i`, and reads, writes or
 //! runs what its script names.
 //!
-//! GNU sed takes `-i`'s suffix only attached, and BSD sed takes the next word, so an argv is
-//! read both ways and gets the effects of both.
+//! GNU sed takes `-i`'s suffix only attached, and BSD sed takes the next word and ends its
+//! options at the first operand, so where the platform's sed may be BSD's an argv is read both
+//! ways and gets the effects of both. Linux ships GNU sed, or busybox or the uutils port, which
+//! read it as GNU's does.
 //! A script is read with GNU's syntax, which accepts every script BSD's does, and under the BSD
 //! reading GNU's own commands, such as `e`, are errors.
 //! It is read only when it is literal and every command is one the model lists; a script from
@@ -16,7 +18,7 @@ use crate::truth::Truth;
 
 /// Returns the behavior of `sed`, or `None` for another name.
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
-    (invocation.name == "sed").then(|| sed(invocation.args))
+    (invocation.name == "sed").then(|| sed(invocation.args, BSD_SED))
 }
 
 /// The options of GNU sed the model reads, where `-i` takes its suffix only attached.
@@ -35,10 +37,13 @@ const GNU: &[Opt] = &[
     VERSION,
 ];
 
-/// The same options as BSD sed reads them, where `-i` takes the next word as its suffix.
+/// Whether the platform's sed may be BSD's: anywhere but Linux, and Windows, where sed is GNU's.
+const BSD_SED: bool = !cfg!(any(target_os = "linux", target_os = "windows"));
+
+/// The same options as BSD sed reads them, where `-i` takes the next word as its suffix. BSD
+/// sed reads no long option, and the long names only give each option the name GNU's has.
 const BSD: &[Opt] = &[
     both('n', "quiet", Takes::Nothing),
-    long("silent", Takes::Nothing),
     both('e', "expression", Takes::Value),
     both('f', "file", Takes::Value),
     both('i', "in-place", Takes::Value),
@@ -47,32 +52,43 @@ const BSD: &[Opt] = &[
     both('s', "separate", Takes::Nothing),
     both('u', "unbuffered", Takes::Nothing),
     both('z', "null-data", Takes::Nothing),
-    HELP,
-    VERSION,
 ];
 
-/// `sed` with its argv read the GNU way and the BSD way, whose options end at the first operand.
-fn sed(args: &[Arg]) -> Behavior {
+/// `sed` with its argv read the GNU way, and where the platform's sed may be BSD's, `bsd`, the
+/// BSD way too, whose options end at the first operand.
+fn sed(args: &[Arg], bsd: bool) -> Behavior {
     let gnu_parse = gnu(args, GNU);
-    let bsd_parse = Some(parse(
+    let mut behavior = reading(gnu_parse.as_ref(), false);
+    let mut readings = gnu_parse.map(|gnu| vec![gnu]);
+    // BSD sed rejects an argv with a long option where an option stands, and then does nothing.
+    if let Some(bsd_parse) = bsd
+        .then(|| bsd_parse(args))
+        .filter(|parsed| !parsed.rejected())
+    {
+        let certain = (!bsd_parse.uncertain()).then_some(bsd_parse);
+        let bsd = reading(certain.as_ref(), true);
+        behavior.effects.extend(bsd.effects);
+        behavior.children.extend(bsd.children);
+        behavior.other_changes = behavior.other_changes.or(bsd.other_changes);
+        readings = readings.zip(certain).map(|(mut readings, bsd)| {
+            readings.push(bsd);
+            readings
+        });
+    }
+    behavior.options = readings.map_or(Reading::Unknown, Reading::Known);
+    behavior
+}
+
+/// Parses an argv as BSD sed's `getopt` does, whose options end at the first operand.
+fn bsd_parse(args: &[Arg]) -> Parsed {
+    parse(
         args,
         &Syntax {
-            style: Style::Gnu,
+            style: Style::Posix,
             options: BSD,
             stop_at_operand: true,
         },
-    ))
-    .filter(|parsed| !parsed.uncertain());
-    let mut behavior = reading(gnu_parse.as_ref(), false);
-    let bsd = reading(bsd_parse.as_ref(), true);
-    behavior.effects.extend(bsd.effects);
-    behavior.children.extend(bsd.children);
-    behavior.other_changes = behavior.other_changes.or(bsd.other_changes);
-    behavior.options = match (gnu_parse, bsd_parse) {
-        (Some(gnu), Some(bsd)) => Reading::Known(vec![gnu, bsd]),
-        _ => Reading::Unknown,
-    };
-    behavior
+    )
 }
 
 /// What `sed` does under one parse of its options, BSD's when `bsd` is set, where `None` is a
@@ -478,7 +494,66 @@ impl Reader {
 
 #[cfg(test)]
 mod tests {
-    use super::{Script, read_script};
+    use super::{Script, bsd_parse, read_script, reading, sed};
+    use crate::execution::{Arg, EffectKind};
+
+    fn words(words: &[&str]) -> Vec<Arg> {
+        words
+            .iter()
+            .map(|&word| Arg::Literal(word.to_owned()))
+            .collect()
+    }
+
+    /// BSD sed's `-i` takes the next word as its suffix and edits the files after the script,
+    /// whatever the platform.
+    #[test]
+    fn bsd_reads_in_place_edits() {
+        let written = |args: &[&str]| -> Vec<String> {
+            let parsed = bsd_parse(&words(args));
+            assert!(!parsed.uncertain(), "{args:?}");
+            reading(Some(&parsed), true)
+                .effects
+                .iter()
+                .filter(|effect| effect.kind == EffectKind::Write)
+                .filter_map(|effect| effect.path.literal().map(str::to_owned))
+                .collect()
+        };
+        assert_eq!(
+            written(&["-i", "-e", "/a/d", "-e", "/b/d", "settings"]),
+            ["-e", "/b/d", "settings", "-e-e", "/b/d-e", "settings-e"]
+        );
+        assert_eq!(written(&["-i", "", "/a/d", "settings"]), ["settings"]);
+        assert_eq!(written(&["-i", ".bak", "$d", "f"]), ["f", "f.bak"]);
+    }
+
+    /// An argv BSD sed rejects reads as GNU's alone, with BSD's reading on or off.
+    #[test]
+    fn a_rejected_bsd_reading_adds_nothing() {
+        let unknown = |prefix: &str| Arg::Unknown {
+            prefix: prefix.to_owned(),
+            one_word: true,
+            edits: false,
+        };
+        let mut expression = vec![unknown("--expression=")];
+        expression.extend(words(&["-i", "-e", "/draft/d", "README.md"]));
+        let rejected = [
+            words(&["--in-place=.bak", "$d", "f"]),
+            words(&["-e", "/draft/d", "--in-place", "--", "-draft.md"]),
+            expression,
+        ];
+        for args in &rejected {
+            assert!(bsd_parse(args).rejected(), "{args:?}");
+            let (on, off) = (sed(args, true), sed(args, false));
+            assert_eq!(
+                format!("{:?}", (&on.effects, &on.children, &on.options)),
+                format!("{:?}", (&off.effects, &off.children, &off.options)),
+                "{args:?}"
+            );
+        }
+        let on = sed(&words(&["-i", "-e", "/a/d", "-e", "/b/d", "f"]), true);
+        let off = sed(&words(&["-i", "-e", "/a/d", "-e", "/b/d", "f"]), false);
+        assert_ne!(on.effects.len(), off.effects.len());
+    }
 
     fn files(reads: &[&str], writes: &[&str]) -> Script {
         Script {
