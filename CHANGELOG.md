@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A push keeps its facts after a fetch, an earlier push and gh calls that only change GitHub (#359).** `git fetch -q origin main && git push`, `git push origin feat; git push origin other` and `gh pr edit 1 --title x && git push` read the push as they would alone; a fetch without refspecs, `git push -u`, a switch and a tag pushed after a fetch still leave it unknown.
 - **An access rule can leave out the command whose own checks cover a change (#365).** `by("git worktree")` in an access rule's `when` is true for a change git's `worktree` subcommand makes, and false for a tool's or a redirection's.
 - **`/dev/stderr`, `/dev/stdout` and `/dev/fd/N` are the command's own streams (#363).** `echo x > /dev/stderr` and `… | tee /dev/stderr` get the answer `echo x >&2` gets, wherever hellnah's own output goes; a file a redirection sends the stream to is still a write to that file.
 - **An interpreter's code written in the command keeps later steps known (#358).** After `python3 -c 'print(1)'`, `node -e '…'` or a quoted here-document to `python3 -`, a push keeps its facts and later paths their answers, as after `python3 fix.py`; the call itself is still never allowed, and code the command makes or a shell runs still leaves every path unknown.

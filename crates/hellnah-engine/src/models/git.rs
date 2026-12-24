@@ -646,7 +646,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "ls-files" => (inspect(rest, LS_FILES), Vec::new()),
         "remote" => (remote(rest), Vec::new()),
         "checkout-index" => (read_with(rest, CHECKOUT_INDEX), checkout_index(rest)),
-        "push" => (read_with(rest, PUSH), Vec::new()),
+        "push" => (push(rest), Vec::new()),
         "reset" => (read_with(rest, RESET), reset(rest)),
         "checkout" => checkout(rest),
         "restore" => restore(rest),
@@ -738,17 +738,38 @@ const FETCH: &[Opt] = &[
 
 /// `git fetch`, which reads the repository its first operand names, which may be a path or a
 /// bundle as well as a remote, and changes no remote with only [`FETCH`]'s options; any other may
-/// name a program it runs.
+/// name a program it runs. A fetch of named refs that prunes nothing only adds and moves refs.
 fn fetch(args: &[Arg]) -> Behavior {
-    let Some(behavior) = local(args, FETCH) else {
+    let Some(mut behavior) = local(args, FETCH) else {
         return super::unread(args);
     };
-    let source = match &behavior.options {
-        Reading::Known(readings) => readings
-            .first()
-            .and_then(|parsed| parsed.operands().first().map(|&word| local_source(word))),
+    let operands = match &behavior.options {
+        Reading::Known(readings) => readings.first().map(Parsed::operands),
         _ => None,
     };
+    let source = operands
+        .as_ref()
+        .and_then(|operands| operands.first().map(|&word| local_source(word)));
+    // Named refs without a destination go where the remote's mapping puts them, and a fetch of
+    // them that prunes nothing leaves the refs it does not fetch, a remote's `HEAD` among them,
+    // as they are.
+    let refspecs = operands.as_ref().and_then(|operands| operands.get(1..));
+    let prunes = match &behavior.options {
+        Reading::Known(readings) => readings
+            .iter()
+            .any(|parsed| parsed.has("prune") || parsed.has("prune-tags")),
+        _ => true,
+    };
+    if !prunes
+        && refspecs.is_some_and(|refspecs| {
+            !refspecs.is_empty()
+                && refspecs
+                    .iter()
+                    .all(|refspec| refspec.literal().is_some_and(|text| !text.contains(':')))
+        })
+    {
+        behavior.repository_change = Some(RepositoryChange::Tracking);
+    }
     // git reads a relative source from the top of the worktree, which the walk knows.
     let read = Behavior::nothing().on_each(
         EffectKind::Read,
@@ -757,6 +778,37 @@ fn fetch(args: &[Arg]) -> Behavior {
     );
     Behavior {
         from_top: read.effects,
+        ..behavior
+    }
+}
+
+/// `git push`, which changes the remote-tracking refs of what it pushes, and sets an upstream
+/// with `--set-upstream`, or with `push.autoSetupRemote` where it names no refspec. One that
+/// names its refspecs, sets no upstream and deletes nothing only adds and moves refs.
+fn push(args: &[Arg]) -> Behavior {
+    let behavior = read_with(args, PUSH);
+    // One that deletes removes the remote-tracking refs of what it deletes too.
+    let deletes = |parsed: &Parsed| {
+        ["delete", "prune", "mirror"]
+            .iter()
+            .any(|option| parsed.has(option))
+            || parsed.operands().iter().skip(1).any(|refspec| {
+                refspec
+                    .literal()
+                    .is_none_or(|text| text.trim_start_matches('+').starts_with(':'))
+            })
+    };
+    let tracking = match &behavior.options {
+        Reading::Known(readings) => readings.iter().all(|parsed| {
+            !parsed.uncertain()
+                && !parsed.has("set-upstream")
+                && parsed.operands().len() > 1
+                && !deletes(parsed)
+        }),
+        _ => false,
+    };
+    Behavior {
+        repository_change: tracking.then_some(RepositoryChange::Tracking),
         ..behavior
     }
 }
@@ -2535,6 +2587,10 @@ pub(crate) struct Push {
 
 /// Returns the sources a push's refspecs name, which the repository must resolve.
 pub(crate) fn push_sources(parsed: &Parsed) -> Vec<String> {
+    // `--delete` takes its words for the remote refs it deletes.
+    if parsed.has("delete") {
+        return Vec::new();
+    }
     let operands = parsed.operands();
     operands
         .get(1..)
@@ -2716,7 +2772,7 @@ fn mappings<'a>(parsed: &Parsed, state: &'a PushState, remote: &str) -> Vec<&'a 
         if refspec.tag || text.contains(':') {
             continue;
         }
-        if let Some((name, _)) = local_ref(state, text) {
+        if let Some((name, _)) = state.local_ref(text) {
             applied.extend(selected_mapping(&all, name));
         }
     }
@@ -3118,7 +3174,8 @@ fn requested(
                     .map(str::to_ascii_lowercase)
                     .as_deref(),
                 Some("upstream" | "tracking")
-            ) && local_ref(state, text)
+            ) && state
+                .local_ref(text)
                 .is_some_and(|(name, _)| name.starts_with("refs/heads/")) =>
             {
                 return None;
@@ -3168,45 +3225,10 @@ enum Source {
     Object,
 }
 
-/// Returns the one local ref a refspec's source names, as git's `count_refspec_match` finds it,
-/// with the ref it points to when it is symbolic: the source as a full name, or under `refs/`,
-/// `refs/tags/`, `refs/heads/`, `refs/remotes/` or as `refs/remotes/NAME/HEAD`. A match outside
-/// `refs/heads/` and `refs/tags/` that spells less than the name is weak, and counts only when
-/// there is no other. A ref one level below `refs/`, such as `refs/stash`, is no local ref.
-fn local_ref<'a>(state: &'a PushState, source: &str) -> Option<(&'a str, Option<&'a str>)> {
-    let names = [
-        source.to_owned(),
-        format!("refs/{source}"),
-        format!("refs/tags/{source}"),
-        format!("refs/heads/{source}"),
-        format!("refs/remotes/{source}"),
-        format!("refs/remotes/{source}/HEAD"),
-    ];
-    let (strong, weak): (Vec<_>, Vec<_>) = state
-        .refs
-        .iter()
-        .filter(|(name, _)| {
-            names.contains(name)
-                && name
-                    .strip_prefix("refs/")
-                    .is_some_and(|rest| rest.contains('/'))
-        })
-        .partition(|(name, _)| {
-            name.len() == source.len()
-                || name.len() == source.len() + "refs/".len()
-                || name.starts_with("refs/heads/")
-                || name.starts_with("refs/tags/")
-        });
-    match if strong.is_empty() { weak } else { strong }.as_slice() {
-        [(name, target)] => Some((name.as_str(), target.as_deref())),
-        _ => None,
-    }
-}
-
 /// Returns what a refspec's source resolves to, or `None` when the repository does not settle
 /// it: no ref or several, which may be an object id, the all-zero one included, which deletes.
 fn source_ref(state: &PushState, source: &str) -> Option<Source> {
-    match local_ref(state, source) {
+    match state.local_ref(source) {
         Some((name, None)) => Some(Source::Ref(name.to_owned())),
         None if source == "HEAD" => Some(state.head.clone().map_or(Source::Object, Source::Ref)),
         // A ref no local ref lookup finds, as `refs/stash`, names its commit.

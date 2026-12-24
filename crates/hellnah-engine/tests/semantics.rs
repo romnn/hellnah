@@ -2823,6 +2823,194 @@ fn an_access_rule_reads_which_command_makes_the_change() -> Result<()> {
     Ok(())
 }
 
+/// A fetch of named refs and a push that names its refspecs and sets no upstream only add and
+/// move refs, so a later push whose sources are `HEAD` or one local branch each keeps its facts,
+/// and a gh call that changes only GitHub changes no repository (#359).
+#[gtest]
+fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/.git/"]
+        executables = ["/usr/bin/git", "/usr/bin/gh"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/heads/other", "refs/heads/main", "refs/tags/v1", "refs/remotes/origin/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+        ]
+
+        [[rule]]
+        command = "git push"
+        when = 'git.force || git.deleted != [] || git.pushed.exists(r, !r.startsWith("refs/heads/") || r == git.remote_default)'
+        then = "ask"
+    "#})?;
+    // The outcome, and whether every rule was settled.
+    for (command, expected, settled) in [
+        ("git fetch -q origin main && git push", Defer, true),
+        (
+            "git fetch --tags origin main && git push origin other",
+            Defer,
+            true,
+        ),
+        ("git push origin feat; git push origin other", Defer, true),
+        ("git push origin feat && git push", Defer, true),
+        ("gh pr edit 1 --title x && git push", Defer, true),
+        ("gh pr ready 1; git push", Defer, true),
+        ("gh pr view 1; git push", Defer, true),
+        // The remote's `HEAD` holds, so a push to its default branch asks.
+        (
+            "git fetch -q origin main && git push origin main",
+            Ask,
+            true,
+        ),
+        // `--delete` names remote refs, not sources.
+        (
+            "git fetch -q origin main && git push origin --delete refs/heads/stale",
+            Ask,
+            true,
+        ),
+        // A fetch or a push may add or move a tag or a remote-tracking ref a source names.
+        ("git fetch -q origin main && git push origin v1", Ask, false),
+        (
+            "git fetch -q origin main && git push origin tag v1",
+            Ask,
+            false,
+        ),
+        ("git push origin feat && git push origin v1", Ask, false),
+        ("git fetch -q origin main && git push origin v2", Ask, false),
+        (
+            "git fetch -q origin main && git push origin origin/feat:refs/heads/x",
+            Ask,
+            false,
+        ),
+        // These may prune refs, move a remote's `HEAD`, or change local branches, `HEAD` or an
+        // upstream.
+        ("git fetch origin && git push", Ask, false),
+        (
+            "git fetch --prune origin && git push origin feat",
+            Ask,
+            false,
+        ),
+        (
+            "git fetch --prune origin main && git push origin feat",
+            Ask,
+            false,
+        ),
+        // A push that deletes removes the remote-tracking ref too, which a remote's `HEAD` may
+        // name.
+        (
+            "git push origin --delete old && git push origin feat",
+            Ask,
+            false,
+        ),
+        ("git push origin :old && git push origin feat", Ask, false),
+        (
+            "git fetch origin main:refs/remotes/origin/main && git push",
+            Ask,
+            false,
+        ),
+        (
+            "git fetch origin '+refs/heads/*:refs/heads/*' && git push",
+            Ask,
+            false,
+        ),
+        ("git switch main && git push", Ask, false),
+        ("git push -u origin feat; git push origin main", Ask, false),
+        ("gh pr merge 1 -d; git push", Ask, false),
+        ("gh issue develop 1 -c; git push", Ask, false),
+    ] {
+        let verdict = policy.decide_example(command);
+        let unsettled = verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.text.starts_with("could not rule out: "));
+        expect_that!(
+            (outcome(&verdict), !unsettled),
+            eq((expected, settled)),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    // git may fetch or push a submodule with its own refspecs and settings, which may prune its
+    // remote-tracking refs, so a push in another repository than the fetch's keeps nothing.
+    let submodules = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/.git/", "/w/.gitmodules", "/w/deps/lib/.git/"]
+        executables = ["/usr/bin/git"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+          { worktree = "/w/deps/lib", head = "refs/heads/feat", config = { "remote.origin.url" = "l", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/master"] },
+        ]
+
+        [[rule]]
+        command = "git push"
+        when = 'git.pushed.exists(r, r == git.remote_default)'
+        then = "ask"
+    "#})?;
+    for (command, settled) in [
+        ("git -C deps/lib push", true),
+        ("git fetch -q origin main && git push", true),
+        ("git fetch -q origin main && git -C deps/lib push", false),
+        ("git push origin feat && git -C deps/lib push", false),
+    ] {
+        let verdict = submodules.decide_example(command);
+        let unsettled = verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.text.starts_with("could not rule out: "));
+        expect_that!(
+            !unsettled,
+            eq(settled),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+
+    // A name that is a branch and a tag is no source git pushes, but a change that removes the
+    // tag makes it the branch, which a forcing mapping then pushes, so such a source is unknown
+    // after any change to the refs.
+    let ambiguous = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/.git/"]
+        executables = ["/usr/bin/git"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+refs/heads/*:refs/heads/*" }, refs = ["refs/heads/feat", "refs/heads/v2.4", "refs/tags/v2.4"] },
+        ]
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "ask"
+    "#})?;
+    for (command, expected, settled) in [
+        ("git push origin v2.4", Defer, true),
+        (
+            "git fetch -q origin main && git push origin v2.4",
+            Ask,
+            false,
+        ),
+    ] {
+        let verdict = ambiguous.decide_example(command);
+        let unsettled = verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.text.starts_with("could not rule out: "));
+        expect_that!(
+            (outcome(&verdict), !unsettled),
+            eq((expected, settled)),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// `git config`'s options that only choose how a value is shown or typed leave a read a read,
 /// and a write naming its key (#360).
 #[gtest]

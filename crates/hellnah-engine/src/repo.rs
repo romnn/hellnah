@@ -194,6 +194,54 @@ impl PushState {
     pub(crate) fn value(&self, key: &str) -> Option<&str> {
         self.values(key).last().copied()
     }
+
+    /// Returns the one local ref a refspec's source names, as git's `count_refspec_match` finds
+    /// it, with the ref it points to when it is symbolic: the source as a full name, or under
+    /// `refs/`, `refs/tags/`, `refs/heads/`, `refs/remotes/` or as `refs/remotes/NAME/HEAD`. A
+    /// match outside `refs/heads/` and `refs/tags/` that spells less than the name is weak, and
+    /// counts only when there is no other. A ref one level below `refs/`, such as `refs/stash`,
+    /// is no local ref.
+    pub(crate) fn local_ref(&self, source: &str) -> Option<(&str, Option<&str>)> {
+        let names = [
+            source.to_owned(),
+            format!("refs/{source}"),
+            format!("refs/tags/{source}"),
+            format!("refs/heads/{source}"),
+            format!("refs/remotes/{source}"),
+            format!("refs/remotes/{source}/HEAD"),
+        ];
+        let (strong, weak): (Vec<_>, Vec<_>) = self
+            .refs
+            .iter()
+            .filter(|(name, _)| {
+                names.contains(name)
+                    && name
+                        .strip_prefix("refs/")
+                        .is_some_and(|rest| rest.contains('/'))
+            })
+            .partition(|(name, _)| {
+                name.len() == source.len()
+                    || name.len() == source.len() + "refs/".len()
+                    || name.starts_with("refs/heads/")
+                    || name.starts_with("refs/tags/")
+            });
+        match if strong.is_empty() { weak } else { strong }.as_slice() {
+            [(name, target)] => Some((name.as_str(), target.as_deref())),
+            _ => None,
+        }
+    }
+
+    /// Returns whether every source a push names is `HEAD` or one local branch, which a fetch
+    /// or a push that only adds and moves refs keeps: a ref it adds can only make the name
+    /// ambiguous, where git refuses the push. Any other source, such as a tag, may change.
+    pub(crate) fn names_branches(&self, names: &[String]) -> bool {
+        names.iter().all(|name| {
+            name == "HEAD"
+                || self
+                    .local_ref(name)
+                    .is_some_and(|(found, _)| found.starts_with("refs/heads/"))
+        })
+    }
 }
 
 /// Returns whether two setting names name one setting: `section.subsection.key`, where only the
@@ -663,12 +711,44 @@ fn paths(output: &[u8]) -> Vec<AbsPath> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{included, includes, paths, probe};
+    use super::{PushState, included, includes, paths, probe};
     use crate::execution::Probe;
     use crate::path::AbsPath;
 
     fn path(text: &str) -> AbsPath {
         AbsPath::parse(text).unwrap()
+    }
+
+    /// Only `HEAD` and a name that is one local branch are sources a fetch or a push leaves
+    /// alone: a tag may move, a missing name may become a ref, and one that is two may become one.
+    #[test]
+    fn names_branches_alone_hold() {
+        let state = PushState {
+            head: Some("refs/heads/feat".to_owned()),
+            config: Vec::new(),
+            refs: [
+                "refs/heads/feat",
+                "refs/heads/v2",
+                "refs/tags/v2",
+                "refs/tags/v1",
+            ]
+            .map(|name| (name.to_owned(), None))
+            .to_vec(),
+            id_length: 40,
+        };
+        for (names, expected) in [
+            (&["HEAD"][..], true),
+            (&["feat"], true),
+            (&["refs/heads/feat", "HEAD"], true),
+            (&[], true),
+            (&["v2"], false),
+            (&["v1"], false),
+            (&["absent"], false),
+            (&["feat", "v1"], false),
+        ] {
+            let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+            assert_eq!(state.names_branches(&names), expected, "{names:?}");
+        }
     }
 
     /// An include names its file as git reads it, relative to the file that holds it, and one

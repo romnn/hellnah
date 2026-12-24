@@ -943,7 +943,8 @@ impl Walker<'_, '_> {
             transparent: behavior.transparent,
             published,
         };
-        self.emit(&state, &Execution::Run(Box::new(run)));
+        let execution = Execution::Run(Box::new(run));
+        self.emit(&state, &execution);
         let links: Vec<(AbsPath, String)> = behavior
             .links
             .iter()
@@ -952,7 +953,7 @@ impl Walker<'_, '_> {
         let mut known = self.settle_paths(&state, &mut effects, vouched);
         known.checkout = made_checkout;
         record_changes(&mut state, &effects, vouched);
-        record_repository_change(&mut state, changes_repositories);
+        self.record_repository_change(&mut state, changes_repositories, &execution);
         let made: Vec<AbsPath> = links.iter().map(|(path, _)| path.clone()).collect();
         for (path, target) in links {
             state.changes.link(path, target);
@@ -1132,6 +1133,37 @@ impl Walker<'_, '_> {
         Some((directory, checkout))
     }
 
+    /// Records how far a git or gh call that may do more than read may have changed a
+    /// repository's state beyond the paths it names, as `git checkout` rewrites the worktree. A
+    /// fetch or a push that only adds and moves refs does so in the repository its run acts in,
+    /// by its common git directory, and only there: a submodule git fetches or pushes with it is
+    /// another repository.
+    fn record_repository_change(
+        &self,
+        state: &mut State,
+        change: Option<RepositoryChange>,
+        execution: &Execution,
+    ) {
+        let probe = match execution {
+            Execution::Run(run) => run.repository.as_ref(),
+            Execution::Opaque { .. } => None,
+        };
+        match change {
+            Some(RepositoryChange::Tracking) => match probe
+                .and_then(|probe| self.view(state).repository(probe))
+                .map(|repository| repository.common_dir.clone())
+            {
+                Some(repository) => state.changes.change_tracking(repository),
+                None => state.changes.change_refs(),
+            },
+            Some(RepositoryChange::HeadBranch | RepositoryChange::Local) => {
+                state.changes.change_refs();
+            }
+            Some(RepositoryChange::Any) => state.changes.change_repositories(),
+            Some(RepositoryChange::Nothing) | None => {}
+        }
+    }
+
     /// Returns what a git or gh call may change of repository state a later step reads, beyond
     /// the paths it names, or `None` for nothing. Only the git or gh a model describes is known
     /// to change no more than the model says: nothing when it only reads, and for a commit
@@ -1153,7 +1185,7 @@ impl Walker<'_, '_> {
         let changes = match change {
             _ if read_only == Truth::Yes => false,
             RepositoryChange::Nothing => false,
-            RepositoryChange::Local | RepositoryChange::Any => true,
+            RepositoryChange::Tracking | RepositoryChange::Local | RepositoryChange::Any => true,
             RepositoryChange::HeadBranch => !probe
                 .and_then(|probe| self.view(state).push(probe, &[]))
                 .is_some_and(|push| {
@@ -1917,16 +1949,6 @@ fn record_changes(state: &mut State, effects: &[Effect], vouched: bool) {
             Place::Exact(path) | Place::Below(path) => state.changes.record(path),
             Place::Unknown => state.changes.record_everything(),
         }
-    }
-}
-
-/// Records how far a git or gh call that may do more than read may have changed a repository's
-/// state beyond the paths it names, as `git checkout` rewrites the worktree.
-fn record_repository_change(state: &mut State, change: Option<RepositoryChange>) {
-    match change {
-        Some(RepositoryChange::HeadBranch | RepositoryChange::Local) => state.changes.change_refs(),
-        Some(_) => state.changes.change_repositories(),
-        None => {}
     }
 }
 
