@@ -29,8 +29,8 @@ examples = [
   { command = "git status", expect = "harness" },
 ]
 
-# A checkout that switches to a branch or a commit keeps every change, since git refuses where one
-# would be lost.
+# A checkout that switches to a branch or a commit keeps the changes git tracks, since it refuses
+# where one would be lost.
 [[scenario]]
 cwd = "/w"
 workspace = "/w"
