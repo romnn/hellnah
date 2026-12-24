@@ -5636,12 +5636,16 @@ fn a_reading_that_runs_nothing_leaves_the_answer() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        access = "write"
+        command = "echo"
+        then = "allow"
+
+        [[rule]]
+        access = ["read", "write"]
         when = "inside(guarded)"
         then = "ask"
 
         [let]
-        guarded = ["/w/out.txt"]
+        guarded = ["/w/out.txt", "/w/notes.txt secret"]
     "#};
     assert_under(
         policy,
@@ -5662,6 +5666,13 @@ fn a_reading_that_runs_nothing_leaves_the_answer() -> Result<()> {
             ("ls '*.nomatch' > notes.txt", Allow),
             ("ls *.nomatch > notes.txt", Allow),
             ("> notes.txt", Defer),
+            // An opaque step in one reading counts, as zsh's options decide `command echo`.
+            ("command echo ready", Unknown),
+            // A variable the lookup reads keeps it from an allow.
+            ("PATH=/opt/tools command -v git", Defer),
+            // zsh goes on after the glob, and reads the unquoted `$f` as one name.
+            ("f='notes.txt secret'; ls *.nomatch; cat $f", Ask),
+            ("ls *.nomatch || rm notes.txt", Deny),
             // Where every reading runs nothing, or only wrappers, nothing is allowed.
             ("X=1", Defer),
             ("env", Defer),

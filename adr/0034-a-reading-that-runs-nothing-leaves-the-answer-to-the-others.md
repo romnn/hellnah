@@ -13,9 +13,12 @@ not allowed in eight days of one decision log held an unquoted `--include=*` (#3
 ## Decision
 
 - A reading is idle where it runs nothing an allow could cover and nothing that keeps the call
-  from one: no program but wrappers `programs` trusts, no redirection without a command, no code
-  the walk cannot read, and no rule that denies, asks or cannot be settled.
+  from one: no program but wrappers `programs` trusts, no code the walk cannot read, and no rule
+  that denies, asks or cannot be settled. The rules on writes judge its redirections.
 - An idle reading takes no part in the answer while another reading is not idle.
+- After a command whose glob matches no file, zsh goes on where the command is a program, and ends
+  the shell where it is a builtin or a function. The walk goes on after either, so that every later
+  step counts.
 - Where every reading is idle, as for `X=1`, the call is left to the harness, as before.
 - `command -v` and `command -V` are a run of `command` that only reads, as `which` is, rather than
   a step of the shell's own.

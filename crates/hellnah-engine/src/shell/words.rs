@@ -615,7 +615,8 @@ impl Walker<'_, '_> {
     /// Forms the arguments one alternative of a word makes, as alternatives of their own where
     /// globbing differs between the shells a dialect covers.
     ///
-    /// No alternative at all means the shell stops, as zsh does when a glob matches nothing.
+    /// No alternative at all means the command does not run, as in zsh when a glob matches
+    /// nothing.
     fn fields(&self, state: &State, chunks: &[Chunk], mode: Mode) -> Vec<Vec<Arg>> {
         let splits = mode != Mode::Single && self.dialect != Dialect::Zsh;
         let default_ifs = matches!(self.var(state, "IFS"), Value::Literal(ifs) if ifs == " \t\n");
@@ -713,7 +714,8 @@ impl Walker<'_, '_> {
     ///
     /// A pattern starting with `.` matches `.` and `..` under dash and bash before 5.2 but not
     /// under bash 5.2 or zsh.
-    /// A pattern that matches nothing stays as it is, except under zsh, which stops.
+    /// A pattern that matches nothing stays as it is, except under zsh, which then runs
+    /// nothing.
     fn glob(&self, state: &State, field: &[(char, bool)], mode: Mode) -> Vec<Vec<Arg>> {
         let text: String = field.iter().map(|&(character, _)| character).collect();
         let active = field

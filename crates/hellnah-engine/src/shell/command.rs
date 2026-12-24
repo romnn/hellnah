@@ -233,6 +233,11 @@ impl Walker<'_, '_> {
                 streams.push(ran.stdout);
             }
         }
+        // zsh runs nothing where a glob matches no file, and goes on after a program. It ends the
+        // shell after a builtin or a function, where going on only reads more steps.
+        if argvs.is_empty() {
+            outcomes.fail.push(state);
+        }
         if command.word_or_name.is_none() && redirects.is_empty() && assignments_succeed {
             outcomes.fail.clear();
         }
@@ -716,7 +721,7 @@ impl Walker<'_, '_> {
                         Some(Modified::Run(rest)) => args = rest,
                         Some(Modified::LookupOnly) => {
                             let (outcomes, stdout) = self
-                                .run_program(state, "command", args, true, &[], stdin)
+                                .run_program(state, "command", args, true, assignments, stdin)
                                 .outcomes();
                             return Ran { outcomes, stdout };
                         }
