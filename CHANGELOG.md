@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`gh api "repos/o/r/actions/jobs/$job/logs"` is read as a GET (#369).** A quoted endpoint whose known start ends its first segment is `read_only` under the same options as a literal one.
 - **An awk program is opaque only where it may run, pipe or write (#375).** `>` that compares, `||`, and `|` or `>` inside a string or regular expression no longer make `awk 'NR>5'` and the like opaque.
 - **`git worktree list`, `check-ignore`, `check-attr`, `show-ref`, `symbolic-ref NAME`, `reflog`, `diff-tree`, `cherry`, `range-diff` and `count-objects` are `read_only` (#372).** A push after them keeps what it reads; their forms that write, such as `reflog expire`, are not.
 - **Rules apply to the command that `chrt`, `taskset`, `ionice`, `prlimit`, `choom`, `setarch`, `systemd-inhibit`, `perf stat` and `mise exec` run (#370).** The scheduling launchers need no allow of their own, and `chrt -p PID` and the like only read.

@@ -1230,8 +1230,15 @@ fn only_reads(parsed: &Parsed) -> Truth {
     if parsed.ended_options() || operands.len() != 1 {
         return Truth::No;
     }
-    let Some(endpoint) = operands.first().and_then(|operand| operand.literal()) else {
-        return Truth::Unknown;
+    let endpoint = match operands.first() {
+        Some(Arg::Literal(endpoint)) => endpoint,
+        // Whatever follows a start that fixes the shape, the checks on the start settle it.
+        Some(Arg::Unknown {
+            prefix,
+            one_word: true,
+            ..
+        }) if fixes_shape(prefix) => prefix,
+        _ => return Truth::Unknown,
     };
     let path = endpoint
         .split('?')
@@ -1292,6 +1299,15 @@ const SAFE_HEADERS: &[&str] = &[
     "if-none-match",
     "x-github-api-version",
 ];
+
+/// Returns whether an endpoint that starts with `start` is a REST path whatever follows: its
+/// first segment ends in `start`, so the endpoint is not `graphql`, and holds no `:`, so a `://`
+/// further on leaves gh a URL without a scheme, to which it sends nothing.
+fn fixes_shape(start: &str) -> bool {
+    let start = start.trim_start_matches('/');
+    let first = start.split(['/', '?']).next().unwrap_or_default();
+    !first.is_empty() && first.len() < start.len() && !first.contains(':')
+}
 
 /// Returns whether filling in the endpoint's placeholders keeps it a REST path.
 ///
