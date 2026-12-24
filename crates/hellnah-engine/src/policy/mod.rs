@@ -207,6 +207,9 @@ struct RepositoryFile {
     /// Local refs as full names, a symbolic one written `<name> -> <target>`.
     #[serde(default)]
     refs: Vec<String>,
+    /// The object ids of commits, as a checkout names them.
+    #[serde(default)]
+    commits: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -661,6 +664,7 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
                 checkout: Some(checkout),
             },
             push,
+            repository.commits.clone(),
         );
     }
     Ok(())

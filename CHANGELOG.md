@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`git checkout --detach` and a checkout of a commit id keep changes (#366).** `git.discards_changes` is `no` for them, as for a checkout of a branch.
 - **`shasum` and `md5` read the files they name, as `sha256sum` does (#368).** On macOS, `shasum -a 256 FILE` and `md5 FILE` are `read_only` and keep later steps' facts.
 - **A clone made with `--shared`, `--local` or `--no-hardlinks` gives its checkout its source's repository (#367).** `git.repo` and `git.remotes` hold for it as for a plain clone.
 - **A push keeps its facts after a fetch, an earlier push and gh calls that only change GitHub (#359).** `git fetch -q origin main && git push`, `git push origin feat; git push origin other` and `gh pr edit 1 --title x && git push` read the push as they would alone; a fetch without refspecs, `git push -u`, a switch and a tag pushed after a fetch still leave it unknown.

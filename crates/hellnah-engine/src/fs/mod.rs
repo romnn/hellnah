@@ -183,23 +183,30 @@ pub(crate) struct Fixture {
     contents: BTreeMap<AbsPath, String>,
     /// The FIFOs it declares, which name files that are not regular.
     fifos: BTreeSet<AbsPath>,
-    /// The repositories it declares; a directory in none is in no repository.
-    repositories: Vec<(Arc<Repo>, Arc<PushState>)>,
+    /// The repositories it declares, each with the object ids of its commits as a checkout
+    /// names them; a directory in none is in no repository.
+    repositories: Vec<(Arc<Repo>, Arc<PushState>, Vec<String>)>,
 }
 
 impl Fixture {
-    /// Declares a repository, with what a push from it reads.
-    pub(crate) fn add_repository(&mut self, repository: Repo, push: PushState) {
+    /// Declares a repository, with what a push from it reads and the object ids of its commits
+    /// as a checkout names them.
+    pub(crate) fn add_repository(
+        &mut self,
+        repository: Repo,
+        push: PushState,
+        commits: Vec<String>,
+    ) {
         self.repositories
-            .push((Arc::new(repository), Arc::new(push)));
+            .push((Arc::new(repository), Arc::new(push), commits));
     }
 
     /// Returns the innermost declared repository whose worktree holds a probe's directory.
-    fn declared(&self, probe: &Probe) -> Option<&(Arc<Repo>, Arc<PushState>)> {
+    fn declared(&self, probe: &Probe) -> Option<&(Arc<Repo>, Arc<PushState>, Vec<String>)> {
         self.repositories
             .iter()
-            .filter(|(repository, _)| probe.dir.is_at_or_below(&repository.worktree))
-            .max_by_key(|(repository, _)| repository.worktree.as_str().len())
+            .filter(|(repository, ..)| probe.dir.is_at_or_below(&repository.worktree))
+            .max_by_key(|(repository, ..)| repository.worktree.as_str().len())
     }
 
     /// Adds a file the shell may not execute, or a directory when the text ends with `/`.
@@ -320,19 +327,19 @@ impl Filesystem for Fixture {
     /// The innermost declared repository whose worktree holds the directory.
     fn repository(&self, probe: &Probe, _deadline: Instant) -> Option<Arc<Repo>> {
         self.declared(probe)
-            .map(|(repository, _)| Arc::clone(repository))
+            .map(|(repository, ..)| Arc::clone(repository))
     }
 
     /// Every ref the repository declares, of which the push reads those it needs.
     fn push(&self, probe: &Probe, _names: &[String], _deadline: Instant) -> Option<Arc<PushState>> {
-        self.declared(probe).map(|(_, push)| Arc::clone(push))
+        self.declared(probe).map(|(_, push, _)| Arc::clone(push))
     }
 
     /// The repository's own config file and the files its settings include, and none outside a
     /// repository.
     fn origins(&self, probe: &Probe, _deadline: Instant) -> Option<Arc<Vec<String>>> {
         let mut files = Vec::new();
-        if let Some((repository, push)) = self.declared(probe) {
+        if let Some((repository, push, _)) = self.declared(probe) {
             let config = repository.common_dir.child("config").to_string();
             for (key, value) in &push.config {
                 if crate::repo::includes(key.as_bytes()) {
@@ -348,27 +355,26 @@ impl Filesystem for Fixture {
         Some(Arc::new(files))
     }
 
-    /// The refs and fetch mappings the repository declares, with `checkout.guess` as git reads a
-    /// boolean.
+    /// The refs, commits and fetch mappings the repository declares, with `checkout.guess` as
+    /// git reads a boolean.
     fn checkout(
         &self,
         probe: &Probe,
         name: &str,
         _deadline: Instant,
     ) -> Option<Arc<CheckoutState>> {
-        let (_, push) = self.declared(probe)?;
+        let (_, push, commits) = self.declared(probe)?;
         let refs: Vec<String> = push.refs.iter().map(|(name, _)| name.clone()).collect();
         let guess = push.value("checkout.guess").map(|value| {
             ["true", "yes", "on", "1"]
                 .iter()
                 .any(|word| value.eq_ignore_ascii_case(word))
         });
-        Some(Arc::new(CheckoutState::read(
-            name,
-            &push.config,
-            &refs,
-            guess,
-        )))
+        let state = CheckoutState::read(name, &push.config, &refs, guess);
+        Some(Arc::new(CheckoutState {
+            revision: state.revision || commits.iter().any(|commit| commit == name),
+            ..state
+        }))
     }
 
     fn entry(&self, path: &AbsPath) -> Option<Entry> {

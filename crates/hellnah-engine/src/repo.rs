@@ -47,7 +47,8 @@ pub struct PushState {
 /// repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckoutState {
-    /// Whether NAME is a ref under one of the names git tries for it.
+    /// Whether git resolves NAME as a commit: a ref under one of the names git tries for it,
+    /// or a commit's object id.
     pub(crate) revision: bool,
     /// Whether `checkout.guess` turns guessing on or off, unless it is unset.
     pub(crate) guess: Option<bool>,
@@ -163,7 +164,28 @@ pub(crate) fn checkout(probe: &Probe, name: &str, deadline: Instant) -> Option<A
         .lines()
         .map(str::to_owned)
         .collect();
-    let state = CheckoutState::read(name, &config, &refs, None);
+    let mut state = CheckoutState::read(name, &config, &refs, None);
+    // git resolves a word that is an object id, full or abbreviated, on its own, and switches
+    // where that is a commit; an abbreviation of several objects is no revision.
+    let object_id = (4..=64).contains(&name.len()) && name.chars().all(|c| c.is_ascii_hexdigit());
+    if !state.revision && object_id {
+        state.revision = match run(probe, &["rev-parse", "--verify", "--quiet", name], deadline)? {
+            (0, output) => {
+                let commit = format!("{}^{{commit}}", line(&output)?);
+                match run(
+                    probe,
+                    &["rev-parse", "--verify", "--quiet", &commit],
+                    deadline,
+                )? {
+                    (0, _) => true,
+                    (1, _) => false,
+                    _ => return None,
+                }
+            }
+            (1, _) => false,
+            _ => return None,
+        };
+    }
     if state.revision || !state.tracked {
         return Some(Arc::new(state));
     }
@@ -958,6 +980,14 @@ mod tests {
             found("nope"),
         );
         let (head, caret) = (found("HEAD"), found("^main"));
+        let short = |revision: &str| {
+            let id = std::process::Command::new(git.as_str())
+                .args(["-C", &text, "rev-parse", "--short", revision])
+                .output()
+                .unwrap();
+            String::from_utf8(id.stdout).unwrap().trim().to_owned()
+        };
+        let (commit, tree) = (found(&short("HEAD")), found(&short("HEAD^{tree}")));
         assert!(git_in(&["config", "checkout.guess", "off"]));
         let unguessed = found("topic");
         std::fs::remove_dir_all(&root).ok();
@@ -973,6 +1003,8 @@ mod tests {
         assert_eq!(number, state(true, None, false));
         assert_eq!(guessed, state(false, None, true));
         assert_eq!(absent, state(false, None, false));
+        assert_eq!(commit, state(true, None, false));
+        assert_eq!(tree, state(false, None, false));
         assert_eq!(unguessed, state(false, Some(false), true));
         // A root ref, which another git call may change, and revision syntax are not read.
         assert_eq!(head, state(false, None, false));
