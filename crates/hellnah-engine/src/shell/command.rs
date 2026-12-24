@@ -1691,9 +1691,11 @@ fn executed_place(view: &FsView<'_>, cwd: &Cwd, text: &str) -> Place {
 }
 
 /// Returns whether an effect only uses a device that holds no file data, such as
-/// `/dev/null`, which the filesystem must show to be a device: a read, or a write through the
-/// name, as a redirection or `cp` opens it. A write that does not follow the final name acts on
-/// the name itself and replaces what is there, as `mv`, `ln` and `cp --remove-destination` do.
+/// `/dev/null`, which the filesystem must show to be a device, or a descriptor of the
+/// command's own, such as `/dev/stderr`, which is the harness's stream or a file a redirection
+/// of the command named, as `>&2` is: a read, or a write through the name, as a redirection or
+/// `cp` opens it. A write that does not follow the final name acts on the name itself and
+/// replaces what is there, as `mv`, `ln` and `cp --remove-destination` do.
 ///
 /// The path is the object, or the text when an earlier change left the object unknown: only
 /// root may replace a node in `/dev`, so no change the command makes reaches these.
@@ -1710,11 +1712,16 @@ fn is_stream_device(view: &FsView<'_>, spec: &EffectSpec, text: &str, object: &P
         },
     };
     matches!(kind, EffectKind::Read | EffectKind::Write)
-        && matches!(
-            path.as_str(),
-            "/dev/null" | "/dev/zero" | "/dev/full" | "/dev/random" | "/dev/urandom" | "/dev/tty"
-        )
-        && view.is_device(&path)
+        && (models::descriptor(path.as_str()).is_some()
+            || matches!(
+                path.as_str(),
+                "/dev/null"
+                    | "/dev/zero"
+                    | "/dev/full"
+                    | "/dev/random"
+                    | "/dev/urandom"
+                    | "/dev/tty"
+            ) && view.is_device(&path))
 }
 
 /// Resolves an effect's path both as written and as the kernel will, or returns `None` when
@@ -1735,13 +1742,15 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
                 return None;
             }
             // A name inside a destination is there only where the destination is a directory,
-            // as `cp f /dev/null` never writes `/dev/null/f`.
+            // as `cp f /dev/null` never writes `/dev/null/f`, nor `cp f /dev/stdout` a name in
+            // the command's own stream.
             if spec.inside
                 && let Place::Exact(path) = &object
-                && matches!(
-                    view.entry_of(&path.parent()),
-                    Some(Entry::File { .. } | Entry::Device | Entry::Missing)
-                )
+                && (models::descriptor(path.parent().as_str()).is_some()
+                    || matches!(
+                        view.entry_of(&path.parent()),
+                        Some(Entry::File { .. } | Entry::Device | Entry::Missing)
+                    ))
             {
                 return None;
             }

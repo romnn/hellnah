@@ -433,6 +433,18 @@ pub(crate) struct Changes {
     repositories: Reach,
 }
 
+/// Returns whether a path names what belongs to the process that opens it: `/proc/self`,
+/// `/proc/thread-self` and what lies below them, and the descriptors below `/dev/fd`, which
+/// is itself a link to `/proc/self/fd` on Linux and a directory elsewhere.
+fn per_process(path: &AbsPath) -> bool {
+    let path = path.as_str();
+    path.strip_prefix("/dev/fd/").is_some()
+        || ["/proc/self", "/proc/thread-self"].iter().any(|root| {
+            path.strip_prefix(root)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+}
+
 /// How far earlier git and gh calls may have changed a repository's state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Reach {
@@ -767,12 +779,22 @@ pub(crate) struct FsView<'a> {
 }
 
 impl FsView<'_> {
-    /// Returns what the snapshot shows at a resolved path, whatever the command changed.
+    /// Returns what the snapshot shows at a resolved path, whatever the command changed, which
+    /// is unknown at a name of the process's own, since hellnah's process would answer.
     pub(crate) fn entry(&self, path: &AbsPath) -> Option<Entry> {
+        if per_process(path) {
+            return None;
+        }
         self.lookups.entry(self.fs, path)
     }
 
+    /// Returns the names the snapshot lists in a directory, unknown in one of the process's
+    /// own, as [`Self::entry`] is.
     fn list(&self, path: &AbsPath) -> Option<Rc<[String]>> {
+        // What a directory lists lies below it, so `/dev/fd`'s list is the process's own too.
+        if per_process(path) || path.as_str() == "/dev/fd" {
+            return None;
+        }
         self.lookups.list(self.fs, path)
     }
 
@@ -1027,7 +1049,7 @@ impl FsView<'_> {
     /// Returns the text of the regular file at a resolved path, as [`Lookups::text`] reads it,
     /// when no earlier step named the path.
     pub(crate) fn text(&self, path: &AbsPath) -> Option<Rc<str>> {
-        if !self.unchanged(path) {
+        if !self.unchanged(path) || per_process(path) {
             return None;
         }
         self.lookups.text(self.fs, path)
@@ -1052,6 +1074,8 @@ impl FsView<'_> {
     ///
     /// Symlinks are resolved component by component and `..` is applied after each one.
     /// The final component is followed only for `follow_final`, or when the text ends in `/`.
+    /// A path through `/proc/self`, `/proc/thread-self` or into `/dev/fd` is the name as
+    /// written from there on: what lies there is the opening process's own, the command's.
     pub(crate) fn resolve(&self, text: &str, follow_final: bool) -> Option<AbsPath> {
         let follow_final = follow_final || text.ends_with('/');
         let mut pending: Vec<String> = text
@@ -1073,7 +1097,7 @@ impl FsView<'_> {
             }
             let next = current.child(&component);
             // A last component that is not followed is itself, whatever it is now.
-            if pending.is_empty() && !follow_final {
+            if (pending.is_empty() && !follow_final) || per_process(&next) {
                 current = next;
                 continue;
             }

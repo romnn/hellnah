@@ -2815,6 +2815,95 @@ fn git_config_reads_its_display_and_type_options() -> Result<()> {
     Ok(())
 }
 
+/// `/dev/stderr`, `/dev/fd/2` and the like name the command's own descriptors, not those of the
+/// process that runs hellnah, here one whose output goes to a log outside the workspace: a write
+/// through one is the harness's stream, as `>&2` is, or a file a redirection of the command
+/// names (#363).
+#[gtest]
+fn a_standard_stream_is_the_commands_own() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/notes.txt", "/home/u/hellnah.log"]
+        links = {
+          "/dev/stdin" = "/proc/self/fd/0", "/dev/stdout" = "/proc/self/fd/1",
+          "/dev/stderr" = "/proc/self/fd/2", "/dev/fd" = "/proc/self/fd", "/proc/self" = "/proc/4242",
+          "/proc/4242/fd/1" = "/home/u/hellnah.log", "/proc/4242/fd/2" = "/home/u/hellnah.log",
+          "/w/build.log" = "/dev/stderr",
+        }
+        executables = ["/usr/bin/tee", "/usr/bin/cat", "/usr/bin/mv", "/usr/bin/cp", "/usr/bin/ls"]
+        repositories = [{ worktree = "/w" }]
+
+        [let]
+        devices = ["/dev/**"]
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
+
+        [[rule]]
+        access = "list"
+        when = "outside(devices)"
+        then = "ask"
+
+        [[rule]]
+        command = "echo"
+        when = 'arg("/proc/self/fd/9")'
+        then = "ask"
+
+        [[rule]]
+        command = ["echo", "tee", "cat", "mv", "cp", "ls"]
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("echo x >&2", Allow),
+        ("echo x > /dev/stderr", Allow),
+        ("echo x >> /dev/stdout", Allow),
+        ("echo x > /dev/fd/2", Allow),
+        ("echo x > /proc/self/fd/2", Allow),
+        ("echo x | tee /dev/stderr", Allow),
+        ("cat /dev/stdin", Allow),
+        ("echo x | tee build.log", Allow),
+        ("cp notes.txt /dev/stdout", Allow),
+        // `/dev/fd` leads to the process's own `/proc/self/fd` on Linux.
+        ("ls /dev/fd", Ask),
+        // What a glob finds there is the command's, not hellnah's.
+        ("{ echo /proc/self/fd/*; } 9< /dev/null", Ask),
+        // The redirection names the file the descriptor writes.
+        ("{ echo x > /dev/stderr; } 2> /etc/x", Ask),
+        // `mv` replaces the name itself.
+        ("mv notes.txt /dev/stderr", Ask),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    // Where `/dev/fd` is a directory, as on macOS, what it lists is the command's too.
+    let directory = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/dev/fd/0", "/dev/fd/1", "/dev/fd/2"]
+
+        [[rule]]
+        command = "echo"
+        when = 'arg("/dev/fd/9")'
+        then = "ask"
+        else = "allow"
+    "#})?;
+    let verdict = directory.decide_example("{ echo /dev/fd/*; } 9< /dev/null");
+    expect_that!(outcome(&verdict), eq(Ask), "{:?}", verdict.reasons);
+    Ok(())
+}
+
 /// A copy or move lands inside its destination only where that may be a directory: the kernel
 /// reaches nothing below a regular file or a device, so `cp f /dev/null` writes the device
 /// itself, which takes the stream, while `mv` replaces it (#362).

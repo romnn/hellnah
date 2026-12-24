@@ -531,7 +531,26 @@ pub(crate) fn gets_made_text(args: &[Arg], stdin: &Stream) -> bool {
 
 /// Returns whether a path names the process's own stdin.
 pub(crate) fn is_stdin(path: &str) -> bool {
-    matches!(path, "/dev/stdin" | "/dev/fd/0" | "/proc/self/fd/0")
+    descriptor(path) == Some(0)
+}
+
+/// Returns the descriptor of the process's own that a path names, as `/dev/stderr` and
+/// `/dev/fd/2` name 2.
+pub(crate) fn descriptor(path: &str) -> Option<u32> {
+    match path {
+        "/dev/stdin" => Some(0),
+        "/dev/stdout" => Some(1),
+        "/dev/stderr" => Some(2),
+        _ => path
+            .strip_prefix("/dev/fd/")
+            .or_else(|| path.strip_prefix("/proc/self/fd/"))
+            .and_then(|number| {
+                number
+                    .parse()
+                    .ok()
+                    .filter(|descriptor: &u32| descriptor.to_string() == number)
+            }),
+    }
 }
 
 /// The fact every run has, which [`Behavior::read_only`] works out and the walk narrows by the
