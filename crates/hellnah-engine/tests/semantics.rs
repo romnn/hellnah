@@ -5440,9 +5440,9 @@ fn a_call_a_model_gives_up_on_keeps_its_paths() -> Result<()> {
     )
 }
 
-/// git's commands that only read, `git worktree list`, `check-ignore`, `show-ref` and others,
-/// are `read_only` and keep what a later push reads, while their forms that write are neither
-/// (#372).
+/// git's and gh's commands that only read, `git worktree list`, `git merge-base`,
+/// `gh release view` and others, are `read_only` and keep what a later push reads, while the forms
+/// that write or run something are neither (#372, #402).
 #[gtest]
 fn git_reads_keep_the_repository() -> Result<()> {
     let policy = indoc! {r#"
@@ -5451,7 +5451,7 @@ fn git_reads_keep_the_repository() -> Result<()> {
 
         [fixture]
         paths = ["/w/a"]
-        executables = ["/usr/bin/git"]
+        executables = ["/usr/bin/git", "/usr/bin/gh"]
         repositories = [
           { worktree = "/w", head = "refs/heads/feature", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feature", "refs/heads/main"] },
         ]
@@ -5484,6 +5484,36 @@ fn git_reads_keep_the_repository() -> Result<()> {
         "git range-diff main~1 main feature",
         "git range-diff --no-notes --no-dual-color main~1 main feature",
         "git count-objects -v",
+        "git merge-base main HEAD",
+        "git merge-base --is-ancestor main HEAD",
+        "git rev-list --count HEAD",
+        "git rev-list --no-merges main..HEAD",
+        "git describe --tags --always",
+        "git blame README.md",
+        "git blame -L 1,20 -w README.md",
+        "git tag",
+        "git tag -l",
+        "git tag -l 'v*' --sort=-v:refname",
+        "git tag --points-at HEAD",
+        "git grep foo",
+        "git grep -n -e foo -- '*.rs' src",
+        "git shortlog -sn",
+        "git ls-tree -r --name-only HEAD",
+        "git cat-file -p HEAD",
+        "git cat-file --batch-check",
+        "git for-each-ref --format='%(refname:short) %(objectname)' refs/heads",
+        "git stash list",
+        "git stash show -p",
+        "git --version",
+        "git diff --no-ext-diff",
+        "git show --format= --stat HEAD",
+        "gh run watch 1",
+        "gh release view v1",
+        "gh release list -L 5",
+        "gh repo list",
+        "gh label list",
+        "gh workflow list",
+        "gh search issues foo --state open",
     ];
     for read in reads {
         assert_under(
@@ -5504,6 +5534,20 @@ fn git_reads_keep_the_repository() -> Result<()> {
         "git symbolic-ref -- $names",
         "git diff-tree --output=x HEAD",
         "git range-diff --ext-diff main~1 main feature",
+        "git tag v1",
+        "git tag -d v1",
+        "git tag -v v1",
+        "git tag -l --format='%(signature)'",
+        "git for-each-ref --format='%(signature:grade)'",
+        "git for-each-ref --sort=signature",
+        "git rev-list --format=%G? HEAD",
+        "git cat-file --textconv HEAD:a",
+        "git cat-file --filters HEAD:a",
+        "git grep -O foo",
+        "git grep --textconv foo",
+        "git diff --ext-diff",
+        "git ls-remote --upload-pack=./x origin",
+        "gh release view v1 --web",
     ] {
         let verdict =
             Policy::parse(policy)?.decide_example(&format!("{write}; git push origin feature"));
@@ -5517,7 +5561,59 @@ fn git_reads_keep_the_repository() -> Result<()> {
             verdict.reasons
         );
     }
-    Ok(())
+    // A dry run changes nothing, but it is a push.
+    assert_under(
+        policy,
+        &[
+            ("git push --dry-run; git push origin feature", Defer),
+            (
+                "git push -nu origin feature; git push origin feature",
+                Defer,
+            ),
+            (
+                "git push -u origin feature; git push origin feature",
+                Unknown,
+            ),
+        ],
+    )
+}
+
+/// `git grep` reads the tracked files below the paths it names, so a rule on a file there holds
+/// (#402).
+#[gtest]
+fn git_grep_reads_the_files_it_searches() -> Result<()> {
+    assert_under(
+        indoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [let]
+            secrets = ["**/.env"]
+
+            [fixture]
+            paths = ["/w/src/a.rs", "/w/config/.env"]
+            executables = ["/usr/bin/git"]
+
+            [[rule]]
+            command = "*"
+            when = "read_only"
+            then = "allow"
+
+            [[rule]]
+            access = "read"
+            when = "inside(secrets)"
+            then = "ask"
+        "#},
+        &[
+            ("git grep foo -- src", Allow),
+            ("git grep foo -- config/.env", Ask),
+            ("git grep foo", Unknown),
+            ("git grep foo config", Unknown),
+            ("git grep foo -- '*.env'", Unknown),
+            ("git grep foo -- ':/'", Unknown),
+            ("git grep -e foo -e bar src", Allow),
+        ],
+    )
 }
 
 /// Quoted text counts toward no bound on how deeply code nests, so a long message keeps
