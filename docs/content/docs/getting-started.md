@@ -73,7 +73,7 @@ in every harness, unless its `[settings]` load and put that harness in log-only 
 
 ## 4. Register it in log-only mode
 
-In log-only mode `hellnah` answers nothing and appends what it would have answered to a file, so you
+In log-only mode `hellnah` answers nothing and appends what the policy decides to a file, so you
 can compare it with what your sessions did. The mode and the file are settings in the policy, so the
 hook's command never changes: turning log-only mode on or off is an edit to the policy, not to the
 harness. Add them to the policy's one `[settings]` table, which the example policy already has:

@@ -1,13 +1,13 @@
 ---
 title: Log-only mode
-description: Try a policy beside your current rules, and read what hellnah would have answered for each call.
+description: Try a policy beside your current rules, and read what it decides for each call.
 weight: 6
 ---
 
 # Log-only mode
 
 In log-only mode `hellnah` answers nothing, so every call goes on as if the hook were not there, and
-appends what it would have answered to a file. Use it to try a new policy against your real
+appends what the policy decides to a file. Use it to try a new policy against your real
 sessions before it decides anything. Once your harness keeps no rules of its own, do not go back to
 log-only to try a change, since every call would then run without `hellnah`'s rules:
 [check the change with `hellnah replay`](#check-a-policy-change) instead.
@@ -45,10 +45,12 @@ One JSON object per call of a tool `hellnah` reads:
 {"actions":[{"command":"git push --force origin main","shells":["bash","zsh"]}],"context":{"aliases":[],"cwd":"/home/me/dev/app","environment":{"CDPATH":null,"HOME":"/home/me","PATH":"/usr/bin:/bin"},"exported":["HOME","PATH","TERM"],"functions":[],"tmp":["/tmp"],"workspace":["/home/me/dev/app"]},"decision":"deny","reasons":["[git push] Force pushes rewrite shared history."],"session_id":"0b1c…","time":1796070190,"tool":"Bash","tool_use_id":"toolu_01…"}
 ```
 
-- `decision` and `reasons`: what `hellnah` would have answered, and why: every deciding rule's
-  reason after what it matched in brackets, as `[git push] …`, and for `harness` what
-  kept the call from being allowed, such as
-  `` no rule allows `tail -3` ``, `could not rule out: …` or `part of the command cannot be analyzed: …`.
+- `decision` and `reasons`: the policy's decision, and why: every deciding rule's reason after what
+  it matched in brackets, as `[git push] …`, and for `harness` what kept the call from being
+  allowed, such as `` no rule allows `tail -3` ``, `could not rule out: …` or
+  `part of the command cannot be analyzed: …`. An `allow` that `hellnah` does not answer, as for a
+  [call that leaves the sandbox]({{< ref "decisions/claude-code.md#a-call-that-leaves-the-sandbox" >}}),
+  is logged as `allow`.
 - `actions`: what the call does, each a shell `command` with the `shells` that may run it, or a
   `tool` with the `files` it names, each an `access` and a `path`, and for an MCP or web tool its
   `input`, whole, as a check reads it.

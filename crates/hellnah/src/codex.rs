@@ -10,9 +10,7 @@
 //! Codex lets a call run when its hook times out or crashes, and `write_stdin` reaches no
 //! hook, so here hellnah adds denies to Codex's own rules and sandbox and replaces neither.
 
-use hellnah_engine::{
-    Action, Context, Decision, Dialect, Environment, FileAccess, FileUse, Verdict,
-};
+use hellnah_engine::{Action, Context, Decision, Dialect, Environment, FileAccess, FileUse};
 use serde::Deserialize;
 
 use crate::{Asked, Call, Read};
@@ -181,26 +179,15 @@ pub(crate) fn patch(patch: &str) -> Result<Action, String> {
     })
 }
 
-/// Returns the verdict to answer for the hook event the payload names.
-///
-/// Neither event can allow a call but by approving an escalation: `PermissionRequest`, which
-/// fires when a call leaves the sandbox, approves it only when the policy allows it and
-/// `approve` says to. Any other allow says nothing, and a deny or an ask denies on either event.
-pub(crate) fn for_event(verdict: Verdict, payload: &str, approve: bool) -> Verdict {
+/// Returns whether the payload is of the `PermissionRequest` event, which fires when a call leaves
+/// the sandbox and is the only one hellnah can approve a call on.
+pub(crate) fn escalates(payload: &str) -> bool {
     #[derive(Deserialize)]
     struct Event {
         hook_event_name: Option<String>,
     }
-    let escalation = serde_json::from_str::<Event>(payload)
-        .is_ok_and(|event| event.hook_event_name.as_deref() == Some("PermissionRequest"));
-    if verdict.decision == Decision::Allow && !(escalation && approve) {
-        Verdict {
-            decision: Decision::LetHarnessDecide,
-            reasons: Vec::new(),
-        }
-    } else {
-        verdict
-    }
+    serde_json::from_str::<Event>(payload)
+        .is_ok_and(|event| event.hook_event_name.as_deref() == Some("PermissionRequest"))
 }
 
 /// Returns why a call is refused, for stderr with status 2, which both of Codex's hook events
@@ -518,43 +505,6 @@ mod tests {
             assert_eq!(
                 reason.contains("a human must run this"),
                 decision == Decision::AskUser
-            );
-        }
-    }
-
-    /// An escalation is approved only when the policy allows it and the setting says to, any
-    /// other allow says nothing, and a deny or an ask denies on either event.
-    #[test]
-    fn approves_only_allowed_escalations() {
-        let verdict = |decision| Verdict {
-            decision,
-            reasons: vec![Reason::plain("Because.")],
-        };
-        let escalation = r#"{"hook_event_name": "PermissionRequest", "tool_name": "Bash"}"#;
-        let pre = r#"{"hook_event_name": "PreToolUse", "tool_name": "Bash"}"#;
-        for (payload, decision, approve, expected) in [
-            (escalation, Decision::Allow, true, Decision::Allow),
-            (
-                escalation,
-                Decision::Allow,
-                false,
-                Decision::LetHarnessDecide,
-            ),
-            (
-                escalation,
-                Decision::AlwaysDeny,
-                false,
-                Decision::AlwaysDeny,
-            ),
-            (escalation, Decision::AskUser, true, Decision::AskUser),
-            (pre, Decision::Allow, true, Decision::LetHarnessDecide),
-            (pre, Decision::AlwaysDeny, true, Decision::AlwaysDeny),
-            (pre, Decision::AskUser, false, Decision::AskUser),
-        ] {
-            assert_eq!(
-                super::for_event(verdict(decision), payload, approve).decision,
-                expected,
-                "{payload} {decision:?} approve={approve}"
             );
         }
     }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **An allow no longer approves a Claude Code call that asks to leave the sandbox (#411).** With `dangerouslyDisableSandbox`, a Bash call the policy allows is left to Claude Code to decide; a deny or an ask holds.
 - **MCP tool rules apply to a tool whose name holds `__` (#414).** `mcp__gateway__tracker__search` is `mcp:gateway/tracker__search` where Claude Code reports the server; elsewhere a deny or an ask holds for every way the name splits, and no allow does.
 - **An assignment sees the ones before it in the same command (#406).** After `D=src F=$D/a.txt`, `$F` is `src/a.txt`, where it was read with the `$D` from before the command.
 - **`plain_variables` can name a variable together with one value (#378).** With `"GIT_EDITOR=true"` in the list, `GIT_EDITOR=true git commit --amend` is decided as `git commit --amend` is, and any other editor as before.
