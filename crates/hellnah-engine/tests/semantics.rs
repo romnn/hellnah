@@ -6872,6 +6872,77 @@ fn rules_read_programs_options_and_facts() -> Result<()> {
     Ok(())
 }
 
+/// An allow covers a kubectl command whose options the model has no table for, unless a word may
+/// name a kubeconfig, or a command a container is started with (#405).
+#[gtest]
+fn an_allow_covers_the_kubectl_commands_that_write() -> Result<()> {
+    assert_under(
+        indoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [let]
+            secrets = ["**/.env"]
+
+            [fixture]
+            executables = ["/usr/bin/kubectl", "/usr/bin/cat"]
+            paths = ["/w/k8s/app.yaml", "/w/config/.env", "/w/backup-03:14/.env"]
+
+            [[rule]]
+            command = ["kubectl", "cat"]
+            then = "allow"
+
+            [[rule]]
+            access = "read"
+            when = "inside(secrets)"
+            then = "ask"
+        "#},
+        &[
+            ("kubectl delete pod x", Allow),
+            ("kubectl rollout restart deploy/x", Allow),
+            ("kubectl apply -f app.yaml", Allow),
+            ("kubectl apply -k overlay", Allow),
+            ("kubectl apply -f <(cat app.yaml)", Allow),
+            // A directory stands for the files in it.
+            ("kubectl apply -f k8s", Allow),
+            ("kubectl apply -f config", Unknown),
+            ("kubectl create configmap x --from-file k8s", Allow),
+            ("kubectl create configmap x --from-file=config", Unknown),
+            ("kubectl create configmap x --from-file=config/.env", Ask),
+            (
+                "kubectl create configmap x --from-file=backup-03:14",
+                Unknown,
+            ),
+            (
+                "kubectl create configmap x --from-file=backup-03:14/.env",
+                Ask,
+            ),
+            ("kubectl cp k8s app:/k8s -c web", Allow),
+            ("kubectl cp -c web config app:/config", Unknown),
+            ("kubectl cp app:/data config", Allow),
+            // A path in a pod or a URL is no local file for certain, so no read of one is denied.
+            ("kubectl cp app:/data/.env /tmp/app.env", Unknown),
+            ("kubectl apply -f https://host/x/.env", Unknown),
+            ("kubectl delete -f app.yaml", Allow),
+            ("kubectl scale --replicas=2 deploy/x", Allow),
+            ("kubectl patch deploy x -p '{}'", Allow),
+            ("kubectl label pod x a=b --overwrite", Allow),
+            ("kubectl apply -f app.yaml --kubeconfig ./c.yaml", Unknown),
+            ("kubectl apply -f app.yaml --kubeconfig=./c.yaml", Unknown),
+            (r#"kubectl apply -f "$file""#, Unknown),
+            ("kubectl apply -f app.yaml --kuberc ./x", Unknown),
+            ("KUBECONFIG=./c.yaml kubectl apply -f app.yaml", Unknown),
+            ("kubectl run x --image=busybox -- rm -rf /data", Unknown),
+            ("kubectl run x --image=busybox sh", Unknown),
+            ("kubectl debug node/n -it --image=busybox", Unknown),
+            (
+                "kubectl create job x --image=busybox -- rm -rf /data",
+                Unknown,
+            ),
+        ],
+    )
+}
+
 /// A kubeconfig or kuberc the call names can make kubectl run a credential program, so a read
 /// that may authenticate with one is left to the harness, while the default kubeconfig, a value
 /// an option takes and a remote command's options select none.

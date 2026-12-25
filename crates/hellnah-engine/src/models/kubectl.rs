@@ -9,8 +9,8 @@
 //! kubeconfig can make kubectl run a credential program.
 //! So is one that names a kuberc, which can give any option a default.
 //! The model does not read the command `exec` has a container run.
-//! The other commands that start a container, such as `run`, take options only a table of their
-//! own would place, so they are opaque.
+//! The other commands that start a container, such as `run`, are opaque where only a table of
+//! their own would place their options, since their words may name a command too.
 
 use std::sync::LazyLock;
 
@@ -119,6 +119,25 @@ fn command(local: &[Opt]) -> Vec<Opt> {
     let help = [short('h', Takes::Nothing), long("help", Takes::Nothing)];
     [GLOBAL, &help, local].concat()
 }
+
+/// The options of a command without a table of its own that name the files it reads, which every
+/// command that has them spells alike.
+static FILES: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    command(&[
+        both('f', "filename", Takes::Value),
+        long("from-file", Takes::Value),
+        both('k', "kustomize", Takes::Value),
+        both('R', "recursive", Takes::Nothing),
+    ])
+});
+
+static CP: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    command(&[
+        both('c', "container", Takes::Value),
+        long("no-preserve", Takes::Nothing),
+        long("retries", Takes::Value),
+    ])
+});
 
 static GET: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     command(&[
@@ -315,13 +334,14 @@ static EXPLAIN: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     ])
 });
 
-/// Returns the options of a command, or `None` when the model has no table for it, where only
-/// the global ones stand for them, so that its own options make the parse uncertain, though a
-/// short one may be read as a global one.
+/// Returns the options of a command, or `None` when the model has no table for it, where [`FILES`]
+/// stands for them, so that its other options make the parse uncertain, though a short one may be
+/// read as one of those.
 fn table(verb: &str, second: Option<&str>) -> Option<&'static [Opt]> {
     Some(match (verb, second) {
         ("get", _) => &GET,
         ("config", Some("view")) => &CONFIG_VIEW,
+        ("cp", _) => &CP,
         ("exec", _) => &EXEC,
         ("logs", _) => &LOGS,
         ("describe", _) => &DESCRIBE,
@@ -354,6 +374,9 @@ fn raw_path(parsed: &Parsed) -> Option<&Arg> {
 ///
 /// A kuberc the call names can choose the kubeconfig, as a default for `--kubeconfig`.
 const CREDENTIALS: &str = "a kubeconfig or kuberc the command names can run a credential program";
+
+/// Why a call that may start a container is opaque where its options are not read.
+const CONTAINER: &str = "kubectl may run a command in a container that the model does not read";
 
 pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     let mut behavior = fallback(args);
@@ -401,7 +424,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         args,
         &Syntax {
             style: Style::Pflag,
-            options: own.unwrap_or(GLOBAL),
+            options: own.unwrap_or(&FILES),
             stop_at_operand: false,
         },
     );
@@ -425,6 +448,8 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     };
     behavior.other_changes = only_reads.not();
     behavior.unread = verb == "exec";
+    // Each may be a directory, of which kubectl may read only some files.
+    behavior = behavior.on_each(EffectKind::Read, files(verb, &parsed), Recursion::Skipping);
     if let Some(parsed) = certain {
         // A command that only reads may still read the files its words name, as `-f` does.
         if only_reads == Truth::Yes {
@@ -444,9 +469,17 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     }
     // A kuberc can also give options that act locally, such as a profile's output file, on
     // every command; a plugin is opaque already.
-    if !plugin && (kuberc || authenticates(verb, certain) && may_name_kubeconfig(certain, assigned))
+    if !plugin
+        && (kuberc || authenticates(verb, certain) && may_name_kubeconfig(args, certain, assigned))
     {
         behavior.children.push(Child::Opaque(CREDENTIALS));
+    }
+    // `run` and `debug` take the container's command after their operands, and every command that
+    // starts one takes it after `--`.
+    if certain.is_none()
+        && (matches!(verb, "run" | "debug") || args.iter().any(|arg| arg.literal() == Some("--")))
+    {
+        behavior.children.push(Child::Opaque(CONTAINER));
     }
     // The dump writes below its directory, and since the cluster's answer names most of the
     // files, they may reach past it.
@@ -459,6 +492,23 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     }
     behavior.options = reading(parsed, own.is_some() && !plugin);
     behavior
+}
+
+/// Returns the local files and directories a call names for kubectl to read: not a manifest's
+/// URL, nor a path in a pod, which `cp` takes as `POD:PATH`.
+fn files<'a>(verb: &str, parsed: &'a Parsed) -> Vec<&'a Arg> {
+    let lacks = |word: &Arg, mark: &str| word.literal().is_none_or(|text| !text.contains(mark));
+    let mut files = parsed.values("from-file");
+    let manifests = ["filename", "kustomize"]
+        .iter()
+        .flat_map(|option| parsed.values(option));
+    files.extend(manifests.filter(|word| lacks(word, "://")));
+    if verb == "cp" {
+        // The verb comes first, then the source, and kubectl only writes the destination.
+        let source = parsed.operands().get(1).copied();
+        files.extend(source.filter(|word| lacks(word, ":")));
+    }
+    files
 }
 
 /// Returns how conditions read a call's options: as the model parsed them, where it has the
@@ -590,19 +640,21 @@ fn authenticates(verb: &str, certain: Option<&Parsed>) -> bool {
 /// to the environment.
 ///
 /// The default kubeconfig is the user's own, and so is one the shell started with.
-/// An uncertain parse may hide a `--kubeconfig`.
-fn may_name_kubeconfig(certain: Option<&Parsed>, assigned: &[String]) -> bool {
-    let Some(parsed) = certain else {
-        return true;
+/// kubectl takes no abbreviated options, so an uncertain parse hides a `--kubeconfig` only where a
+/// word starts with it or is of unknown text.
+fn may_name_kubeconfig(args: &[Arg], certain: Option<&Parsed>, assigned: &[String]) -> bool {
+    let given = match certain {
+        Some(parsed) => parsed
+            .values("kubeconfig")
+            .last()
+            .is_some_and(|path| path.literal() != Some("")),
+        None => args.iter().any(|arg| match arg {
+            Arg::Literal(word) => word.starts_with("--kubeconfig"),
+            Arg::Pipe(_) => false,
+            Arg::Unknown { .. } | Arg::Below { .. } => true,
+        }),
     };
-    match parsed
-        .values("kubeconfig")
-        .last()
-        .map(|path| path.literal())
-    {
-        None | Some(Some("")) => assigned.iter().any(|name| name == "KUBECONFIG"),
-        Some(_) => true,
-    }
+    given || assigned.iter().any(|name| name == "KUBECONFIG")
 }
 
 /// Returns whether a command only reads from the cluster: one of a fixed list, where `get`
