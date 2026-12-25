@@ -289,7 +289,7 @@ fn conditions_outside_the_subset_do_not_load() {
 }
 
 /// `inside()` and `outside()` are not each other's negation, so neither loads under a `!`, in
-/// parentheses, under a double negation or deeper in a negated expression.
+/// parentheses, under a double negation or deeper in a negated expression, nor in a comparison.
 #[gtest]
 fn negated_locations_do_not_load() {
     let access = Subject::Access(vec![EffectKind::Write]);
@@ -312,6 +312,14 @@ fn negated_locations_do_not_load() {
         ),
         (
             "!(outside(tmp) || inside(workspace))",
+            "write `inside()` with the same locations",
+        ),
+        (
+            "inside(workspace) == false",
+            "write `outside()` with the same locations",
+        ),
+        (
+            "true != (outside(workspace) && inside(tmp))",
             "write `inside()` with the same locations",
         ),
     ] {
@@ -1742,7 +1750,7 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         lookups: &crate::repo::Lookups::default(),
     };
     let both = Condition::compile(
-        "inside(elsewhere) != inside(workspace)",
+        "inside(elsewhere) || inside(workspace)",
         &Subject::Access(vec![EffectKind::Read]),
         &lets(&[("elsewhere", &["/elsewhere/**"])]),
         &BTreeMap::new(),

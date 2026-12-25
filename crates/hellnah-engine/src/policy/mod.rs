@@ -781,6 +781,18 @@ fn rule(
             })
         })
         .transpose()?;
+    // An `else` holds where the condition does not, so it negates what the condition reads.
+    if otherwise.is_some()
+        && let Some(when) = &when
+        && when.locations().next().is_some()
+    {
+        return Err(invalid(
+            label,
+            "`inside()` and `outside()` are not each other's negation, which an `else` would take \
+             them for; write two rules with the same locations, one with `inside()` and one with \
+             `outside()`",
+        ));
+    }
     let mut examples = Vec::new();
     for (index, example) in written.examples.into_iter().enumerate() {
         let (action, expect, cwd) = corpus::example(example).map_err(|problem| {
@@ -1169,6 +1181,14 @@ mod tests {
                         then = "allow"
                         else = "ask""#}),
                 "loaded",
+            ),
+            (
+                rule(indoc! {r#"
+                    access = "delete"
+                    when = "outside(tmp) && inside(workspace)"
+                    then = "ask"
+                    else = "deny""#}),
+                "write two rules",
             ),
             (
                 rule(indoc! {r#"

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Breaking: `inside()` and `outside()` no longer load in a comparison or in a rule with an `else` (#419).** `inside(workspace) == false` and an `else` missed a link in the workspace that leads out, as `!inside(workspace)` does; write two rules, one with `inside()` and one with `outside()`.
 - **An assignment sees the ones before it in the same command (#406).** After `D=src F=$D/a.txt`, `$F` is `src/a.txt`, where it was read with the `$D` from before the command.
 - **`plain_variables` can name a variable together with one value (#378).** With `"GIT_EDITOR=true"` in the list, `GIT_EDITOR=true git commit --amend` is decided as `git commit --amend` is, and any other editor as before.
 - **A command in a word with more than 64 brace alternatives meets the rules (#407).** `echo {1..100}$(git clean -fd)` was allowed by a rule on `echo` alone.

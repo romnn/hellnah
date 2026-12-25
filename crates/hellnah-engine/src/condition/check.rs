@@ -40,7 +40,8 @@ pub(super) struct Walk<'a> {
     dir: &'a Path,
     pub(super) found: Found,
     locals: Vec<String>,
-    /// How many `!` the walk is under, where `inside()` and `outside()` may not stand.
+    /// How many `!` and comparisons the walk is under, which may hold where what they read is
+    /// false, so `inside()` and `outside()` may not stand there.
     negations: usize,
 }
 
@@ -184,8 +185,10 @@ impl<'a> Walk<'a> {
                 {
                     return Ok(Type::Bool);
                 }
+                self.negations += 1;
                 let ty = self.expr(left)?;
                 self.expect(right, ty)?;
+                self.negations -= 1;
                 Ok(Type::Bool)
             }
             ("startsWith", Some(target), [argument])
@@ -573,8 +576,8 @@ fn check_spelling(spelling: &str) -> Result<(), String> {
     }
 }
 
-/// Explains why `inside()` or `outside()` may not stand under a `!`: each holds when any path
-/// an effect touches matches, so its negation errs away from the rule.
+/// Explains why `inside()` or `outside()` may not stand under a `!` or in a comparison: each holds
+/// when any path an effect touches matches, so its negation errs away from the rule.
 fn negated(predicate: Predicate) -> &'static str {
     if predicate == Predicate::Inside {
         "`!inside()` holds only when nothing an effect touches is in the locations; to match a \

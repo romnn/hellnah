@@ -87,10 +87,11 @@ The load rejects, naming the file, the line and the fix:
 - a git command with words after its subcommand, which git's model never matches, so a rule tests
   them with `arg()`;
 - a comparison with a value of the wrong type, and a pattern that does not compile;
-- `inside()` or `outside()` under a `!`. An effect touches several paths, the name as written,
-  the file it leads to and what is below it, and each predicate holds when any of them matches,
-  erring toward the rule. Their negations err away from it, so `!inside(workspace)` misses a link
-  in the workspace that leads out, which `outside(workspace)` catches;
+- `inside()` or `outside()` under a `!`, in a comparison such as `inside(workspace) == false`, or
+  in a rule with an `else`, which negates `when`. An effect touches several paths, the name as
+  written, the file it leads to and what is below it, and each predicate holds when any of them
+  matches, erring toward the rule. Their negations err away from it, so `!inside(workspace)` misses
+  a link in the workspace that leads out, which `outside(workspace)` catches;
 - a rule without an example that reaches `then`, or with `else` but no example that reaches it.
   The examples of a rule with a check run only in `hellnah test`, since the load would otherwise
   run the check on every call, against a machine that knows nothing of the examples' context.
