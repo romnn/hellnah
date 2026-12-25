@@ -347,7 +347,8 @@ fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
     }
     let searches = search || (!listing && !types);
     if exported.contains("RIPGREP_CONFIG_PATH") && !parsed.has("no-config") {
-        return super::opaque(args, "rg reads options from RIPGREP_CONFIG_PATH");
+        return fallback_tree(args)
+            .running_words(args, "rg reads options from RIPGREP_CONFIG_PATH");
     }
     // The first operand is the pattern, unless `-e`, `-f` or `--files` stands for it.
     let has_pattern =

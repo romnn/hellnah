@@ -542,9 +542,7 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         .any(|word| word.literal().is_none_or(runs_formats));
     let partial = matches!(behavior.subcommand, Subcommand::Partial(_));
     if partial || delegates || unread || formats || parsed.has("C") || parsed.has("f") {
-        behavior.children.push(Child::Opaque(
-            "tmux runs commands the call does not spell out",
-        ));
+        return behavior.running_words(args, "tmux runs commands the call does not spell out");
     }
     behavior
 }

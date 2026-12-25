@@ -197,7 +197,7 @@ impl Walker<'_, '_> {
                 // descriptor or the environment may be.
                 let dynamic = if matches!(args.first(), Some(Arg::Pipe(Stream::Produced))) {
                     Truth::Yes
-                } else if self.may_pass_code(&state) {
+                } else if self.passes_made_text(&state) {
                     Truth::Unknown
                 } else {
                     Truth::No

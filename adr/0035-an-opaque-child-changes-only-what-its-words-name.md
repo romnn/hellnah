@@ -28,9 +28,11 @@ variables. A child process changes none of these.
   is, which every path being unknown had covered for.
 - What a launcher does to the environment is said of the child it starts, and is no opaque child of
   its own: what `env` sets and removes, in that order, after the variables it was given. After
-  `env -i` every other variable is unknown. sudo, `mise exec`, `micromux exec` and `systemd-run`
+  `env -i` every other variable is unset. sudo, `mise exec`, `micromux exec` and `systemd-run`
   pass the environment on as their configuration says, so it is read as passed on. Any of these
   keeps the call from an allow, and makes no path unknown.
+- A shell a program starts reads its own code exactly, whatever ran in the shell before it: code the
+  walk could not read leaves the new shell's environment unknown, not its assignments and globs.
 - Code the shell itself runs and the walk does not read still leaves everything unknown.
 
 ## What this amends

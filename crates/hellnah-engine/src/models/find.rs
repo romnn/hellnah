@@ -1,7 +1,7 @@
 //! Models for `find` and `xargs`, which run other programs on paths they find or read.
 
 use super::options::{Opt, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, ChildCwd, Invocation, Spawn, literal, opaque};
+use super::{Behavior, Child, ChildCwd, Invocation, Spawn, fallback_tree, literal, opaque};
 use crate::execution::{Arg, EffectKind, Recursion, Stream};
 use crate::pattern::Glob;
 use crate::truth::Truth;
@@ -108,7 +108,8 @@ fn find(args: &[Arg], stdin: &Stream) -> Behavior {
                 break;
             }
             Arg::Unknown { .. } => {
-                return opaque(args, "a find start point or expression is not literal");
+                let reason = "a find start point or expression is not literal";
+                return fallback_tree(args).running_words(args, reason);
             }
             other => starts.push(other.clone()),
         }
@@ -116,7 +117,7 @@ fn find(args: &[Arg], stdin: &Stream) -> Behavior {
     }
     let expression = match expression(args.get(index..).unwrap_or_default()) {
         Ok(expression) => expression,
-        Err(reason) => return opaque(args, reason),
+        Err(reason) => return fallback_tree(args).running_words(args, reason),
     };
     let follows_links = follows_links || expression.follows_links;
     if expression.starts_from_file {

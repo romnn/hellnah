@@ -586,8 +586,8 @@ fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
 
 /// `mise exec [TOOL@VERSION]... -- COMMAND` and `mise exec -c CODE`, or `mise x`, which may
 /// install the tools and run the command, or the code with the user's shell, with the
-/// environment the project's config sets, so it adds an opaque child. `-C DIR`, before or
-/// after `exec`, runs it in that directory.
+/// environment the project's config sets. `-C DIR`, before or after `exec`, runs it in that
+/// directory.
 ///
 /// mise's other commands have no model, so the result is `None` for them.
 fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
@@ -706,8 +706,9 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         .iter()
         .filter_map(|name| Some((name.literal()?.to_owned(), None)))
         .collect();
-    let environment = if empties || parsed.has("ignore-environment") || assigned.len() < unset.len()
-    {
+    let environment = if empties || parsed.has("ignore-environment") {
+        Environment::Empty
+    } else if unset.iter().any(|name| name.literal().is_none()) {
         Environment::Unknown
     } else {
         Environment::Inherited
@@ -1154,7 +1155,7 @@ fn script(args: &[Arg]) -> Behavior {
 }
 
 /// `micromux exec COMMAND`, which runs the command in place with a running session's
-/// environment over its own, so it adds an opaque child.
+/// environment over its own.
 ///
 /// micromux's other commands have no model, so the result is `None` for them.
 fn micromux(args: &[Arg], stdin: &Stream) -> Option<Behavior> {

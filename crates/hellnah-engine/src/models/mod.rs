@@ -249,6 +249,21 @@ impl Behavior {
         self
     }
 
+    /// Adds an opaque child that may run what the call's words hold: any change to a repository
+    /// where one names git or gh.
+    pub(crate) fn running_words(mut self, args: &[Arg], reason: &'static str) -> Self {
+        let names_git = args
+            .iter()
+            .filter_map(Arg::literal)
+            .flat_map(str::split_whitespace)
+            .any(|word| matches!(word.rsplit('/').next(), Some("git" | "gh")));
+        if names_git {
+            self.repository_change = Some(RepositoryChange::Any);
+        }
+        self.children.push(Child::Opaque(reason));
+        self
+    }
+
     /// Adds an effect on each path that does only `operation` to it, following a final
     /// symlink.
     pub(crate) fn on_each_operation<'a>(
@@ -384,6 +399,11 @@ impl Spawn {
         environment: Environment::Inherited,
         assigned: Vec::new(),
     };
+
+    /// Returns whether the child starts with an environment other than the program's own.
+    pub(crate) fn changes_environment(&self) -> bool {
+        self.environment != Environment::Inherited || !self.assigned.is_empty()
+    }
 }
 
 /// The environment a child starts from.
@@ -394,8 +414,9 @@ pub(crate) enum Environment {
     /// The program's own, which its configuration may change in ways its words do not name, as
     /// sudo's and mise's do: the walk reads it as inherited, and nothing allows the call.
     Configured,
-    /// One the walk does not know, such as a server's or an emptied one, in which every variable
-    /// may hold anything.
+    /// An emptied one, as `env -i` gives, in which every variable is unset.
+    Empty,
+    /// One the walk does not know, such as a server's, in which every variable may hold anything.
     Unknown,
 }
 
@@ -450,10 +471,12 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
         || behavior.children.iter().any(|child| match child {
             Child::Opaque(_) => true,
             Child::Code { code, spawn, .. } => {
-                spawn.own_path || !matches!(code, Stream::Literal(_))
+                spawn.own_path || spawn.changes_environment() || !matches!(code, Stream::Literal(_))
             }
             Child::Command { argv, spawn, .. } => {
-                spawn.own_path || argv.first().is_none_or(|word| word.literal().is_none())
+                spawn.own_path
+                    || spawn.changes_environment()
+                    || argv.first().is_none_or(|word| word.literal().is_none())
             }
         });
     let reports = behavior.facts.iter().any(|&(fact, _)| fact == DYNAMIC_CODE);
@@ -695,19 +718,9 @@ pub(crate) fn fallback(args: &[Arg]) -> Behavior {
 }
 
 /// A call whose model does not read what it runs: opaque, with the [`fallback`]'s effects on the
-/// paths its words may name, and any change to a repository where a word names git or gh, which
-/// the call may run.
+/// paths its words may name.
 pub(crate) fn opaque(args: &[Arg], reason: &'static str) -> Behavior {
-    let names_git = args
-        .iter()
-        .filter_map(Arg::literal)
-        .flat_map(str::split_whitespace)
-        .any(|word| matches!(word.rsplit('/').next(), Some("git" | "gh")));
-    Behavior {
-        children: vec![Child::Opaque(reason)],
-        repository_change: names_git.then_some(RepositoryChange::Any),
-        ..fallback(args)
-    }
+    fallback(args).running_words(args, reason)
 }
 
 /// What a program that can walk the tree below its operands does with an argv its model

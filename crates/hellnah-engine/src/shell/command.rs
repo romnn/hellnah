@@ -624,19 +624,20 @@ impl Walker<'_, '_> {
 
     /// Returns the value of a variable in `state`.
     pub(super) fn var(&self, state: &State, name: &str) -> Value {
-        if let Some(value) = state.assigned(name) {
-            return value;
-        }
         match name {
-            "PWD" => state.cwd.logical.exact().map_or(Value::Unknown, |cwd| {
-                Value::Literal(cwd.as_str().to_owned())
-            }),
-            "IFS" => Value::Literal(" \t\n".to_owned()),
-            _ => match self.context.environment.get(name) {
-                Some(Some(value)) => Value::Literal(value.clone()),
-                Some(None) => Value::Unset,
-                None => Value::Unknown,
-            },
+            "PWD" if state.keeps_own(name) => {
+                state.cwd.logical.exact().map_or(Value::Unknown, |cwd| {
+                    Value::Literal(cwd.as_str().to_owned())
+                })
+            }
+            "IFS" if state.keeps_own(name) => Value::Literal(" \t\n".to_owned()),
+            _ => state
+                .assigned(name)
+                .unwrap_or_else(|| match self.context.environment.get(name) {
+                    Some(Some(value)) => Value::Literal(value.clone()),
+                    Some(None) => Value::Unset,
+                    None => Value::Unknown,
+                }),
         }
     }
 
@@ -987,7 +988,7 @@ impl Walker<'_, '_> {
         let mut facts = behavior.facts.clone();
         let mut identity = self.identity(&state, word, builtin, &mut specs);
         let shell_reads_one = assigned.iter().any(|(name, _)| shell_reads(name));
-        if !unplain.is_empty() && !shell_reads_one {
+        if !unplain.is_empty() {
             // A variable may change what the program does, even which code it loads, so only
             // what the argv proves still holds, and a value may name a file it uses.
             let produced = unplain.iter().any(|(_, value)| *value == Value::Unknown);
@@ -999,7 +1000,7 @@ impl Walker<'_, '_> {
         // another file may run as code the text the command makes.
         let vouched = self.trusted(&identity);
         let gets_made_text = models::gets_made_text(args, stdin);
-        if (!vouched && gets_made_text) || (!builtin && self.may_pass_code(&state)) {
+        if (!vouched && gets_made_text) || (!builtin && self.passes_made_text(&state)) {
             may_run_made_text(&mut facts);
         }
         // A variable set for the program alone may change what it does.
@@ -1512,12 +1513,12 @@ impl Walker<'_, '_> {
     /// directory, the variables set for the program, then the environment its launcher gives it,
     /// and last what the launcher sets and removes.
     fn spawned(&self, state: &State, assigned: &[(String, Value)], spawn: &Spawn) -> State {
-        let mut process = state.child(&self.context.exported);
         let physical = self.child_directory(state, &spawn.cwd);
-        process.cwd = Cwd {
+        let cwd = Cwd {
             logical: physical.clone(),
             physical,
         };
+        let mut process = state.child(cwd, &self.context.exported);
         // A program hands the `PWD` it received to the shells it starts.
         process.set_var("PWD", self.exported_pwd(state));
         if let Some(oldpwd) = exported_oldpwd(state) {
@@ -1526,8 +1527,10 @@ impl Walker<'_, '_> {
         for (name, value) in assigned {
             process.receives(name, value.clone());
         }
-        if spawn.environment == Environment::Unknown {
-            process.clobber_vars();
+        match spawn.environment {
+            Environment::Inherited | Environment::Configured => {}
+            Environment::Empty => process.starts_with(Value::Unset),
+            Environment::Unknown => process.starts_with(Value::Unknown),
         }
         for (name, value) in &spawn.assigned {
             let value = value.clone().map_or(Value::Unset, Value::Literal);
@@ -1539,7 +1542,7 @@ impl Walker<'_, '_> {
     /// Records that a launcher changes the environment of what it starts, which keeps the call
     /// from an allow whatever the variable, and changes no file.
     fn changes_environment(&mut self, state: &State, spawn: &Spawn) {
-        if spawn.environment != Environment::Inherited || !spawn.assigned.is_empty() {
+        if spawn.changes_environment() {
             self.unread_child(state, ENVIRONMENT);
         }
     }
@@ -1554,10 +1557,11 @@ impl Walker<'_, '_> {
     ) {
         match child {
             Child::Opaque(reason) => {
-                let process = self.spawned(state, assigned, &Spawn::INHERIT);
                 // Code the walk does not read may be text the command makes, which may name any
                 // file.
-                if gets_made_text || self.passes_made_text(&process) {
+                if gets_made_text
+                    || self.passes_made_text(&self.spawned(state, assigned, &Spawn::INHERIT))
+                {
                     self.opaque_child(state, reason);
                 } else {
                     self.unread_child(state, reason);
@@ -1614,8 +1618,8 @@ impl Walker<'_, '_> {
                     // A new shell names its directory by the `PWD` it gets, and sets its own.
                     let physical = started.cwd.physical.clone();
                     started.cwd.logical = self.shell_start(&started, &physical, &dialect);
-                    started.forget_var("PWD");
-                    started.set_var("IFS", Value::Literal(" \t\n".to_owned()));
+                    started.resets("PWD");
+                    started.resets("IFS");
                     let path_unknown = self.path_unknown;
                     self.path_unknown |= spawn.own_path;
                     // A new shell does not ignore errexit where this one does.
@@ -1634,20 +1638,18 @@ impl Walker<'_, '_> {
     /// Returns the dialects of the shell that runs a child's code: the one the program names,
     /// or for the user's shell all three the walk reads, since a server such as tmux's may pick
     /// another and `sh` may be bash, when the `SHELL` the program gets is bash, zsh, sh or dash,
-    /// and `None` otherwise.
+    /// `sh` when it gets none, and `None` otherwise.
     fn dialects(&self, state: &State, shell: Shell) -> Option<Vec<Dialect>> {
         let Shell::Named(dialect) = shell else {
-            if state.unexported("SHELL") {
-                return None;
-            }
-            let Value::Literal(path) = self.var(state, "SHELL") else {
-                return None;
+            return match self.var(state, "SHELL") {
+                Value::Unset => Some(vec![Dialect::Sh]),
+                Value::Literal(path) => matches!(
+                    path.rsplit('/').next(),
+                    Some("bash" | "zsh" | "sh" | "dash")
+                )
+                .then(|| vec![Dialect::Bash, Dialect::Zsh, Dialect::Sh]),
+                Value::Integer | Value::Unknown => None,
             };
-            return matches!(
-                path.rsplit('/').next(),
-                Some("bash" | "zsh" | "sh" | "dash")
-            )
-            .then(|| vec![Dialect::Bash, Dialect::Zsh, Dialect::Sh]);
         };
         Some(vec![dialect])
     }

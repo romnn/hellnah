@@ -12,7 +12,7 @@
 
 use super::files::{HELP, VERSION, gnu, informational};
 use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
-use super::{BSD_TOOLS, Behavior, Child, Invocation, literal, opaque};
+use super::{BSD_TOOLS, Behavior, Invocation, literal, opaque};
 use crate::execution::{Arg, EffectKind, Recursion};
 use crate::truth::Truth;
 
@@ -66,6 +66,7 @@ fn sed(args: &[Arg], bsd: bool) -> Behavior {
         let bsd = reading(args, certain.as_ref(), true);
         behavior.effects.extend(bsd.effects);
         behavior.children.extend(bsd.children);
+        behavior.repository_change = behavior.repository_change.or(bsd.repository_change);
         behavior.other_changes = behavior.other_changes.or(bsd.other_changes);
         readings = readings.zip(certain).map(|(mut readings, bsd)| {
             readings.push(bsd);
@@ -129,10 +130,10 @@ fn reading(args: &[Arg], parsed: Option<&Parsed>, bsd: bool) -> Behavior {
         }
     }
     let Some(script) = script.and_then(|text| read_script(&text, bsd)) else {
-        behavior.children.push(Child::Opaque(
+        return behavior.running_words(
+            args,
             "a sed script that is not literal, or uses a command the model does not read",
-        ));
-        return behavior;
+        );
     };
     let reads: Vec<Arg> = script.reads.iter().map(|path| literal(path)).collect();
     let writes: Vec<Arg> = script.writes.iter().map(|path| literal(path)).collect();

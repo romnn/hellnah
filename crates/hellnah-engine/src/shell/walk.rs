@@ -165,12 +165,6 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         state.passes_made_text(&self.context.exported, self.plain_variables())
     }
 
-    /// Returns whether the programs a state starts may run text the command makes: what they get
-    /// of it, or an environment that code the walk could not read, or a wrapper, left unknown.
-    pub(super) fn may_pass_code(&self, state: &State) -> bool {
-        state.clobbered() || self.passes_made_text(state)
-    }
-
     /// Returns whether the programs a state starts may get another environment than the shell
     /// started with, beyond the variables the policy calls plain.
     pub(super) fn environment_changed(&self, state: &State) -> bool {
