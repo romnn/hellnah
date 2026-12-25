@@ -715,6 +715,15 @@ impl Asked {
             context: self.context.clone(),
         })
     }
+
+    /// Returns whether the actions are the tools that one MCP name may stand for, of which the call
+    /// is only one, as [`mcp_named`] gives them.
+    fn is_ambiguous(&self) -> bool {
+        self.actions.len() > 1
+            && self.actions.iter().all(
+                |action| matches!(action, Action::Tool { tool, .. } if tool.starts_with("mcp:")),
+            )
+    }
 }
 
 /// Returns the call of a tool that names no file, such as `web:fetch`, with what it is asked.
@@ -741,17 +750,21 @@ fn web(name: &str, arguments: &serde_json::Value, key: &str, value: Option<&str>
     tool(name.to_owned(), serde_json::Value::Object(input))
 }
 
-/// Returns an MCP tool's call with its `arguments` from the name `mcp__<server>__<tool>` that
-/// Claude Code, Codex and pi give it.
+/// Returns the MCP call with its `arguments` that the name `mcp__<server>__<tool>` stands for, as
+/// Claude Code, Codex and pi write it, and none for a name that is no MCP tool's.
 ///
-/// It is `None` when the name is no MCP tool's, or when its `__` could fall in more than one
-/// place, as in `docs___lookup`.
-pub(crate) fn mcp_named(name: &str, arguments: &serde_json::Value) -> Option<Action> {
-    let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
-    if server.ends_with('_') || tool.starts_with('_') || tool.contains("__") {
-        return None;
-    }
-    mcp_tool(server, tool, arguments)
+/// Where the `__` may fall in more than one place, as in `gateway__tracker__search` and
+/// `docs___lookup`, it returns the call each makes.
+pub(crate) fn mcp_named(name: &str, arguments: &serde_json::Value) -> Vec<Action> {
+    let Some(name) = name.strip_prefix("mcp__") else {
+        return Vec::new();
+    };
+    name.char_indices()
+        .filter_map(|(index, _)| {
+            let (server, rest) = name.split_at(index);
+            mcp_tool(server, rest.strip_prefix("__")?, arguments)
+        })
+        .collect()
 }
 
 /// Returns the call of `tool` on the MCP server `server`, as agy and OpenCode report the pair,
@@ -1509,6 +1522,8 @@ fn compiled(files: Result<PolicyFiles, String>) -> Result<Policy, String> {
 ///
 /// [`Decision`] orders its variants from the least strict to the most, so an allow needs every
 /// action allowed.
+/// It also needs a name that stands for one tool, since a rule cannot say which of several it
+/// allows.
 ///
 /// The checks of every action share `deadline`.
 fn verdict(policy: &Policy, asked: &Asked, deadline: std::time::Instant) -> Verdict {
@@ -1521,6 +1536,14 @@ fn verdict(policy: &Policy, asked: &Asked, deadline: std::time::Instant) -> Verd
         .map(|verdict| verdict.decision)
         .max()
         .unwrap_or(Decision::LetHarnessDecide);
+    if decision == Decision::Allow && asked.is_ambiguous() {
+        return Verdict {
+            decision: Decision::LetHarnessDecide,
+            reasons: vec![Reason::plain(
+                "the tool's name may split into its server and tool in more than one way",
+            )],
+        };
+    }
     let mut combined = Verdict {
         decision,
         reasons: Vec::new(),

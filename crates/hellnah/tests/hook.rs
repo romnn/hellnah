@@ -283,6 +283,73 @@ fn reads_the_repository_gh_acts_on_from_the_environment() -> Result<()> {
     Ok(())
 }
 
+/// A deny of any tool an MCP name may stand for holds, and an allow of all of them does not
+/// answer, unless Claude Code reports the server.
+#[gtest]
+fn decides_an_mcp_name_that_splits_more_than_one_way() -> Result<()> {
+    let policy = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policies/mcp-names.toml");
+    std::fs::create_dir_all(policy.parent().or_fail()?)?;
+    std::fs::write(
+        &policy,
+        indoc! {r#"
+            [settings.codex]
+            approve_escalations = true
+
+            [[rule]]
+            tool = "mcp:*"
+            then = "allow"
+            examples = [{ tool = "mcp:docs/lookup", expect = "allow" }]
+
+            [[rule]]
+            tool = "mcp:gateway/tracker__delete_*"
+            then = "deny"
+            reason = "Not through the gateway."
+            examples = [{ tool = "mcp:gateway/tracker__delete_issue", expect = "deny" }]
+        "#},
+    )?;
+    let call = |tool: &str, server: Option<&str>| {
+        let mut payload = serde_json::json!({
+            "hook_event_name": "PermissionRequest",
+            "tool_name": tool,
+            "tool_input": {},
+            "cwd": "/w",
+        });
+        if let Some(server) = server {
+            payload["mcp_server"] = serde_json::json!({"name": server, "source": "user"});
+        }
+        payload.to_string()
+    };
+    let delete = "mcp__gateway__tracker__delete_issue";
+    let read = "mcp__gateway__tracker__get_issue";
+    for (tool, server, expected) in [
+        (delete, None, Some("deny")),
+        (delete, Some("gateway"), Some("deny")),
+        (delete, Some("gateway__tracker"), Some("allow")),
+        (read, None, None),
+        (read, Some("gateway"), Some("allow")),
+        ("mcp__docs__lookup", None, Some("allow")),
+    ] {
+        let output = run(&["hook", "claude"], &policy, &call(tool, server))?;
+        let answer = (!output.stdout.is_empty())
+            .then(|| decision(&output))
+            .transpose()?;
+        expect_that!(answer.as_deref(), eq(expected), "{tool} on {server:?}");
+    }
+    // Codex reports no server, and approves an escalation only under a name with one reading.
+    let denied = run(&["hook", "codex"], &policy, &call(delete, None))?;
+    expect_that!(denied.status.code(), some(eq(2)));
+    let silent = run(&["hook", "codex"], &policy, &call(read, None))?;
+    expect_that!(silent.status.code(), some(eq(0)));
+    expect_that!(silent.stdout, is_empty());
+    let approved = run(
+        &["hook", "codex"],
+        &policy,
+        &call("mcp__docs__lookup", None),
+    )?;
+    expect_that!(approved.stdout, not(is_empty()));
+    Ok(())
+}
+
 /// File tools go through the same policy.
 #[gtest]
 fn answers_file_tools() -> Result<()> {

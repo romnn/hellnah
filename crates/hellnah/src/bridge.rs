@@ -140,10 +140,7 @@ fn requests(
             vec![crate::search(input, optional("query").as_deref())]
         }
         // pi names an MCP tool as Claude Code does, whether the model or a codemode script calls it.
-        (Harness::Pi, name) => match crate::mcp_named(name, input) {
-            Some(action) => vec![action],
-            None => return Ok(None),
-        },
+        (Harness::Pi, name) => crate::mcp_named(name, input),
         _ => return Ok(None),
     };
     let mut context = Context::reported(cwd, environment);

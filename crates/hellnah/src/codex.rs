@@ -61,10 +61,7 @@ fn requests(payload: &Payload, environment: &Environment) -> Result<Option<Asked
         }],
         "apply_patch" => vec![patch(command?)?],
         "webrun" => web_run(&payload.tool_input)?,
-        name => match crate::mcp_named(name, &payload.tool_input) {
-            Some(action) => vec![action],
-            None => return Ok(None),
-        },
+        name => crate::mcp_named(name, &payload.tool_input),
     };
     let context = Context::reported(payload.cwd.clone(), environment);
     Ok(Asked::new(context, actions))
