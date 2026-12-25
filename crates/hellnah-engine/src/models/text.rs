@@ -3,12 +3,12 @@
 //!
 //! Each lists the options it reads; any other option, or a word that may be one, leaves the
 //! argv to the fallback.
-//! `sort` and `jq` are then unread, since such a word may name a program to run or hide the
-//! filter.
+//! `sort` is then opaque where such a word may name a program to run, and `jq` unread, since the
+//! word may hide the filter.
 
 use super::files::{HELP, VERSION, gnu, informational};
 use super::options::{Opt, Parsed, Takes, both, long, short};
-use super::{Behavior, Invocation, climbs_after_a_name, fallback, unread};
+use super::{Behavior, Invocation, climbs_after_a_name, fallback, unread, unread_unless_given};
 use crate::execution::{Arg, EffectKind, Operation, Recursion};
 
 /// Returns the behavior of a text program, or `None` when the name is not one.
@@ -133,9 +133,8 @@ fn reads(args: &[Arg], options: &'static [Opt]) -> Behavior {
     }
 }
 
-/// `sort`, which reads its files and writes the one `-o` names.
-///
-/// An option the table does not hold may be `--compress-program`, which runs a program.
+/// `sort`, which reads its files, writes the one `-o` names, and runs the program
+/// `--compress-program` names.
 fn sort(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('b', "ignore-leading-blanks", Takes::Nothing),
@@ -168,7 +167,7 @@ fn sort(args: &[Arg]) -> Behavior {
     let parsed = match gnu(args, OPTIONS) {
         Some(parsed) if informational(&parsed) => return super::asks_for_help(args),
         Some(parsed) => parsed,
-        None => return unread(args),
+        None => return unread_unless_given(args, &["--compress-program"]),
     };
     // The temporary files a large sort spills to are bookkeeping.
     Behavior::complete()

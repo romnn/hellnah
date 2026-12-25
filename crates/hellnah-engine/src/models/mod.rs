@@ -5,6 +5,8 @@
 //! Every other program, and every invocation a model does not read, is unread: it has no facts
 //! and an unknown effect on each path a word may name, the fallback, and it may run as code the
 //! text the command makes.
+//! Where the words may name a command the call runs, a model that cannot read it gives up with
+//! [`opaque`], which keeps the call from an allow too.
 //! A model that knows what a call runs but cannot place every path keeps its account of what
 //! the call runs and takes only the fallback's effects.
 
@@ -284,15 +286,6 @@ impl Behavior {
             });
         }
         self
-    }
-
-    /// Returns the behavior of an argv a model cannot read, [`unread`]'s with `facts` unknown.
-    pub(crate) fn unknown(subcommand: Subcommand, facts: &[&'static str], args: &[Arg]) -> Self {
-        Self {
-            subcommand,
-            facts: facts.iter().map(|&fact| (fact, Truth::Unknown)).collect(),
-            ..unread(args)
-        }
     }
 }
 
@@ -578,8 +571,9 @@ fn reads_own_options(program: &str) -> bool {
 /// What a program without a model does: the [`fallback`]'s effects, and whatever it runs,
 /// which nothing reads.
 ///
-/// A model returns it for an invocation it does not read, so that [`behavior`] treats the call
-/// as a program without a model.
+/// A model returns it for an invocation it does not read whose words surely name no command it
+/// runs, so that [`behavior`] treats the call as a program without a model; any other gets
+/// [`opaque`].
 pub(crate) fn unread(args: &[Arg]) -> Behavior {
     Behavior {
         unread: true,
@@ -611,7 +605,7 @@ pub(crate) enum RepositoryChange {
 /// may name, and on that path alone, since only a model knows that a program walks a tree.
 ///
 /// It says nothing about what the call runs, so a model that gives up on an invocation returns
-/// [`unread`] instead.
+/// [`opaque`] or [`unread`] instead.
 pub(crate) fn fallback(args: &[Arg]) -> Behavior {
     let mut behavior = Behavior::nothing();
     let mut after_end = false;
@@ -671,6 +665,19 @@ pub(crate) fn opaque(args: &[Arg], reason: &'static str) -> Behavior {
         children: vec![Child::Opaque(reason)],
         repository_change: names_git.then_some(RepositoryChange::Any),
         ..fallback(args)
+    }
+}
+
+/// A call whose model does not place every word: [`opaque`] where a word may give one of
+/// `options`, each of which names a program the call runs, and [`unread`] otherwise.
+pub(crate) fn unread_unless_given(args: &[Arg], options: &[&str]) -> Behavior {
+    if args
+        .iter()
+        .any(|arg| options::word_gives(arg, options) != Truth::No)
+    {
+        opaque(args, "an option may name a program the call runs")
+    } else {
+        unread(args)
     }
 }
 

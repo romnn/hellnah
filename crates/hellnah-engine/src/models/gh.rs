@@ -20,7 +20,7 @@ use std::sync::{Arc, LazyLock};
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse};
 use super::published::{self, Cleanup, Published};
-use super::{Behavior, Child, RepositoryChange, fallback, git, literal};
+use super::{Behavior, Child, RepositoryChange, fallback, git, literal, opaque};
 use crate::execution::{Arg, EffectKind, GhEnvironment, Recursion, Stream, Subcommand};
 use crate::repo::PushState;
 use crate::truth::Truth;
@@ -147,10 +147,9 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
         return Behavior::nothing();
     };
     // A command gh may not read as its own may be an alias or an extension.
-    let unread = || {
-        let mut behavior = Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args);
-        behavior.children.push(Child::Opaque(DISPATCH));
-        behavior
+    let unread = || Behavior {
+        subcommand: Subcommand::Partial(Vec::new()),
+        ..opaque(args, DISPATCH)
     };
     let Some(command) = first.literal() else {
         return unread();
@@ -1166,7 +1165,7 @@ fn api(args: &[Arg]) -> Behavior {
         // The options placed before a word it cannot read stay given.
         return Behavior {
             options: Reading::Known(vec![parsed]),
-            ..Behavior::unknown(Subcommand::Known(Vec::new()), &[], args)
+            ..super::unread(args)
         };
     }
     // `--cache` with a positive duration, or an `X-GH-CACHE-TTL` header, writes the response

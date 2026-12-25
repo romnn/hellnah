@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **An allow never covers a command git, perf or another program is told to run (#417).** `git submodule foreach`, `git bisect run` and `perf record` get the rules of the command they run, and an option that names a program, such as `git fetch --upload-pack` or `sort --compress-program`, leaves the call to the harness.
 - **A push keeps its facts after a program hellnah cannot read in full (#404).** `git push` after `node --test`, `python3 -W ignore x.py`, `mise exec -- cargo test` or `kubectl apply -f x.yaml` is decided as after `cargo test`, and a rule on `./tool` holds for `FOO=1 nice ./tool`.
 - **An assignment sees the ones before it in the same command (#406).** After `D=src F=$D/a.txt`, `$F` is `src/a.txt`, where it was read with the `$D` from before the command.
 - **`plain_variables` can name a variable together with one value (#378).** With `"GIT_EDITOR=true"` in the list, `GIT_EDITOR=true git commit --amend` is decided as `git commit --amend` is, and any other editor as before.

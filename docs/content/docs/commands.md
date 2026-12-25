@@ -104,7 +104,8 @@ then = "ask"
 `git commit --author` sets it too, which `flag("--author")` reads.
 
 What git runs for a call is read like any other command: each `--exec` of `git rebase` as shell
-code `sh -c` runs at the top of the worktree, and a merge strategy other than git's own, as in
+code `sh -c` runs at the top of the worktree, the command of `git submodule foreach` in each
+submodule, the one of `git bisect run`, and a merge strategy other than git's own, as in
 `git merge -s custom`, as the program `git-merge-custom`. An allow of `git rebase` therefore needs
 a rule for every program its `--exec` runs, and `git rebase -x 'git push -f'` meets the force-push
 deny.
@@ -425,7 +426,7 @@ run:
   `ionice`, `prlimit`, `choom`, and `setarch` with `linux32` and `linux64`. Their command gets its
   own rules, and they need no allow of their own. Their forms that act on a running process, such
   as `chrt -p PID` or `taskset -p MASK PID`, run nothing, and only read where they show what they
-  find. `systemd-inhibit`, and `perf stat`, which writes the file `-o` names, run their command
+  find. `systemd-inhibit`, `perf stat` and `perf record`, which write the file `-o` names, run their command
   too, but need an allow of their own, and `mise exec -- COMMAND` and `mise exec -c CODE` run it
   with the environment the config sets, which keeps the call from being allowed;
 - launchers, whose command gets its own rules the same way: `setsid`, `screen -dm` and `screen -dmS NAME`,
@@ -518,7 +519,9 @@ goes to the harness, while a definite deny or ask elsewhere in the command still
 - an interpreter's own code, as in `python3 -c '...'`, and a script the walk does not read, such as
   `. ./env.sh`;
 - a login or interactive shell, such as `bash -lc ls`, whose startup files run first;
-- a git alias or an external git command, a `gh` extension or a kubectl plugin.
+- a git alias or an external git command, a `gh` extension or a kubectl plugin;
+- a call with an option that names a program to run, such as `git fetch --upload-pack ./pack` or
+  `sort --compress-program=./z`.
 
 `hellnah` never allows what it cannot read. The worst a gap in its models causes is a call left to
 the harness.
