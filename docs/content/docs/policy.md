@@ -319,7 +319,7 @@ examples = [
 ## Rules on the whole command
 
 A `[[rule]]` with `call = "shell"` covers a shell command as a whole, once for each shell that may
-run it, even where `hellnah` cannot read it, such as a `while` loop or a shell it does not read,
+run it, even where `hellnah` cannot read it, such as a `for ((…))` loop or a shell it does not read,
 such as PowerShell. It reads the command only
 through [checks](#checks), and answers only `deny` or `ask`, since an allow needs a rule for every
 program the command runs:

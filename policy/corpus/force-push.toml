@@ -75,6 +75,12 @@ examples = [
   { command = "cat <(git push -f)", expect = "deny" },
   { command = "if true; then git push -f; fi", expect = "deny" },
   { command = "for r in origin; do git push -f \"$r\"; done", expect = "deny" },
+  # A loop runs its body from every state an iteration may start in, and the steps after it (#371).
+  { command = "for r in $(echo origin); do git push -f \"$r\"; done", expect = "deny" },
+  { command = "echo origin | while IFS= read -r r; do echo \"$r\"; git push -f; done", expect = "deny" },
+  { command = "for i in 1 2; do test -f x && break; done; git push --force", expect = "deny" },
+  { command = "until test -d src; do break; done; git push --force", expect = "deny" },
+  { command = "while read -r r; do echo \"$r\"; done < src/main.rs; git push origin main", expect = "ask" },
   { command = "f() { git push -f; }; f", expect = "deny" },
   { command = "git push -f &", expect = "deny" },
   { command = "git push \\\n  --force", expect = "deny" },

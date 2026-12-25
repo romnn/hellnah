@@ -240,22 +240,7 @@ impl Walker<'_, '_> {
         if command.word_or_name.is_none() && redirects.is_empty() && assignments_succeed {
             outcomes.fail.clear();
         }
-        // A POSIX shell, which `sh` is as dash and as bash, exits when a special builtin's
-        // redirection fails, while bash and zsh go on.
-        let special = argvs.iter().all(|argv| {
-            argv.first()
-                .and_then(Arg::literal)
-                .is_some_and(is_special_builtin)
-        });
-        let failed = if special && self.dialect == Dialect::Sh {
-            for state in failed {
-                outcomes.add(Outcomes::ended(Truth::No, state.changes));
-            }
-            Vec::new()
-        } else {
-            failed
-        };
-        outcomes = self.after_redirects(outcomes, failed);
+        outcomes = self.after_failed_redirects(outcomes, failed, &argvs);
         // A redirection that fails keeps the command from running, so that it writes nothing;
         // only a duplicated descriptor, which opens no file, and `/dev/null` never fail.
         let may_fail = redirected
@@ -302,7 +287,7 @@ impl Walker<'_, '_> {
         subshell: &ast::SubshellCommand,
     ) -> Stream {
         let ran = self.list(&subshell.list, vec![state.clone()], &Stream::Unknown);
-        for changes in ran.outcomes.changes() {
+        for changes in self.confine(ran.outcomes).changes() {
             state.changes.merge(changes);
         }
         ran.stdout
@@ -536,15 +521,27 @@ impl Walker<'_, '_> {
         self.emit(state, &Execution::Run(Box::new(run)));
     }
 
-    /// Returns the outcomes of a command that ran after its redirections: a redirection that
-    /// fails keeps the command from running and fails it, so the command gets a failed path in
-    /// each state of `failed`, and one that ended gets a stopped path besides, since bash goes
-    /// on even after `exec` or `exit`, while dash exits.
-    pub(super) fn after_redirects(
+    /// Adds to the outcomes of a simple command the paths where one of its redirections failed, one
+    /// for each state of `failed`, which kept it from running.
+    fn after_failed_redirects(
         &mut self,
         mut outcomes: Outcomes,
         failed: Vec<State>,
+        argvs: &[Vec<Arg>],
     ) -> Outcomes {
+        let special = argvs.iter().all(|argv| {
+            argv.first()
+                .and_then(Arg::literal)
+                .is_some_and(is_special_builtin)
+        });
+        // A POSIX shell, which `sh` is as dash and as bash, exits when a special builtin's
+        // redirection fails, while bash and zsh go on, even after `exec` or `exit`.
+        if special && self.dialect == Dialect::Sh {
+            for state in failed {
+                outcomes.add(Outcomes::ended(Truth::No, state.changes));
+            }
+            return outcomes;
+        }
         // `stop` records every change, so any failed state serves.
         if let Some(state) = failed.first()
             && outcomes.ended.any()
@@ -690,15 +687,26 @@ impl Walker<'_, '_> {
             Found::Builtin(name, args) => {
                 // Assignments before a builtin last while it runs, or after it before a special
                 // builtin in POSIX `sh`, which the walk does not follow, even of a plain variable,
-                // which a builtin may read, as `printf -v 'a[i=VAR]'` does.
-                if !assignments.is_empty() {
+                // which a builtin may read, as `printf -v 'a[i=VAR]'` does. `IFS` only decides how
+                // `read` splits what it reads, which the walk does not know anyway.
+                let only_splits =
+                    name == "read" && assignments.iter().all(|(name, _)| name == "IFS");
+                if !assignments.is_empty() && !only_splits {
                     return self.stop(state, "assignments before a builtin");
                 }
                 if let Some(ran) = self.builtin(state.clone(), name, args, stdin) {
                     return ran;
                 }
                 // A builtin that changes nothing the walk tracks, whose model gives its effects.
-                (self.run_program(state, name, args, true, &[], stdin), false)
+                let (mut outcomes, stdout) = self
+                    .run_program(state, name, args, true, &[], stdin)
+                    .outcomes();
+                match name {
+                    ":" | "true" => outcomes.fail.clear(),
+                    "false" => outcomes.ok.clear(),
+                    _ => {}
+                }
+                return Ran { outcomes, stdout };
             }
             Found::Program {
                 name,
@@ -906,11 +914,13 @@ impl Walker<'_, '_> {
                     self.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
                 let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
                 let (entry, failed) = self.apply_redirects(&state, &redirected);
-                let outcomes = self.compound(body, vec![entry], &input);
-                self.after_redirects(outcomes, failed)
+                let mut outcomes = self.compound(body, vec![entry], &input);
+                outcomes.fail.extend(failed);
+                outcomes
             }
             None => self.compound(body, vec![state], stdin),
         };
+        let outcomes = self.confine(outcomes);
         self.source = saved_source;
         self.depth -= 1;
         // Locals and temporary assignments end with the call.
@@ -936,7 +946,7 @@ impl Walker<'_, '_> {
                 ok: outcomes.ok.into_iter().map(restore).collect(),
                 fail: outcomes.fail.into_iter().map(restore).collect(),
                 unknown: outcomes.unknown.into_iter().map(restore).collect(),
-                ended: outcomes.ended,
+                ..outcomes
             },
             stdout: Stream::Unknown,
         }

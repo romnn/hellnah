@@ -287,14 +287,10 @@ fn loops_follow_literal_lists() -> Result<()> {
         (r#"for d in build .git; do rm -rf "$d"; done"#, Ask),
         (r#"for x in .git build; do :; done; : > "$x/y""#, Defer),
         (r#"for x in build .git; do :; done; : > "$x/y""#, Ask),
-        // A jump out of the loop leaves `x` at a value the walk did not follow to the end.
-        (
-            r#"for x in .git build; do break; done; : > "$x/y""#,
-            Unknown,
-        ),
+        // A jump out of the loop leaves `x` at the value it had.
+        (r#"for x in .git build; do break; done; : > "$x/y""#, Ask),
         ("while true; do rm -rf build; done", Unknown),
-        // The walk does not know whether the body runs, so it stops at the loop.
-        ("while p; do git push -f; done", Unknown),
+        ("while p; do git push -f; done", Deny),
     ])?;
     Ok(())
 }
@@ -3836,6 +3832,199 @@ fn an_edit_in_place_leaves_a_file() -> Result<()> {
     Ok(())
 }
 
+/// A loop runs its body from every state an iteration may start in, so a rule sees each command it
+/// may run, the steps after it are decided, and a harmless loop can be allowed (#371).
+#[gtest]
+fn loops_are_followed() -> Result<()> {
+    use Decision::{Allow, AlwaysDeny as Deny, LetHarnessDecide};
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/src/a.rs", "/w/notes.txt", "/w/list", "/w/first.txt", "/w/second.txt", "/w/build/"]
+        executables = [
+          "/usr/bin/cat", "/usr/bin/git", "/usr/bin/ls", "/usr/bin/sleep", "/usr/bin/rm",
+          "/usr/bin/gh",
+        ]
+
+        [let]
+        second = ["/w/second.txt"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        command = ["cd", "set", "exit", "export"]
+        then = "allow"
+
+        [[rule]]
+        command = "git clean"
+        then = "deny"
+
+        [[rule]]
+        command = "*"
+        when = "dynamic_code"
+        then = "deny"
+
+        [[rule]]
+        access = ["read"]
+        when = "inside(second)"
+        then = "deny"
+
+        [[rule]]
+        access = ["delete"]
+        when = "outside(workspace)"
+        then = "deny"
+
+        [[rule]]
+        access = ["delete"]
+        when = "inside(workspace)"
+        then = "ask"
+
+        [[rule]]
+        command = "gh issue comment"
+        when = 'gh.body.startsWith("Approved")'
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        (r#"for f in src/*.rs; do cat "$f"; done"#, Allow),
+        (r#"for f in $(ls src); do echo "$f"; done"#, Allow),
+        (r#"while read -r l; do echo "$l"; done < notes.txt"#, Allow),
+        (
+            r#"while IFS= read -r l; do echo "$l"; done < notes.txt"#,
+            Allow,
+        ),
+        (r#"ls src | while read -r l; do echo "$l"; done"#, Allow),
+        ("until test -f notes.txt; do sleep 1; done", Allow),
+        (
+            "for i in 1 2 3; do test -f x && break; sleep 1; done",
+            Allow,
+        ),
+        (
+            r#"for a in $(ls src); do for b in $(ls src); do echo "$a $b"; done; done"#,
+            Allow,
+        ),
+        // A command in the body, after the loop, or in any part of its list counts.
+        ("for f in $(ls src); do git clean -fd; done", Deny),
+        ("while read -r l; do git clean -fd; done < notes.txt", Deny),
+        ("while git clean -fd; do sleep 1; done", Deny),
+        (
+            r#"for f in $(ls src); do echo "$f"; done; git clean -fd"#,
+            Deny,
+        ),
+        (
+            r#"for f in $(ls src) $(git clean -fd); do echo "$f"; done"#,
+            Deny,
+        ),
+        ("for i in {1..99}; do git clean -fd; done", Deny),
+        ("for x; do git clean -fd; done", Deny),
+        // What one iteration leaves reaches the next.
+        (
+            "f=first.txt; while read -r l; do cat $f; f=second.txt; done < notes.txt",
+            Deny,
+        ),
+        (
+            "f=first.txt; for i in $(ls src); do cat $f; f=second.txt; continue; done",
+            Deny,
+        ),
+        (
+            r#"while read -r d; do cat first.txt; cd "$d"; done < list"#,
+            LetHarnessDecide,
+        ),
+        // A value the walk cannot read stays unknown.
+        (r#"for f in $(ls); do cat "$f"; done"#, LetHarnessDecide),
+        ("for c in $(cat list); do $c; done", LetHarnessDecide),
+        (r#"while read -r c; do eval "$c"; done < list"#, Deny),
+        (
+            "while read -r 'a[$(git clean -fd)]'; do echo x; done < list",
+            LetHarnessDecide,
+        ),
+        // A state that never settles stops the loop, not the steps after it.
+        (
+            "p=x; while read -r l; do echo $p; p=$p-; done < list",
+            LetHarnessDecide,
+        ),
+        (
+            "p=x; while read -r l; do echo $p; p=$p-; done < list; git clean -fd",
+            Deny,
+        ),
+        // The eight states are counted for each path that reaches the loop.
+        (
+            "if test -f a; then a=1; fi; if test -f b; then b=1; fi; if test -f c; then c=1; fi; \
+             if test -f d; then d=1; fi; while read -r l; do echo x; done < list",
+            Allow,
+        ),
+        // A known word of the list is walked in its place beside unknown ones.
+        (r#"for f in $(ls src) second.txt; do cat "$f"; done"#, Deny),
+        (
+            r#"for f in $(ls src) second.txt; do test -f x && break; cat "$f"; done"#,
+            Deny,
+        ),
+        (
+            r#"for f in first.txt $(ls src) second.txt; do cat first.txt; break; cat "$f"; done"#,
+            Allow,
+        ),
+        // `read` without a name sets `REPLY`, whatever its options are bundled with.
+        (
+            r#"while IFS= read -rd ''; do cat "$REPLY"; done < list"#,
+            LetHarnessDecide,
+        ),
+        (
+            r#"while IFS= read -r -d '' f; do echo "$f"; done < list"#,
+            Allow,
+        ),
+        ("read -rn1 -p 'Go on? ' key; echo $key", Allow),
+        ("read -ra words; echo $words", Allow),
+        ("read -r 'target?file: '; echo x", LetHarnessDecide),
+        (r#"read -r "$x"; git clean -fd"#, Deny),
+        // Where the redirection may fail, the shell goes on without the loop.
+        (
+            r#"set -e; while read -r l; do echo "$l"; done < notes.txt"#,
+            Allow,
+        ),
+        // A jump leaves only the nearest loop of its own shell.
+        ("for i in 1 2; do break; git clean -fd; done", Allow),
+        ("for i in 1 2; do continue; git clean -fd; done", Allow),
+        (
+            "for a in x; do for b in y; do break; done; git clean -fd; done",
+            Deny,
+        ),
+        ("for i in 1; do (break); git clean -fd; done", Deny),
+        ("for i in 1; do break 1; done", LetHarnessDecide),
+        ("f() { break; }; for i in 1; do f; done", LetHarnessDecide),
+        // The shell ends in the body where errexit is on, and not in the condition.
+        (
+            "set -e; while test -f notes.txt; do (exit 1); git clean -fd; done",
+            Allow,
+        ),
+        (
+            "set -e; until (exit 1); do git clean -fd; break; done",
+            Deny,
+        ),
+        // `read` took the first line of the input the body shares.
+        (
+            r"while read -r t; do gh issue comment 7 --body-file -; break; done <<< $'Approved\nNo'",
+            LetHarnessDecide,
+        ),
+        (
+            "for ((i = 0; i < 3; i++)); do echo $i; done",
+            LetHarnessDecide,
+        ),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            verdict.decision,
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// An interpreter's code written out in the command is opaque, so nothing allows the call, but
 /// it runs in the interpreter's own process and changes only what its words name, as a script
 /// from a file does (X1), while code the command makes, and a shell's, leave every later path
@@ -4775,7 +4964,9 @@ fn unread_forms_are_unknown() -> Result<()> {
         // Assignments before a builtin may stay after it, as in POSIX `sh`, or not.
         (r#"CDPATH=.git :; : > "${CDPATH-build}/y""#, Unknown),
         (r#": > "${CDPATH-build}/y""#, Defer),
-        ("IFS=, read -r a b <<< x", Unknown),
+        ("LC_ALL=C read -r a b <<< x", Unknown),
+        // `IFS` only splits what `read` reads.
+        ("IFS=, read -r a b <<< x", Defer),
         // zsh forms brush reads as text or as something else.
         ("rm -rf $PWD:h:h", Ask),
         ("rm -rf $HOME[1]", Ask),
@@ -6402,29 +6593,31 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
         // A child the walk stopped following gives neither `&&` nor `||` its status, while
         // the command after `;` runs either way.
         (r#"(eval "$x") || git push --force"#, Unknown),
-        (
-            r#"(while cd "$PWD/.env"; do :; done) || git push --force"#,
-            Unknown,
-        ),
+        ("(for (( ; ; )); do :; done) || git push --force", Unknown),
         (r#"if (eval "$x"); then git push --force; fi"#, Unknown),
         (r#"(eval "$x"); git push --force"#, Deny),
         (
             r#"dst=/var/marker; (eval "$x") && dst=/tmp/marker || dst=/tmp/marker; : > "$dst""#,
             Unknown,
         ),
-        // A loop over values the walk does not know stops it, whatever the body does.
+        // A loop's list expands in full before its body, which `exec` ends.
         (
             r#"for i in "$x" "$(git push --force)"; do exec ls; done; ls"#,
-            Unknown,
+            Deny,
         ),
+        ("for i in $x; do exec ls; git push --force; done", Allow),
+        // A loop whose body never runs succeeds, and one without an end has nothing after it.
         (
-            r#"dst=/var/marker; while false; do : > "$dst"; done"#,
-            Unknown,
+            "while false; do : > /var/marker; done || : > /var/marker",
+            Defer,
         ),
+        ("while true; do ls; done; : > /var/marker", Defer),
+        ("while true; do ls && break; done; : > /var/marker", Ask),
         ("for (( ; 0; )); do : > /var/marker; done", Unknown),
         (
+            // More words than the walk counts may be any number of them, none included.
             r#"dst=/var/marker; for i in {1..33}; do dst=/tmp/marker; done; : > "$dst""#,
-            Unknown,
+            Ask,
         ),
         // The opaque step may have made `.env` a directory, or never reach the `cd`.
         (r#"eval "$x"; cd "$PWD/.env" && git push --force"#, Unknown),
@@ -6437,17 +6630,15 @@ fn walk_ends_where_the_shell_does() -> Result<()> {
         ]
     });
     // bash runs the last stage of a pipeline in a subshell, unless `lastpipe`, which it may
-    // inherit, runs it in the shell itself, and `sh` may be bash, so the walk stops after a last
-    // stage that would leave the shell otherwise there, and goes on after one that may end it.
+    // inherit, runs it in the shell itself, and `sh` may be bash, so the walk goes on both from the
+    // shell as it was and as the stage leaves it.
     let last_stage = [
         (": | ls; git push --force", Deny),
-        (": | cd /; ls > marker", Unknown),
+        (": | cd /; ls > marker", Ask),
+        (": | cd /; ls > /var/marker", Ask),
         ("ls | exec ls; git push --force", Deny),
-        ("x=ls; : | x=rm; $x foo", Unknown),
-        (
-            r#"demo=before; : | demo=after; printf '%s\n' "$demo""#,
-            Unknown,
-        ),
+        ("x=ls; : | x='git clean'; $x -fd", Deny),
+        ("x='git clean'; : | x=ls; $x -fd", Deny),
     ]
     .map(|(command, expected)| {
         [

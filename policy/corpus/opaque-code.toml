@@ -47,7 +47,7 @@ examples = [
   { command = "echo \"$cmd\"", expect = "harness" },
   { command = "python3 script.py", expect = "harness" },
   { command = "node --version", expect = "harness" },
-  # The walk follows only a `for` over a literal list; every other loop is opaque.
+  # The walk does not follow the arithmetic `for` or `select`.
   { command = "for ((i = 0; i < 3; i++)); do echo $i; done", expect = "harness" },
   { command = "[[ $# -eq 0 ]] && echo none", expect = "harness" },
   { command = "echo hi", expect = "harness" },
