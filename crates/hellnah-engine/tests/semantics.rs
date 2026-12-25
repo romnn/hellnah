@@ -6606,7 +6606,7 @@ fn a_committed_file_is_out_of_an_access_rule() -> Result<()> {
 
             [fixture]
             paths = ["/w/notes.txt", "/w/small/"]
-            files = {{ "/w/.env" = "PORT=1", "/w/.env.local" = "KEY=s", "/w/sub/.env" = "PORT=2", "/tmp/.env" = "PORT=1" }}
+            files = {{ "/w/.env" = "PORT=1", "/w/.env.local" = "KEY=s", "/tmp/.env" = "PORT=1" }}
             links = {{ "/w/my-env" = ".env", "/w/my-key" = ".env.local" }}
             executables = ["/usr/bin/cat", "/usr/bin/git", "/usr/bin/grep"]
             repositories = [
@@ -6619,7 +6619,7 @@ fn a_committed_file_is_out_of_an_access_rule() -> Result<()> {
             then = "allow"
 
             [[rule]]
-            command = ["echo", "cd", "git add", "git commit", "git switch"]
+            command = ["echo", "cd", "git add", "git commit", "git fetch", "git switch"]
             then = "allow"
 
             [[rule]]
@@ -6664,6 +6664,7 @@ fn a_committed_file_is_out_of_an_access_rule() -> Result<()> {
             ("echo x > .git/HEAD; cat .env", Ask),
             ("echo hi > notes.txt && cat .env", Allow),
             ("git add .env && cat .env", Allow),
+            ("git fetch origin main && cat .env", Allow),
             // A search names its directory, which no commit holds.
             ("grep -rn PORT .", Ask),
             ("grep -rn PORT small", Allow),

@@ -25,8 +25,11 @@ A `check()` cannot settle it. It reads the machine before the command runs, so i
 - git tells what `HEAD` has through the lookup of ADR 16, with the git on the harness's `PATH` where
   `programs` trusts it. hellnah compares it with the file it reads itself, so no filter the
   repository sets runs. A file git converts on checkout, such as one with CRLF line endings, counts
-  as not committed.
-- git is asked only about a file the rest of the condition matches.
+  as not committed, and so does one of more than 64 KiB or that is not UTF-8.
+- The index has to hold the same, since `git diff --cached -- .env` names the file and prints what is
+  staged for it.
+- A condition is read from the left, so with `inside()` first git is asked only about files that are
+  in its lists.
 
 ## Consequences
 

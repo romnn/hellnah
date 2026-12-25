@@ -93,8 +93,8 @@ pub trait Filesystem {
         None
     }
 
-    /// Returns the text `HEAD` has for the file `name` in a git run's directory, giving up at
-    /// `deadline`: unknown unless the filesystem can tell.
+    /// Returns the text both `HEAD` and the index have for the file `name` in a git run's
+    /// directory, giving up at `deadline`: unknown unless the filesystem can tell.
     fn committed(&self, _probe: &Probe, _name: &str, _deadline: Instant) -> Option<String> {
         None
     }
@@ -219,6 +219,9 @@ impl Fixture {
 
     /// Declares a file whose contents are the ones `HEAD` of its repository has for it.
     pub(crate) fn add_committed(&mut self, path: AbsPath) {
+        self.entries.entry(path.clone()).or_insert(Entry::File {
+            executable: Truth::No,
+        });
         self.committed.insert(path);
     }
 
@@ -1129,15 +1132,18 @@ impl FsView<'_> {
         }
     }
 
-    /// Returns whether the file at a resolved path surely holds the text `HEAD` has for it in its
-    /// repository, where no step before may have changed either.
+    /// Returns whether the file at a resolved path surely holds the text `HEAD` and the index have
+    /// for it in its repository, where no step before may have changed the file or `HEAD`.
     pub(crate) fn committed(&self, probe: &Probe, path: &AbsPath) -> bool {
         let Some(text) = self.text(path) else {
             return false;
         };
         !self.changes.commits
-            && self.state_kept(probe, Reach::Nothing)
-            && self.lookups.committed(self.fs, probe, path) == Some(text)
+            && self.state_kept(probe, Reach::Tracking)
+            && path
+                .file_name()
+                .and_then(|name| self.lookups.committed(self.fs, probe, name))
+                == Some(text)
     }
 
     /// Looks a program's name up in the directories of a `PATH`, relative ones from `cwd`, and

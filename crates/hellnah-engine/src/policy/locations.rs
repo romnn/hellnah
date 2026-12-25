@@ -112,7 +112,10 @@ pub(crate) fn is_committed(
     else {
         return false;
     };
-    let git = view.find_program(&Place::Unknown, directories, "git");
+    let cwd = view
+        .resolve(&context.cwd, true)
+        .map_or(Place::Unknown, Place::Exact);
+    let git = view.find_program(&cwd, directories, "git");
     let Place::Exact(program) = &git else {
         return false;
     };

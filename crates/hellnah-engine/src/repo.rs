@@ -311,7 +311,7 @@ pub(crate) struct Lookups {
     origins: RefCell<BTreeMap<Probe, Option<Arc<Vec<String>>>>>,
     /// What a checkout of a name finds, by probe and name.
     checkouts: RefCell<BTreeMap<NameQuery, Option<Arc<CheckoutState>>>>,
-    /// The text `HEAD` has for a file, by the file's directory and name.
+    /// The text both `HEAD` and the index have for a file, by the file's directory and name.
     committed: RefCell<BTreeMap<NameQuery, Option<Rc<str>>>>,
     /// The text of each file read, by its resolved path.
     texts: RefCell<BTreeMap<AbsPath, Option<Rc<str>>>>,
@@ -385,19 +385,19 @@ impl Lookups {
         answer
     }
 
-    /// Returns the text `HEAD` has for the file at a resolved path, in whose directory the probe
-    /// is, asking `fs` the first time.
+    /// Returns the text both `HEAD` and the index have for the file `name` in a probe's directory,
+    /// asking `fs` the first time.
     pub(crate) fn committed(
         &self,
         fs: &dyn Filesystem,
         probe: &Probe,
-        path: &AbsPath,
+        name: &str,
     ) -> Option<Rc<str>> {
-        let key = (probe.clone(), path.components().last()?.to_owned());
+        let key = (probe.clone(), name.to_owned());
         if let Some(answer) = self.committed.borrow().get(&key) {
             return answer.clone();
         }
-        let answer = fs.committed(probe, &key.1, self.deadline()).map(Rc::from);
+        let answer = fs.committed(probe, name, self.deadline()).map(Rc::from);
         self.committed.borrow_mut().insert(key, answer.clone());
         answer
     }
@@ -461,11 +461,16 @@ impl Lookups {
     }
 }
 
-/// Asks git for the text `HEAD` has for the file `name` in a probe's directory, and gives up at
-/// `deadline`. git prints the object as it is, so no filter the repository sets for it runs.
+/// Asks git for the text both `HEAD` and the index have for the file `name` in a probe's
+/// directory, and gives up at `deadline`. The index counts since `git diff --cached` prints it.
+/// git prints the objects as they are, so no filter the repository sets for the file runs.
 pub(crate) fn committed(probe: &Probe, name: &str, deadline: Instant) -> Option<String> {
-    let object = format!("HEAD:./{name}");
-    String::from_utf8(query(probe, &["cat-file", "blob", &object], deadline)?).ok()
+    let blob = |object: String| query(probe, &["cat-file", "blob", &object], deadline);
+    let head = blob(format!("HEAD:./{name}"))?;
+    if blob(format!(":./{name}"))? != head {
+        return None;
+    }
+    String::from_utf8(head).ok()
 }
 
 /// The settings a push reads: its defaults, remotes and groups, branches' upstreams, URL
@@ -1038,8 +1043,9 @@ mod tests {
         assert_eq!(caret, state(false, None, false));
     }
 
-    /// `HEAD` has a committed file's text whatever the working tree or the index holds, from the
-    /// file's own directory, and git runs no filter to tell it.
+    /// `HEAD` and the index have a committed file's text whatever the working tree holds, from the
+    /// file's own directory, and git runs no filter to tell it. A change that is only staged gives
+    /// no answer.
     #[test]
     fn reads_what_head_has_for_a_file() {
         let Some(git) = installed_git() else {
@@ -1086,8 +1092,10 @@ mod tests {
             super::committed(&at(&root), ".env", Instant::now()),
         ];
         let ran = root.join("ran").exists();
+        assert!(git_in(&["add", ".env"]));
+        let staged = head("", ".env");
         std::fs::remove_dir_all(&root).ok();
-        assert_eq!(unborn, None);
+        assert_eq!((unborn, staged), (None, None));
         let some = |text: &str| Some(text.to_owned());
         assert_eq!(
             answers,

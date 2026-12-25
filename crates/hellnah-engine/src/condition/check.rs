@@ -565,7 +565,7 @@ fn check_glob(text: &str) -> Result<(), String> {
         .ok_or_else(|| format!("{text:?} is no glob hellnah can read"))
 }
 
-/// Checks that `inside()` or `outside()` takes a location hellnah knows itself.
+/// Refuses a location hellnah knows itself that `inside()` or `outside()` cannot take.
 fn check_location(predicate: Predicate, name: &str) -> Result<(), &'static str> {
     if name == names::WRITABLE {
         Err(
