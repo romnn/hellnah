@@ -480,6 +480,9 @@ impl State {
                     joined.vars.insert(name, Value::Unknown);
                 }
             }
+            if joined.parameters != state.parameters {
+                joined.parameters = Parameters::unknown();
+            }
             joined.clobbered |= state.clobbered;
             joined.others_unknown |= state.others_unknown;
             joined.exported.extend(state.exported.iter().cloned());

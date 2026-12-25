@@ -39,7 +39,7 @@ const ZSH: &str = "\
 /// Builtins that change nothing the walk tracks and run no code, so their models give their
 /// effects as for a program.
 const PLAIN: &str = "\
-    : [ test true false echo printf print pwd exit bye logout shift times type which whence \
+    : [ test true false echo printf print pwd exit bye logout times type which whence \
     where ulimit unlimit limit umask kill jobs disown suspend fg bg dirs history log ttyctl \
     echotc echoti rehash help caller bind complete compopt";
 
