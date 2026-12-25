@@ -5257,6 +5257,57 @@ fn words_are_read_within_the_bound() -> Result<()> {
     )
 }
 
+/// A command's assignments are set from left to right, each seeing the ones before it, while its
+/// words and redirections see none of them (#406).
+#[gtest]
+fn assignments_see_the_ones_before_them() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+        plain_variables = ["D", "F"]
+
+        [fixture]
+        paths = ["/w/src/a.txt", "/w/keys/a.txt"]
+        executables = ["/usr/bin/cat"]
+
+        [let]
+        keys = ["/w/keys/**"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = ["read", "write"]
+        when = "inside(keys)"
+        then = "ask"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("D=src F=$D/a.txt; cat $F", Allow),
+            ("D=keys F=$D/a.txt; cat $F", Ask),
+            ("D=src; D=keys F=$D/a.txt; cat $F", Ask),
+            ("D=keys; D=src F=$D/a.txt; cat $F", Allow),
+            ("D=sr D+=c F=$D/a.txt; cat $F", Allow),
+            ("D=keys F=$(cat $D/a.txt); cat src/a.txt", Ask),
+            // The command's own words and redirections see the values from before it.
+            ("D=src; D=keys cat $D/a.txt", Allow),
+            ("D=keys; D=src cat $D/a.txt", Ask),
+            ("D=keys; D=src cat src/a.txt > $D/b.txt", Ask),
+            // Only the command gets them: the shell keeps its own.
+            ("D=src; D=keys cat src/a.txt; cat $D/a.txt", Allow),
+            ("D=keys; D=src cat src/a.txt; cat $D/a.txt", Ask),
+            // A variable a later expansion sets is no longer the shell's old one.
+            (
+                "D=src; D= F=${D:=keys} cat src/a.txt; cat $D/a.txt",
+                Unknown,
+            ),
+        ],
+    )
+}
+
 /// Allow needs every execution allowed and nothing opaque; wrappers need no allow of their own.
 #[gtest]
 fn allow_needs_the_whole_call() -> Result<()> {
