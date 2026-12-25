@@ -49,14 +49,63 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
     Some(behavior)
 }
 
+/// The options of `uv run`, uv's own among them, which it also takes before `run`.
+const UV_RUN: &[Opt] = &[
+    both('w', "with", Takes::Value),
+    both('p', "python", Takes::Value),
+    long("project", Takes::Value),
+    long("directory", Takes::Value),
+    long("frozen", Takes::Nothing),
+    long("locked", Takes::Nothing),
+    long("no-sync", Takes::Nothing),
+    long("isolated", Takes::Nothing),
+    long("active", Takes::Nothing),
+    long("no-project", Takes::Nothing),
+    long("exact", Takes::Nothing),
+    long("no-env-file", Takes::Nothing),
+    long("extra", Takes::Value),
+    long("all-extras", Takes::Nothing),
+    long("no-dev", Takes::Nothing),
+    long("group", Takes::Value),
+    long("only-group", Takes::Value),
+    long("all-groups", Takes::Nothing),
+    long("package", Takes::Value),
+    long("all-packages", Takes::Nothing),
+    both('m', "module", Takes::Nothing),
+    both('s', "script", Takes::Nothing),
+    both('q', "quiet", Takes::Nothing),
+    both('v', "verbose", Takes::Nothing),
+    long("offline", Takes::Nothing),
+    long("no-progress", Takes::Nothing),
+    long("color", Takes::Value),
+    both('n', "no-cache", Takes::Nothing),
+    both('h', "help", Takes::Nothing),
+];
+
 /// Returns the behavior of `uv`, which may build and run project code of its own before the
 /// command it runs, so it is no plain wrapper.
 pub(super) fn uv(args: &[Arg], stdin: &Stream) -> Behavior {
-    // The model reads only `uv run`, though it owns every other form too.
-    if args.first().and_then(Arg::literal) == Some("run") {
-        uv_run(args.get(1..).unwrap_or_default(), stdin)
-    } else {
+    let run = wrapper_options(args, UV_RUN)
+        .and_then(|parsed| parsed.operands_at.first().copied())
+        .filter(|&at| args.get(at).and_then(Arg::literal) == Some("run"));
+    if let Some(at) = run {
+        let mut words = args.to_vec();
+        words.remove(at);
+        return uv_run(&words, stdin);
+    }
+    let names_none = match args {
+        // An option alone, such as `--version`, only prints.
+        [] | [Arg::Literal(_)] => true,
+        // `uv tool run` runs a program, and an option the model does not read may come before
+        // `run`.
+        [first, ..] => first
+            .literal()
+            .is_some_and(|word| !word.starts_with('-') && word != "tool"),
+    };
+    if names_none {
         super::unread(args)
+    } else {
+        opaque(args, "uv may run a command the model does not place")
     }
 }
 
@@ -136,38 +185,7 @@ fn run(command: Vec<Arg>, stdin: &Stream) -> Behavior {
 /// opaque, and a download is code the command makes.
 /// Unlike the other wrappers it is a run of its own, which an allow must cover.
 fn uv_run(args: &[Arg], stdin: &Stream) -> Behavior {
-    const OPTIONS: &[Opt] = &[
-        both('w', "with", Takes::Value),
-        both('p', "python", Takes::Value),
-        long("project", Takes::Value),
-        long("directory", Takes::Value),
-        long("frozen", Takes::Nothing),
-        long("locked", Takes::Nothing),
-        long("no-sync", Takes::Nothing),
-        long("isolated", Takes::Nothing),
-        long("active", Takes::Nothing),
-        long("no-project", Takes::Nothing),
-        long("exact", Takes::Nothing),
-        long("no-env-file", Takes::Nothing),
-        long("extra", Takes::Value),
-        long("all-extras", Takes::Nothing),
-        long("no-dev", Takes::Nothing),
-        long("group", Takes::Value),
-        long("only-group", Takes::Value),
-        long("all-groups", Takes::Nothing),
-        long("package", Takes::Value),
-        long("all-packages", Takes::Nothing),
-        both('m', "module", Takes::Nothing),
-        both('s', "script", Takes::Nothing),
-        both('q', "quiet", Takes::Nothing),
-        both('v', "verbose", Takes::Nothing),
-        long("offline", Takes::Nothing),
-        long("no-progress", Takes::Nothing),
-        long("color", Takes::Value),
-        both('n', "no-cache", Takes::Nothing),
-        both('h', "help", Takes::Nothing),
-    ];
-    let Some(parsed) = wrapper_options(args, OPTIONS) else {
+    let Some(parsed) = wrapper_options(args, UV_RUN) else {
         return opaque(args, "uv run options the model does not read");
     };
     if parsed.has("help") {
@@ -525,74 +543,113 @@ fn systemd_inhibit(args: &[Arg], stdin: &Stream) -> Behavior {
     }
 }
 
+/// perf's commands that run no command of the call's.
+const PERF_READS: &[&str] = &[
+    "--help",
+    "--version",
+    "-h",
+    "-v",
+    "annotate",
+    "archive",
+    "buildid-cache",
+    "buildid-list",
+    "config",
+    "data",
+    "diff",
+    "evlist",
+    "help",
+    "kallsyms",
+    "list",
+    "report",
+    "top",
+    "version",
+];
+
+/// The options that name a program for perf to run.
+const PERF_PROGRAMS: &[&str] = &["--objdump", "--addr2line"];
+
+/// The options of `perf stat`.
+const PERF_STAT: &[Opt] = &[
+    both('e', "event", Takes::Value),
+    both('r', "repeat", Takes::Value),
+    both('d', "detailed", Takes::Nothing),
+    both('a', "all-cpus", Takes::Nothing),
+    both('A', "no-aggr", Takes::Nothing),
+    both('x', "field-separator", Takes::Value),
+    both('o', "output", Takes::Value),
+    long("append", Takes::Nothing),
+    both('I', "interval-print", Takes::Value),
+    both('C', "cpu", Takes::Value),
+    both('p', "pid", Takes::Value),
+    both('t', "tid", Takes::Value),
+    both('B', "big-num", Takes::Nothing),
+    both('j', "json-output", Takes::Nothing),
+    both('M', "metrics", Takes::Value),
+    long("per-core", Takes::Nothing),
+    long("per-socket", Takes::Nothing),
+    long("per-thread", Takes::Nothing),
+    both('q', "quiet", Takes::Nothing),
+    both('v', "verbose", Takes::Nothing),
+    both('h', "help", Takes::Nothing),
+];
+
+/// The options of `perf record`.
+const PERF_RECORD: &[Opt] = &[
+    both('e', "event", Takes::Value),
+    long("filter", Takes::Value),
+    both('a', "all-cpus", Takes::Nothing),
+    both('C', "cpu", Takes::Value),
+    both('c', "count", Takes::Value),
+    both('F', "freq", Takes::Value),
+    both('o', "output", Takes::Value),
+    short('g', Takes::Nothing),
+    long("call-graph", Takes::Value),
+    both('b', "branch-any", Takes::Nothing),
+    both('j', "branch-filter", Takes::Value),
+    both('m', "mmap-pages", Takes::Value),
+    both('D', "delay", Takes::Value),
+    both('p', "pid", Takes::Value),
+    both('t', "tid", Takes::Value),
+    both('u', "uid", Takes::Value),
+    both('R', "raw-samples", Takes::Nothing),
+    both('s', "stat", Takes::Nothing),
+    both('d', "data", Takes::Nothing),
+    both('T', "timestamp", Takes::Nothing),
+    both('P', "period", Takes::Nothing),
+    both('i', "no-inherit", Takes::Nothing),
+    both('B', "no-buildid", Takes::Nothing),
+    both('N', "no-buildid-cache", Takes::Nothing),
+    both('k', "clockid", Takes::Value),
+    long("per-thread", Takes::Nothing),
+    long("all-kernel", Takes::Nothing),
+    long("all-user", Takes::Nothing),
+    both('q', "quiet", Takes::Nothing),
+    both('v', "verbose", Takes::Nothing),
+    both('h', "help", Takes::Nothing),
+];
+
 /// `perf stat COMMAND` and `perf record COMMAND`, which run the command and measure it, so an
 /// allow needs perf allowed too, and write what they measure to the last `-o FILE`, or for
 /// `record` to `perf.data`.
 ///
-/// perf's other commands, both of these without a command and `perf stat report` have no model,
-/// so the result is `None` for them.
+/// The commands that run nothing, both of these without a command and `perf stat report` have no
+/// model, so the result is `None` for them, unless an option names a program to run.
+/// Any other, such as `perf trace COMMAND`, is opaque.
 fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
-    const STAT: &[Opt] = &[
-        both('e', "event", Takes::Value),
-        both('r', "repeat", Takes::Value),
-        both('d', "detailed", Takes::Nothing),
-        both('a', "all-cpus", Takes::Nothing),
-        both('A', "no-aggr", Takes::Nothing),
-        both('x', "field-separator", Takes::Value),
-        both('o', "output", Takes::Value),
-        long("append", Takes::Nothing),
-        both('I', "interval-print", Takes::Value),
-        both('C', "cpu", Takes::Value),
-        both('p', "pid", Takes::Value),
-        both('t', "tid", Takes::Value),
-        both('B', "big-num", Takes::Nothing),
-        both('j', "json-output", Takes::Nothing),
-        both('M', "metrics", Takes::Value),
-        long("per-core", Takes::Nothing),
-        long("per-socket", Takes::Nothing),
-        long("per-thread", Takes::Nothing),
-        both('q', "quiet", Takes::Nothing),
-        both('v', "verbose", Takes::Nothing),
-        both('h', "help", Takes::Nothing),
-    ];
-    const RECORD: &[Opt] = &[
-        both('e', "event", Takes::Value),
-        long("filter", Takes::Value),
-        both('a', "all-cpus", Takes::Nothing),
-        both('C', "cpu", Takes::Value),
-        both('c', "count", Takes::Value),
-        both('F', "freq", Takes::Value),
-        both('o', "output", Takes::Value),
-        short('g', Takes::Nothing),
-        long("call-graph", Takes::Value),
-        both('b', "branch-any", Takes::Nothing),
-        both('j', "branch-filter", Takes::Value),
-        both('m', "mmap-pages", Takes::Value),
-        both('D', "delay", Takes::Value),
-        both('p', "pid", Takes::Value),
-        both('t', "tid", Takes::Value),
-        both('u', "uid", Takes::Value),
-        both('R', "raw-samples", Takes::Nothing),
-        both('s', "stat", Takes::Nothing),
-        both('d', "data", Takes::Nothing),
-        both('T', "timestamp", Takes::Nothing),
-        both('P', "period", Takes::Nothing),
-        both('i', "no-inherit", Takes::Nothing),
-        both('B', "no-buildid", Takes::Nothing),
-        both('N', "no-buildid-cache", Takes::Nothing),
-        both('k', "clockid", Takes::Value),
-        long("per-thread", Takes::Nothing),
-        long("all-kernel", Takes::Nothing),
-        long("all-user", Takes::Nothing),
-        both('q', "quiet", Takes::Nothing),
-        both('v', "verbose", Takes::Nothing),
-        both('h', "help", Takes::Nothing),
-    ];
     let (name, rest) = args.split_first()?;
-    let (options, default_output) = match name.literal()? {
-        "stat" => (STAT, None),
-        "record" => (RECORD, Some(literal("perf.data"))),
-        _ => return None,
+    let names_program = rest
+        .iter()
+        .any(|word| super::options::word_gives(word, PERF_PROGRAMS) != Truth::No);
+    let (options, default_output) = match name.literal() {
+        Some("stat") => (PERF_STAT, None),
+        Some("record") => (PERF_RECORD, Some(literal("perf.data"))),
+        Some(name) if PERF_READS.contains(&name) && !names_program => return None,
+        _ => {
+            return Some(opaque(
+                args,
+                "perf may run a command the model does not place",
+            ));
+        }
     };
     let Some(parsed) = wrapper_options(rest, options) else {
         return Some(opaque(args, "perf options the model does not read"));

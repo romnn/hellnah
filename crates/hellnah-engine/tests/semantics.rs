@@ -6234,11 +6234,11 @@ fn an_allow_never_covers_a_command_the_words_name() -> Result<()> {
         paths = ["/w/a"]
         executables = [
           "/usr/bin/git", "/usr/bin/perf", "/usr/bin/rg", "/usr/bin/sort", "/usr/bin/dpkg",
-          "/usr/bin/apt-cache", "/usr/bin/cat",
+          "/usr/bin/apt-cache", "/usr/bin/cat", "/usr/bin/uv",
         ]
 
         [[rule]]
-        command = ["git", "perf", "rg", "sort", "dpkg", "apt-cache"]
+        command = ["git", "perf", "rg", "sort", "dpkg", "apt-cache", "uv"]
         then = "allow"
 
         [[rule]]
@@ -6274,6 +6274,25 @@ fn an_allow_never_covers_a_command_the_words_name() -> Result<()> {
             ("perf stat -- git push -f origin main", Deny),
             ("perf record -g -- git push -f origin main", Deny),
             ("perf record --frob -- git push -f origin main", Unknown),
+            ("perf trace -- git push -f origin main", Unknown),
+            ("perf sched record -- git push -f origin main", Unknown),
+            ("perf report --objdump=./x", Unknown),
+            ("perf list", Allow),
+            (
+                "git bisect run --reset-when-found git push -f origin main",
+                Deny,
+            ),
+            (
+                "git bisect run --reset-when-found=old git diff --exit-code",
+                Allow,
+            ),
+            ("uv run --directory api git push -f origin main", Deny),
+            ("uv --directory api run git push -f origin main", Deny),
+            ("uv -q --project api run git push -f origin main", Deny),
+            ("uv --frob run git push -f origin main", Unknown),
+            ("uv tool run ruff check", Unknown),
+            ("uv pip install x", Allow),
+            ("uv --version", Allow),
             ("rg --pre ./to-text.sh --pre-glob '*.pdf' foo", Unknown),
             ("sort --compress-program=./z a", Unknown),
             ("sort --compress ./z a", Unknown),

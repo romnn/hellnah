@@ -439,14 +439,8 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
             });
             value.filter(Arg::is_one_word)
         };
-        // These print something and end git, leaving the words after them unread.
-        let terminal = matches!(name, "-v" | "--version" | "-h" | "--help")
-            || (name == "--exec-path" && attached.is_none());
-        if terminal {
-            return Behavior {
-                options: Reading::Unknown,
-                ..Behavior::nothing()
-            };
+        if let Some(printed) = prints_and_ends(name, attached.as_ref()) {
+            return printed;
         }
         if !name.starts_with('-') {
             break word.to_owned();
@@ -509,12 +503,9 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
         runs_programs = Some("git push may run a program from its command line or push submodules");
     }
     let mut behavior = place(behavior, &command, repository_paths, cwd.as_ref());
-    // A `git config` whose options its parse cannot place, such as `--blob`, may act elsewhere.
-    let elsewhere = points_elsewhere(&behavior.leading.options.items)
-        || (command == "config"
-            && config_options(rest).is_none_or(|parsed| config_elsewhere(&parsed)));
-    behavior.repository =
-        (!elsewhere && acts_on_repository(&command)).then(|| cwd.unwrap_or_else(|| literal(".")));
+    if acts_here(&command, rest, &behavior.leading.options.items) {
+        behavior.repository = Some(cwd.unwrap_or_else(|| literal(".")));
+    }
     if let Some(reason) = runs_programs {
         behavior.children.push(Child::Opaque(reason));
     }
@@ -543,6 +534,27 @@ pub(crate) fn names_calls(words: &[String]) -> bool {
         [command, _] => command == "worktree",
         _ => false,
     }
+}
+
+/// Returns what git does for an option before its subcommand that prints something and ends git,
+/// leaving the words after it unread, or `None` for any other.
+fn prints_and_ends(name: &str, attached: Option<&Arg>) -> Option<Behavior> {
+    let ends = matches!(name, "-v" | "--version" | "-h" | "--help")
+        || (name == "--exec-path" && attached.is_none());
+    ends.then(|| Behavior {
+        options: Reading::Unknown,
+        ..Behavior::nothing()
+    })
+}
+
+/// Returns whether a call acts on the repository git finds from its directory, given the options
+/// before the subcommand. A `git config` whose options its parse cannot place, such as `--blob`,
+/// may act elsewhere.
+fn acts_here(command: &str, rest: &[Arg], globals: &[Item]) -> bool {
+    acts_on_repository(command)
+        && !points_elsewhere(globals)
+        && (command != "config"
+            || config_options(rest).is_some_and(|parsed| !config_elsewhere(&parsed)))
 }
 
 /// Returns the subcommand git runs and its words: `git SUBCOMMAND --help …` runs as
@@ -1061,10 +1073,17 @@ fn bisect(args: &[Arg]) -> Behavior {
         return super::unread(args);
     };
     match subcommand.literal() {
-        Some("run") => Behavior {
-            children: vec![elsewhere(rest.to_vec())],
-            ..Behavior::nothing()
-        },
+        Some("run") => {
+            // git's own option comes before the program.
+            let program = rest.iter().skip_while(|word| {
+                word.literal()
+                    .is_some_and(|word| word.split('=').next() == Some("--reset-when-found"))
+            });
+            Behavior {
+                children: vec![elsewhere(program.cloned().collect())],
+                ..Behavior::nothing()
+            }
+        }
         Some("visualize" | "view") | None => opaque(
             args,
             "git bisect may run a command the model does not place",
