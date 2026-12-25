@@ -3,16 +3,20 @@
 //! The engine reads the filesystem only through [`Filesystem`], so policy examples and tests run
 //! against a fixture while the hook reads the real disk.
 
+mod filter;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::execution::Probe;
+use crate::execution::{Probe, Recursion};
 use crate::path::AbsPath;
 use crate::pattern::{Glob, PathPattern, PatternSearch};
 use crate::repo::{self, CheckoutState, Lookups, PushState, Repo};
 use crate::truth::Truth;
+
+pub(crate) use filter::{Filter, last_components};
 
 /// What a path names, without following a final symlink.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1210,15 +1214,17 @@ impl FsView<'_> {
     ///
     /// The patterns with no wildcard left take a walk of their own, which looks up each name it
     /// needs and so never runs out of names; the others share one walk for all of them.
-    /// A walk that follows links, `follow_links`, can reach anywhere through a symlink inside
-    /// the tree, so meeting one makes the answer unknown unless the link itself matches.
+    /// A walk that follows links, as `recursion` may, can reach anywhere through a symlink inside
+    /// the tree, so meeting one makes the answer unknown unless the link itself matches. One that
+    /// leaves names out does not find them, nor anything below them.
     pub(crate) fn subtree_matches(
         &self,
         root: &AbsPath,
         patterns: &[&PathPattern],
         fold: bool,
-        follow_links: bool,
+        recursion: &Recursion,
     ) -> Truth {
+        let follow_links = recursion.may_follow_links();
         // No pattern matches nothing, wherever the links lead.
         if patterns.is_empty() {
             return Truth::No;
@@ -1231,10 +1237,10 @@ impl FsView<'_> {
         let mut found = Truth::No;
         // The other walk finds the links, which would make this one list every directory.
         if !literal.is_empty() {
-            found = self.walk_subtree(root, literal, false);
+            found = self.walk_subtree(root, literal, false, recursion.filter());
         }
         if found != Truth::Yes && (!wild.is_empty() || follow_links) {
-            found = found.or(self.walk_subtree(root, wild, follow_links));
+            found = found.or(self.walk_subtree(root, wild, follow_links, recursion.filter()));
         }
         found
     }
@@ -1242,7 +1248,7 @@ impl FsView<'_> {
     /// Returns whether the tree below `root` holds a symlink, through which a walk that follows
     /// links may leave it.
     pub(crate) fn subtree_has_links(&self, root: &AbsPath) -> Truth {
-        self.walk_subtree(root, Vec::new(), true)
+        self.walk_subtree(root, Vec::new(), true, None)
     }
 
     /// Walks the tree below `root` once, with the part of each pattern still to match.
@@ -1256,6 +1262,7 @@ impl FsView<'_> {
         root: &AbsPath,
         searches: Vec<PatternSearch<'_>>,
         follow_links: bool,
+        filter: Option<&Filter>,
     ) -> Truth {
         // A change reaches only the paths it names, so the rest of the tree still decides.
         if self.changes.path_changed(root) {
@@ -1263,8 +1270,15 @@ impl FsView<'_> {
         }
         let mut result = Truth::No;
         let mut left = MAX_NAMES_LISTED;
-        let mut stack = vec![(root.clone(), searches)];
-        while let Some((directory, searches)) = stack.pop() {
+        let above = filter
+            .map(|filter| filter.above(self, root))
+            .unwrap_or_default();
+        let mut stack = vec![(root.clone(), searches, above)];
+        while let Some((directory, searches, above)) = stack.pop() {
+            let ignores = match filter {
+                Some(filter) => filter.enter(self, &directory, &above),
+                None => above,
+            };
             if self.listing_changed(&directory) {
                 result = Truth::Unknown;
             }
@@ -1301,7 +1315,21 @@ impl FsView<'_> {
                     continue;
                 }
                 let child = directory.child(name);
-                let Some(entry) = self.entry_of(&child) else {
+                let entry = self.entry_of(&child);
+                let left_out = |is_directory| {
+                    filter.is_some_and(|filter| {
+                        filter.leaves_out(&directory, name, is_directory, &ignores)
+                    })
+                };
+                let skipped = match entry {
+                    Some(Entry::Directory) => left_out(true),
+                    Some(_) => left_out(false),
+                    None => left_out(true) && left_out(false),
+                };
+                if skipped {
+                    continue;
+                }
+                let Some(entry) = entry else {
                     result = Truth::Unknown;
                     continue;
                 };
@@ -1312,7 +1340,7 @@ impl FsView<'_> {
                     return Truth::Yes;
                 }
                 match entry {
-                    Entry::Directory => stack.push((child, next)),
+                    Entry::Directory => stack.push((child, next, Rc::clone(&ignores))),
                     Entry::Symlink(_) if follow_links => result = Truth::Unknown,
                     Entry::Symlink(_) | Entry::Missing | Entry::Device | Entry::File { .. } => {}
                 }
@@ -1430,6 +1458,7 @@ pub(crate) enum GlobExpansion {
 #[cfg(test)]
 mod tests {
     use super::{Changes, Entry, Fixture, FsView, GlobComponent, GlobExpansion};
+    use crate::execution::Recursion;
     use crate::path::AbsPath;
     use crate::pattern::{Glob, PathPattern};
     use crate::truth::Truth;
@@ -1577,42 +1606,42 @@ mod tests {
         };
         let git = PathPattern::parse("/**/.git").unwrap();
         assert_eq!(
-            view.subtree_matches(&path("/w"), &[&git], false, false),
+            view.subtree_matches(&path("/w"), &[&git], false, &Recursion::Physical),
             Truth::Yes
         );
         assert_eq!(
-            view.subtree_matches(&path("/w/build"), &[&git], false, false),
+            view.subtree_matches(&path("/w/build"), &[&git], false, &Recursion::Physical),
             Truth::No
         );
         let ssh = PathPattern::parse("/h/.ssh/**").unwrap();
         assert_eq!(
-            view.subtree_matches(&AbsPath::root(), &[&ssh], false, false),
+            view.subtree_matches(&AbsPath::root(), &[&ssh], false, &Recursion::Physical),
             Truth::Yes
         );
         assert_eq!(
-            view.subtree_matches(&path("/w"), &[&ssh], false, false),
+            view.subtree_matches(&path("/w"), &[&ssh], false, &Recursion::Physical),
             Truth::No
         );
         // A walk that follows links can leave `/w` through its symlinks.
         assert_eq!(
-            view.subtree_matches(&path("/w"), &[&ssh], false, true),
+            view.subtree_matches(&path("/w"), &[&ssh], false, &Recursion::Following),
             Truth::Unknown
         );
         // No pattern matches nothing, even through the links in `/w`.
         assert_eq!(
-            view.subtree_matches(&path("/w"), &[], false, true),
+            view.subtree_matches(&path("/w"), &[], false, &Recursion::Following),
             Truth::No
         );
         // A path named in full is found through a walk that follows links, while one not there
         // may still be reached through a link in `/w`.
         let out = PathPattern::parse("/w/build/out.o").unwrap();
         assert_eq!(
-            view.subtree_matches(&path("/w"), &[&out], false, true),
+            view.subtree_matches(&path("/w"), &[&out], false, &Recursion::Following),
             Truth::Yes
         );
         let gone = PathPattern::parse("/w/build/gone.o").unwrap();
         assert_eq!(
-            view.subtree_matches(&path("/w"), &[&gone], false, true),
+            view.subtree_matches(&path("/w"), &[&gone], false, &Recursion::Following),
             Truth::Unknown
         );
         assert_eq!(view.subtree_has_links(&path("/w/build")), Truth::No);
@@ -1735,7 +1764,7 @@ mod tests {
         };
         let env = PathPattern::parse("/**/.env").unwrap();
         assert_eq!(
-            view.subtree_matches(&path("/big"), &[&env], true, false),
+            view.subtree_matches(&path("/big"), &[&env], true, &Recursion::Physical),
             Truth::Unknown
         );
         assert_eq!(counting.1.borrow().len(), 3, "{:?}", counting.1.borrow());
@@ -1752,7 +1781,7 @@ mod tests {
             lookups: &crate::repo::Lookups::default(),
         };
         assert_eq!(
-            view.subtree_matches(&path("/huge"), &[&env], true, false),
+            view.subtree_matches(&path("/huge"), &[&env], true, &Recursion::Physical),
             Truth::Unknown
         );
         assert_eq!(counting.1.borrow().len(), 2, "{:?}", counting.1.borrow());
@@ -1779,10 +1808,16 @@ mod tests {
         let a = PathPattern::parse("/w/a/**/.env").unwrap();
         let b = PathPattern::parse("/w/b/**/.env").unwrap();
         let root = path("/w");
-        assert_eq!(view.subtree_matches(&root, &[&a], true, false), Truth::No);
-        assert_eq!(view.subtree_matches(&root, &[&b], true, false), Truth::No);
         assert_eq!(
-            view.subtree_matches(&root, &[&a, &b], true, false),
+            view.subtree_matches(&root, &[&a], true, &Recursion::Physical),
+            Truth::No
+        );
+        assert_eq!(
+            view.subtree_matches(&root, &[&b], true, &Recursion::Physical),
+            Truth::No
+        );
+        assert_eq!(
+            view.subtree_matches(&root, &[&a, &b], true, &Recursion::Physical),
             Truth::Unknown
         );
     }
@@ -1820,7 +1855,7 @@ mod tests {
         let config = PathPattern::parse("/w/config/**/.env").unwrap();
         let vendor = PathPattern::parse("/w/vendor/**/.env").unwrap();
         assert_eq!(
-            view.subtree_matches(&path("/w"), &[&config, &vendor], true, false),
+            view.subtree_matches(&path("/w"), &[&config, &vendor], true, &Recursion::Physical),
             Truth::Yes
         );
     }
@@ -1848,25 +1883,25 @@ mod tests {
         let env = PathPattern::parse("/**/.env").unwrap();
         let root = path("/h/.config");
         assert_eq!(
-            view.subtree_matches(&root, &[&env], true, false),
+            view.subtree_matches(&root, &[&env], true, &Recursion::Physical),
             Truth::Unknown
         );
         assert_eq!(
-            view.subtree_matches(&root, &[&env, &token], true, false),
+            view.subtree_matches(&root, &[&env, &token], true, &Recursion::Physical),
             Truth::Yes
         );
         let other = PathPattern::parse("/h/.config/app/other").unwrap();
         assert_eq!(
-            view.subtree_matches(&root, &[&other], true, false),
+            view.subtree_matches(&root, &[&other], true, &Recursion::Physical),
             Truth::No
         );
         assert_eq!(
-            view.subtree_matches(&root, &[&env, &other], true, false),
+            view.subtree_matches(&root, &[&env, &other], true, &Recursion::Physical),
             Truth::Unknown
         );
         let key = PathPattern::parse("/h/.config/zcache/key").unwrap();
         assert_eq!(
-            view.subtree_matches(&root, &[&env, &key], true, false),
+            view.subtree_matches(&root, &[&env, &key], true, &Recursion::Physical),
             Truth::Yes
         );
     }

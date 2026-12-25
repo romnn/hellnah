@@ -69,6 +69,13 @@ impl Glob {
         Some(Self { tokens })
     }
 
+    /// Returns the glob that matches every name, as `*` does.
+    pub(crate) fn any() -> Self {
+        Self {
+            tokens: vec![Token::AnyRun],
+        }
+    }
+
     /// Returns a glob that matches exactly `text`, with no wildcards.
     pub(crate) fn exact(text: &str) -> Self {
         Self {

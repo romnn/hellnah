@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use googletest::prelude::*;
 use hellnah_engine::{
     AbsPath, Action, Context, CorpusFile, Decision, Dialect, Entry, FileAccess, FileUse,
-    Filesystem, Mode, Policy, PolicyFiles, Request, Truth,
+    Filesystem, Mode, Policy, PolicyFiles, Request, Truth, Verdict,
 };
 use indoc::{formatdoc, indoc};
 
@@ -1027,19 +1027,22 @@ fn plain_variables_stay_in_the_shell() -> Result<()> {
 fn searches_read_trees() -> Result<()> {
     assert_decisions(&[
         ("grep -rn TODO .", Ask),
-        // A filter may skip any file below, so none there is read for certain.
-        ("grep -rn --include='*.rs' TODO .", Unknown),
+        // A filter skips the files it names, and may skip any other.
+        ("grep -rn --include='*.rs' TODO .", Defer),
+        ("grep -rn --include='.*' TODO .", Unknown),
         ("grep -rn TODO config", Defer),
         ("grep --directories=recurse TODO .", Unknown),
         ("rg TODO config", Defer),
-        // rg skips hidden files unless an ignore file lets it search one, so it reads `.env`
-        // for certain only when told to search hidden files, and nothing narrows the search.
-        ("rg TODO", Unknown),
-        ("rg -u TODO", Unknown),
+        // rg reads `.env`, a hidden file, for certain only when told to search hidden files, and
+        // nothing narrows the search.
+        ("rg TODO", Defer),
+        ("rg -u TODO", Defer),
+        ("rg -g .env TODO", Unknown),
         ("rg --hidden TODO", Ask),
         ("rg -. TODO", Ask),
         ("rg -uu TODO", Ask),
-        ("rg --hidden -g '*.rs' TODO", Unknown),
+        ("rg --hidden -g '*.rs' TODO", Defer),
+        ("rg --hidden -g '!*.rs' TODO", Unknown),
         ("rg --search-zip TODO config", Unknown),
     ])?;
     Ok(())
@@ -1152,8 +1155,8 @@ fn a_search_finds_a_named_path_as_its_walk_would() -> Result<()> {
 }
 
 /// A search that may skip files, as a narrowed `grep -r` and an `rg` without `--hidden` do,
-/// walks the tree as a physical walk does: a tree without a secret is ruled out, one with a
-/// secret is not, and `rg -L` and a narrowed `grep -R` still walk through links.
+/// walks the tree as a physical walk does: a tree without a secret it may read is ruled out, one
+/// with such a secret is not, and `rg -L` and a narrowed `grep -R` still walk through links.
 #[gtest]
 fn narrowed_searches_walk_physically() -> Result<()> {
     let mut paths: Vec<String> = (0..150)
@@ -1192,8 +1195,10 @@ fn narrowed_searches_walk_physically() -> Result<()> {
         ("grep -rn --include='*.rs' parse_config src", Allow),
         // `-I` reads a file to tell it is binary.
         ("grep -rnI parse_config config", Ask),
-        ("rg -n parse_config config", Unknown),
-        ("grep -rn --include='*.rs' parse_config config", Unknown),
+        ("rg -n parse_config config", Allow),
+        ("rg -n -g '.env*' parse_config config", Unknown),
+        ("grep -rn --include='*.rs' parse_config config", Allow),
+        ("grep -rn --include='.env*' parse_config config", Unknown),
         ("rg -n parse_config lib", Allow),
         ("rg -nL parse_config lib", Unknown),
         ("grep -Rn --include='*.rs' parse_config lib", Unknown),
@@ -3312,6 +3317,148 @@ fn a_copy_lands_inside_only_a_directory() -> Result<()> {
                 .any(|reason| reason.text.contains("/dev/null/")),
             eq(false),
             "for {command:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A file a search's own filters surely skip is not read, and one that an option, a type or an
+/// ignore file lets back in may be (#373).
+#[gtest]
+fn the_filters_of_a_search_rule_files_out() -> Result<()> {
+    use Decision::{Allow, AskUser as Ask, LetHarnessDecide as Harness};
+    let decide = |fixture: &str, command: &str| -> Result<Verdict> {
+        let policy = Policy::parse(&formatdoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [fixture]
+            executables = ["/usr/bin/rg", "/usr/bin/grep"]
+            {fixture}
+
+            [let]
+            env_files = ["**/.env", "**/.env.*"]
+
+            [[rule]]
+            access = "read"
+            when = "inside(env_files)"
+            then = "ask"
+
+            [[rule]]
+            command = "*"
+            when = "read_only"
+            then = "allow"
+        "#})?;
+        Ok(policy.decide_example(command))
+    };
+    let plain = r#"paths = ["/w/src/lib.rs", "/w/config/.env"]"#;
+    let kept = indoc! {r#"
+        paths = ["/w/config/.env", "/w/src/lib.rs"]
+        files = { "/w/.ignore" = "!.env\n" }"#};
+    // A package's own ignore file reads its example, and only that.
+    let nested = indoc! {r#"
+        paths = ["/w/.git/", "/w/api/.env.example"]
+        files = { "/w/api/.gitignore" = ".env*\n!.env.example\n" }"#};
+    let other = indoc! {r#"
+        paths = ["/w/.git/", "/w/api/.env"]
+        files = { "/w/api/.gitignore" = ".env*\n!.env.example\n" }"#};
+    // `rg` does not enter `target`, so nothing it holds counts.
+    let ignored = indoc! {r#"
+        paths = ["/w/.git/", "/w/target/x/.env", "/w/src/lib.rs"]
+        files = { "/w/.gitignore" = "/target\n", "/w/target/x/.ignore" = "!.env\n" }"#};
+    let without_git = indoc! {r#"
+        paths = ["/w/target/x/.env", "/w/src/lib.rs"]
+        files = { "/w/.gitignore" = "/target\n", "/w/target/x/.ignore" = "!.env\n" }"#};
+    let below = indoc! {r#"
+        paths = ["/w/.git/", "/w/target/x/.env", "/w/sub/target/x/.env"]
+        files = { "/w/.gitignore" = "/target\n", "/w/sub/.ignore" = "!.env\n" }"#};
+    let let_in = indoc! {r#"
+        paths = ["/w/.git/", "/w/target/.env"]
+        files = { "/w/.gitignore" = "target/\n", "/w/.ignore" = "!target\n!.env\n" }"#};
+    let unread = indoc! {r#"
+        paths = ["/w/config/.env"]
+        files = { "/w/.ignore" = "!{.e{n,m}v,x}\n" }"#};
+    for (fixture, command, expected) in [
+        (plain, "rg -n foo src", Allow),
+        (plain, "rg -n foo", Allow),
+        (plain, "rg -n foo -g '*.rs'", Allow),
+        (plain, "rg -n foo -g '*.{rs,toml}'", Allow),
+        (plain, "rg -n foo -g '!target'", Allow),
+        (plain, "rg -n foo -g 'src/**/*.rs'", Allow),
+        (plain, "rg -n foo -t rust", Allow),
+        (plain, "rg --files", Allow),
+        (plain, "rg --hidden -n foo -g '*.rs'", Allow),
+        (plain, "rg -u -n foo", Allow),
+        (plain, "grep -rn foo --include='*.rs' .", Allow),
+        (
+            plain,
+            "grep -rn foo --include='*.rs' --include='*.toml' .",
+            Allow,
+        ),
+        (plain, "grep -rn foo --exclude='.env*' .", Allow),
+        (plain, "grep -rn foo --exclude-dir=config .", Allow),
+        (plain, "grep -rn foo --exclude-dir=config/ .", Allow),
+        (plain, "rg --hidden foo", Ask),
+        (plain, "rg -uu foo", Ask),
+        (plain, "rg foo config/.env", Ask),
+        (plain, "grep -rn foo .", Ask),
+        // Each of these may read the file.
+        (plain, "rg foo -g .env", Harness),
+        (plain, "rg foo -g '**/.e*'", Harness),
+        (plain, "rg foo -g 'config/**'", Harness),
+        (plain, "rg foo --iglob .ENV", Harness),
+        (plain, r#"rg foo -g "$x""#, Harness),
+        (plain, "rg foo -t sh", Harness),
+        (plain, "rg foo -t rust --type-add 'rust:.env'", Harness),
+        (plain, "rg foo --ignore-file x", Harness),
+        (plain, "rg -L foo", Harness),
+        (plain, "grep -rn foo --include='.env' .", Harness),
+        (plain, "grep -rn foo --exclude='*.lock' .", Harness),
+        // The last one that matches decides, and the first says what happens to the rest.
+        (
+            plain,
+            "grep -rn foo --exclude='*.lock' --include='*.rs' .",
+            Harness,
+        ),
+        (
+            plain,
+            "grep -rn foo --include='*.rs' --include='.env' --exclude='.e*' .",
+            Allow,
+        ),
+        (
+            plain,
+            "grep -rn foo --exclude='.e*' --include='.env' .",
+            Harness,
+        ),
+        (
+            plain,
+            "grep -rn foo --include='*.rs' --exclude-from=x .",
+            Harness,
+        ),
+        (kept, "rg foo", Harness),
+        (kept, "rg foo config", Harness),
+        (kept, "rg foo src", Allow),
+        (kept, "rg foo -g '*.rs'", Allow),
+        (nested, "rg foo", Harness),
+        (nested, "rg foo api", Harness),
+        (other, "rg foo", Allow),
+        (ignored, "rg foo", Allow),
+        (ignored, "rg foo target", Harness),
+        (ignored, "rg --no-ignore-vcs foo", Harness),
+        (ignored, "rg foo -g target", Allow),
+        (without_git, "rg foo", Harness),
+        (below, "rg foo", Harness),
+        (let_in, "rg foo", Harness),
+        (unread, "rg foo", Harness),
+        // An ignore file this command writes may say anything.
+        (plain, "echo '!.env' > .ignore; rg foo", Harness),
+    ] {
+        let verdict = decide(fixture, command)?;
+        expect_that!(
+            verdict.decision,
+            eq(expected),
+            "for {command:?} in {fixture}: {:?}",
+            verdict.reasons
         );
     }
     Ok(())
@@ -8686,12 +8833,14 @@ fn git_message_is_the_whole_message() -> Result<()> {
     Ok(())
 }
 
-/// A decision reads at most 1 MiB of files for published text, in reads of the cap on one file,
-/// and reads each file once however many rules and shell readings ask for it.
+/// A decision reads at most 1 MiB of files for published text, and reads each file once however
+/// many rules and shell readings ask for it.
 #[gtest]
 fn published_files_are_read_within_a_budget() -> Result<()> {
+    // Each file is as long as one may be.
+    let text = "y".repeat(64 * 1024);
     let files: Vec<String> = (1..=15)
-        .map(|index| format!(r#""/w/p{index}" = "fix: y\n""#))
+        .map(|index| format!(r#""/w/p{index}" = "{text}""#))
         .collect();
     let policy = Policy::parse(&formatdoc! {r#"
         [fixture]

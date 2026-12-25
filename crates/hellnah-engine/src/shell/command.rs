@@ -1851,7 +1851,7 @@ pub(super) fn resolve_effect(view: &FsView<'_>, cwd: &Cwd, spec: &EffectSpec) ->
     Some(Effect {
         kind: spec.kind,
         target,
-        recursion: spec.recursion,
+        recursion: spec.recursion.clone(),
         operation: spec.operation,
     })
 }

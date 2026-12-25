@@ -164,7 +164,7 @@ fn rm(args: &[Arg]) -> Behavior {
         Truth::No => Recursion::No,
     };
     let mut behavior =
-        Behavior::nothing().on_each_link(EffectKind::Delete, &switches.operands, recursion);
+        Behavior::nothing().on_each_link(EffectKind::Delete, &switches.operands, &recursion);
     // With `-f` and no switch but these, rm prompts for nothing and succeeds only where it
     // removed each path or found none, as far as the kernel reaches the path as written: a `..`
     // after a name may climb out of one that is not there.
@@ -206,7 +206,7 @@ fn cat(args: &[Arg], stdin: &Stream) -> Behavior {
     };
     Behavior {
         stdout,
-        ..Behavior::complete().on_each(EffectKind::Read, files, Recursion::No)
+        ..Behavior::complete().on_each(EffectKind::Read, files, &Recursion::No)
     }
 }
 
@@ -224,7 +224,7 @@ fn ls(args: &[Arg]) -> Behavior {
     if operands.is_empty() {
         operands.push(literal("."));
     }
-    Behavior::complete().on_each(EffectKind::List, &operands, recursion)
+    Behavior::complete().on_each(EffectKind::List, &operands, &recursion)
 }
 
 /// `cp` of files, which reads each source and writes the target.
@@ -270,16 +270,16 @@ fn cp(args: &[Arg]) -> Behavior {
         return super::asks_for_help(args);
     }
     let (sources, targets, inside) = landings(&parsed);
-    let behavior = backups(&parsed).on_each(EffectKind::Read, &sources, Recursion::No);
+    let behavior = backups(&parsed).on_each(EffectKind::Read, &sources, &Recursion::No);
     // These replace the name rather than writing through it.
     let replaces = backs_up(&parsed)
         || ["remove-destination", "link", "symbolic-link"]
             .iter()
             .any(|name| parsed.has(name));
     let behavior = if replaces {
-        behavior.on_each_link(EffectKind::Write, &targets, Recursion::No)
+        behavior.on_each_link(EffectKind::Write, &targets, &Recursion::No)
     } else {
-        behavior.on_each(EffectKind::Write, &targets, Recursion::No)
+        behavior.on_each(EffectKind::Write, &targets, &Recursion::No)
     };
     land_inside(behavior, inside)
 }
@@ -302,7 +302,7 @@ fn backups(parsed: &Parsed) -> Behavior {
     Behavior::nothing().on_each(
         EffectKind::Write,
         backs_up(parsed).then_some(&backup),
-        Recursion::No,
+        &Recursion::No,
     )
 }
 
@@ -391,8 +391,8 @@ fn mv(args: &[Arg]) -> Behavior {
     }
     let (sources, targets, inside) = landings(&parsed);
     let behavior = backups(&parsed)
-        .on_each_link(EffectKind::Delete, &sources, Recursion::Physical)
-        .on_each_link(EffectKind::Write, &targets, Recursion::Physical);
+        .on_each_link(EffectKind::Delete, &sources, &Recursion::Physical)
+        .on_each_link(EffectKind::Write, &targets, &Recursion::Physical);
     land_inside(behavior, inside)
 }
 
@@ -439,7 +439,7 @@ fn ln(args: &[Arg]) -> Behavior {
         landings(&parsed)
     };
     let mut behavior = land_inside(
-        backups(&parsed).on_each_link(EffectKind::Write, &targets, Recursion::No),
+        backups(&parsed).on_each_link(EffectKind::Write, &targets, &Recursion::No),
         inside_count,
     );
     if !parsed.has("symbolic") {
@@ -522,7 +522,7 @@ fn touch(args: &[Arg]) -> Behavior {
         return fallback(args);
     }
     Behavior::nothing()
-        .on_each(EffectKind::Read, parsed.values("reference"), Recursion::No)
+        .on_each(EffectKind::Read, parsed.values("reference"), &Recursion::No)
         .on_each_operation(EffectKind::Write, Operation::Touch, operands)
 }
 

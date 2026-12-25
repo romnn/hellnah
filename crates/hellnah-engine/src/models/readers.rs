@@ -101,7 +101,7 @@ fn reads(args: &[Arg], options: &'static [Opt]) -> Behavior {
     match reading(args, options) {
         Some(reading) if reading.informational => super::asks_for_help(args),
         Some(reading) => {
-            Behavior::complete().on_each(EffectKind::Read, &reading.files, Recursion::No)
+            Behavior::complete().on_each(EffectKind::Read, &reading.files, &Recursion::No)
         }
         None => fallback(args),
     }
@@ -294,7 +294,7 @@ fn binutils(args: &[Arg], options: &'static [Opt], default: Option<&str>) -> Beh
     {
         files.push(Arg::Literal(default.to_owned()));
     }
-    Behavior::complete().on_each(EffectKind::Read, &files, Recursion::No)
+    Behavior::complete().on_each(EffectKind::Read, &files, &Recursion::No)
 }
 
 /// Returns whether a word may start with `@`.
@@ -350,9 +350,9 @@ fn checksums(args: &[Arg], reading: Option<Reading>) -> Behavior {
     if reading.informational {
         return super::asks_for_help(args);
     }
-    let behavior = Behavior::complete().on_each(EffectKind::Read, &reading.files, Recursion::No);
+    let behavior = Behavior::complete().on_each(EffectKind::Read, &reading.files, &Recursion::No);
     if reading.flags.has("check") {
-        behavior.on_each(EffectKind::Read, [&Arg::unknown()], Recursion::No)
+        behavior.on_each(EffectKind::Read, [&Arg::unknown()], &Recursion::No)
     } else {
         behavior
     }
@@ -395,7 +395,7 @@ fn du(args: &[Arg]) -> Behavior {
     } else {
         Recursion::Physical
     };
-    Behavior::complete().on_each(EffectKind::List, &trees, recursion)
+    Behavior::complete().on_each(EffectKind::List, &trees, &recursion)
 }
 
 /// `which`, which looks programs up in `PATH` and reads a name with a `/` as a path.
@@ -408,7 +408,7 @@ fn which(args: &[Arg]) -> Behavior {
         .files
         .iter()
         .filter(|name| name.literal().is_none_or(|text| text.contains('/')));
-    Behavior::complete().on_each(EffectKind::Read, paths, Recursion::No)
+    Behavior::complete().on_each(EffectKind::Read, paths, &Recursion::No)
 }
 
 /// `awk`, which reads the files it names when its program is literal and runs, pipes,
@@ -444,7 +444,7 @@ fn awk(args: &[Arg]) -> Behavior {
     if !readable {
         return opaque_awk(args);
     }
-    Behavior::complete().on_each(EffectKind::Read, files.iter().copied(), Recursion::No)
+    Behavior::complete().on_each(EffectKind::Read, files.iter().copied(), &Recursion::No)
 }
 
 /// Returns whether an awk program may run a command, write a file or read one its operands do

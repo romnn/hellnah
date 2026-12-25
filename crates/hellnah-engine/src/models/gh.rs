@@ -199,7 +199,7 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
         }
         ["workflow", "run", ..] => {
             let (reading, files) = workflow_run(args);
-            behavior = behavior.on_each(EffectKind::Read, &files, Recursion::No);
+            behavior = behavior.on_each(EffectKind::Read, &files, &Recursion::No);
             reading
         }
         words => match (publishing(words), view_options(words)) {
@@ -354,11 +354,11 @@ fn downloads(behavior: Behavior, parsed: &Parsed) -> Behavior {
     let last = |name| parsed.values(name).last().copied().cloned();
     match last("output") {
         Some(file) if file.literal() == Some("-") => behavior,
-        Some(file) => behavior.on_each(EffectKind::Write, [&file], Recursion::No),
+        Some(file) => behavior.on_each(EffectKind::Write, [&file], &Recursion::No),
         None => behavior.on_each(
             EffectKind::Write,
             last("dir").as_slice(),
-            Recursion::Unknown,
+            &Recursion::Unknown,
         ),
     }
 }
@@ -1185,10 +1185,10 @@ fn api(args: &[Arg]) -> Behavior {
         });
     let cache = Arg::unknown();
     let mut behavior =
-        Behavior::nothing().on_each(EffectKind::Write, caches.then_some(&cache), Recursion::No);
+        Behavior::nothing().on_each(EffectKind::Write, caches.then_some(&cache), &Recursion::No);
     for input in parsed.values("input") {
         if input.literal() != Some("-") {
-            behavior = behavior.on_each(EffectKind::Read, [input], Recursion::No);
+            behavior = behavior.on_each(EffectKind::Read, [input], &Recursion::No);
         }
     }
     // A typed field `key=@path` reads the file, so one whose text is unknown may read any.
@@ -1198,7 +1198,7 @@ fn api(args: &[Arg]) -> Behavior {
             Some(Some((_, path))) => literal(path),
             None => Arg::unknown(),
         };
-        behavior = behavior.on_each(EffectKind::Read, [&path], Recursion::No);
+        behavior = behavior.on_each(EffectKind::Read, [&path], &Recursion::No);
     }
     // A request the guard cannot prove a read is a change only when it surely sends a method
     // that writes; a header or a `--jq` the guard refuses leaves it unknown.

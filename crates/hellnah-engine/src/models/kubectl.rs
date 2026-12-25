@@ -433,13 +433,13 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
             }
         }
         if let Some((kind, output)) = profile(parsed) {
-            behavior = behavior.on_each(kind, [&output], Recursion::No);
+            behavior = behavior.on_each(kind, [&output], &Recursion::No);
         }
         // The discovery cache is bookkeeping, unless the call puts it elsewhere.
         behavior = behavior.on_each(
             EffectKind::Write,
             parsed.values("cache-dir"),
-            Recursion::Physical,
+            &Recursion::Physical,
         );
     }
     // A kuberc can also give options that act locally, such as a profile's output file, on
@@ -454,8 +454,8 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
         let directory =
             certain.and_then(|parsed| parsed.values("output-directory").last().copied());
         behavior = behavior
-            .on_each(EffectKind::Write, directory, Recursion::Following)
-            .on_each(EffectKind::Write, [&Arg::unknown()], Recursion::No);
+            .on_each(EffectKind::Write, directory, &Recursion::Following)
+            .on_each(EffectKind::Write, [&Arg::unknown()], &Recursion::No);
     }
     behavior.options = reading(parsed, own.is_some() && !plugin);
     behavior
