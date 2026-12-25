@@ -33,6 +33,10 @@ use crate::request::Dialect;
 use crate::truth::Truth;
 use options::{Leading, Parsed, Reading};
 
+/// Whether the platform's own `cp` and `sed` may be BSD's: anywhere but Linux, and Windows, where
+/// they are GNU's.
+const BSD_TOOLS: bool = !cfg!(any(target_os = "linux", target_os = "windows"));
+
 /// One program invocation as a model sees it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Invocation<'a> {

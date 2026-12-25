@@ -12,13 +12,13 @@
 
 use super::files::{HELP, VERSION, gnu, informational};
 use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, Invocation, literal};
+use super::{BSD_TOOLS, Behavior, Child, Invocation, literal};
 use crate::execution::{Arg, EffectKind, Recursion};
 use crate::truth::Truth;
 
 /// Returns the behavior of `sed`, or `None` for another name.
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
-    (invocation.name == "sed").then(|| sed(invocation.args, BSD_SED))
+    (invocation.name == "sed").then(|| sed(invocation.args, BSD_TOOLS))
 }
 
 /// The options of GNU sed the model reads, where `-i` takes its suffix only attached.
@@ -36,9 +36,6 @@ const GNU: &[Opt] = &[
     HELP,
     VERSION,
 ];
-
-/// Whether the platform's sed may be BSD's: anywhere but Linux, and Windows, where sed is GNU's.
-const BSD_SED: bool = !cfg!(any(target_os = "linux", target_os = "windows"));
 
 /// The same options as BSD sed reads them, where `-i` takes the next word as its suffix. BSD
 /// sed reads no long option, and the long names only give each option the name GNU's has.

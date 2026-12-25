@@ -7,7 +7,7 @@
 //! option, or a word that may be one, leaves the argv to the fallback.
 
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Invocation, Link, climbs_after_a_name, fallback, join, literal};
+use super::{BSD_TOOLS, Behavior, Invocation, Link, climbs_after_a_name, fallback, join, literal};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::truth::Truth;
 
@@ -227,12 +227,14 @@ fn ls(args: &[Arg]) -> Behavior {
     Behavior::complete().on_each(EffectKind::List, &operands, &recursion)
 }
 
-/// `cp` of files, which reads each source and writes the target.
+/// `cp`, which reads each source and writes the target.
 ///
 /// Without the filesystem the model cannot tell whether the destination is a directory, so
 /// it writes both the destination and the name each source takes inside it; one of them is
 /// what `cp` writes, through any symlink already there.
-/// A recursive copy, or one that builds other paths, is left to the fallback.
+/// A recursive copy reads the tree below each source and writes paths below the target, which only
+/// the source knows.
+/// A copy that builds other paths, as with `--parents`, is left to the fallback.
 fn cp(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[
         long("backup", Takes::Optional),
@@ -245,6 +247,9 @@ fn cp(args: &[Arg]) -> Behavior {
         both('L', "dereference", Takes::Nothing),
         both('n', "no-clobber", Takes::Nothing),
         both('P', "no-dereference", Takes::Nothing),
+        both('R', "recursive", Takes::Nothing),
+        short('r', Takes::Nothing),
+        both('a', "archive", Takes::Nothing),
         short('p', Takes::Nothing),
         long("preserve", Takes::Optional),
         long("no-preserve", Takes::Value),
@@ -269,7 +274,35 @@ fn cp(args: &[Arg]) -> Behavior {
     if informational(&parsed) {
         return super::asks_for_help(args);
     }
+    let recursive = ["recursive", "r", "archive"]
+        .iter()
+        .any(|name| parsed.has(name));
     let (sources, targets, inside) = landings(&parsed);
+    if recursive {
+        // BSD's `cp -r` follows links, and its `-R` and `-a` do not.
+        let follows = parsed.has("dereference") || (BSD_TOOLS && parsed.has("r"));
+        let behavior = backups(&parsed);
+        let behavior = if follows {
+            behavior.on_each(EffectKind::Read, &sources, &Recursion::Following)
+        } else if parsed.has("H") {
+            behavior.on_each(EffectKind::Read, &sources, &Recursion::Physical)
+        } else {
+            behavior.on_each_link(EffectKind::Read, &sources, &Recursion::Physical)
+        };
+        // The names inside a destination are below it, and only `-t` gives nothing but names.
+        let roots = if parsed.has("target-directory") {
+            targets.len()
+        } else {
+            1
+        };
+        let trees: Vec<Arg> = targets.iter().take(roots).map(below).collect();
+        // The copy enters a target that is a link to a directory, and may write through links that
+        // the target has below it.
+        let behavior = behavior
+            .on_each_link(EffectKind::Write, &trees, &Recursion::No)
+            .on_each(EffectKind::Write, &targets, &Recursion::Unknown);
+        return land_inside(behavior, inside);
+    }
     let behavior = backups(&parsed).on_each(EffectKind::Read, &sources, &Recursion::No);
     // These replace the name rather than writing through it.
     let replaces = backs_up(&parsed)
@@ -361,6 +394,16 @@ fn landings(parsed: &Parsed) -> (Vec<Arg>, Vec<Arg>, usize) {
     }
     let count = targets.len() - 1;
     (sources, targets, count)
+}
+
+/// Returns some path at or below `target`.
+fn below(target: &Arg) -> Arg {
+    target.literal().map_or_else(
+        || target.clone(),
+        |root| Arg::Below {
+            root: root.to_owned(),
+        },
+    )
 }
 
 /// `mv`, which deletes each source and writes where it lands, with the tree below a
