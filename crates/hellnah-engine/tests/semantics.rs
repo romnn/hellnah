@@ -6539,6 +6539,7 @@ fn git_reads_keep_the_repository() -> Result<()> {
         "git for-each-ref --format='%(signature:grade)'",
         "git for-each-ref --sort=signature",
         "git rev-list --format=%G? HEAD",
+        "git shortlog --group=format:%GS",
         "git cat-file --textconv HEAD:a",
         "git cat-file --filters HEAD:a",
         "git grep -O foo",
@@ -6568,10 +6569,7 @@ fn git_reads_keep_the_repository() -> Result<()> {
                 "git push -nu origin feature; git push origin feature",
                 Defer,
             ),
-            (
-                "git push -u origin feature; git push origin feature",
-                Unknown,
-            ),
+            ("git push -u origin feature; git push origin feature", Ask),
         ],
     )
 }
@@ -6609,7 +6607,14 @@ fn git_grep_reads_the_files_it_searches() -> Result<()> {
             ("git grep foo config", Unknown),
             ("git grep foo -- '*.env'", Unknown),
             ("git grep foo -- ':/'", Unknown),
-            ("git grep -e foo -e bar src", Allow),
+            ("git grep -e foo -e bar -- src", Allow),
+            // Without a `--` before it, a word may be a revision, whose whole tree git searches.
+            ("git grep foo HEAD", Unknown),
+            ("git grep -- foo HEAD", Unknown),
+            // An exclusion only narrows the search.
+            ("git grep foo -- src ':!*.lock' ':(exclude)src/b'", Allow),
+            ("git grep foo -- ':!vendor'", Unknown),
+            ("cd src; git grep foo -- '/w/config/*'", Unknown),
         ],
     )
 }

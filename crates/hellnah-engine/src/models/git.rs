@@ -109,9 +109,15 @@ fn stash(args: &[Arg]) -> Behavior {
         Some((Arg::Literal(word), _)) if word.starts_with('-') => {
             (args, STASH_PUSH.as_slice(), true)
         }
-        // `list` and `show` hand their words to log and diff.
-        Some((Arg::Literal(word), rest)) if word == "list" => return inspect(rest, &LOG),
-        Some((Arg::Literal(word), rest)) if word == "show" => return inspect(rest, &STASH_SHOW),
+        // `list` and `show` hand their words to log and diff, whose options are not the stash's,
+        // so a rule on one of the stash's reads the raw words.
+        Some((Arg::Literal(word), rest)) if word == "list" || word == "show" => {
+            let options = if word == "list" { &LOG } else { &STASH_SHOW };
+            return Behavior {
+                options: Reading::Raw,
+                ..inspect(rest, options)
+            };
+        }
         Some((Arg::Literal(word), rest)) => {
             return Behavior {
                 options: Reading::Known(vec![git_parse(rest, stash_options(word))]),
@@ -2654,7 +2660,8 @@ static REV_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     [LOG.as_slice(), &own].concat()
 });
 
-/// The options of `git shortlog`, whose own letters come before those of `git log`.
+/// The options of `git shortlog`, whose own letters come before those of `git log`, without
+/// `--group`, whose format may verify signatures.
 static SHORTLOG: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     let own = [
         both('n', "numbered", Takes::Nothing),
@@ -2662,7 +2669,6 @@ static SHORTLOG: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         both('e', "email", Takes::Nothing),
         both('c', "committer", Takes::Nothing),
         short('w', Takes::Optional),
-        long("group", Takes::Value),
     ];
     [&own, LOG.as_slice()].concat()
 });
@@ -2813,33 +2819,48 @@ static GREP: LazyLock<Vec<Opt>> = LazyLock::new(|| {
 
 /// `git grep`, which reads tracked files below the paths it names, or below its working
 /// directory, and runs a pager only with `-O`.
+///
+/// Without a `--`, a word may name a revision, whose whole tree git then searches.
 fn grep(args: &[Arg]) -> Behavior {
     let parsed = git_parse(args, &GREP);
-    let words = parsed.operands();
-    let groups = words
+    let groups = parsed
+        .operands()
         .iter()
         .any(|word| matches!(word.literal(), Some("(" | ")")));
     if parsed.uncertain() || groups {
         return unread_unless_given(args, &["-O", "--open-files-in-pager"]);
     }
+    let (before, after) = parsed.split_operands();
     // The first operand is the pattern, unless `-e` gives one.
-    let has_pattern = !parsed.values("e").is_empty();
-    let mut paths: Vec<Arg> = words
+    let pattern = usize::from(parsed.values("e").is_empty());
+    // git drops a `--` that comes before the pattern.
+    let separated = parsed.ended_options() && before.len() >= pattern;
+    // An exclusion only narrows the search.
+    let excludes = |word: &Arg| {
+        word.literal().is_some_and(|text| {
+            [":!", ":^", ":(exclude)"]
+                .iter()
+                .any(|magic| text.starts_with(magic))
+        })
+    };
+    let mut paths: Vec<Arg> = before
         .into_iter()
-        .skip(usize::from(!has_pattern))
+        .skip(pattern)
+        .chain(after)
+        .filter(|word| !excludes(word))
         .map(|word| match pathspec(word) {
-            // A pattern matches files below the working directory, unless it climbs out of it.
+            // A pattern matches files below the working directory, unless it leads out of it.
             Arg::Unknown { .. }
                 if word
                     .literal()
-                    .is_some_and(|text| !text.starts_with(':') && !text.contains("..")) =>
+                    .is_some_and(|text| !text.starts_with([':', '/']) && !text.contains("..")) =>
             {
                 literal(".")
             }
             path => path,
         })
         .collect();
-    if paths.is_empty() {
+    if !separated || paths.is_empty() {
         paths.push(literal("."));
     }
     Behavior {
