@@ -21,7 +21,7 @@ hellnah answers for:
   `~`, symlinks, `..` and globs.
 - **G4 Named changes.** What a step's words write, delete, move or link is changed, under its
   resolved name, for the steps written after it, but for what a removal or a `mkdir` that
-  succeeded leaves (ADR 26).
+  succeeded leaves (ADR 26) and the file an edit in place leaves (ADR 36).
 - **G5 Made code.** Text the command makes and then runs is `dynamic_code`, but for the
   environment edits a model shows `eval` runs (ADR 28).
 - **G6 Models.** What a model says of a call is what the documented program does with those

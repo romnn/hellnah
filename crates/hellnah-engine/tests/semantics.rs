@@ -3752,6 +3752,90 @@ fn a_rule_names_what_git_worktree_does() -> Result<()> {
     Ok(())
 }
 
+/// `sed -i` puts a regular file in a file's place and `sort -o` opens one for output, so a later step
+/// finds a file there, of unknown content, while what was a symlink, or may be one, stays unknown
+/// (#377).
+#[gtest]
+fn an_edit_in_place_leaves_a_file() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*", "/w/tool.sh"]
+
+        [fixture]
+        paths = ["/w/notes.txt", "/w/other.txt", "/private/a"]
+        links = { "/w/view" = "/private", "/w/secret" = "/private/a", "/w/current" = "/w/other.txt" }
+        executables = [
+          "/usr/bin/cat", "/usr/bin/sed", "/usr/bin/sort", "/usr/bin/ln", "/usr/bin/cp",
+          "/w/tool.sh",
+        ]
+
+        [let]
+        private = ["/private/**"]
+
+        [[rule]]
+        access = ["read"]
+        when = 'inside(private) && by("cat")'
+        then = "ask"
+
+        [[rule]]
+        command = ["cat", "sed", "sort", "ln", "cp", "tool.sh"]
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("cat notes.txt > c.txt; cat c.txt", Decision::Allow),
+        ("sed -i s/a/b/ notes.txt", Decision::Allow),
+        ("sed -i s/a/b/ notes.txt; cat notes.txt", Decision::Allow),
+        (
+            "sed -i.bak s/a/b/ notes.txt; cat notes.txt",
+            Decision::Allow,
+        ),
+        (
+            "sort notes.txt > new.txt; sed -i s/a/b/ new.txt; cat new.txt",
+            Decision::Allow,
+        ),
+        (
+            "sort -o notes.txt notes.txt; cat notes.txt",
+            Decision::Allow,
+        ),
+        ("sort notes.txt -o new.txt; cat new.txt", Decision::Allow),
+        // The file is still where its directory leads, and `sort` writes through a symlink.
+        ("sed -i s/a/b/ view/a; cat view/a", Decision::AskUser),
+        ("sort -o secret notes.txt; cat secret", Decision::AskUser),
+        // What a symlink was, or may be, is not followed, and a backup may be the symlink.
+        (
+            "sed -i s/a/b/ current; cat current",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "sed -i.bak s/a/b/ current; cat current.bak",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "ln -sf other.txt notes.txt; sed -i s/a/b/ notes.txt; cat notes.txt",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "cp -P current notes.txt; sed -i s/a/b/ notes.txt; cat notes.txt",
+            Decision::LetHarnessDecide,
+        ),
+        // The file is still one the command changed, which `programs` does not vouch for.
+        ("./tool.sh", Decision::Allow),
+        (
+            "sed -i s/a/b/ tool.sh; ./tool.sh",
+            Decision::LetHarnessDecide,
+        ),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            verdict.decision,
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// An interpreter's code written out in the command is opaque, so nothing allows the call, but
 /// it runs in the interpreter's own process and changes only what its words name, as a script
 /// from a file does (X1), while code the command makes, and a shell's, leave every later path

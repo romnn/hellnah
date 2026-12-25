@@ -119,12 +119,12 @@ fn reading(parsed: Option<&Parsed>, bsd: bool) -> Behavior {
         .on_each(EffectKind::Read, script_files, &Recursion::No)
         .on_each(EffectKind::Read, &files, &Recursion::No);
     if parsed.has("in-place") {
-        // sed writes a new file and renames it over the old one, so a symlink is replaced.
-        behavior = behavior.on_each_link(EffectKind::Write, &files, &Recursion::No);
+        behavior = behavior.on_each_replaced(&files);
         if let Some(&suffix) = parsed.values("in-place").last()
             && suffix.literal() != Some("")
         {
             let backups: Vec<Arg> = files.iter().map(|file| backup(file, suffix)).collect();
+            // The backup is what was at the name, a symlink included.
             behavior = behavior.on_each_link(EffectKind::Write, &backups, &Recursion::No);
         }
     }
