@@ -5939,12 +5939,18 @@ fn quoted_text_nests_nothing() -> Result<()> {
         [[rule]]
         command = ["git commit", "cat"]
         then = "allow"
+
+        [[rule]]
+        command = "git commit"
+        when = 'flag("--no-verify") || git.message.matches("^WIP")'
+        then = "deny"
     "#};
     let message = "(x) ".repeat(65);
     let notes = "- see [the notes](docs/n1.md) if `it` fails for you!\n".repeat(70);
-    let commit = |after: &str| {
+    let commit = |subject: &str, after: &str| {
         formatdoc! {r#"
             git commit -m "$(cat <<'END'
+            {subject}
             {notes}END
             {after})""#}
     };
@@ -5958,12 +5964,18 @@ fn quoted_text_nests_nothing() -> Result<()> {
                 &format!(r#"git clean -fd; git commit -m "{message}""#),
                 Deny,
             ),
-            (&commit(""), Allow),
-            (&format!("git clean -fd && {}", commit("")), Deny),
+            (&commit("fix ${x} and ${{ matrix.os }}", ""), Allow),
+            (&commit(r#"fix { "a": 1 }"#, ""), Allow),
+            (&commit("WIP", ""), Deny),
+            (&format!("git clean -fd && {}", commit("fix", "")), Deny),
             (&here_document("'END'", &notes), Allow),
-            (&here_document("END", &notes.replace('`', "")), Allow),
+            (
+                &here_document("END", &format!("${{x}}\n{}", notes.replace('`', ""))),
+                Allow,
+            ),
             (&format!("bash -c '{nested}'"), Unknown),
-            (&commit(&nested), Unknown),
+            // What the deeper code prints decides the message, so the rule on it stays open.
+            (&commit("fix", &nested), Ask),
         ],
     )
 }

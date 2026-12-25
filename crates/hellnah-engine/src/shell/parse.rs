@@ -1,6 +1,6 @@
 //! Parsing shell text with brush-parser, recovering the commands before a syntax error.
 
-use brush_parser::word::{self, BraceExpressionOrText, WordPieceWithSource};
+use brush_parser::word::{self, BraceExpressionOrText, WordPiece, WordPieceWithSource};
 use brush_parser::{ParserOptions, Token, ast};
 
 use crate::request::Dialect;
@@ -84,80 +84,88 @@ fn first_command<'a>(
     None
 }
 
-/// Counts the openers in a program's tokens: every `(`, `&&` and `||`, and every word that is a
-/// keyword a compound command starts with, `{`, `[[` or `!`.
+/// Counts the openers in a program's tokens: every `(`, `&&` and `||`, every word that is a keyword
+/// a compound command starts with, `{`, `[[` or `!`, and those of a subscript a word starts with.
 ///
 /// The count is never less than how deeply parsing, walking or dropping the tree recurses. brush's
 /// grammar recurses once per compound command, which starts with one of these, and once per `!` or
-/// parenthesis in a `[[ ]]` test, where each `&&` and `||` nests the tree one level deeper. It
-/// keeps any other word and a here-document's body as text, which [`word`] and [`here_document`]
-/// bound.
-/// A closing bracket or keyword never subtracts, since a quoted one closes nothing.
+/// parenthesis in a `[[ ]]` test, where each `&&` and `||` nests the tree one level deeper. It reads
+/// any other word, and a here-document's body, only for the name of an assignment, whose subscript
+/// is arithmetic; [`word`] and [`here_document`] bound the rest.
 fn token_openers(tokens: &[Token]) -> usize {
     tokens
         .iter()
-        .filter(|token| match token {
-            Token::Word(word, _) => matches!(
-                word.as_str(),
-                "if" | "while" | "until" | "for" | "case" | "coproc" | "{" | "[[" | "!"
-            ),
+        .map(|token| match token {
+            Token::Word(word, _) => match word.as_str() {
+                "if" | "while" | "until" | "for" | "case" | "coproc" | "{" | "[[" | "!" => 1,
+                word if after_name(word).starts_with('[') => arithmetic_openers(word),
+                _ => 0,
+            },
             Token::Operator(operator, _) => {
-                operator.contains('(') || operator == "&&" || operator == "||"
+                usize::from(matches!(operator.as_str(), "(" | "&&" | "||"))
             }
         })
-        .count()
+        .sum()
 }
 
-/// Splits a word where its first expansion may open, at a `$` or backtick outside single quotes,
-/// and returns the unquoted text before it and all of the rest, which may hold quotes of its own.
-fn split_at_expansion(word: &str) -> (String, &str) {
-    let mut unquoted = String::new();
+/// Returns text without the variable's name it may start with.
+fn after_name(text: &str) -> &str {
+    text.trim_start_matches(|character: char| character.is_ascii_alphanumeric() || character == '_')
+}
+
+/// Counts every `(`, `[` and `${` in text, through which arithmetic nests.
+fn arithmetic_openers(text: &str) -> usize {
+    text.matches(['(', '[']).count() + text.matches("${").count()
+}
+
+/// Counts the openers in text whose expansions run: the [`arithmetic_openers`] from the first `$((`
+/// on, or the first `${` that holds more than a name.
+///
+/// The count is never less than how deeply brush's word grammar recurses, which is through the
+/// words in `${ }` and through arithmetic. It takes the code of a command substitution as one
+/// piece, whose end the tokenizer finds within a bound of its own, and which the walk parses apart.
+fn expansion_openers(text: &str) -> usize {
+    // brush reads no `${{`, as in `${{ matrix.os }}`.
+    let holds_more = |(index, _): &(usize, &str)| {
+        !after_name(text.get(index + 2..).unwrap_or_default()).starts_with(['}', '{'])
+    };
+    let expansion = text.match_indices("${").find(holds_more);
+    let arithmetic = text.match_indices("$((").next();
+    expansion
+        .into_iter()
+        .chain(arithmetic)
+        .map(|(index, _)| index)
+        .min()
+        .and_then(|first| text.get(first..))
+        .map_or(0, arithmetic_openers)
+}
+
+/// Returns the part of a word its expansions are in: from its first `$` or backtick outside single
+/// quotes on.
+fn from_first_expansion(word: &str) -> &str {
     let mut quote = None;
     let mut characters = word.char_indices();
     while let Some((index, character)) = characters.next() {
         match (quote, character) {
-            (None | Some('"'), '$' | '`') => {
-                return (unquoted, word.get(index..).unwrap_or_default());
-            }
+            (None | Some('"'), '$' | '`') => return word.get(index..).unwrap_or_default(),
             (None | Some('"'), '\\') => {
                 characters.next();
             }
             (None, '\'' | '"') => quote = Some(character),
-            (None, _) => unquoted.push(character),
             (Some(open), _) if open == character => quote = None,
-            (Some(_), _) => {}
+            _ => {}
         }
     }
-    (unquoted, "")
-}
-
-/// Counts the openers in text that holds expansions: from the first `${` or `$((` on, every `${`,
-/// `(` and `[`, quoted or not.
-///
-/// The count is never less than how deeply brush's word grammar recurses, which is through the
-/// words in `${ }` and through parentheses and subscripts in arithmetic. It takes the code of a
-/// command substitution as one piece, whose end the tokenizer finds within a bound of its own, and
-/// which the walk parses apart.
-fn expansion_openers(text: &str) -> usize {
-    let first = [text.find("${"), text.find("$((")]
-        .into_iter()
-        .flatten()
-        .min();
-    let nested = first
-        .and_then(|first| text.get(first..))
-        .unwrap_or_default();
-    nested.matches("${").count() + nested.matches(['(', '[']).count()
+    ""
 }
 
 /// Splits a word into its pieces, or returns `None` where brush cannot read it or it nests too
 /// deeply to.
 ///
-/// brush's word grammar recurses as its program grammar does, and the walk gives it text that no
-/// token of the program holds, such as the words brace expansion makes, so the bound is checked
-/// on the text it gets.
+/// The walk gives it text that no token of the program holds, such as the words brace expansion
+/// makes, so the bound is checked on the text it gets.
 pub(crate) fn word(text: &str, dialect: &Dialect) -> Option<Vec<WordPieceWithSource>> {
-    let (_, expansions) = split_at_expansion(text);
-    if expansion_openers(expansions) > MAX_OPENERS {
+    if expansion_openers(from_first_expansion(text)) > MAX_OPENERS {
         return None;
     }
     word::parse(text, &options(dialect)).ok()
@@ -175,14 +183,24 @@ pub(crate) fn here_document(body: &str, dialect: &Dialect) -> Option<Vec<WordPie
 /// Splits a word into its brace expressions and the text around them, or returns `None` as
 /// [`word`] does.
 pub(crate) fn braces(text: &str, dialect: &Dialect) -> Option<Vec<BraceExpressionOrText>> {
-    // Braces nest in unquoted text, and as every bracket does in an expansion.
-    let (unquoted, expansions) = split_at_expansion(text);
-    let openers = |text: &str| text.matches(['(', '{', '[']).count();
-    if openers(&unquoted) + openers(expansions) > MAX_OPENERS {
+    let pieces = word(text, dialect)?;
+    // A brace opens an expression only in unquoted text.
+    let braces: usize = pieces
+        .iter()
+        .map(|piece| match &piece.piece {
+            WordPiece::Text(text) => text.matches('{').count(),
+            _ => 0,
+        })
+        .sum();
+    let whole = || vec![BraceExpressionOrText::Text(text.to_owned())];
+    if braces == 0 {
+        return Some(whole());
+    }
+    if braces + expansion_openers(from_first_expansion(text)) > MAX_OPENERS {
         return None;
     }
-    let pieces = word::parse_brace_expansions(text, &options(dialect)).ok()?;
-    Some(pieces.unwrap_or_else(|| vec![BraceExpressionOrText::Text(text.to_owned())]))
+    let expressions = word::parse_brace_expansions(text, &options(dialect)).ok()?;
+    Some(expressions.unwrap_or_else(whole))
 }
 
 /// Returns whether code may hold a zsh numeric glob such as `<1-10>` or `<->`, quoted or not.
@@ -370,8 +388,20 @@ mod tests {
         let dialect = Dialect::Bash;
         let nested = format!("$(( {}1{} ))", "(".repeat(70), ")".repeat(70));
         let links = "[x](y)\n".repeat(70);
+        let defaults = format!("{}1{}", "${x:-".repeat(70), "}".repeat(70));
+        let message = indoc::formatdoc! {r#"
+            "$(cat <<'EOF'
+            ${{{{ matrix.os }}}} {{ "a": "${{x}}" }}
+            {links}EOF
+            )""#};
         for (word, splits) in [
             (nested.clone(), false),
+            (defaults, false),
+            (
+                format!("$(( {}1{} ))", "a[".repeat(70), "]".repeat(70)),
+                false,
+            ),
+            (message.clone(), true),
             (format!(r#""{nested}""#), false),
             (format!("'{nested}'"), true),
             (format!(r#""$['"']"{nested}"#), false),
@@ -385,22 +415,21 @@ mod tests {
                 x'{nested}"},
                 false,
             ),
-            (
-                indoc::formatdoc! {r#"
-                "$(cat <<'EOF'
-                {links}EOF
-                )""#},
-                true,
-            ),
         ] {
             assert_eq!(super::word(&word, &dialect).is_some(), splits, "{word}");
         }
         assert!(super::here_document(&format!("'{nested}'"), &dialect).is_none());
-        assert!(super::here_document(&links, &dialect).is_some());
+        assert!(super::here_document(&format!("${{VERSION}}\n{links}"), &dialect).is_some());
 
         let braces = format!("{}{}", "{a,".repeat(70), "}".repeat(70));
         assert!(super::braces(&braces, &dialect).is_none());
-        assert!(super::braces(&format!("'{braces}'"), &dialect).is_some());
+        for whole in [format!("'{braces}'"), message] {
+            let found = super::braces(&whole, &dialect);
+            assert!(
+                matches!(found.as_deref(), Some([super::BraceExpressionOrText::Text(text)]) if *text == whole),
+                "{whole}"
+            );
+        }
         let moved = indoc::formatdoc! {r#"
             $(cat <<EOF) "abc
             "
@@ -431,6 +460,14 @@ mod tests {
             // The grammar keeps a word as text, whatever it holds.
             (format!("git commit -m '{}'", "(x) ".repeat(70)), true),
             (format!(r#"echo "{}" if"#, "$(( (1) ))".repeat(70)), true),
+            // It reads the name of an assignment, whose subscript is arithmetic.
+            (format!("{}1{}=1", "a[".repeat(70), "]".repeat(70)), false),
+            (format!("echo {}", "a[".repeat(70)), false),
+            (
+                format!("a[$(( {}1{} ))]=1", "(".repeat(70), ")".repeat(70)),
+                false,
+            ),
+            ("a[1]=1 ".repeat(30), true),
             // A comment ends at its line break, a backslash before it or not, and nests nothing.
             (
                 indoc::indoc! {r"
