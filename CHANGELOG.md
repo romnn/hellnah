@@ -12,6 +12,7 @@
 - **An access rule can leave out files whose contents are committed (#390).** With `when = "inside(env_files) && outside(committed)"`, `cat .env` is out of the rule while the file holds what `HEAD` has for it, and `.env.local` stays in it.
 - **An allow no longer approves a Claude Code call that asks to leave the sandbox (#411).** With `dangerouslyDisableSandbox`, a Bash call the policy allows is left to Claude Code to decide; a deny or an ask holds.
 - **The steps after a trap on `EXIT` meet the rules (#413).** After `trap 'rm -rf "$T"' EXIT`, a `git push --force` is denied; the trap's own code still keeps the call from an allow.
+- **A long message in a here-document no longer keeps the call around it from being read (#399).** `git clean -fd && git commit -m "$(cat <<'END' …)"` is denied by a rule on `git clean`, however many links and brackets the message holds.
 - **MCP tool rules apply to a tool whose name holds `__` (#414).** `mcp__gateway__tracker__search` is `mcp:gateway/tracker__search` where Claude Code reports the server; elsewhere a deny or an ask holds for every way the name splits, and no allow does.
 - **A recursive `cp` reads its sources and writes its destination (#415).** `cp -r a ~/x` gets the answer `cp a ~/x` gets from a rule on writes, and so do `-R` and `-a`.
 - **An assignment sees the ones before it in the same command (#406).** After `D=src F=$D/a.txt`, `$F` is `src/a.txt`, where it was read with the `$D` from before the command.
