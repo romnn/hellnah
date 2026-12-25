@@ -65,7 +65,7 @@ const SKIPPED: &[(&str, usize, &str)] = &[
     ),
     (
         "force-push.toml",
-        103,
+        109,
         "the push goes to a remote `ls` names, which the stand-in cannot tell from a repository \
          here",
     ),

@@ -301,7 +301,9 @@ impl Walker<'_, '_> {
         state: &mut State,
         subshell: &ast::SubshellCommand,
     ) -> Stream {
-        let ran = self.list(&subshell.list, vec![state.clone()], &Stream::Unknown);
+        let ran = self.outside_loops(|walker| {
+            walker.list(&subshell.list, vec![state.clone()], &Stream::Unknown)
+        });
         for changes in ran.outcomes.changes() {
             state.changes.merge(changes);
         }
@@ -690,15 +692,26 @@ impl Walker<'_, '_> {
             Found::Builtin(name, args) => {
                 // Assignments before a builtin last while it runs, or after it before a special
                 // builtin in POSIX `sh`, which the walk does not follow, even of a plain variable,
-                // which a builtin may read, as `printf -v 'a[i=VAR]'` does.
-                if !assignments.is_empty() {
+                // which a builtin may read, as `printf -v 'a[i=VAR]'` does. `IFS` only decides how
+                // `read` splits what it reads, which the walk does not know anyway.
+                let only_splits =
+                    name == "read" && assignments.iter().all(|(name, _)| name == "IFS");
+                if !assignments.is_empty() && !only_splits {
                     return self.stop(state, "assignments before a builtin");
                 }
                 if let Some(ran) = self.builtin(state.clone(), name, args, stdin) {
                     return ran;
                 }
                 // A builtin that changes nothing the walk tracks, whose model gives its effects.
-                (self.run_program(state, name, args, true, &[], stdin), false)
+                let (mut outcomes, stdout) = self
+                    .run_program(state, name, args, true, &[], stdin)
+                    .outcomes();
+                match name {
+                    ":" | "true" => outcomes.fail.clear(),
+                    "false" => outcomes.ok.clear(),
+                    _ => {}
+                }
+                return Ran { outcomes, stdout };
             }
             Found::Program {
                 name,
@@ -900,17 +913,17 @@ impl Walker<'_, '_> {
         self.depth += 1;
         let saved_source = std::mem::replace(&mut self.source, source);
         let ast::FunctionBody(body, redirects) = &definition.body;
-        let outcomes = match redirects {
+        let outcomes = self.outside_loops(|walker| match redirects {
             Some(redirects) => {
                 let redirected =
-                    self.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
+                    walker.redirects(&mut state, &redirects.0.iter().collect::<Vec<_>>());
                 let input = redirected.stdin.clone().unwrap_or_else(|| stdin.clone());
-                let (entry, failed) = self.apply_redirects(&state, &redirected);
-                let outcomes = self.compound(body, vec![entry], &input);
-                self.after_redirects(outcomes, failed)
+                let (entry, failed) = walker.apply_redirects(&state, &redirected);
+                let outcomes = walker.compound(body, vec![entry], &input);
+                walker.after_redirects(outcomes, failed)
             }
-            None => self.compound(body, vec![state], stdin),
-        };
+            None => walker.compound(body, vec![state], stdin),
+        });
         self.source = saved_source;
         self.depth -= 1;
         // Locals and temporary assignments end with the call.
@@ -936,7 +949,7 @@ impl Walker<'_, '_> {
                 ok: outcomes.ok.into_iter().map(restore).collect(),
                 fail: outcomes.fail.into_iter().map(restore).collect(),
                 unknown: outcomes.unknown.into_iter().map(restore).collect(),
-                ended: outcomes.ended,
+                ..outcomes
             },
             stdout: Stream::Unknown,
         }

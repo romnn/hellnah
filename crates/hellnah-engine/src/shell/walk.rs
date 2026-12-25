@@ -4,15 +4,14 @@
 //! It forks wherever the shell can go two ways, merges paths that reach a point with equal
 //! states, and hands every execution to the evaluator as it meets it.
 //! A path ends where the shell does, after `exec` or `exit`, and where the walk meets a step it
-//! cannot follow, such as `eval` of unknown code or a loop over values it does not know, which
-//! is opaque.
+//! cannot follow, such as `eval` of unknown code, which is opaque.
 
 use std::rc::Rc;
 
 use brush_parser::ast;
 
 use super::parse;
-use super::state::{Function, Outcomes, State, Value, dedup, merge_changes};
+use super::state::{Function, Jump, Outcomes, State, Value, dedup, merge_changes};
 use super::words::Mode;
 use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
 use crate::fs::{Filesystem, FsView};
@@ -32,7 +31,11 @@ const MAX_STEPS: u32 = 4000;
 pub(super) const MAX_DEPTH: u32 = 64;
 /// How many distinct states one point of the walk may hold.
 const MAX_STATES: usize = 32;
-/// How many values a `for` loop may walk through, one iteration each.
+/// How many distinct states one loop may start an iteration in, few enough that the ones it leaves
+/// in fit the point after it.
+const MAX_STARTS: usize = 8;
+/// How many values a `for` loop may walk through, one iteration each, before the walk takes them
+/// as unknown.
 const MAX_ITERATIONS: usize = 32;
 
 /// What running a stretch of code produced.
@@ -78,6 +81,8 @@ pub(crate) struct Walker<'run, 'policy> {
     /// pipeline negated with `!` or a command of an AND/OR list but the last, and in everything
     /// these run in the same shell or a subshell, functions included.
     pub(super) errexit_ignored: bool,
+    /// Whether the walk is in the body of a loop of this shell, which `break` and `continue` leave.
+    pub(super) in_loop: bool,
     exhausted: bool,
     pub(super) dialect: Dialect,
     /// The text of the code being walked, which the tree's source spans index.
@@ -105,6 +110,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             depth: 0,
             path_unknown: false,
             errexit_ignored: false,
+            in_loop: false,
             exhausted: false,
             dialect,
             source: Rc::from(""),
@@ -291,6 +297,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             ok,
             fail,
             unknown,
+            jumps,
             ended,
         } = outcomes;
         let mut limited = Outcomes {
@@ -300,6 +307,14 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         limited.ok = self.limit(ok, &mut limited);
         limited.fail = self.limit(fail, &mut limited);
         limited.unknown = self.limit(unknown, &mut limited);
+        for kind in [Jump::Break, Jump::Continue] {
+            let states = jumps.iter().filter(|(jump, _)| *jump == kind);
+            let states = states.map(|(_, state)| state.clone()).collect();
+            let states = self.limit(states, &mut limited);
+            limited
+                .jumps
+                .extend(states.into_iter().map(|state| (kind, state)));
+        }
         limited
     }
 
@@ -330,7 +345,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         let count = parsed.program.complete_commands.len();
         for (index, complete) in parsed.program.complete_commands.iter().enumerate() {
             let entry = ran.outcomes.take_returning();
-            let result = self.list(complete, entry, stdin);
+            let result = self.outside_loops(|walker| walker.list(complete, entry, stdin));
             ran.outcomes.add(result.outcomes);
             ran.stdout = if count == 1 && index == 0 {
                 result.stdout
@@ -376,7 +391,8 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 }
                 // A background job runs in a subshell and always succeeds.
                 ast::SeparatorOperator::Async => {
-                    let inner = self.and_or(and_or, entry.clone(), stdin);
+                    let inner =
+                        self.outside_loops(|walker| walker.and_or(and_or, entry.clone(), stdin));
                     let after = with_changes(entry, &inner.outcomes);
                     ran.outcomes.add(Outcomes::ok_only(after));
                     ran.stdout = Stream::Unknown;
@@ -460,7 +476,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     /// The last stage runs in the current shell under zsh, where it may end the shell, and in
     /// a subshell under dash. Under bash it runs in a subshell unless `lastpipe` is on, which
     /// the shell may inherit through `BASHOPTS`, and `sh` may be bash, so outside zsh the walk
-    /// stops where running it in the current shell would leave that shell otherwise.
+    /// goes on both from the shell as it was and as the stage leaves it.
     /// With `pipefail` any stage decides the status, so a pipeline that returns may succeed or
     /// fail.
     /// The shell ignores errexit throughout a pipeline negated with `!`.
@@ -488,36 +504,21 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         let mut current = states;
         let mut input = stdin.clone();
         for stage in earlier {
-            let ran = self.command(stage, current.clone(), &input);
+            let ran = self.outside_loops(|walker| walker.command(stage, current.clone(), &input));
             current = with_changes(current, &ran.outcomes);
             input = ran.stdout.produced();
         }
         let ran = match self.dialect {
             Dialect::Zsh => self.command(last, current, &input),
-            // `sh` may be bash, which `BASHOPTS` can put in POSIX mode with `lastpipe`. Run in
-            // the shell itself, a stage that ends ends the shell, and one that changes it
-            // changes it.
+            // `sh` may be bash, which `BASHOPTS` can put in POSIX mode with `lastpipe`.
             Dialect::Bash | Dialect::Sh | Dialect::Unmodeled(_) => {
-                let mut placement_matters = false;
-                let mut ends_shell = Outcomes::default();
+                let mut in_shell = Outcomes::default();
                 let mut ran = self.in_child(current, |walker, states| {
-                    let ran = walker.command(last, states.clone(), &input);
-                    ends_shell.add(Outcomes {
-                        ended: ran.outcomes.ended.clone(),
-                        ..Outcomes::default()
-                    });
-                    placement_matters |= ran
-                        .outcomes
-                        .returning()
-                        .any(|after| !states.iter().any(|before| before.same_shell(after)));
+                    let ran = walker.command(last, states, &input);
+                    in_shell.add(ran.outcomes.clone());
                     ran
                 });
-                if placement_matters {
-                    let returning = ran.outcomes.take_returning();
-                    let reason = "a pipeline's last stage, which the shell may run in itself";
-                    ran.outcomes.add(self.stop_all(returning, reason));
-                }
-                ran.outcomes.add(ends_shell);
+                ran.outcomes.add(in_shell);
                 ran
             }
         };
@@ -545,7 +546,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         let mut outcomes = Outcomes::default();
         let mut streams = Vec::new();
         for state in states {
-            let ran = walk(self, vec![state.clone()]);
+            let ran = self.outside_loops(|walker| walk(walker, vec![state.clone()]));
             outcomes.add(ran.outcomes.in_parent(&state));
             streams.push(ran.stdout);
         }
@@ -670,17 +671,20 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             }
             ast::CompoundCommand::Coprocess(coprocess) => {
                 let inner = self
-                    .command(&coprocess.body, states.clone(), stdin)
+                    .outside_loops(|walker| walker.command(&coprocess.body, states.clone(), stdin))
                     .outcomes;
                 Outcomes::ok_only(with_changes(states, &inner))
             }
             ast::CompoundCommand::IfClause(clause) => self.if_clause(clause, states, stdin),
             ast::CompoundCommand::CaseClause(clause) => self.case_clause(clause, states, stdin),
             ast::CompoundCommand::ForClause(clause) => self.for_clause(clause, states, stdin),
-            // The walk does not know how often these run, or with which values.
-            ast::CompoundCommand::WhileClause(_)
-            | ast::CompoundCommand::UntilClause(_)
-            | ast::CompoundCommand::ArithmeticForClause(_) => {
+            ast::CompoundCommand::WhileClause(clause) => {
+                self.conditional_loop(clause, true, states, stdin)
+            }
+            ast::CompoundCommand::UntilClause(clause) => {
+                self.conditional_loop(clause, false, states, stdin)
+            }
+            ast::CompoundCommand::ArithmeticForClause(_) => {
                 self.stop_all(states, "a loop the walk cannot follow")
             }
             ast::CompoundCommand::Arithmetic(command) => {
@@ -791,7 +795,17 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         self.limit_outcomes(result)
     }
 
-    /// Walks a `for` loop over a list of known words, one iteration per word in order.
+    /// Walks `walk` in a scope that `break` and `continue` do not leave: a child of this shell, a
+    /// function, or code the shell parses apart from the loop.
+    pub(super) fn outside_loops<T>(&mut self, walk: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = std::mem::replace(&mut self.in_loop, false);
+        let result = walk(self);
+        self.in_loop = saved;
+        result
+    }
+
+    /// Walks a `for` loop: one iteration per word in order where the words are known, and
+    /// otherwise any number of them, each with an unknown word.
     fn for_clause(
         &mut self,
         clause: &ast::ForClauseCommand,
@@ -799,49 +813,165 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         stdin: &Stream,
     ) -> Outcomes {
         let name = &clause.variable_name;
+        let assign = |states: Vec<State>, value: &Value| -> Vec<State> {
+            let set = |mut state: State| {
+                state.set_var(name, value.clone());
+                state
+            };
+            states.into_iter().map(set).collect()
+        };
         let mut result = Outcomes::default();
         for mut state in states {
-            let values = clause
-                .values
-                .as_ref()
-                .and_then(|words| self.loop_values(&mut state, words));
-            let Some(values) = values else {
-                result.add(self.stop(state, "a loop the walk cannot follow").outcomes);
+            let words = clause.values.as_ref();
+            let Some(values) = words.and_then(|words| self.loop_values(&mut state, words)) else {
+                let body = &clause.body.list;
+                result.add(self.repeat(vec![state], body, stdin, |_, states, _| {
+                    (assign(states.clone(), &Value::Unknown), states)
+                }));
                 continue;
             };
             // The loop's status is its last body's, or success when it ran no body.
             let mut current = Outcomes::ok_only(vec![state]);
             for value in values {
-                let entry: Vec<State> = current
-                    .take_returning()
-                    .into_iter()
-                    .map(|mut state| {
-                        state.set_var(name, Value::Literal(value.clone()));
-                        state
-                    })
-                    .collect();
+                let entry = assign(current.take_returning(), &value);
                 let entry = self.limit(entry, &mut current);
-                current.add(self.list(&clause.body.list, entry, stdin).outcomes);
+                let (after, left) = self.loop_body(&clause.body.list, entry, stdin);
+                current.add(after);
+                result.ok.extend(left);
             }
             result.add(current);
         }
         self.limit_outcomes(result)
     }
 
-    /// Expands a `for` loop's words into the values it walks, or `None` when they are not
-    /// known exactly or too many.
-    fn loop_values(&mut self, state: &mut State, words: &[ast::Word]) -> Option<Vec<String>> {
-        let mut values = Vec::new();
+    /// Expands a `for` loop's words, every one of them, into the values it walks, or `None` when
+    /// it is not known how many there are, or they are too many.
+    fn loop_values(&mut self, state: &mut State, words: &[ast::Word]) -> Option<Vec<Value>> {
+        let mut values = Some(Vec::new());
         for word in words {
             let alternatives = self.expand(state, &word.value, Mode::Fields);
-            let [fields] = alternatives.as_slice() else {
-                return None;
+            let fields = match alternatives.as_slice() {
+                [fields] => fields.iter().map(one_word).collect::<Option<Vec<Value>>>(),
+                _ => None,
             };
-            for field in fields {
-                values.push(field.literal()?.to_owned());
+            values = values.zip(fields).map(|(mut values, fields)| {
+                values.extend(fields);
+                values
+            });
+        }
+        values.filter(|values| values.len() <= MAX_ITERATIONS)
+    }
+
+    /// Walks a `while` loop, which goes on where its condition succeeds, or an `until` loop, where
+    /// it fails.
+    fn conditional_loop(
+        &mut self,
+        clause: &ast::WhileOrUntilClauseCommand,
+        while_true: bool,
+        states: Vec<State>,
+        stdin: &Stream,
+    ) -> Outcomes {
+        let ast::WhileOrUntilClauseCommand(condition, body, _) = clause;
+        // Each round reads on in the same input.
+        let input = later_input(stdin);
+        self.repeat(states, &body.list, stdin, |walker, states, result| {
+            let mut tested = walker.outside_loops(|walker| {
+                walker.ignoring_errexit(true, |walker| {
+                    walker.list(condition, states, &input).outcomes
+                })
+            });
+            let guessed = std::mem::take(&mut tested.unknown);
+            result.add(walker.stop_all(guessed, "a loop after a status the walk does not know"));
+            let succeeded = std::mem::take(&mut tested.ok);
+            let failed = std::mem::take(&mut tested.fail);
+            result.add(tested);
+            if while_true {
+                (succeeded, failed)
+            } else {
+                (failed, succeeded)
+            }
+        })
+    }
+
+    /// Walks a loop that runs its body any number of times: from each distinct state an iteration
+    /// may start in, once, until the body leaves no new one.
+    ///
+    /// `test` returns the states that enter the body, and the ones that leave the loop.
+    fn repeat(
+        &mut self,
+        states: Vec<State>,
+        body: &ast::CompoundList,
+        stdin: &Stream,
+        mut test: impl FnMut(&mut Self, Vec<State>, &mut Outcomes) -> (Vec<State>, Vec<State>),
+    ) -> Outcomes {
+        let mut result = Outcomes::default();
+        // A loop that ran no body succeeds.
+        let (entering, leaving) = test(self, states, &mut result);
+        result.ok.extend(leaving);
+        let (mut after, left) = self.loop_body(body, entering, stdin);
+        result.ok.extend(left);
+        let mut starting = after.take_returning();
+        result.add(after);
+        let mut started: Vec<State> = Vec::new();
+        loop {
+            dedup(&mut starting);
+            starting.retain(|state| !started.contains(state));
+            if starting.is_empty() {
+                return self.limit_outcomes(result);
+            }
+            if !self.step() || started.len() + starting.len() > MAX_STARTS {
+                result.add(self.stop_all(starting, "a loop with too many states to analyze"));
+                return self.limit_outcomes(result);
+            }
+            started.extend(starting.iter().cloned());
+            let (entering, leaving) = test(self, starting, &mut result);
+            // The status is the last body's.
+            result.add(Outcomes::both(leaving));
+            let (mut after, left) = self.loop_body(body, entering, stdin);
+            result.ok.extend(left);
+            starting = after.take_returning();
+            result.add(after);
+        }
+    }
+
+    /// Walks a loop's body once, and returns how it ended, with the states a `break` left the loop
+    /// in.
+    fn loop_body(
+        &mut self,
+        body: &ast::CompoundList,
+        states: Vec<State>,
+        stdin: &Stream,
+    ) -> (Outcomes, Vec<State>) {
+        let saved = std::mem::replace(&mut self.in_loop, true);
+        let mut outcomes = self.list(body, states, &later_input(stdin)).outcomes;
+        self.in_loop = saved;
+        let mut left = Vec::new();
+        for (jump, state) in std::mem::take(&mut outcomes.jumps) {
+            match jump {
+                Jump::Break => left.push(state),
+                Jump::Continue => outcomes.ok.push(state),
             }
         }
-        (values.len() <= MAX_ITERATIONS).then_some(values)
+        (outcomes, left)
+    }
+}
+
+/// Returns the value a word of a `for` loop's list gives its variable, or `None` where it may be
+/// any number of words.
+fn one_word(word: &Arg) -> Option<Value> {
+    match word {
+        Arg::Literal(text) => Some(Value::Literal(text.clone())),
+        Arg::Unknown { one_word: true, .. } => Some(Value::Unknown),
+        _ => None,
+    }
+}
+
+/// Returns what a loop's commands read from its input, which an earlier iteration, or its
+/// condition, may have read part of.
+fn later_input(stdin: &Stream) -> Stream {
+    match stdin {
+        Stream::Literal(_) => Stream::Unknown,
+        other => other.clone(),
     }
 }
 

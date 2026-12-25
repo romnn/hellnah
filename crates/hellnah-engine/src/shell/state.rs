@@ -308,15 +308,6 @@ impl State {
         self.errexit = false;
     }
 
-    /// Returns whether two states hold the same shell, whatever files each path changed.
-    pub(crate) fn same_shell(&self, other: &Self) -> bool {
-        let without_changes = |state: &Self| Self {
-            changes: Changes::default(),
-            ..state.clone()
-        };
-        without_changes(self) == without_changes(other)
-    }
-
     /// Returns one state that holds every given state, with whatever differs made unknown.
     ///
     /// The second value is whether function definitions differed, which a state cannot
@@ -369,7 +360,18 @@ pub(crate) struct Outcomes {
     /// Paths that returned from a child the walk stopped following, whose status is evidence
     /// for neither `&&` nor `||`.
     pub(crate) unknown: Vec<State>,
+    /// Paths a `break` or `continue` sent out of a loop's body, which run nothing more of it.
+    pub(crate) jumps: Vec<(Jump, State)>,
     pub(crate) ended: Ended,
+}
+
+/// Where a jump out of a loop's body goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Jump {
+    /// Past the loop, as `break` does.
+    Break,
+    /// To the next iteration, as `continue` does.
+    Continue,
 }
 
 /// What the paths that ended changed, merged by the status they ended the shell with, which a
@@ -464,6 +466,7 @@ impl Outcomes {
         self.ok.extend(other.ok);
         self.fail.extend(other.fail);
         self.unknown.extend(other.unknown);
+        self.jumps.extend(other.jumps);
         self.ended.add(other.ended);
     }
 
@@ -485,8 +488,11 @@ impl Outcomes {
     /// Returns the files changed on every path, which reach the processes after this shell
     /// however it ended.
     pub(crate) fn changes(&self) -> impl Iterator<Item = &Changes> {
-        let returning = self.returning().map(|state| &state.changes);
-        returning.chain(self.ended.iter())
+        let jumping = self.jumps.iter().map(|(_, state)| state);
+        self.returning()
+            .chain(jumping)
+            .map(|state| &state.changes)
+            .chain(self.ended.iter())
     }
 
     /// Returns how a child process that started from `parent` ends in the parent shell, by the
@@ -510,7 +516,7 @@ impl Outcomes {
             unknown: returns(&self.unknown, &self.ended.unknown)
                 .into_iter()
                 .collect(),
-            ended: Ended::default(),
+            ..Self::default()
         }
     }
 

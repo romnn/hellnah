@@ -5,11 +5,11 @@
 //! walk tracks, and is opaque.
 
 use super::command::{is_declaration, logical_place, physical_place};
-use super::state::{Cwd, Outcomes, State, Value};
+use super::state::{Cwd, Jump, Outcomes, State, Value};
 use super::walk::{Ran, Walker};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::models::{
-    EffectSpec, is_plain_letter, is_plain_option, is_plain_shopt_option, names_option,
+    EffectSpec, READ_ONLY, is_plain_letter, is_plain_option, is_plain_shopt_option, names_option,
 };
 use crate::path::Place;
 use crate::request::Dialect;
@@ -217,12 +217,9 @@ impl Walker<'_, '_> {
                         .outcomes
                 }
             }
-            // The walk runs every command of a loop or function to its end, so a jump out of
-            // one leaves a state the walk did not follow.
-            "break" | "continue" | "return" => {
-                self.stop(state, "a jump out of a loop or function")
-                    .outcomes
-            }
+            "break" => self.jump(state, name, args, Some(Jump::Break)),
+            "continue" => self.jump(state, name, args, Some(Jump::Continue)),
+            "return" => self.jump(state, name, args, None),
             "trap" if sets_trap(args) => {
                 let reason = "a trap runs code later, in a state the walk cannot see";
                 let mut outcomes = self.stop(state.clone(), reason).outcomes;
@@ -243,7 +240,7 @@ impl Walker<'_, '_> {
                 if adjusted == Ok(false) {
                     return None;
                 }
-                self.emit_builtin(&before, name, args, &[], Vec::new());
+                self.emit_builtin(&before, name, args, &[], adjusted_facts(name, args));
                 match adjusted {
                     Ok(_) => Outcomes::both(vec![state]),
                     Err(reason) => self.stop(state, reason).outcomes,
@@ -254,6 +251,21 @@ impl Walker<'_, '_> {
             outcomes,
             stdout: Stream::Unknown,
         })
+    }
+
+    /// Leaves the rest of the loop's body. The walk runs every command of a function to its end
+    /// and does not count loops, so any other jump leaves a state it did not follow.
+    fn jump(&mut self, state: State, name: &str, args: &[Arg], jump: Option<Jump>) -> Outcomes {
+        let Some(jump) = jump.filter(|_| self.in_loop && args.is_empty()) else {
+            return self
+                .stop(state, "a jump out of a loop or function")
+                .outcomes;
+        };
+        self.emit_builtin(&state, name, args, &[], vec![(READ_ONLY, Truth::Yes)]);
+        Outcomes {
+            jumps: vec![(jump, state)],
+            ..Outcomes::default()
+        }
     }
 
     /// Runs a builtin that only adjusts the shell's state, returning `false` for any other
@@ -563,6 +575,17 @@ fn declare(state: &mut State, name: &str, args: &[Arg]) -> Result<(), &'static s
         }
     }
     Ok(())
+}
+
+/// Returns the facts of a builtin that changes the shell: `read` into plain variables is
+/// `read_only`, as an assignment is no change a rule judges. A subscript may run code.
+fn adjusted_facts(name: &str, args: &[Arg]) -> Vec<(&'static str, Truth)> {
+    let plain = |arg: &Arg| arg.literal().is_some_and(|text| !text.contains('['));
+    if name == "read" && args.iter().all(plain) {
+        vec![(READ_ONLY, Truth::Yes)]
+    } else {
+        Vec::new()
+    }
 }
 
 /// `read` and its kin, which set the variables they name to input the engine cannot see.
