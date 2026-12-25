@@ -85,27 +85,46 @@ fn first_command<'a>(
 }
 
 /// Counts the openers in a program's tokens: every `(`, `&&` and `||`, every word that is a keyword
-/// a compound command starts with, `{`, `[[` or `!`, and those of a subscript a word starts with.
+/// a compound command starts with, `{`, `[[` or `!`, and the [`arithmetic_openers`] of a word that
+/// starts with the name of an array's element.
 ///
-/// The count is never less than how deeply parsing, walking or dropping the tree recurses. brush's
-/// grammar recurses once per compound command, which starts with one of these, and once per `!` or
-/// parenthesis in a `[[ ]]` test, where each `&&` and `||` nests the tree one level deeper. It reads
-/// any other word, and a here-document's body, only for the name of an assignment, whose subscript
-/// is arithmetic; [`word`] and [`here_document`] bound the rest.
+/// The count is never less than how deeply parsing, walking or dropping the tree recurses.
+/// brush's grammar recurses once per compound command, which starts with one of these, and once per
+/// `!` or parenthesis in a `[[ ]]` test, where each `&&` and `||` nests the tree one level deeper.
+/// It tries the words of a command as assignments, and reads the subscript in the name of one as
+/// arithmetic.
+/// The rest of a word is text to it, and so is the body of a here-document, which [`word`] and
+/// [`here_document`] bound.
 fn token_openers(tokens: &[Token]) -> usize {
-    tokens
-        .iter()
-        .map(|token| match token {
-            Token::Word(word, _) => match word.as_str() {
-                "if" | "while" | "until" | "for" | "case" | "coproc" | "{" | "[[" | "!" => 1,
-                word if after_name(word).starts_with('[') => arithmetic_openers(word),
-                _ => 0,
-            },
+    let mut count = 0;
+    // The grammar takes the token after `<<` and its delimiter as the body, whatever it holds, so
+    // a `<<` in that place starts no here-document.
+    let mut body = None;
+    for (index, token) in tokens.iter().enumerate() {
+        match token {
             Token::Operator(operator, _) => {
-                usize::from(matches!(operator.as_str(), "(" | "&&" | "||"))
+                if body != Some(index) && matches!(operator.as_str(), "<<" | "<<-") {
+                    body = Some(index + 2);
+                }
+                count += usize::from(matches!(operator.as_str(), "(" | "&&" | "||"));
             }
-        })
-        .sum()
+            Token::Word(..) if body == Some(index) => {}
+            Token::Word(word, _) => {
+                count += match word.as_str() {
+                    "if" | "while" | "until" | "for" | "case" | "coproc" | "{" | "[[" | "!" => 1,
+                    word if names_an_element(word) => arithmetic_openers(word),
+                    _ => 0,
+                };
+            }
+        }
+    }
+    count
+}
+
+/// Returns whether a word starts as the name of an array's element does: with a name and `[`.
+fn names_an_element(word: &str) -> bool {
+    let rest = after_name(word);
+    rest.starts_with('[') && rest.len() < word.len()
 }
 
 /// Returns text without the variable's name it may start with.
@@ -119,17 +138,18 @@ fn arithmetic_openers(text: &str) -> usize {
 }
 
 /// Counts the openers in text whose expansions run: the [`arithmetic_openers`] from the first `$((`
-/// on, or the first `${` that holds more than a name.
+/// on, or the first `${` that goes on after its parameter's name.
 ///
 /// The count is never less than how deeply brush's word grammar recurses, which is through the
-/// words in `${ }` and through arithmetic. It takes the code of a command substitution as one
-/// piece, whose end the tokenizer finds within a bound of its own, and which the walk parses apart.
+/// words in `${ }` and through arithmetic.
+/// It takes the code of a command substitution as one piece, whose end the tokenizer finds within a
+/// bound of its own, and which the walk parses apart.
 fn expansion_openers(text: &str) -> usize {
-    // brush reads no `${{`, as in `${{ matrix.os }}`.
-    let holds_more = |(index, _): &(usize, &str)| {
-        !after_name(text.get(index + 2..).unwrap_or_default()).starts_with(['}', '{'])
+    // brush reads `${VERSION}` as a name alone, and `${{ matrix.os }}` and `${user.name}` as text.
+    let goes_on = |(index, _): &(usize, &str)| {
+        !after_name(text.get(index + 2..).unwrap_or_default()).starts_with(['}', '{', '.'])
     };
-    let expansion = text.match_indices("${").find(holds_more);
+    let expansion = text.match_indices("${").find(goes_on);
     let arithmetic = text.match_indices("$((").next();
     expansion
         .into_iter()
@@ -268,18 +288,23 @@ mod tests {
         parse(code, &Dialect::Bash).is_some_and(|parsed| !parsed.rest_opaque)
     }
 
-    /// A here-document's body is text, so its parentheses do not count toward the bound, while
-    /// code after it, or after a `<<` that starts none, still does.
+    /// A here-document's body is text, so its brackets do not count toward the bound, however it
+    /// starts, while code after it, or after a `<<` that starts none, still does.
     #[test]
     fn bodies_do_not_nest() {
-        let body = "f(x)\n".repeat(70);
-        let note = indoc::formatdoc!(
-            "
-            cat > notes.txt <<'EOF'
-            {body}EOF
-        "
-        );
-        assert!(reads(&note));
+        let body = "f(x) [1, 2]\n".repeat(70);
+        for start in ["", "[settings]", "items[0] = 1", r#"hosts["a"] = {"#] {
+            for delimiter in ["EOF", "'EOF'"] {
+                let note = indoc::formatdoc!(
+                    "
+                    git clean -fd && cat > notes.txt <<{delimiter}
+                    {start}
+                    {body}EOF
+                "
+                );
+                assert!(reads(&note), "{note}");
+            }
+        }
         let deep = format!("{}{}", "(".repeat(70), ")".repeat(70));
         assert!(!reads(&indoc::formatdoc!(
             "
@@ -293,6 +318,10 @@ mod tests {
             echo $(( 1 << 2 ))
             {deep}"
         )));
+        // The grammar takes the second `<<` as the body of the first, so the word after `z` is one
+        // of the command, which it tries as an assignment.
+        let subscripts = "a[".repeat(70);
+        assert!(!reads(&format!("((x << y << z {subscripts} ) )")));
     }
 
     /// The commands before a syntax error on a later line are recovered, as bash runs them.
@@ -391,7 +420,7 @@ mod tests {
         let defaults = format!("{}1{}", "${x:-".repeat(70), "}".repeat(70));
         let message = indoc::formatdoc! {r#"
             "$(cat <<'EOF'
-            ${{{{ matrix.os }}}} {{ "a": "${{x}}" }}
+            ${{{{ matrix.os }}}} {{ "a": "${{x}}" }} ${{user.name}}
             {links}EOF
             )""#};
         for (word, splits) in [
@@ -419,7 +448,10 @@ mod tests {
             assert_eq!(super::word(&word, &dialect).is_some(), splits, "{word}");
         }
         assert!(super::here_document(&format!("'{nested}'"), &dialect).is_none());
-        assert!(super::here_document(&format!("${{VERSION}} {links}"), &dialect).is_some());
+        for expansion in ["${VERSION}", "${{ matrix.os }}", "${user.name}"] {
+            assert!(super::here_document(&format!("{expansion} {links}"), &dialect).is_some());
+        }
+        assert!(super::here_document(&format!("${{VERSION:-1}} {links}"), &dialect).is_none());
 
         let braces = format!("{}{}", "{a,".repeat(70), "}".repeat(70));
         assert!(super::braces(&braces, &dialect).is_none());
@@ -468,6 +500,8 @@ mod tests {
                 false,
             ),
             ("a[1]=1 ".repeat(30), true),
+            // A word that starts with a bracket names no element.
+            ("[ -f a ] || ls [a-z]*; ".repeat(30), true),
             // A comment ends at its line break, a backslash before it or not, and nests nothing.
             (
                 indoc::indoc! {r"

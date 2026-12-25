@@ -5955,6 +5955,13 @@ fn quoted_text_nests_nothing() -> Result<()> {
             {after})""#}
     };
     let nested = format!("{}git clean -fd{}", "( ".repeat(65), " )".repeat(65));
+    // Files whose first line looks like the name of an array's element, or starts with a bracket.
+    let settings = formatdoc! {"
+        [settings]
+        {notes}"};
+    let script = formatdoc! {"
+        items[0] = 1
+        {notes}"};
     assert_under(
         policy,
         &[
@@ -5964,11 +5971,19 @@ fn quoted_text_nests_nothing() -> Result<()> {
                 &format!(r#"git clean -fd; git commit -m "{message}""#),
                 Deny,
             ),
-            (&commit("fix ${x} and ${{ matrix.os }}", ""), Allow),
+            (
+                &commit("fix ${x}, ${user.name} and ${{ matrix.os }}", ""),
+                Allow,
+            ),
             (&commit(r#"fix { "a": 1 }"#, ""), Allow),
             (&commit("WIP", ""), Deny),
             (&format!("git clean -fd && {}", commit("fix", "")), Deny),
             (&here_document("'END'", &notes), Allow),
+            (&here_document("'END'", &script), Allow),
+            (
+                &format!("git clean -fd && {}", here_document("'END'", &settings)),
+                Deny,
+            ),
             (
                 &here_document("END", &format!("${{x}} {}", notes.replace('`', ""))),
                 Allow,
