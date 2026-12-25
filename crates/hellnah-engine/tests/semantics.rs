@@ -976,6 +976,53 @@ fn hidden_code_is_opaque() -> Result<()> {
     Ok(())
 }
 
+/// A trap on the shell's end runs after every other step, so they are decided as usual, while what
+/// runs after a shell that set one may find anything changed, and a trap on a signal may run
+/// between two steps (#413).
+#[gtest]
+fn a_trap_on_exit_keeps_the_steps_after_it() -> Result<()> {
+    assert_under(
+        indoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [fixture]
+            executables = ["/usr/bin/git", "/usr/bin/rm", "/usr/bin/mktemp"]
+            repositories = [
+              { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feat"] },
+            ]
+
+            [[rule]]
+            command = "git push"
+            when = "git.force"
+            then = "deny"
+
+            [[rule]]
+            command = ["git push", "git status"]
+            then = "allow"
+        "#},
+        &[
+            ("trap 'rm -rf t' EXIT; git push --force", Deny),
+            ("trap 'rm -rf t' 0; git push --force", Deny),
+            ("trap -- 'rm -rf t' EXIT; git push --force", Deny),
+            (
+                r#"T=$(mktemp -d); trap "rm -rf $T" EXIT; git push --force"#,
+                Deny,
+            ),
+            (r#"bash -c "trap 'rm -rf t' EXIT; git push --force""#, Deny),
+            ("(trap 'rm -rf t' EXIT; git push --force)", Deny),
+            // The action is opaque, so nothing allows the call.
+            ("trap 'rm -rf t' EXIT; git status", Unknown),
+            // The push is settled after the trap, and not after the shell that set it.
+            ("trap 'rm -rf t' EXIT; git push origin feat", Unknown),
+            ("(trap 'rm -rf t' EXIT); git push origin feat", Ask),
+            ("trap 'rm -rf t' EXIT INT; git push --force", Unknown),
+            ("trap 'rm -rf t' ERR; git push --force", Unknown),
+            ("trap 'rm -rf t' $signal; git push --force", Unknown),
+        ],
+    )
+}
+
 /// brush reads these differently from bash, so they are opaque rather than trusted.
 #[gtest]
 fn parser_misreads_are_opaque() -> Result<()> {

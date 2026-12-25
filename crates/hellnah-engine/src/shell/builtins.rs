@@ -225,7 +225,13 @@ impl Walker<'_, '_> {
             }
             "trap" if sets_trap(args) => {
                 let reason = "a trap runs code later, in a state the walk cannot see";
-                self.stop(state, reason).outcomes
+                let mut outcomes = self.stop(state.clone(), reason).outcomes;
+                // An action that runs when this shell ends comes after every step in it, so the
+                // shell goes on, and only what runs after the shell sees what the action changed.
+                if traps_only_exit(args) {
+                    outcomes.ok.push(state);
+                }
+                outcomes
             }
             "hash" if args.iter().any(|arg| arg.literal() != Some("-r")) => {
                 self.stop(state, "hash changes which program a name runs")
@@ -683,18 +689,36 @@ fn sets_trap(args: &[Arg]) -> bool {
     if args.iter().any(|arg| arg.literal().is_none()) {
         return true;
     }
-    let operands: Vec<&Arg> = args
-        .iter()
-        .skip_while(|arg| {
-            arg.literal()
-                .is_some_and(|text| text.starts_with('-') && text != "-")
-        })
-        .collect();
-    match operands.as_slice() {
+    match trap_operands(args) {
         [] | [_] => false,
         [Arg::Literal(action), ..] => !(action.is_empty() || action == "-"),
         [_, ..] => true,
     }
+}
+
+/// Returns whether every condition of a `trap` that sets an action is the end of the shell.
+fn traps_only_exit(args: &[Arg]) -> bool {
+    match trap_operands(args) {
+        [action, conditions @ ..] => {
+            action.is_one_word()
+                && conditions
+                    .iter()
+                    .all(|condition| matches!(condition.literal(), Some("EXIT" | "0")))
+        }
+        [] => false,
+    }
+}
+
+/// Returns the words of a `trap` after its options: an action and its conditions.
+fn trap_operands(args: &[Arg]) -> &[Arg] {
+    let options = args
+        .iter()
+        .take_while(|arg| {
+            arg.literal()
+                .is_some_and(|text| text.starts_with('-') && text != "-")
+        })
+        .count();
+    args.get(options..).unwrap_or_default()
 }
 
 #[cfg(test)]
