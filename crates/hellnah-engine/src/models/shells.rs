@@ -226,8 +226,15 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
             return opaque(args, reason, dynamic(&code));
         }
         behavior.facts.push((DYNAMIC_CODE, dynamic(&code)));
+        // Code from a pipe or standard input takes its parameters from other words.
+        let arguments = if command_mode {
+            operands.get(1..).unwrap_or_default().to_vec()
+        } else {
+            vec![Arg::unknown()]
+        };
         behavior.children.push(Child::Code {
             code,
+            arguments,
             shell: Shell::Named(dialect.clone()),
             spawn: Spawn::INHERIT,
             errexit,

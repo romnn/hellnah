@@ -5,7 +5,7 @@ use brush_parser::word;
 
 use super::misread;
 use super::parse;
-use super::state::{Cwd, Function, Outcomes, State, Value, shell_reads};
+use super::state::{Cwd, Function, Outcomes, Parameters, State, Value, shell_reads};
 use super::walk::{MAX_DEPTH, Ran, Walker, merge_streams};
 use super::words::Mode;
 use crate::execution::{
@@ -701,7 +701,9 @@ impl Walker<'_, '_> {
                 && let Some(&function) = state.functions.get(&name)
             {
                 return match function {
-                    Function::Defined(id) => self.call_function(state, id, assignments, stdin),
+                    Function::Defined(id) => {
+                        self.call_function(state, id, args, assignments, stdin)
+                    }
                     Function::Startup => {
                         self.stop(state, "a function the shell defined at its start")
                     }
@@ -816,6 +818,7 @@ impl Walker<'_, '_> {
         &mut self,
         mut state: State,
         id: usize,
+        args: &[Arg],
         assignments: &[(String, Value)],
         stdin: &Stream,
     ) -> Ran {
@@ -827,6 +830,11 @@ impl Walker<'_, '_> {
         }
         let before = state.clone();
         let outer_locals = std::mem::take(&mut state.locals);
+        state.parameters.set(args);
+        if self.dialect == Dialect::Zsh {
+            // zsh gives a function its own name as `$0`.
+            state.parameters.forget_name();
+        }
         // Assignments before a function reach the programs it runs.
         for (name, value) in assignments {
             state.set_var(name, value.clone());
@@ -848,7 +856,7 @@ impl Walker<'_, '_> {
         };
         self.source = saved_source;
         self.depth -= 1;
-        // Locals and temporary assignments end with the call.
+        // Locals, parameters and temporary assignments end with the call.
         let restore = |mut after: State| {
             let names: Vec<String> = after
                 .locals
@@ -864,6 +872,7 @@ impl Walker<'_, '_> {
                 after.restore_export(&name, &before);
             }
             after.locals.clone_from(&outer_locals);
+            after.parameters.clone_from(&before.parameters);
             after
         };
         Ran {
@@ -1525,11 +1534,13 @@ impl Walker<'_, '_> {
             }
             Child::Code {
                 code,
+                arguments,
                 shell,
                 spawn,
                 errexit,
             } => {
                 process.errexit = errexit;
+                process.parameters = Parameters::of_code(&arguments);
                 self.run_code_child(state, &process, &code, shell, &spawn);
             }
         }
@@ -1574,6 +1585,7 @@ impl Walker<'_, '_> {
             child_state.changes.clone_from(&state.changes);
             if spawn.environment_unknown {
                 child_state.clobber_vars();
+                child_state.parameters.clone_from(&process.parameters);
             } else if let Some(oldpwd) = exported_oldpwd(state) {
                 child_state.set_var("OLDPWD", oldpwd);
             }
@@ -2046,7 +2058,7 @@ fn modifier_options<'a>(modifier: &str, args: &'a [Arg]) -> Option<Modified<'a>>
 
 /// Returns every reading of a command, one alternative per item combined, or `None` beyond
 /// [`MAX_ARGVS`] readings.
-fn product<T: Clone>(items: Vec<Vec<Vec<T>>>) -> Option<Vec<Vec<T>>> {
+pub(super) fn product<T: Clone>(items: Vec<Vec<Vec<T>>>) -> Option<Vec<Vec<T>>> {
     let count = items
         .iter()
         .map(Vec::len)

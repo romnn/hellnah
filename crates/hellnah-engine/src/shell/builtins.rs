@@ -262,6 +262,14 @@ impl Walker<'_, '_> {
             name if is_declaration(name) => declare(state, name, args)?,
             "unset" => unset(state, args)?,
             "set" => self.set(state, args)?,
+            "shift" => {
+                let count = match args {
+                    [] => Some(1),
+                    [count] => count.literal().and_then(|text| text.parse().ok()),
+                    _ => None,
+                };
+                state.parameters.shift(count);
+            }
             "shopt" => shopt(state, args),
             // zsh options can change globbing and parsing in many ways, but errexit only ends
             // the shell.
@@ -457,13 +465,16 @@ impl Walker<'_, '_> {
     fn set(&self, state: &mut State, args: &[Arg]) -> Result<(), &'static str> {
         let mut index = 0;
         while let Some(arg) = args.get(index) {
-            index += 1;
             let Some(text) = arg.literal() else {
                 return Err("a set option that is not literal");
             };
-            if text == "--" || !text.starts_with(['-', '+']) {
+            let ends_options = text == "--";
+            if ends_options || !text.starts_with(['-', '+']) {
+                let words = args.get(index + usize::from(ends_options)..);
+                state.parameters.set(words.unwrap_or_default());
                 return Ok(());
             }
+            index += 1;
             let enable = text.starts_with('-');
             for letter in text.chars().skip(1) {
                 let plain = if letter == 'o' {

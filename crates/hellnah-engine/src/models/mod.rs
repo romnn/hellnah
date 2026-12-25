@@ -316,6 +316,8 @@ pub(crate) enum Child {
     /// Shell code, run by a new shell.
     Code {
         code: Stream,
+        /// The words the shell gets after `-c` code, the first of them as `$0`.
+        arguments: Vec<Arg>,
         shell: Shell,
         spawn: Spawn,
         /// Whether the shell starts with errexit on, as `-e` turns it on.
@@ -376,6 +378,7 @@ pub(crate) fn code(word: &Arg, shell: Shell, spawn: Spawn) -> Child {
         .map_or(Stream::Produced, |text| Stream::Literal(text.to_owned()));
     Child::Code {
         code,
+        arguments: Vec::new(),
         shell,
         spawn,
         errexit: false,

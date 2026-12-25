@@ -901,6 +901,7 @@ fn watch(args: &[Arg]) -> Behavior {
     let code = texts.map_or(Stream::Unknown, |texts| Stream::Literal(texts.join(" ")));
     Behavior::wrapper(vec![Child::Code {
         code,
+        arguments: Vec::new(),
         shell: Shell::Named(Dialect::Sh),
         spawn: Spawn::INHERIT,
         errexit: false,

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::execution::Arg;
 use crate::fs::Changes;
 use crate::path::Place;
 use crate::policy::PlainVariables;
@@ -109,6 +110,92 @@ pub(crate) enum Value {
     Unknown,
 }
 
+/// What `$0`, `$1` and those after it hold.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Parameters {
+    /// `$0`, the name the shell or its code runs under.
+    zero: Value,
+    /// `$1` and those after it, as far as the walk knows which word each one is.
+    known: Vec<Value>,
+    /// What every later one holds: nothing, or anything where the walk lost count.
+    rest: Value,
+}
+
+impl Parameters {
+    /// Parameters that may hold anything.
+    const fn unknown() -> Self {
+        Self {
+            zero: Value::Unknown,
+            known: Vec::new(),
+            rest: Value::Unknown,
+        }
+    }
+
+    /// Returns what `-c` code gets from the words after it, the first of them as `$0`.
+    pub(crate) fn of_code(words: &[Arg]) -> Self {
+        let mut parameters = Self::unknown();
+        match words.split_first() {
+            Some((name, arguments)) if name.is_one_word() => {
+                parameters.zero = value_of(name);
+                parameters.set(arguments);
+            }
+            // The first word may be none or several, so any word may be any parameter.
+            Some(_) => {}
+            None => parameters.set(&[]),
+        }
+        parameters
+    }
+
+    /// Makes these words `$1` and those after it, as `set --` and a function call do.
+    pub(crate) fn set(&mut self, words: &[Arg]) {
+        let single = words
+            .iter()
+            .position(|word| !word.is_one_word())
+            .unwrap_or(words.len());
+        self.known = words.iter().take(single).map(value_of).collect();
+        self.rest = if single == words.len() {
+            Value::Unset
+        } else {
+            Value::Unknown
+        };
+    }
+
+    /// Drops the first `count` parameters, or loses track of all where there may be fewer, since
+    /// bash then drops none and dash stops.
+    pub(crate) fn shift(&mut self, count: Option<usize>) {
+        match count {
+            Some(count) if count <= self.known.len() => {
+                self.known.drain(..count);
+            }
+            Some(_) | None => self.set(&[Arg::unknown()]),
+        }
+    }
+
+    /// Makes `$0` unknown.
+    pub(crate) fn forget_name(&mut self) {
+        self.zero = Value::Unknown;
+    }
+
+    /// Returns `$0` for 0, `$1` for 1, and so on.
+    pub(crate) fn get(&self, position: usize) -> &Value {
+        match position.checked_sub(1) {
+            None => &self.zero,
+            Some(index) => self.known.get(index).unwrap_or(&self.rest),
+        }
+    }
+
+    /// Returns `$1` and all after it, or `None` when the walk does not know how many there are.
+    pub(crate) fn all(&self) -> Option<&[Value]> {
+        (self.rest == Value::Unset).then_some(&self.known)
+    }
+}
+
+/// Returns the value one word gives a parameter.
+fn value_of(word: &Arg) -> Value {
+    word.literal()
+        .map_or(Value::Unknown, |text| Value::Literal(text.to_owned()))
+}
+
 /// A shell's working directory, as it names it and as the kernel holds it.
 ///
 /// They differ after a `cd` through a symlink: `$PWD` keeps the link, while a relative path
@@ -138,6 +225,7 @@ impl Cwd {
 pub(crate) struct State {
     pub(crate) cwd: Cwd,
     vars: BTreeMap<String, Value>,
+    pub(crate) parameters: Parameters,
     /// Whether code the engine could not analyze ran in this shell, so any variable not in
     /// `vars` may hold anything.
     clobbered: bool,
@@ -171,6 +259,7 @@ impl State {
         Self {
             cwd,
             vars: BTreeMap::new(),
+            parameters: Parameters::unknown(),
             clobbered: false,
             exported: BTreeSet::new(),
             unexported: BTreeSet::new(),
@@ -236,9 +325,10 @@ impl State {
         self.vars.remove(name);
     }
 
-    /// Makes every variable unknown.
+    /// Makes every variable and parameter unknown.
     pub(crate) fn clobber_vars(&mut self) {
         self.vars.clear();
+        self.parameters = Parameters::unknown();
         self.clobbered = true;
     }
 

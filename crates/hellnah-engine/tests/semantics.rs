@@ -990,6 +990,68 @@ fn parser_misreads_are_opaque() -> Result<()> {
     Ok(())
 }
 
+/// A function and `-c` code know the words they are given as `$1` and `$@`, and a function's
+/// caller keeps its own (#412).
+#[gtest]
+fn code_knows_the_words_it_is_given() -> Result<()> {
+    assert_under(
+        indoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [let]
+            secrets = ["**/.env"]
+
+            [fixture]
+            executables = ["/usr/bin/rm", "/usr/bin/cat", "/usr/bin/bash"]
+
+            [[rule]]
+            command = ["rm", "cat", "bash", "set", "shift"]
+            then = "allow"
+
+            [[rule]]
+            access = ["read", "delete"]
+            when = "inside(secrets)"
+            then = "deny"
+        "#},
+        &[
+            (r#"view() { cat "$1"; }; view .env"#, Deny),
+            (r#"view() { cat "$1"; }; view a"#, Allow),
+            (r#"view() { cat "$1"; }; view .env "$x""#, Deny),
+            (r#"view() { cat "$2"; }; view $x .env"#, Unknown),
+            (r#"view() { cat "$2"; }; view "$x" .env"#, Deny),
+            (r#"view() { cat "$@"; }; view a .env"#, Deny),
+            (r#"view() { cat $@; }; view "a .env""#, Deny),
+            (r#"view() { cat "$@"; }; view a "b .env""#, Allow),
+            (r#"view() { cat "$@"; }; view a "$x""#, Unknown),
+            (r#"view() { cat "${1:-.env}"; }; view"#, Deny),
+            (r#"view() { cat "$*"; }; view .env"#, Unknown),
+            (
+                r#"view() { for f in "$@"; do cat "$f"; done; }; view a .env"#,
+                Deny,
+            ),
+            (r#"view() { shift; cat "$1"; }; view a .env"#, Deny),
+            (r#"view() { shift 2; cat "$1"; }; view .env b c"#, Allow),
+            (r#"view() { shift "$n"; cat "$1"; }; view a b"#, Unknown),
+            (r#"view() { shift 3; cat "$1"; }; view a b"#, Unknown),
+            (r#"bash -c 'rm -rf "$1"' _ .env"#, Deny),
+            (r#"bash -c 'rm -rf "$1"' _ a"#, Allow),
+            (r#"bash -c 'cat "$0"' .env"#, Deny),
+            (r#"bash -c 'cat "$0"'"#, Unknown),
+            (r#"bash -c 'cat "$1"' $x .env"#, Unknown),
+            (r#"set -- a .env; cat "$2""#, Deny),
+            (r#"set -e a; cat "$1""#, Allow),
+            (r#"set -- a; view() { cat "$1"; }; view b; cat "$1""#, Allow),
+            (
+                r#"set -- .env; view() { set -- b; }; view a; cat "$1""#,
+                Deny,
+            ),
+            // The words of the shell the harness starts are not known.
+            (r#"cat "$1""#, Unknown),
+        ],
+    )
+}
+
 /// Literal assignments propagate; everything else is unknown.
 #[gtest]
 fn variables_are_literal_or_unknown() -> Result<()> {
