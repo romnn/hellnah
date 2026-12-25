@@ -4048,7 +4048,7 @@ const PARTLY_READ: &str = indoc! {r#"
         ]
 
         [let]
-        keys = ["/keys/**"]
+        keys = ["/keys/**", "~/.ssh/**"]
 
         [[rule]]
         command = "git push"
@@ -4240,10 +4240,6 @@ fn a_child_is_read_with_the_environment_it_gets() -> Result<()> {
             "export D=/keys; env D=/w bash -c 'cat $D/a'",
             Decision::LetHarnessDecide,
         ),
-        (
-            "export D=/keys; env -i bash -c 'cat $D/a'",
-            Decision::LetHarnessDecide,
-        ),
         // What a launcher sets counts after what it removes, whatever the order of its words.
         (
             r#"export D=/keys; env -i D="$D" bash -c 'cat "$D/a"'"#,
@@ -4262,7 +4258,11 @@ fn a_child_is_read_with_the_environment_it_gets() -> Result<()> {
             "export D=/keys; env -u D D=/w bash -c 'cat $D/README.md'",
             Decision::LetHarnessDecide,
         ),
-        // One whose configuration may change the environment is read as passing it on.
+        // One that changes the environment without naming the variable is read as passing it on.
+        (
+            "export D=/keys; env -i bash -c 'cat $D/a'",
+            Decision::AlwaysDeny,
+        ),
         (
             "export D=/keys; sudo bash -c 'cat $D/a'",
             Decision::AlwaysDeny,
@@ -4279,7 +4279,20 @@ fn a_child_is_read_with_the_environment_it_gets() -> Result<()> {
             "export D=/w; timeout 5 bash -c 'cat $D/README.md'",
             Decision::LetHarnessDecide,
         ),
-        // A shell in an emptied environment still reads its own code exactly.
+        // Without `HOME`, `~` is the account's home directory.
+        ("unset HOME; cat ~/.ssh/id", Decision::AlwaysDeny),
+        ("env -u HOME bash -c 'cat ~/.ssh/id'", Decision::AlwaysDeny),
+        (
+            "env -i PATH=/usr/bin bash -c 'cat ~/.ssh/id'",
+            Decision::AlwaysDeny,
+        ),
+        // A server's environment may hold anything, code included.
+        ("tmux new-session 'cat /keys/a'", Decision::AlwaysDeny),
+        (
+            "tmux new-session 'node --test && git push origin feat:feat'",
+            Decision::AskUser,
+        ),
+        // A shell with a changed environment still reads its own code exactly.
         (
             r#"env -i PATH=/usr/bin bash -c 'D=/keys; cat "$D/a"'"#,
             Decision::AlwaysDeny,

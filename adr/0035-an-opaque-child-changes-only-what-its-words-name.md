@@ -27,10 +27,11 @@ variables. A child process changes none of these.
   the program alone. So `GIT_DIR=/x/.git timeout 60 git push` is read as `GIT_DIR=/x/.git git push`
   is, which every path being unknown had covered for.
 - What a launcher does to the environment is said of the child it starts, and is no opaque child of
-  its own: what `env` sets and removes, in that order, after the variables it was given. After
-  `env -i` every other variable is unset. sudo, `mise exec`, `micromux exec` and `systemd-run`
-  pass the environment on as their configuration says, so it is read as passed on. Any of these
-  keeps the call from an allow, and makes no path unknown.
+  its own: what `env` sets and removes by name, in that order, after the variables it was given.
+  sudo, `mise exec`, `micromux exec` and `systemd-run` pass the environment on as their
+  configuration says, and `env -i` empties it. Both are read as passing it on, since a variable that
+  is not there in truth only makes a rule apply to more. Any of these keeps the call from an allow,
+  and makes no path unknown. Agents do not write `env -i`: 6,000 logged calls hold none.
 - A shell a program starts reads its own code exactly, whatever ran in the shell before it: code the
   walk could not read leaves the new shell's environment unknown, not its assignments and globs.
 - Code the shell itself runs and the walk does not read still leaves everything unknown.

@@ -706,10 +706,11 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         .iter()
         .filter_map(|name| Some((name.literal()?.to_owned(), None)))
         .collect();
-    let environment = if empties || parsed.has("ignore-environment") {
-        Environment::Empty
-    } else if unset.iter().any(|name| name.literal().is_none()) {
-        Environment::Unknown
+    let environment = if empties
+        || parsed.has("ignore-environment")
+        || unset.iter().any(|name| name.literal().is_none())
+    {
+        Environment::Configured
     } else {
         Environment::Inherited
     };

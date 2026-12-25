@@ -1529,8 +1529,7 @@ impl Walker<'_, '_> {
         }
         match spawn.environment {
             Environment::Inherited | Environment::Configured => {}
-            Environment::Empty => process.starts_with(Value::Unset),
-            Environment::Unknown => process.starts_with(Value::Unknown),
+            Environment::Unknown => process.starts_unknown(),
         }
         for (name, value) in &spawn.assigned {
             let value = value.clone().map_or(Value::Unset, Value::Literal);

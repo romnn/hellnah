@@ -260,7 +260,12 @@ impl Walker<'_, '_> {
             }
             WordPiece::TildeExpansion(tilde) => {
                 let value = match tilde {
-                    TildeExpr::Home => self.var(state, "HOME"),
+                    // Without `HOME`, a shell takes the home directory of the account.
+                    TildeExpr::Home => match self.var(state, "HOME") {
+                        Value::Unset => (self.context.home())
+                            .map_or(Value::Unknown, |home| Value::Literal(home.to_owned())),
+                        home => home,
+                    },
                     TildeExpr::WorkingDir => self.var(state, "PWD"),
                     TildeExpr::UserHome(_)
                     | TildeExpr::OldWorkingDir

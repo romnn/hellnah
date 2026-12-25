@@ -411,11 +411,9 @@ impl Spawn {
 pub(crate) enum Environment {
     /// The program's own.
     Inherited,
-    /// The program's own, which its configuration may change in ways its words do not name, as
-    /// sudo's and mise's do: the walk reads it as inherited, and nothing allows the call.
+    /// The program's own, changed in ways the walk does not follow, as sudo's and mise's
+    /// configuration and `env -i` do: it is read as inherited, and nothing allows the call.
     Configured,
-    /// An emptied one, as `env -i` gives, in which every variable is unset.
-    Empty,
     /// One the walk does not know, such as a server's, in which every variable may hold anything.
     Unknown,
 }
