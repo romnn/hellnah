@@ -4559,6 +4559,26 @@ fn bounds_are_opaque() -> Result<()> {
     Ok(())
 }
 
+/// A flat script is read whole, however many blocks it has, so a deny on its last step holds
+/// (#416).
+#[gtest]
+fn a_flat_script_is_read_whole() -> Result<()> {
+    let blocks: String = (0..100)
+        .map(|index| {
+            formatdoc! {"
+                if [ -f f{index} ]; then
+                  ls f{index}
+                fi
+                test -f f{index} && ls f{index}
+            "}
+        })
+        .collect();
+    assert_decisions(&[
+        (blocks.as_str(), Defer),
+        (format!("{blocks}git push --force").as_str(), Deny),
+    ])
+}
+
 /// The deepest nesting the bounds admit is walked within a test thread's stack, a quarter of
 /// a main thread's, and one level more is opaque.
 #[gtest]

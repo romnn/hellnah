@@ -12,6 +12,7 @@
 - **A recursive `cp` reads its sources and writes its destination (#415).** `cp -r a ~/x` gets the answer `cp a ~/x` gets from a rule on writes, and so do `-R` and `-a`.
 - **An assignment sees the ones before it in the same command (#406).** After `D=src F=$D/a.txt`, `$F` is `src/a.txt`, where it was read with the `$D` from before the command.
 - **`plain_variables` can name a variable together with one value (#378).** With `"GIT_EDITOR=true"` in the list, `GIT_EDITOR=true git commit --amend` is decided as `git commit --amend` is, and any other editor as before.
+- **A long script is read whole (#416).** The limit on how deeply code nests holds for each command of a script alone, so a deny on a step after the 64th `if`, `&&` or `$(` holds, and one that nests too deeply no longer hides the commands before it.
 - **A command in a word with more than 64 brace alternatives meets the rules (#407).** `echo {1..100}$(git clean -fd)` was allowed by a rule on `echo` alone.
 - **Quoted text and comments no longer count toward the limit on how deeply code nests (#376).** A long commit message or awk program in quotes keeps the call readable, and a deny on another step of it holds.
 - **`gh api "repos/o/r/actions/jobs/$job/logs"` is read as a GET (#369).** So is an endpoint with a placeholder in its query or in part of a segment, as in `search/issues?q=repo:{owner}/{repo}`.
