@@ -2693,7 +2693,7 @@ const DESCRIBE: &[Opt] = &[
 
 /// The options of `git blame`, without those that name a file to read, such as `--contents`.
 const BLAME: &[Opt] = &[
-    both('b', "blank-boundary", Takes::Nothing),
+    short('b', Takes::Nothing),
     long("root", Takes::Nothing),
     long("show-stats", Takes::Nothing),
     long("progress", Takes::Nothing),
@@ -2823,18 +2823,19 @@ static GREP: LazyLock<Vec<Opt>> = LazyLock::new(|| {
 /// Without a `--`, a word may name a revision, whose whole tree git then searches.
 fn grep(args: &[Arg]) -> Behavior {
     let parsed = git_parse(args, &GREP);
-    let groups = parsed
-        .operands()
-        .iter()
-        .any(|word| matches!(word.literal(), Some("(" | ")")));
-    if parsed.uncertain() || groups {
+    if parsed.uncertain() {
         return unread_unless_given(args, &["-O", "--open-files-in-pager"]);
     }
     let (before, after) = parsed.split_operands();
     // The first operand is the pattern, unless `-e` gives one.
     let pattern = usize::from(parsed.values("e").is_empty());
-    // git drops a `--` that comes before the pattern.
+    // The words before a `--` are no paths, unless it comes before the pattern, where git drops it.
     let separated = parsed.ended_options() && before.len() >= pattern;
+    let words = if separated {
+        after
+    } else {
+        parsed.operands().into_iter().skip(pattern).collect()
+    };
     // An exclusion only narrows the search.
     let excludes = |word: &Arg| {
         word.literal().is_some_and(|text| {
@@ -2843,10 +2844,8 @@ fn grep(args: &[Arg]) -> Behavior {
                 .any(|magic| text.starts_with(magic))
         })
     };
-    let mut paths: Vec<Arg> = before
+    let mut paths: Vec<Arg> = words
         .into_iter()
-        .skip(pattern)
-        .chain(after)
         .filter(|word| !excludes(word))
         .map(|word| match pathspec(word) {
             // A pattern matches files below the working directory, unless it leads out of it.

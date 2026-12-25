@@ -6611,6 +6611,9 @@ fn git_grep_reads_the_files_it_searches() -> Result<()> {
             // Without a `--` before it, a word may be a revision, whose whole tree git searches.
             ("git grep foo HEAD", Unknown),
             ("git grep -- foo HEAD", Unknown),
+            ("git grep foo HEAD --", Unknown),
+            ("git grep foo HEAD -- ':!vendor'", Unknown),
+            ("git grep foo HEAD -- src", Allow),
             // An exclusion only narrows the search.
             ("git grep foo -- src ':!*.lock' ':(exclude)src/b'", Allow),
             ("git grep foo -- ':!vendor'", Unknown),
