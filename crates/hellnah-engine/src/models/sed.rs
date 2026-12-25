@@ -12,7 +12,7 @@
 
 use super::files::{HELP, VERSION, gnu, informational};
 use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
-use super::{BSD_TOOLS, Behavior, Child, Invocation, fallback, literal, opaque};
+use super::{BSD_TOOLS, Behavior, Child, Invocation, literal, opaque};
 use crate::execution::{Arg, EffectKind, Recursion};
 use crate::truth::Truth;
 
@@ -132,7 +132,6 @@ fn reading(args: &[Arg], parsed: Option<&Parsed>, bsd: bool) -> Behavior {
         behavior.children.push(Child::Opaque(
             "a sed script that is not literal, or uses a command the model does not read",
         ));
-        behavior.effects.extend(fallback(args).effects);
         return behavior;
     };
     let reads: Vec<Arg> = script.reads.iter().map(|path| literal(path)).collect();

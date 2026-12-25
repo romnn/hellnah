@@ -784,12 +784,13 @@ fn sudo(args: &[Arg], stdin: &Stream) -> Behavior {
             .map_or(ChildCwd::Inherit, |directory| {
                 ChildCwd::Dir((*directory).clone())
             });
-        // The opaque child already leaves everything unknown, the lookup included.
         children.push(Child::Command {
             argv: words,
             stdin: stdin.clone(),
             spawn: Spawn {
                 cwd,
+                // sudo finds the command in the `secure_path` of its configuration.
+                own_path: true,
                 ..Spawn::INHERIT
             },
         });
@@ -1199,7 +1200,14 @@ fn micromux(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
     }
     let children = vec![
         Child::Opaque("micromux exec runs the command with a session's environment"),
-        Child::command(words, stdin),
+        Child::Command {
+            argv: words,
+            stdin: stdin.clone(),
+            spawn: Spawn {
+                own_path: true,
+                ..Spawn::INHERIT
+            },
+        },
     ];
     Some(Behavior::wrapper(children))
 }

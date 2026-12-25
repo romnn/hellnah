@@ -250,8 +250,8 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         self.emit(state, &Execution::Run(Box::new(run)));
     }
 
-    /// Records an opaque execution in a child process, which changes nothing in this shell, and of
-    /// the files only what its program's words name.
+    /// Records an opaque execution in a child process, which changes nothing in this shell. The
+    /// files it may change are those of its program's own effects.
     pub(super) fn unread_child(&mut self, state: &State, reason: &str) {
         self.emit(
             state,

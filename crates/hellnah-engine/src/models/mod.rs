@@ -680,10 +680,16 @@ pub(crate) fn fallback(args: &[Arg]) -> Behavior {
 }
 
 /// A call whose model does not read what it runs: opaque, with the [`fallback`]'s effects on the
-/// paths its words may name.
+/// paths its words may name, and any change to a repository where a word names git or gh, which
+/// the call may run.
 pub(crate) fn opaque(args: &[Arg], reason: &'static str) -> Behavior {
+    let names_git = args.iter().filter_map(Arg::literal).any(|word| {
+        word.split(|character: char| !character.is_ascii_alphanumeric())
+            .any(|name| matches!(name, "git" | "gh"))
+    });
     Behavior {
         children: vec![Child::Opaque(reason)],
+        repository_change: names_git.then_some(RepositoryChange::Any),
         ..fallback(args)
     }
 }

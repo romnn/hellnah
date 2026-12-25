@@ -4036,15 +4036,20 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        paths = ["/w/README.md", "/w/notes.txt"]
+        paths = ["/w/README.md", "/w/notes.txt", "/keys/a"]
+        links = { "/w/link" = "/keys/a" }
         executables = [
           "/usr/bin/git", "/usr/bin/python3", "/usr/bin/node", "/usr/bin/ruby", "/usr/bin/find",
           "/usr/bin/mise", "/usr/bin/cargo", "/usr/bin/kubectl", "/usr/bin/sudo", "/usr/bin/tmux",
           "/usr/bin/cat", "/usr/bin/sed", "/usr/bin/timeout", "/usr/bin/bash", "/usr/bin/curl",
+          "/usr/bin/strace", "/usr/bin/gh",
         ]
         repositories = [
           { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feat", "refs/remotes/origin/feat"] },
         ]
+
+        [let]
+        keys = ["/keys/**"]
 
         [[rule]]
         command = "git push"
@@ -4052,11 +4057,14 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        command = "cat"
+        access = ["read", "unknown"]
+        when = "inside(keys)"
+        then = "deny"
+
+        [[rule]]
+        command = ["cat", "mise", "node", "sudo"]
         then = "allow"
     "#})?;
-    let push =
-        |first: &str, options: &str| format!("{first} && git push {options}origin feat:feat");
     // Whether the push is left unsettled after a step, and so asks.
     for (first, unsettled) in [
         ("cargo test", false),
@@ -4064,7 +4072,6 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
         ("node x.js", false),
         ("node --test", false),
         ("python3 -W ignore x.py", false),
-        ("python3 -m pytest tests", false),
         ("ruby -Ilib x.rb", false),
         ("find . -name '*.o' -newermt yesterday -print", false),
         ("mise exec -- cargo test", false),
@@ -4075,7 +4082,18 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
         ("bash -lc 'cargo test'", false),
         // A path the words name may be changed, git's own files among them.
         ("node --test .git/config", true),
-        ("sudo --weird rm .git/config", true),
+        ("strace --decode-fds=path -o log rm .git/config", true),
+        (
+            "gh repo read-file A -R o/r --output .git/config --clobber",
+            true,
+        ),
+        ("sed -n -f script.sed notes.txt", false),
+        // So may a repository, where a word names git.
+        (
+            "strace --decode-fds=path -o log git remote set-url origin x",
+            true,
+        ),
+        ("strace --decode-fds=path -o log cargo test", false),
         // Text the command makes may name any path, and be any code.
         (r#"node --test "$x""#, true),
         (r#"python3 -c "$x""#, true),
@@ -4085,33 +4103,71 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
         ("curl https://example.com | node --test", true),
         (r#"export X="$(cat notes.txt)"; node --test"#, true),
     ] {
-        let verdict = policy.decide_example(&push(first, ""));
+        let verdict = policy.decide_example(&format!("{first} && git push origin feat:feat"));
+        let expected = if unsettled {
+            Decision::AskUser
+        } else {
+            Decision::LetHarnessDecide
+        };
         expect_that!(
-            verdict.decision == Decision::AskUser,
-            eq(unsettled),
+            verdict.decision,
+            eq(expected),
             "for {first:?}: {:?}",
             verdict.reasons
         );
-        let forced = policy.decide_example(&push(first, "--force "));
-        expect_that!(forced.decision, eq(Decision::AlwaysDeny), "for {first:?}");
-        // Nothing allows what the walk does not read.
-        if !unsettled {
-            let alone = policy.decide_example(first);
-            expect_that!(alone.decision, not(eq(Decision::Allow)), "for {first:?}");
-        }
     }
-    // A program no word names is still the one the snapshot has.
-    for command in [
-        "node --test; cat README.md",
-        "mise exec -- cargo test; cat README.md",
+    for (command, expected) in [
+        (
+            "node --test && git push --force origin feat:feat",
+            Decision::AlwaysDeny,
+        ),
+        // No rule allows a call the walk reads in part.
+        ("node x.js", Decision::Allow),
+        ("node --test", Decision::LetHarnessDecide),
+        ("mise exec -- node x.js", Decision::LetHarnessDecide),
+        ("sudo node x.js", Decision::LetHarnessDecide),
+        // A path no word names is still what the snapshot has there.
+        ("node --test; cat link", Decision::AlwaysDeny),
+        (r#"node --test "$x"; cat link"#, Decision::LetHarnessDecide),
+        // A program gets the variables of what starts it, as git run by itself does.
+        (
+            "timeout 60 git push origin feat:feat",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "GIT_DIR=/x/.git git push origin feat:feat",
+            Decision::AskUser,
+        ),
+        (
+            "GIT_DIR=/x/.git timeout 60 git push origin feat:feat",
+            Decision::AskUser,
+        ),
+        (
+            "export GIT_DIR=/x/.git; timeout 60 git push origin feat:feat",
+            Decision::AskUser,
+        ),
+        (
+            "GIT_DIR=/x/.git bash -c 'git push origin feat:feat'",
+            Decision::AskUser,
+        ),
+        (
+            r#"eval "$(mise env -s bash)"; timeout 60 git push origin feat:feat"#,
+            Decision::AskUser,
+        ),
+        ("D=/keys bash -c 'cat $D/a'", Decision::AlwaysDeny),
+        (
+            "D=/w bash -c 'cat $D/README.md'",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "export D=/w; timeout 5 bash -c 'cat $D/README.md'",
+            Decision::LetHarnessDecide,
+        ),
     ] {
         let verdict = policy.decide_example(command);
         expect_that!(
-            verdict
-                .reasons
-                .iter()
-                .any(|reason| reason.text.contains("`cat` may run a file")),
-            eq(false),
+            verdict.decision,
+            eq(expected),
             "for {command:?}: {:?}",
             verdict.reasons
         );

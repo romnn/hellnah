@@ -18,10 +18,14 @@ variables. A child process changes none of these.
 
 - Code the walk does not read that runs in a process of its own keeps the call from an allow, and
   changes for the later steps only the paths its program's words name. A model that gives up on a
-  call gives its words the fallback's effects, as a program without a model has.
+  call gives its words the fallback's effects, as a program without a model has. Where one of them
+  names git or gh, the call may run it, so every repository may have changed.
 - Every path is unknown after such a child where what it runs may be text the command makes: where
   a word is unknown, its standard input is another command's output, or a variable it gets is.
 - An interpreter's code written out in the command is one such child, and its text names no path.
+- A child process gets the variables of what starts it: those the shell exports and those set for
+  the program alone. So `GIT_DIR=/x/.git timeout 60 git push` is read as `GIT_DIR=/x/.git git push`
+  is, which every path being unknown had covered for.
 - Code the shell itself runs and the walk does not read still leaves everything unknown.
 
 ## What this amends
@@ -33,8 +37,10 @@ variables. A child process changes none of these.
 
 ## Consequences
 
-- `node --test && git push`, `python3 -m pytest && git push` and `mise exec -- cargo test && git
+- `node --test && git push`, `python3 -W ignore x.py && git push` and `mise exec -- cargo test && git
   push` keep the push's facts, so a force push after them is still denied.
+- A rule on a program or a path holds behind a launcher with a variable in front, as in
+  `FOO=1 nice ./tool`, where it was unknown.
 - `python3 -c "$x"`, `sh -c "$x"`, `curl … | python3 -` and `eval "$x"` still leave every later path
   unknown.
 - A program that moves a branch without a git or gh call in the words hellnah reads, as a

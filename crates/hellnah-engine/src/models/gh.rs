@@ -214,10 +214,6 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
             }
             (None, Some(options)) => {
                 let parsed = read_options(args, options);
-                // `--web` opens a browser; the other options shape what gh prints.
-                if !parsed.uncertain() && !parsed.has("web") {
-                    behavior = Behavior::complete();
-                }
                 // `repo read-file -o` may write into a directory it names, unless it is empty,
                 // standard output, and `skill list --dir` scans the tree it names.
                 let output = parsed
@@ -228,6 +224,9 @@ fn command(args: &[Arg], stdin: &Stream) -> Behavior {
                     behavior.children.push(Child::Opaque(
                         "a gh output or directory below which the walk cannot follow",
                     ));
+                } else if !parsed.uncertain() && !parsed.has("web") {
+                    // `--web` opens a browser; the other options shape what gh prints.
+                    behavior = Behavior::complete();
                 }
                 Reading::Known(vec![parsed])
             }
