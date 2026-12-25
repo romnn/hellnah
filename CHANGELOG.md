@@ -8,6 +8,7 @@
 - **An allow no longer approves a Claude Code call that asks to leave the sandbox (#411).** With `dangerouslyDisableSandbox`, a Bash call the policy allows is left to Claude Code to decide; a deny or an ask holds.
 - **The steps after a trap on `EXIT` meet the rules (#413).** After `trap 'rm -rf "$T"' EXIT`, a `git push --force` is denied; the trap's own code still keeps the call from an allow.
 - **MCP tool rules apply to a tool whose name holds `__` (#414).** `mcp__gateway__tracker__search` is `mcp:gateway/tracker__search` where Claude Code reports the server; elsewhere a deny or an ask holds for every way the name splits, and no allow does.
+- **A recursive `cp` reads its sources and writes its destination (#415).** `cp -r a ~/x` gets the answer `cp a ~/x` gets from a rule on writes, and so do `-R` and `-a`.
 - **An assignment sees the ones before it in the same command (#406).** After `D=src F=$D/a.txt`, `$F` is `src/a.txt`, where it was read with the `$D` from before the command.
 - **`plain_variables` can name a variable together with one value (#378).** With `"GIT_EDITOR=true"` in the list, `GIT_EDITOR=true git commit --amend` is decided as `git commit --amend` is, and any other editor as before.
 - **A command in a word with more than 64 brace alternatives meets the rules (#407).** `echo {1..100}$(git clean -fd)` was allowed by a rule on `echo` alone.

@@ -3299,6 +3299,89 @@ fn a_standard_stream_is_the_commands_own() -> Result<()> {
     Ok(())
 }
 
+/// A recursive copy reads the tree below its sources and writes at or below its destination (#415).
+///
+/// Which files it brings there is not known, so no rule on writes is passed by one that could name
+/// any of them.
+#[gtest]
+fn a_recursive_copy_writes_its_destination() -> Result<()> {
+    assert_under(
+        indoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [let]
+            secrets = ["**/.env"]
+            settings = ["**/.tool/**", "**/tool.json"]
+
+            [fixture]
+            paths = [
+              "/w/a/x", "/w/b/y", "/w/c/.env", "/w/f", "/opt/", "/h/x/",
+              "/tmp/kit/.tool/x", "/tmp/kit/tool.json", "/tmp/kit/src/x",
+            ]
+            links = { "/w/out" = "/opt", "/w/secret" = "/w/c/.env", "/w/b/a/x" = "/h/x/f" }
+            executables = ["/usr/bin/cp", "/usr/bin/mkdir"]
+
+            [[rule]]
+            command = ["cp", "mkdir"]
+            then = "allow"
+
+            [[rule]]
+            access = "write"
+            when = "outside(workspace, tmp)"
+            then = "ask"
+
+            [[rule]]
+            access = "read"
+            when = "inside(secrets)"
+            then = "deny"
+
+            [[rule]]
+            access = "write"
+            when = "inside(settings)"
+            then = "ask"
+        "#},
+        &[
+            ("cp f ~/x", Ask),
+            ("cp -r a ~/x", Ask),
+            ("cp -R a ~/x", Ask),
+            ("cp -a a ~/x", Ask),
+            ("cp -pr a ~/x", Ask),
+            ("cp --recursive a ~/x", Ask),
+            ("cp --archive a ~/x", Ask),
+            ("cp -rt ~/x a f", Ask),
+            ("cp -r a/* ~/x/", Ask),
+            ("cp -r a new && cp -r a ~/x", Ask),
+            // A destination that is a link to a directory is entered.
+            ("cp -r --remove-destination a out", Ask),
+            // The name a source takes is known.
+            ("cp -r /tmp/kit/.tool .", Ask),
+            ("cp -a /tmp/kit/tool.json .", Ask),
+            ("cp -r /tmp/kit/.tool b/", Ask),
+            // What the source holds, and a link the destination has below, are not.
+            ("cp -r /tmp/kit .", Unknown),
+            ("cp -r /tmp/kit new", Unknown),
+            ("mkdir -p dist && cp -r /tmp/kit dist/", Unknown),
+            ("cp -r a b", Unknown),
+            ("cp -rT /tmp/kit new", Unknown),
+            (r#"cp -r a "$x""#, Unknown),
+            ("cp -r c b", Deny),
+            // A link is copied as a link, which BSD's `-r` does not do.
+            ("cp -a secret /tmp/x", Unknown),
+            ("cp -aL secret /tmp/x", Deny),
+            ("cp -rH secret /tmp/x", Deny),
+            (
+                "cp -r secret /tmp/x",
+                if cfg!(any(target_os = "linux", target_os = "windows")) {
+                    Unknown
+                } else {
+                    Deny
+                },
+            ),
+        ],
+    )
+}
+
 /// A copy or move lands inside its destination only where that may be a directory: the kernel
 /// reaches nothing below a regular file or a device, so `cp f /dev/null` writes the device
 /// itself, which takes the stream, while `mv` replaces it (#362).
