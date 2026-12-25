@@ -897,7 +897,14 @@ fn view_options(words: &[&str]) -> Option<&'static [Opt]> {
         // `--log` keeps the logs in gh's cache.
         ["run", "view", ..] => &RUN_VIEW,
         ["run", "list", ..] => &RUN_LIST,
+        ["run", "watch", ..] => &RUN_WATCH,
         ["repo", "view", ..] => &REPO_VIEW,
+        ["repo", "list", ..] => &REPO_LIST,
+        ["release", "view", ..] => &RELEASE_VIEW,
+        ["release", "list", ..] => &RELEASE_LIST,
+        ["label", "list", ..] => &LABEL_LIST,
+        ["workflow", "list", ..] => &WORKFLOW_LIST,
+        ["search", "issues" | "prs", ..] => &SEARCH,
         ["repo", "read-file", ..] => &REPO_READ_FILE,
         ["repo", "read-dir", ..] => &REPO_READ_DIR,
         ["discussion", "list", ..] => &DISCUSSION_LIST,
@@ -1074,6 +1081,114 @@ static RUN_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         both('u', "user", Takes::Value),
         both('w', "workflow", Takes::Value),
     ])
+});
+
+/// The options of `gh run watch`, which only polls.
+static RUN_WATCH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("compact", Takes::Nothing),
+        long("exit-status", Takes::Nothing),
+        both('i', "interval", Takes::Value),
+    ])
+});
+
+static REPO_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("archived", Takes::Nothing),
+        long("no-archived", Takes::Nothing),
+        long("fork", Takes::Nothing),
+        long("source", Takes::Nothing),
+        both('l', "language", Takes::Value),
+        both('L', "limit", Takes::Value),
+        long("topic", Takes::Value),
+        long("visibility", Takes::Value),
+    ])
+});
+
+static RELEASE_VIEW: LazyLock<Vec<Opt>> =
+    LazyLock::new(|| reading(&[both('w', "web", Takes::Nothing)]));
+
+static RELEASE_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        long("exclude-drafts", Takes::Nothing),
+        long("exclude-pre-releases", Takes::Nothing),
+        both('L', "limit", Takes::Value),
+        both('O', "order", Takes::Value),
+    ])
+});
+
+static LABEL_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        both('L', "limit", Takes::Value),
+        long("order", Takes::Value),
+        both('S', "search", Takes::Value),
+        long("sort", Takes::Value),
+        both('w', "web", Takes::Nothing),
+    ])
+});
+
+static WORKFLOW_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    reading(&[
+        both('a', "all", Takes::Nothing),
+        both('L', "limit", Takes::Value),
+    ])
+});
+
+/// The options of `gh search issues` and `gh search prs` together, which agree on every value
+/// they take, while gh rejects one its command lacks.
+static SEARCH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    const VALUES: &[&str] = &[
+        "app",
+        "assignee",
+        "author",
+        "checks",
+        "closed",
+        "commenter",
+        "comments",
+        "created",
+        "interactions",
+        "involves",
+        "label",
+        "language",
+        "match",
+        "mentions",
+        "merged-at",
+        "milestone",
+        "order",
+        "owner",
+        "project",
+        "reactions",
+        "review",
+        "review-requested",
+        "reviewed-by",
+        "search-type",
+        "sort",
+        "state",
+        "team-mentions",
+        "updated",
+        "visibility",
+    ];
+    const SWITCHES: &[&str] = &[
+        "archived",
+        "draft",
+        "include-prs",
+        "locked",
+        "merged",
+        "no-assignee",
+        "no-label",
+        "no-milestone",
+        "no-project",
+    ];
+    let lettered = [
+        both('B', "base", Takes::Value),
+        both('H', "head", Takes::Value),
+        both('L', "limit", Takes::Value),
+        both('w', "web", Takes::Nothing),
+    ];
+    let values = VALUES.iter().map(|name| long(name, Takes::Value));
+    let switches = SWITCHES.iter().map(|name| long(name, Takes::Nothing));
+    let own: Vec<Opt> = lettered.into_iter().chain(values).chain(switches).collect();
+    reading(&own)
 });
 
 static REPO_VIEW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
