@@ -320,6 +320,10 @@ fn negated_locations_do_not_load() {
             "write `outside()` with the same locations",
         ),
         (
+            "!(inside(workspace) == true)",
+            "write `outside()` with the same locations",
+        ),
+        (
             "true != (outside(tmp) || inside(workspace))",
             "write `inside()` with the same locations",
         ),
@@ -331,7 +335,12 @@ fn negated_locations_do_not_load() {
         );
     }
     // Written without the negation, both load; CEL reads `!!x` as `x`.
-    for source in ["inside(workspace) && outside(tmp)", "!!inside(workspace)"] {
+    for source in [
+        "inside(workspace) && outside(tmp)",
+        "!!inside(workspace)",
+        "inside(workspace) == true",
+        "false != outside(tmp)",
+    ] {
         expect_that!(
             refused(source, &access).message,
             ends_with("loaded"),

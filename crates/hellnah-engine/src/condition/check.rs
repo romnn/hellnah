@@ -40,8 +40,8 @@ pub(super) struct Walk<'a> {
     dir: &'a Path,
     pub(super) found: Found,
     locals: Vec<String>,
-    /// How many `!`, `==` and `!=` the walk is under, where `inside()` and `outside()` may not
-    /// stand, since each may negate them.
+    /// How many `!` the walk is under, and `==` and `!=` that may negate a side as one does, where
+    /// `inside()` and `outside()` may not stand.
     negations: usize,
 }
 
@@ -185,9 +185,16 @@ impl<'a> Walk<'a> {
                 {
                     return Ok(Type::Bool);
                 }
-                self.negations += 1;
+                // `x == true` and `x != false` say what `x` does; any other comparison may negate it.
+                let kept = name == operators::EQUALS;
+                let keeps = |side: &IdedExpr| {
+                    matches!(&side.expr, Expr::Literal(LiteralValue::Boolean(value))
+                        if *value.inner() == kept)
+                };
+                let negates = usize::from(!keeps(left) && !keeps(right));
+                self.negations += negates;
                 let checked = self.expr(left).and_then(|ty| self.expect(right, ty));
-                self.negations -= 1;
+                self.negations -= negates;
                 checked.map(|()| Type::Bool)
             }
             ("startsWith", Some(target), [argument])
@@ -577,7 +584,7 @@ fn check_spelling(spelling: &str) -> Result<(), String> {
 
 /// Explains why a condition may not negate `inside()` or `outside()`: each holds when any path an
 /// effect touches matches, so its negation errs away from the rule.
-pub(super) fn negated(predicate: Predicate) -> &'static str {
+fn negated(predicate: Predicate) -> &'static str {
     if predicate == Predicate::Inside {
         "`!inside()` holds only when nothing an effect touches is in the locations; to match a \
          path outside them, write `outside()` with the same locations"

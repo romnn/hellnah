@@ -243,13 +243,10 @@ impl Condition {
             })
     }
 
-    /// Returns why the condition may not be negated, as a rule's `else` negates it, if it may not.
-    pub(crate) fn unnegatable(&self) -> Option<&'static str> {
-        self.calls.iter().find_map(|call| match &call.kind {
-            Kind::Predicate(predicate, _) if predicate.takes_locations() => {
-                Some(check::negated(*predicate))
-            }
-            _ => None,
+    /// Returns whether the condition reads `inside()` or `outside()`.
+    pub(crate) fn reads_locations(&self) -> bool {
+        self.calls.iter().any(|call| {
+            matches!(&call.kind, Kind::Predicate(predicate, _) if predicate.takes_locations())
         })
     }
 

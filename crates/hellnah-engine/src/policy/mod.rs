@@ -781,12 +781,12 @@ fn rule(
             })
         })
         .transpose()?;
-    if otherwise.is_some()
-        && let Some(problem) = when.as_ref().and_then(Condition::unnegatable)
-    {
+    if otherwise.is_some() && when.as_ref().is_some_and(Condition::reads_locations) {
         return Err(invalid(
             label,
-            format!("`else` negates `when`: {problem}, in a rule of its own"),
+            "`else` holds where `when` does not, which misses paths that `inside()` and \
+             `outside()` both match; write a rule of its own for what `else` is meant to cover, \
+             with `inside()` or `outside()` for its paths",
         ));
     }
     let mut examples = Vec::new();
@@ -1215,7 +1215,7 @@ mod tests {
                     when = "inside(workspace)"
                     then = "ask"
                     else = "deny""#}),
-                "write `outside()` with the same locations, in a rule of its own",
+                "write a rule of its own for what `else` is meant to cover",
             ),
             (
                 rule(indoc! {r#"
@@ -1223,7 +1223,7 @@ mod tests {
                     when = '!by("git") && outside(tmp)'
                     then = "ask"
                     else = "deny""#}),
-                "write `inside()` with the same locations, in a rule of its own",
+                "write a rule of its own for what `else` is meant to cover",
             ),
             (
                 rule(indoc! {r#"
