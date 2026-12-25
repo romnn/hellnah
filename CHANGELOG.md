@@ -11,6 +11,7 @@
 - **MCP tool rules apply to a tool whose name holds `__` (#414).** `mcp__gateway__tracker__search` is `mcp:gateway/tracker__search` where Claude Code reports the server; elsewhere a deny or an ask holds for every way the name splits, and no allow does.
 - **A recursive `cp` reads its sources and writes its destination (#415).** `cp -r a ~/x` gets the answer `cp a ~/x` gets from a rule on writes, and so do `-R` and `-a`.
 - **An assignment sees the ones before it in the same command (#406).** After `D=src F=$D/a.txt`, `$F` is `src/a.txt`, where it was read with the `$D` from before the command.
+- **A tilde after `=` is the home directory where the shell expands it (#410).** `declare D=~/x; rm -rf $D`, `local d=~/x`, `dd of=~/out` and `make PREFIX=~/.local` are judged by the paths they name, where `~` was read as a file in the working directory.
 - **`plain_variables` can name a variable together with one value (#378).** With `"GIT_EDITOR=true"` in the list, `GIT_EDITOR=true git commit --amend` is decided as `git commit --amend` is, and any other editor as before.
 - **A long script is read whole (#416).** The limit on how deeply code nests holds for each command of a script alone, so a deny on a step after the 64th `if`, `&&` or `$(` holds, and one that nests too deeply no longer hides the commands before it.
 - **A command in a word with more than 64 brace alternatives meets the rules (#407).** `echo {1..100}$(git clean -fd)` was allowed by a rule on `echo` alone.

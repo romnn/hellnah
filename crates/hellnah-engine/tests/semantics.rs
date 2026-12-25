@@ -1037,6 +1037,55 @@ fn parser_misreads_are_opaque() -> Result<()> {
     Ok(())
 }
 
+/// A tilde after the `=` of a word that reads as an assignment is the home directory: in an
+/// argument of a builtin that assigns it, and for bash in every argument (#410).
+#[gtest]
+fn a_tilde_after_an_equals_sign_is_the_home_directory() -> Result<()> {
+    assert_under(
+        indoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [fixture]
+            executables = [
+              "/usr/bin/rm", "/usr/bin/dd", "/usr/bin/make", "/usr/bin/sh", "/usr/bin/bash",
+            ]
+
+            [[rule]]
+            command = [
+              "rm", "dd", "make", "sh", "bash", "declare", "local", "export", "typeset",
+            ]
+            then = "allow"
+
+            [[rule]]
+            access = ["write", "delete"]
+            when = "outside(workspace, tmp)"
+            then = "ask"
+        "#},
+        &[
+            ("D=~/x; rm -rf $D", Ask),
+            ("declare D=~/x; rm -rf $D", Ask),
+            ("typeset D=~/x; rm -rf $D", Ask),
+            ("export D=~/x; rm -rf $D", Ask),
+            ("export D=~; rm -rf $D", Ask),
+            ("f() { local d=~/x; rm -rf $d; }; f", Ask),
+            ("sh -c 'export D=~/x; rm -rf $D'", Ask),
+            ("dd if=a of=~/out", Unknown),
+            ("dd if=a of=$HOME/out", Unknown),
+            ("make install PREFIX=~/.local", Unknown),
+            // bash keeps these as text, and POSIX sh every ordinary argument.
+            ("make install --prefix=~/x", Allow),
+            (r#"make install PREFIX="~/x""#, Allow),
+            (r"make install PREFIX=\~/x", Allow),
+            ("sh -c 'make install PREFIX=~/.local'", Allow),
+        ],
+    )?;
+    // zsh expands it where a builtin assigns it.
+    let declared = shell("export D=~; rm -rf $D", &[Dialect::Zsh]);
+    expect_that!(decide(declared)?, eq(Deny));
+    Ok(())
+}
+
 /// Literal assignments propagate; everything else is unknown.
 #[gtest]
 fn variables_are_literal_or_unknown() -> Result<()> {

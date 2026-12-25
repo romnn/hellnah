@@ -9,6 +9,7 @@ use brush_parser::word::{
     ParameterTransformOp, SpecialParameter, TildeExpr, WordPiece, WordPieceWithSource,
 };
 
+use super::misread::is_name;
 use super::parse;
 use super::state::{State, Value};
 use super::walk::Walker;
@@ -30,6 +31,15 @@ pub(crate) enum Mode {
     FieldsWithoutGlob,
     /// One word, such as an assignment value or a redirection target.
     Single,
+    /// One word of the form `NAME=value`, an argument of a builtin that assigns it.
+    Assignment,
+}
+
+impl Mode {
+    /// Returns whether the word stays one word, whatever it expands to.
+    const fn is_one_word(self) -> bool {
+        matches!(self, Self::Single | Self::Assignment)
+    }
 }
 
 /// A part of a word after expansion, before it is split into fields.
@@ -53,6 +63,14 @@ const UNKNOWN: Chunk = Chunk::Unknown {
     edits: false,
 };
 
+/// Returns the `NAME=` or `NAME+=` of a word of that form whose value starts with a tilde.
+fn name_before_tilde(text: &str) -> Option<&str> {
+    let (name, _) = text.split_once("=~")?;
+    is_name(name.strip_suffix('+').unwrap_or(name))
+        .then(|| text.get(..=name.len()))
+        .flatten()
+}
+
 /// Returns whether text holds bash 5.3's `${ cmd; }` or `${| cmd; }`, which brush reads as
 /// literal text although it runs code.
 fn has_function_substitution(text: &str) -> bool {
@@ -70,7 +88,7 @@ impl Walker<'_, '_> {
             self.opaque_here(state, "a ${ cmd; } substitution, which bash 5.3 runs");
             return vec![vec![Arg::unknown()]];
         }
-        let words = if mode == Mode::Single || self.dialect == Dialect::Sh {
+        let words = if mode.is_one_word() || self.dialect == Dialect::Sh {
             Some(vec![text.to_owned()])
         } else {
             self.brace_words(text)
@@ -116,10 +134,27 @@ impl Walker<'_, '_> {
         if self.dialect == Dialect::Zsh && text.starts_with('=') && text.len() > 1 {
             return vec![vec![Arg::unknown()]];
         }
-        let Some(pieces) = parse::word(text, &self.dialect) else {
+        // brush reads a tilde only at the start of the text it gets, so a value that starts with
+        // one is read apart from its name.
+        // bash expands it in every word of this form, and the other shells where it is assigned.
+        let assigns = match mode {
+            Mode::Assignment => true,
+            Mode::Fields | Mode::FieldsWithoutGlob => self.dialect == Dialect::Bash,
+            Mode::Single => false,
+        };
+        let name_length = assigns
+            .then_some(text)
+            .and_then(name_before_tilde)
+            .map_or(0, str::len);
+        let (name, value) = text.split_at(name_length);
+        let (Some(mut pieces), Some(rest)) = (
+            parse::word(name, &self.dialect),
+            parse::word(value, &self.dialect),
+        ) else {
             self.opaque_here(state, "a word brush cannot read");
             return vec![vec![Arg::unknown()]];
         };
+        pieces.extend(rest);
         self.pieces(state, &pieces, false)
             .into_iter()
             .flat_map(|chunks| self.fields(state, &chunks, mode))
@@ -617,7 +652,7 @@ impl Walker<'_, '_> {
     ///
     /// No alternative at all means the shell stops, as zsh does when a glob matches nothing.
     fn fields(&self, state: &State, chunks: &[Chunk], mode: Mode) -> Vec<Vec<Arg>> {
-        let splits = mode != Mode::Single && self.dialect != Dialect::Zsh;
+        let splits = !mode.is_one_word() && self.dialect != Dialect::Zsh;
         let default_ifs = matches!(self.var(state, "IFS"), Value::Literal(ifs) if ifs == " \t\n");
         if chunks
             .iter()
@@ -634,7 +669,7 @@ impl Walker<'_, '_> {
             );
             return vec![vec![Arg::Unknown {
                 prefix: known_prefix(chunks, splits),
-                one_word: mode == Mode::Single || stays_one_word(chunks, mode, splits, default_ifs),
+                one_word: mode.is_one_word() || stays_one_word(chunks, mode, splits, default_ifs),
                 edits,
             }]];
         }
@@ -681,7 +716,7 @@ impl Walker<'_, '_> {
         if started {
             fields.push(current);
         }
-        if mode == Mode::Single {
+        if mode.is_one_word() {
             let text: String = fields
                 .into_iter()
                 .flatten()

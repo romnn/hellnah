@@ -130,7 +130,7 @@ fn has_open_subscript(text: &str) -> bool {
     is_name(name) && text.matches('[').count() > text.matches(']').count()
 }
 
-fn is_name(text: &str) -> bool {
+pub(super) fn is_name(text: &str) -> bool {
     let mut characters = text.chars();
     characters
         .next()
