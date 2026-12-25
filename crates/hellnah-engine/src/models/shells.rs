@@ -222,6 +222,12 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
         behavior.other_changes = Truth::No;
     } else if let Some(code) = code {
         behavior.facts.push((DYNAMIC_CODE, dynamic(&code)));
+        // Code from a pipe or standard input takes its parameters from other words.
+        let arguments = if command_mode {
+            operands.get(1..).unwrap_or_default().to_vec()
+        } else {
+            vec![Arg::unknown()]
+        };
         match dialect {
             Dialect::Unmodeled(_) => {
                 let reason = "code for a shell the engine does not model";
@@ -230,6 +236,7 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
             }
             Dialect::Bash | Dialect::Zsh | Dialect::Sh => behavior.children.push(Child::Code {
                 code,
+                arguments,
                 shell: Shell::Named(dialect.clone()),
                 spawn: Spawn::INHERIT,
                 errexit,
