@@ -6583,6 +6583,9 @@ fn the_current_branch_is_known_where_git_prints_it() -> Result<()> {
             [settings]
             programs = ["/usr/bin/*"]
 
+            [let]
+            tagged = ["/w/v2"]
+
             [fixture]
             executables = ["/usr/bin/git", "/usr/bin/cat"]
             repositories = [
@@ -6596,7 +6599,7 @@ fn the_current_branch_is_known_where_git_prints_it() -> Result<()> {
 
             [[rule]]
             access = "read"
-            when = 'inside("/w/v2")'
+            when = "inside(tagged)"
             then = "deny"
         "#}
     };
