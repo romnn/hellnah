@@ -6554,26 +6554,38 @@ fn files_combine_in_any_order() -> Result<()> {
     Ok(())
 }
 
-/// A configuration file that `RIPGREP_CONFIG_PATH` names can give rg any option, `--pre`
-/// among them, so the run is opaque unless `--no-config` keeps rg from reading it.
+/// The ripgrep config of the user's own environment is the user's setup, so rg is read as its words
+/// say, while a config the command names keeps the call from being allowed (#418).
 #[gtest]
-fn rg_reads_its_configuration() -> Result<()> {
+fn rg_takes_the_users_configuration_as_given() -> Result<()> {
     let mut context = context();
     context.exported.insert("RIPGREP_CONFIG_PATH".to_owned());
-    let decide = |command: &str| -> Result<Expect> {
+    for (command, expected) in [("rg x src", Defer), ("rg x .env", Ask)] {
         let request = Request {
             action: shell(command, &[Dialect::Bash]),
             context: context.clone(),
         };
-        Ok(outcome(&hellnah_engine::decide(
-            &policy()?,
-            &request,
-            &OneFile,
-        )))
-    };
-    expect_that!(decide("rg x src")?, eq(Unknown));
-    expect_that!(decide("rg --no-config x src")?, eq(Defer));
-    Ok(())
+        let verdict = hellnah_engine::decide(&policy()?, &request, &OneFile);
+        expect_that!(outcome(&verdict), eq(expected), "for {command:?}");
+    }
+    assert_under(
+        indoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [fixture]
+            executables = ["/usr/bin/rg"]
+
+            [[rule]]
+            command = ["rg", "export"]
+            then = "allow"
+        "#},
+        &[
+            ("rg x src", Allow),
+            ("RIPGREP_CONFIG_PATH=./rc rg x src", Defer),
+            ("export RIPGREP_CONFIG_PATH=./rc; rg x src", Unknown),
+        ],
+    )
 }
 
 /// Code the command makes while it runs is dynamic: a program's output piped into a shell, a
