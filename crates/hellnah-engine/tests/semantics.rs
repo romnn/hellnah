@@ -3753,27 +3753,28 @@ fn a_rule_names_what_git_worktree_does() -> Result<()> {
 }
 
 /// `sed -i` puts a regular file in a file's place and `sort -o` opens one for output, so a later step
-/// finds a file there, of unknown content, and a symlink either may leave stays unknown (#377).
+/// finds a file there, of unknown content, while what was a symlink, or may be one, stays unknown
+/// (#377).
 #[gtest]
 fn an_edit_in_place_leaves_a_file() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
         [settings]
-        programs = ["/usr/bin/*"]
+        programs = ["/usr/bin/*", "/w/tool.sh"]
 
         [fixture]
-        paths = ["/w/notes.txt", "/w/.env", "/w/other.txt"]
-        links = { "/w/link" = "/w/.env", "/w/current" = "/w/other.txt" }
+        paths = ["/w/notes.txt", "/w/other.txt", "/private/a"]
+        links = { "/w/view" = "/private", "/w/secret" = "/private/a", "/w/current" = "/w/other.txt" }
         executables = [
           "/usr/bin/cat", "/usr/bin/sed", "/usr/bin/sort", "/usr/bin/ln", "/usr/bin/cp",
           "/w/tool.sh",
         ]
 
         [let]
-        secrets = ["**/.env"]
+        private = ["/private/**"]
 
         [[rule]]
         access = ["read"]
-        when = "inside(secrets)"
+        when = 'inside(private) && by("cat")'
         then = "ask"
 
         [[rule]]
@@ -3785,7 +3786,11 @@ fn an_edit_in_place_leaves_a_file() -> Result<()> {
         ("sed -i s/a/b/ notes.txt", Decision::Allow),
         ("sed -i s/a/b/ notes.txt; cat notes.txt", Decision::Allow),
         (
-            "sed -i.bak s/a/b/ notes.txt; cat notes.txt notes.txt.bak",
+            "sed -i.bak s/a/b/ notes.txt; cat notes.txt",
+            Decision::Allow,
+        ),
+        (
+            "sort notes.txt > new.txt; sed -i s/a/b/ new.txt; cat new.txt",
             Decision::Allow,
         ),
         (
@@ -3793,24 +3798,28 @@ fn an_edit_in_place_leaves_a_file() -> Result<()> {
             Decision::Allow,
         ),
         ("sort notes.txt -o new.txt; cat new.txt", Decision::Allow),
-        ("sed -i s/a/b/ .env; cat .env", Decision::AskUser),
-        ("sort -o .env notes.txt; cat .env", Decision::AskUser),
-        // `sort` writes through a symlink, which stays one.
-        ("sort -o link notes.txt; cat link", Decision::AskUser),
-        // What a symlink was, or may be, is not followed.
+        // The file is still where its directory leads, and `sort` writes through a symlink.
+        ("sed -i s/a/b/ view/a; cat view/a", Decision::AskUser),
+        ("sort -o secret notes.txt; cat secret", Decision::AskUser),
+        // What a symlink was, or may be, is not followed, and a backup may be the symlink.
         (
             "sed -i s/a/b/ current; cat current",
             Decision::LetHarnessDecide,
         ),
         (
-            "ln -sf .env other.txt; sed -i s/a/b/ other.txt; cat other.txt",
+            "sed -i.bak s/a/b/ current; cat current.bak",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "ln -sf other.txt notes.txt; sed -i s/a/b/ notes.txt; cat notes.txt",
             Decision::LetHarnessDecide,
         ),
         (
             "cp -P current notes.txt; sed -i s/a/b/ notes.txt; cat notes.txt",
             Decision::LetHarnessDecide,
         ),
-        // The file is still one the command changed, which no rule trusts.
+        // The file is still one the command changed, which `programs` does not vouch for.
+        ("./tool.sh", Decision::Allow),
         (
             "sed -i s/a/b/ tool.sh; ./tool.sh",
             Decision::LetHarnessDecide,

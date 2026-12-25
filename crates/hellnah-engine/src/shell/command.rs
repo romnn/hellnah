@@ -1098,7 +1098,7 @@ impl Walker<'_, '_> {
                     true
                 }
                 Operation::Replace => {
-                    if !matches!(view.entry_of(path), Some(Entry::Symlink(_)) | None) {
+                    if view.holds_no_link(path) {
                         effect.operation = Operation::Open;
                     }
                     true

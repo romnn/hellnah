@@ -13,10 +13,11 @@ read could not be settled: `notes.txt` might by then have led to a secret (#377)
 ## Decision
 
 - `sort -o FILE` opens `FILE` for output, as a redirection does.
-- `sed -i` puts a new regular file in the place of each file it edits, and of a backup it writes.
-  Where something other than a symlink was at the path, or nothing, a later step finds there what an
-  open for output leaves: a file, or what was there, of unknown content.
-- Where a symlink was at the path, or may have been, the path stays unknown.
+- `sed -i` puts a new regular file in the place of each file it edits. Where no symlink was at the
+  path, a later step finds there what an open for output leaves: a file, or what was there, of
+  unknown content.
+- Where a symlink was at the path, or may have been, the path stays unknown. So does a backup, which
+  is what was at the name before, a symlink included.
 - Only a program the policy trusts to be the one its model describes gives either.
 
 ## What this amends

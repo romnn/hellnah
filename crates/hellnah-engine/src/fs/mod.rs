@@ -1069,6 +1069,14 @@ impl FsView<'_> {
             })
     }
 
+    /// Returns whether what is at a path is surely no symlink, whatever else or nothing it may be.
+    pub(crate) fn holds_no_link(&self, path: &AbsPath) -> bool {
+        !matches!(self.changes.made.get(path), Some(Made::Link(_)))
+            && self
+                .left_entry(path)
+                .is_some_and(|entry| !matches!(entry, Entry::Symlink(_)))
+    }
+
     pub(crate) fn entry_of(&self, path: &AbsPath) -> Option<Entry> {
         if let Some(made) = self.changes.made.get(path) {
             return Some(made.entry());
