@@ -934,8 +934,8 @@ pub(crate) fn named_command(command: &str) -> Result<Named, String> {
             "{command:?} names the option {option:?}; test it with `flag()` in `when`"
         ));
     }
-    // git's model reads one subcommand word, so a rule naming more would never match.
-    if program == "git" && subcommand.len() > 1 {
+    // A rule naming words git's model reports no call by would never match.
+    if program == "git" && !models::git::names_calls(&subcommand) {
         return Err(format!(
             "{command:?} names words after git's subcommand; test them with `arg()` in `when`"
         ));
@@ -1002,7 +1002,13 @@ mod tests {
                         then = "deny""#}),
                 "git status",
             ),
-            // git's model reads one subcommand word, so a rule naming more would never match.
+            // A rule naming words git's model reports no call by would never match.
+            (
+                rule(indoc! {r#"
+                    command = "git worktree remove ../x"
+                    then = "deny""#}),
+                r#""git worktree remove ../x" names words after git's subcommand"#,
+            ),
             (
                 rule(indoc! {r#"
                     command = "git reset HEAD"

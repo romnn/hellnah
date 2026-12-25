@@ -452,7 +452,7 @@ fn provided(named: &Named) -> Vec<(String, Name, Type)> {
         ("git", ["commit" | "tag"]) => &[GIT, GIT_REPOSITORY, GIT_MESSAGE],
         // A rule on every git call reads them too, unknown on a call with no checkout.
         ("git", []) => &[GIT, GIT_REPOSITORY],
-        ("git", [subcommand]) if models::git::acts_on_repository(subcommand) => {
+        ("git", [subcommand, ..]) if models::git::acts_on_repository(subcommand) => {
             &[GIT, GIT_REPOSITORY]
         }
         ("git", _) => &[GIT],
