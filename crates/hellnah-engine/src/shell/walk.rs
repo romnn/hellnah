@@ -315,7 +315,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
             return self.stop(state, "code is nested too deeply to analyze");
         }
         let Some(parsed) = parse::parse(code, dialect) else {
-            return self.stop(state, "code too large or too deeply nested to parse");
+            return self.stop(state, "code too large to parse");
         };
         if *dialect == Dialect::Zsh && parse::has_numeric_glob(code) {
             return self.stop(
@@ -340,7 +340,10 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         }
         if parsed.rest_opaque {
             let entry = ran.outcomes.take_returning();
-            let stopped = self.stop_all(entry, "input after a syntax error");
+            let stopped = self.stop_all(
+                entry,
+                "input after a syntax error or a command that nests too deeply",
+            );
             ran.outcomes.add(stopped);
         }
         self.depth -= 1;
