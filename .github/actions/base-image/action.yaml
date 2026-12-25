@@ -2,8 +2,7 @@
 name: base image
 description: Loads the image a Dockerfile starts from out of the workflow cache.
 
-# The registry limits pulls per address, and hosted runners share theirs with strangers, so a pull
-# may fail at any time.
+# A registry may refuse a pull at any time, for reasons no change here causes.
 # A build takes an image the daemon already has without asking the registry.
 inputs:
     dockerfile:
