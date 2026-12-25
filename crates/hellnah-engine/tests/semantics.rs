@@ -5763,6 +5763,88 @@ fn assignments_see_the_ones_before_them() -> Result<()> {
     )
 }
 
+/// A reading that runs nothing, as zsh's does where a glob matches no file, leaves the answer to
+/// the others, and one that a rule or an unread step holds back does not (#374).
+#[gtest]
+fn a_reading_that_runs_nothing_leaves_the_answer() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/src/main.c", "/w/notes.txt"]
+        executables = [
+          "/usr/bin/cat", "/usr/bin/env", "/usr/bin/git", "/usr/bin/grep", "/usr/bin/ls",
+          "/usr/bin/rm",
+        ]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        command = "rm"
+        then = "deny"
+
+        [[rule]]
+        command = ["echo", "exit"]
+        then = "allow"
+
+        [[rule]]
+        access = ["read", "write"]
+        when = "inside(guarded)"
+        then = "ask"
+
+        [let]
+        guarded = ["/w/out.txt", "/w/notes.txt secret"]
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("grep -rn --include='*.rs' foo src", Allow),
+            ("grep -rn --include=*.rs foo src", Allow),
+            ("ls *.nomatch", Allow),
+            ("cat notes.txt; ls *.nomatch", Allow),
+            ("command -v git", Allow),
+            ("command -V git", Allow),
+            ("command -v git && cat notes.txt", Allow),
+            // The reading that runs something decides, whatever it answers.
+            ("cd /tmp; rm -rf *.nomatch", Deny),
+            ("rm *.nomatch", Deny),
+            ("git push *.nomatch", Defer),
+            // The rules on writes judge a redirection, as they do with the glob in quotes.
+            ("ls *.nomatch > out.txt", Ask),
+            ("ls '*.nomatch' > notes.txt", Allow),
+            ("ls *.nomatch > notes.txt", Allow),
+            ("> notes.txt", Defer),
+            // An opaque step in one reading counts, as zsh's options decide `command echo`.
+            ("command echo ready", Unknown),
+            // A variable the lookup reads keeps it from an allow.
+            ("PATH=/opt/tools command -v git", Defer),
+            ("grep -rn --include=*.rs foo src > notes.txt", Allow),
+            ("echo *.nomatch > notes.txt", Allow),
+            // zsh goes on after a program's glob, and reads the unquoted `$f` as one name.
+            ("f='notes.txt secret'; ls *.nomatch; cat $f", Ask),
+            ("f='notes.txt secret'; command ls *.nomatch; cat $f", Ask),
+            ("f='notes.txt secret'; env ls *.nomatch; cat $f", Ask),
+            ("f='notes.txt secret'; echo *.nomatch | cat; cat $f", Ask),
+            ("ls *.nomatch || rm notes.txt", Deny),
+            // It ends the shell after a builtin's, a function's and `exec`'s.
+            ("f='notes.txt secret'; echo *.nomatch; cat $f", Allow),
+            (
+                "f='notes.txt secret'; g() { ls; }; g *.nomatch; cat $f",
+                Allow,
+            ),
+            ("f='notes.txt secret'; exec ls *.nomatch; cat $f", Allow),
+            ("(echo *.nomatch; exit 0) || cat 'notes.txt secret'", Ask),
+            // Where every reading runs nothing, or only wrappers, nothing is allowed.
+            ("X=1", Defer),
+            ("env", Defer),
+        ],
+    )
+}
+
 /// Allow needs every execution allowed and nothing opaque; wrappers need no allow of their own.
 #[gtest]
 fn allow_needs_the_whole_call() -> Result<()> {

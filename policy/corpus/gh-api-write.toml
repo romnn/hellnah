@@ -46,6 +46,9 @@ examples = [
   # The policy calls this one pager plain, and no other (#378).
   { command = "GH_PAGER=cat gh api repos/o/r/pulls", expect = "allow" },
   { command = "GH_PAGER=./page.sh gh api repos/o/r/pulls", expect = "ask" },
+  # zsh takes the `?` as a glob, which matches nothing, and runs nothing (#374).
+  { command = "gh api repos/o/r/pulls?state=open", expect = "allow" },
+  { command = "gh api -X POST repos/o/r/pulls?state=open", expect = "ask" },
 ]
 
 # An allow needs gh found in an installed place.

@@ -13,6 +13,9 @@ A program started from the command has only the physical directory, and a shell 
 directory, which decides where its `cd ..` leads. zsh's name is unknown, since it first tries
 the account's home.
 For each program the command starts, a model says which files it touches and which facts hold.
+Where the shells read a command apart, the strictest answer holds, but a reading that runs nothing
+leaves the answer to the other: zsh runs nothing where the glob in `grep -rn --include=*.rs foo`
+matches no file.
 
 ## Facts
 
@@ -404,7 +407,7 @@ run:
 - `rm`, `cat`, `ls`, `cp`, `mv`, `ln`, `tee`, `touch`, `mkdir`, `head`, `tail`, `cut`, `wc`, `sort`,
   `uniq`, `tr`, `diff`, `jq`, `sed`, `find`, `grep` and `rg`;
 - programs that only read what they name: `nl`, `comm`, `column`, `od`, `file`, `stat`, `realpath`,
-  `readlink`, `df`, `du`, `which`, `readelf`, `nm`, which reads `a.out` when it names no file, the
+  `readlink`, `df`, `du`, `which`, `command -v`, `readelf`, `nm`, which reads `a.out` when it names no file, the
   checksum programs such as `sha256sum`, macOS's `shasum` and `md5`, and `awk` with a program that
   runs, pipes, redirects and reaches nothing else, while any other `awk` program is opaque. Outside
   strings, regular expressions and comments, a single `|`, `system`, `getline`, `close`, `fflush`,
