@@ -781,6 +781,14 @@ fn rule(
             })
         })
         .transpose()?;
+    if otherwise.is_some() && when.as_ref().is_some_and(Condition::reads_locations) {
+        return Err(invalid(
+            label,
+            "`else` holds where `when` does not, which misses paths that `inside()` and \
+             `outside()` both match; write a rule of its own for what `else` is meant to cover, \
+             with `inside()` or `outside()` for its paths",
+        ));
+    }
     let mut examples = Vec::new();
     for (index, example) in written.examples.into_iter().enumerate() {
         let (action, expect, cwd) = corpus::example(example).map_err(|problem| {
@@ -1200,6 +1208,22 @@ mod tests {
                     then = "ask"
                     else = "allow""#}),
                 "an allow needs a `command` rule",
+            ),
+            (
+                rule(indoc! {r#"
+                    access = "delete"
+                    when = "inside(workspace)"
+                    then = "ask"
+                    else = "deny""#}),
+                "write a rule of its own for what `else` is meant to cover",
+            ),
+            (
+                rule(indoc! {r#"
+                    access = "delete"
+                    when = '!by("git") && outside(tmp)'
+                    then = "ask"
+                    else = "deny""#}),
+                "write a rule of its own for what `else` is meant to cover",
             ),
             (
                 rule(indoc! {r#"

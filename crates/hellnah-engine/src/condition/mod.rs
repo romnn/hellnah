@@ -243,6 +243,13 @@ impl Condition {
             })
     }
 
+    /// Returns whether the condition reads `inside()` or `outside()`.
+    pub(crate) fn reads_locations(&self) -> bool {
+        self.calls.iter().any(|call| {
+            matches!(&call.kind, Kind::Predicate(predicate, _) if predicate.takes_locations())
+        })
+    }
+
     /// Returns whether evaluating the condition may run a check.
     pub(crate) fn runs_checks(&self) -> bool {
         self.calls.iter().any(Call::is_check)

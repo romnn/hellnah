@@ -224,8 +224,8 @@ examples = [
   so a `command = "git worktree"` rule can ask on `arg("remove") && flag("--force")`.
 - An access rule answers `deny` or `ask`; an allow takes evidence about the whole command.
 
-`inside()` and `outside()` are not each other's negation, so a policy that writes `!` before
-either does not load. An effect touches several paths: the name as written, the file it leads to,
+`inside()` and `outside()` are not each other's negation, so a policy that negates either, with `!`,
+`== false` or an `else`, does not load. Give what the `else` is meant to cover a rule of its own. An effect touches several paths: the name as written, the file it leads to,
 and what is below it for a recursive effect. `inside()` holds when any of them is in a location,
 and `outside()` when any of them is in none, so both err toward the rule. A link in the workspace
 to `/etc` is both inside and outside it: `rm etc-link/hosts` deletes `/etc/hosts`, which
@@ -446,7 +446,7 @@ lists every name and predicate it may use, with its type and the calls that prov
 - `inside()` and `outside()` for an access rule, which take `[let]` lists or the built-in
   locations, never a path itself. `outside()` holds when the path is in none of them for certain,
   so a link in the workspace to a file elsewhere is both inside and outside it, and neither may
-  stand under a `!`;
+  be negated, by `!`, `== false` or a rule's `else`;
 - `in` against `args`, a `[let]` list or a list of strings in quotes, `==` and `!=` with a value
   of the name's type, `.all()` and `.exists()` over a list, and `startsWith`, `endsWith` and
   `matches` with a string in quotes. `matches` searches with a regular expression, so `^(…)$`
