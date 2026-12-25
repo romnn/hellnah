@@ -93,19 +93,14 @@ pub(super) fn uv(args: &[Arg], stdin: &Stream) -> Behavior {
         words.remove(at);
         return uv_run(&words, stdin);
     }
-    let names_none = match args {
-        // An option alone, such as `--version`, only prints.
-        [] | [Arg::Literal(_)] => true,
-        // `uv tool run` runs a program, and an option the model does not read may come before
-        // `run`.
-        [first, ..] => first
-            .literal()
-            .is_some_and(|word| !word.starts_with('-') && word != "tool"),
-    };
-    if names_none {
-        super::unread(args)
-    } else {
+    // Only `run`, as in `uv tool run`, makes uv run a command, and a first word of unknown text
+    // may be `run`.
+    let may_run = args.first().is_some_and(|word| word.literal().is_none())
+        || args.iter().any(|word| word.literal() == Some("run"));
+    if may_run {
         opaque(args, "uv may run a command the model does not place")
+    } else {
+        super::unread(args)
     }
 }
 
