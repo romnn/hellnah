@@ -1,7 +1,6 @@
 //! Simple commands: expansion, redirections, and dispatch to functions, builtins and models.
 
 use brush_parser::ast;
-use brush_parser::word;
 
 use super::misread;
 use super::parse;
@@ -596,7 +595,7 @@ impl Walker<'_, '_> {
         if !document.requires_expansion {
             return Stream::Literal(body);
         }
-        let Ok(pieces) = word::parse_heredoc(&body, &parse::options(&self.dialect)) else {
+        let Some(pieces) = parse::here_document(&body, &self.dialect) else {
             self.opaque_here(state, "a here-document brush cannot read");
             return Stream::Produced;
         };

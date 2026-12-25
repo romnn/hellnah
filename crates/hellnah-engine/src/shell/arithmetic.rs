@@ -1,10 +1,10 @@
 //! Arithmetic, which is code: `(( a[$(cmd)] ))` runs `cmd`, and a variable's value is itself
 //! evaluated as an expression, so an unknown value in arithmetic is unknown code.
 
+use brush_parser::arithmetic;
 use brush_parser::ast::{
     ArithmeticExpr, ArithmeticTarget, BinaryOperator, BinaryPredicate, ExtendedTestExpr,
 };
-use brush_parser::{arithmetic, word};
 
 use super::parse;
 use super::state::{Outcomes, State, Value};
@@ -35,7 +35,7 @@ impl Walker<'_, '_> {
             self.opaque_here(state, "arithmetic too large to analyze");
             return;
         }
-        let Ok(pieces) = word::parse_heredoc(text, &parse::options(&self.dialect)) else {
+        let Some(pieces) = parse::here_document(text, &self.dialect) else {
             self.opaque_here(state, "arithmetic brush cannot read");
             return;
         };

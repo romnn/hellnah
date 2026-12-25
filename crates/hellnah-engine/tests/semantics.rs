@@ -5912,9 +5912,17 @@ fn git_reads_keep_the_repository() -> Result<()> {
     Ok(())
 }
 
-/// Quoted text counts toward no bound on how deeply code nests, so a long message keeps
-/// the call readable, while code that does nest that deep, in a `bash -c` string too, stays
-/// opaque (#376).
+/// Returns a `cat` of a here-document with a delimiter as it is written.
+fn here_document(delimiter: &str, body: &str) -> String {
+    formatdoc! {"
+        cat <<{delimiter}
+        {body}
+        END"}
+}
+
+/// The text of a message counts toward no bound on how deeply code nests, in quotes or in a
+/// here-document, so a long one keeps the call readable, while code that does nest that deep, in a
+/// `bash -c` string too, stays opaque (#376, #399).
 #[gtest]
 fn quoted_text_nests_nothing() -> Result<()> {
     let policy = indoc! {r#"
@@ -5922,17 +5930,24 @@ fn quoted_text_nests_nothing() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/bash"]
+        executables = ["/usr/bin/git", "/usr/bin/bash", "/usr/bin/cat"]
 
         [[rule]]
         command = "git clean"
         then = "deny"
 
         [[rule]]
-        command = "git commit"
+        command = ["git commit", "cat"]
         then = "allow"
     "#};
     let message = "(x) ".repeat(65);
+    let notes = "- see [the notes](docs/n1.md) if `it` fails for you!\n".repeat(70);
+    let commit = |after: &str| {
+        formatdoc! {r#"
+            git commit -m "$(cat <<'END'
+            {notes}END
+            {after})""#}
+    };
     let nested = format!("{}git clean -fd{}", "( ".repeat(65), " )".repeat(65));
     assert_under(
         policy,
@@ -5943,14 +5958,19 @@ fn quoted_text_nests_nothing() -> Result<()> {
                 &format!(r#"git clean -fd; git commit -m "{message}""#),
                 Deny,
             ),
+            (&commit(""), Allow),
+            (&format!("git clean -fd && {}", commit("")), Deny),
+            (&here_document("'END'", &notes), Allow),
+            (&here_document("END", &notes.replace('`', "")), Allow),
             (&format!("bash -c '{nested}'"), Unknown),
+            (&commit(&nested), Unknown),
         ],
     )
 }
 
 /// The walk reads what a word runs however many alternatives its braces make, and gives brush's
 /// word grammar no text that nests past the bound, also where a brace sequence or an array
-/// element moves a quote (#376, #407).
+/// element moves a quote (#376, #407) or in a here-document whose expansions run (#398).
 #[gtest]
 fn words_are_read_within_the_bound() -> Result<()> {
     let policy = indoc! {r#"
@@ -5958,17 +5978,19 @@ fn words_are_read_within_the_bound() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git"]
+        executables = ["/usr/bin/git", "/usr/bin/cat"]
 
         [[rule]]
         command = "git clean"
         then = "deny"
 
         [[rule]]
-        command = "echo"
+        command = ["echo", "cat"]
         then = "allow"
     "#};
     let arithmetic = format!("$(({}1{}))", "(".repeat(70), ")".repeat(70));
+    let subscripts = format!("$(({}1{}))", "a[".repeat(70), "]".repeat(70));
+    let defaults = format!("{}1{}", "${x:-".repeat(70), "}".repeat(70));
     let braces = format!("{}{}", "{a,".repeat(70), "}".repeat(70));
     assert_under(
         policy,
@@ -5983,6 +6005,16 @@ fn words_are_read_within_the_bound() -> Result<()> {
             (&format!("echo {{Z..a}}'{arithmetic}'"), Unknown),
             (&format!("a=(['x]={arithmetic}'); echo"), Unknown),
             (&format!(r#"a=(["x]={braces}"); echo"#), Unknown),
+            (&format!("echo {arithmetic}"), Unknown),
+            (&format!("echo {subscripts}"), Unknown),
+            (&format!(r#"echo "{defaults}""#), Unknown),
+            (&here_document("END", &arithmetic), Unknown),
+            (&here_document("END", &subscripts), Unknown),
+            (&here_document("END", &defaults), Unknown),
+            (
+                &here_document("'END'", &format!("{arithmetic}{defaults}")),
+                Allow,
+            ),
         ],
     )
 }
