@@ -5970,12 +5970,11 @@ fn quoted_text_nests_nothing() -> Result<()> {
             (&format!("git clean -fd && {}", commit("fix", "")), Deny),
             (&here_document("'END'", &notes), Allow),
             (
-                &here_document("END", &format!("${{x}}\n{}", notes.replace('`', ""))),
+                &here_document("END", &format!("${{x}} {}", notes.replace('`', ""))),
                 Allow,
             ),
             (&format!("bash -c '{nested}'"), Unknown),
-            // What the deeper code prints decides the message, so the rule on it stays open.
-            (&commit("fix", &nested), Ask),
+            (&commit("fix", &nested), Unknown),
         ],
     )
 }

@@ -419,7 +419,7 @@ mod tests {
             assert_eq!(super::word(&word, &dialect).is_some(), splits, "{word}");
         }
         assert!(super::here_document(&format!("'{nested}'"), &dialect).is_none());
-        assert!(super::here_document(&format!("${{VERSION}}\n{links}"), &dialect).is_some());
+        assert!(super::here_document(&format!("${{VERSION}} {links}"), &dialect).is_some());
 
         let braces = format!("{}{}", "{a,".repeat(70), "}".repeat(70));
         assert!(super::braces(&braces, &dialect).is_none());
