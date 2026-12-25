@@ -4706,7 +4706,8 @@ fn package_queries_only_read() -> Result<()> {
         // dpkg's `-f` is dpkg-deb's, which reads a package file.
         ("dpkg -f x.deb Version", Defer),
         ("dpkg --root=/x -l", Defer),
-        ("apt-cache show -o Dir::Cache=/x foo", Defer),
+        // An apt setting may name a program.
+        ("apt-cache show -o Dir::Cache=/x foo", Unknown),
         ("apt-cache gencaches", Defer),
         // apt reads a package file a word with a `/` names.
         ("apt-cache show ./build/widget.deb", Unknown),
@@ -5242,12 +5243,137 @@ fn partial_models_leave_other_forms_alone() -> Result<()> {
             ("mise --version", Allow),
             ("mise --silent run build", Allow),
             ("mise --help exec -- cargo build", Allow),
-            ("perf record -o p.data -- cargo build", Allow),
             ("perf stat -p 1234", Allow),
-            ("perf stat record -o p.data -- cargo build", Allow),
             ("perf stat rep -i p.data", Allow),
+            ("perf report -i p.data", Allow),
             ("mise exec -- cargo build", Unknown),
             ("perf stat -- cargo build", Defer),
+            ("perf record -g -o p.data -- cargo build", Defer),
+            ("perf stat record -o p.data -- cargo build", Unknown),
+        ],
+    )
+}
+
+/// A call whose words name a command it runs gets the rules of that command, or is opaque where
+/// the model cannot read it, so an allow of the program never covers it, while the everyday
+/// forms that name none keep their allow (#417).
+#[gtest]
+fn an_allow_never_covers_a_command_the_words_name() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/a"]
+        executables = [
+          "/usr/bin/git", "/usr/bin/perf", "/usr/bin/rg", "/usr/bin/sort", "/usr/bin/dpkg",
+          "/usr/bin/apt-cache", "/usr/bin/cat",
+        ]
+
+        [[rule]]
+        command = ["git", "perf", "rg", "sort", "dpkg", "apt-cache"]
+        then = "allow"
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "deny"
+
+        [[rule]]
+        access = "delete"
+        when = "inside(home)"
+        then = "deny"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("git submodule foreach 'git push -f origin main'", Deny),
+            ("git submodule foreach 'rm -rf ~/x'", Deny),
+            (
+                "git submodule -q foreach --recursive 'git push -f origin main'",
+                Deny,
+            ),
+            // Several words are a program's own, which git runs without a shell.
+            ("git submodule foreach -q git push -f origin main", Deny),
+            ("git submodule foreach git fetch origin", Allow),
+            // git sets `$toplevel` for the command.
+            ("git submodule foreach 'cat $toplevel/x'", Defer),
+            ("git submodule foreach --frob 'git status'", Unknown),
+            (r#"git submodule "$command""#, Unknown),
+            ("git bisect run git push -f origin main", Deny),
+            ("git bisect run rm -rf ~/x", Deny),
+            ("git bisect run git diff --exit-code", Allow),
+            ("git bisect visualize tig", Unknown),
+            ("perf stat -- git push -f origin main", Deny),
+            ("perf record -g -- git push -f origin main", Deny),
+            ("perf record --frob -- git push -f origin main", Unknown),
+            ("rg --pre ./to-text.sh --pre-glob '*.pdf' foo", Unknown),
+            ("sort --compress-program=./z a", Unknown),
+            ("sort --compress ./z a", Unknown),
+            ("git pull -s custom origin feat", Unknown),
+            ("git pull --upload-pack ./pack origin feat", Unknown),
+            ("git fetch --upload-pack=./pack origin", Unknown),
+            ("git clone -u ./pack URL", Unknown),
+            ("git clone -c core.sshCommand=./ssh URL", Unknown),
+            ("git ls-remote --exec=./pack origin", Unknown),
+            ("git archive --remote=origin --exec=./pack HEAD", Unknown),
+            ("git grep -O./pager foo", Unknown),
+            ("dpkg --pre-invoke=./hook -i a.deb", Unknown),
+            ("apt-cache -o Dir::Bin::methods=./m show jq", Unknown),
+            ("git submodule", Allow),
+            ("git submodule update --init --recursive", Allow),
+            ("git bisect start HEAD v1", Allow),
+            ("git bisect good", Allow),
+            ("git pull --ff-only", Allow),
+            ("git pull --rebase --autostash origin main", Allow),
+            ("git pull -s ours origin main", Allow),
+            ("git pull --rebase -Xtheirs origin main", Allow),
+            ("git fetch --tags origin", Allow),
+            ("git fetch --recurse-submodules --jobs 4", Allow),
+            ("git clone URL DIR", Allow),
+            ("git clone --recurse-submodules URL", Allow),
+            ("git ls-remote --heads origin", Allow),
+            ("git archive -o a.tar HEAD", Allow),
+            ("git grep -n foo", Allow),
+            ("sort --files0-from=list", Allow),
+            ("rg --mmap foo", Allow),
+            ("dpkg -i a.deb", Allow),
+            ("apt-cache search jq", Allow),
+        ],
+    )
+}
+
+/// A call a model gives up on still touches the paths its words name, as the same call of a
+/// program without a model does (#417).
+#[gtest]
+fn a_call_a_model_gives_up_on_keeps_its_paths() -> Result<()> {
+    let policy = indoc! {r#"
+        [let]
+        secrets = ["**/.env"]
+
+        [fixture]
+        paths = ["/w/.env", "/w/x.js"]
+
+        [[rule]]
+        access = ["read", "unknown"]
+        when = "inside(secrets)"
+        then = "ask"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("someprog --env-file=.env x.js", Ask),
+            ("node --env-file=.env x.js", Ask),
+            ("perl -ne print .env", Ask),
+            ("python3 -W ignore x.py .env", Ask),
+            (r#"python3 -c "$code" .env"#, Ask),
+            ("bash --posix x.sh .env", Ask),
+            ("fish -c 'cat $argv' .env", Ask),
+            ("sed --debug 's/a/b/' .env", Ask),
+            ("xargs -L1 cat .env", Ask),
+            ("find .env -frob -exec cat {} +", Ask),
+            ("timeout --frob 5 cat .env", Ask),
+            ("env -S 'cat -n' .env", Ask),
         ],
     )
 }

@@ -221,8 +221,17 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
         behavior.facts.push((DYNAMIC_CODE, Truth::No));
         behavior.other_changes = Truth::No;
     } else if let Some(code) = code {
+        if let Dialect::Unmodeled(_) = dialect {
+            let reason = "code for a shell the engine does not model";
+            return opaque(args, reason, dynamic(&code));
+        }
         behavior.facts.push((DYNAMIC_CODE, dynamic(&code)));
-        behavior.children.push(code_child(code, dialect, errexit));
+        behavior.children.push(Child::Code {
+            code,
+            shell: Shell::Named(dialect.clone()),
+            spawn: Spawn::INHERIT,
+            errexit,
+        });
     }
     if startup {
         behavior.children.push(Child::Opaque(
@@ -230,19 +239,6 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
         ));
     }
     behavior
-}
-
-/// Returns the child that runs a shell's code, in this shell's dialect.
-fn code_child(code: Stream, dialect: &Dialect, errexit: bool) -> Child {
-    match dialect {
-        Dialect::Unmodeled(_) => Child::Opaque("code for a shell the engine does not model"),
-        Dialect::Bash | Dialect::Zsh | Dialect::Sh => Child::Code {
-            code,
-            shell: Shell::Named(dialect.clone()),
-            spawn: Spawn::INHERIT,
-            errexit,
-        },
-    }
 }
 
 /// Returns whether an unknown word may be an option rather than the code or script.

@@ -523,11 +523,12 @@ fn systemd_inhibit(args: &[Arg], stdin: &Stream) -> Behavior {
     }
 }
 
-/// `perf stat COMMAND`, which runs the command and counts it, so an allow needs perf allowed
-/// too, and writes its counts to the last `-o FILE`.
+/// `perf stat COMMAND` and `perf record COMMAND`, which run the command and measure it, so an
+/// allow needs perf allowed too, and write what they measure to the last `-o FILE`, or for
+/// `record` to `perf.data`.
 ///
-/// perf's other commands, `perf stat` without a command and its own `perf stat record` and
-/// `report` have no model, so the result is `None` for them.
+/// perf's other commands, both of these without a command and `perf stat report` have no model,
+/// so the result is `None` for them.
 fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
     const STAT: &[Opt] = &[
         both('e', "event", Takes::Value),
@@ -552,30 +553,75 @@ fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         both('v', "verbose", Takes::Nothing),
         both('h', "help", Takes::Nothing),
     ];
-    let (Some("stat"), [_, rest @ ..]) = (args.first().and_then(Arg::literal), args) else {
-        return None;
+    const RECORD: &[Opt] = &[
+        both('e', "event", Takes::Value),
+        long("filter", Takes::Value),
+        both('a', "all-cpus", Takes::Nothing),
+        both('C', "cpu", Takes::Value),
+        both('c', "count", Takes::Value),
+        both('F', "freq", Takes::Value),
+        both('o', "output", Takes::Value),
+        short('g', Takes::Nothing),
+        long("call-graph", Takes::Value),
+        both('b', "branch-any", Takes::Nothing),
+        both('j', "branch-filter", Takes::Value),
+        both('m', "mmap-pages", Takes::Value),
+        both('D', "delay", Takes::Value),
+        both('p', "pid", Takes::Value),
+        both('t', "tid", Takes::Value),
+        both('u', "uid", Takes::Value),
+        both('R', "raw-samples", Takes::Nothing),
+        both('s', "stat", Takes::Nothing),
+        both('d', "data", Takes::Nothing),
+        both('T', "timestamp", Takes::Nothing),
+        both('P', "period", Takes::Nothing),
+        both('i', "no-inherit", Takes::Nothing),
+        both('B', "no-buildid", Takes::Nothing),
+        both('N', "no-buildid-cache", Takes::Nothing),
+        both('k', "clockid", Takes::Value),
+        long("per-thread", Takes::Nothing),
+        long("all-kernel", Takes::Nothing),
+        long("all-user", Takes::Nothing),
+        both('q', "quiet", Takes::Nothing),
+        both('v', "verbose", Takes::Nothing),
+        both('h', "help", Takes::Nothing),
+    ];
+    let (name, rest) = args.split_first()?;
+    let (options, default_output) = match name.literal()? {
+        "stat" => (STAT, None),
+        "record" => (RECORD, Some(literal("perf.data"))),
+        _ => return None,
     };
-    let Some(parsed) = wrapper_options(rest, STAT) else {
+    let Some(parsed) = wrapper_options(rest, options) else {
         return Some(opaque(args, "perf options the model does not read"));
     };
     if informational(&parsed) {
         return Some(Behavior::nothing());
     }
     let words = command(&parsed);
-    // perf takes a prefix of three letters or more for its own commands.
-    let own = words.first().and_then(Arg::literal).is_some_and(|word| {
-        word.len() >= 3
-            && ["record", "report"]
-                .iter()
-                .any(|name| name.starts_with(word))
-    });
-    if words.is_empty() || own {
+    // `perf stat` takes a prefix of three letters or more for its own commands.
+    if name.literal() == Some("stat")
+        && let Some(word) = words.first().and_then(Arg::literal)
+        && word.len() >= 3
+    {
+        if "record".starts_with(word) {
+            return Some(opaque(
+                args,
+                "perf stat record runs a command the model does not place",
+            ));
+        }
+        if "report".starts_with(word) {
+            return None;
+        }
+    }
+    if words.is_empty() {
         return None;
     }
     let outputs = parsed
         .values("output")
         .last()
         .copied()
+        .or(default_output.as_ref())
         .filter(|output| output.literal() != Some("-"));
     Some(Behavior {
         transparent: false,
