@@ -518,6 +518,8 @@ goes to the harness, while a definite deny or ask elsewhere in the command still
 - an interpreter's own code, as in `python3 -c '...'`, and a script the walk does not read, such as
   `. ./env.sh`;
 - a login or interactive shell, such as `bash -lc ls`, whose startup files run first;
+- the action of a `trap`; the steps after one on `EXIT` alone still meet the rules, while any other
+  trap leaves them unread;
 - a git alias or an external git command, a `gh` extension or a kubectl plugin.
 
 `hellnah` never allows what it cannot read. The worst a gap in its models causes is a call left to
