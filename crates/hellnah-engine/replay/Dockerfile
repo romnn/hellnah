@@ -7,7 +7,8 @@
 # One that gets arguments it does not stand in for runs `/usr/lib/hellnah/unexpected`, which
 # the replay reads from the trace as a setup failure.
 
-FROM debian:trixie-slim
+# Docker's official image from its mirror at AWS, which a pull needs no token for.
+FROM public.ecr.aws/docker/library/debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git jq python3-minimal ripgrep rsync strace tmux zsh \
  && rm -rf /var/lib/apt/lists/* \

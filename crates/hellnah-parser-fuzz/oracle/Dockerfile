@@ -2,7 +2,8 @@
 # The fuzzer runs oracle.sh in a container from this image with `--network none`, so no input
 # is ever evaluated on the host.
 
-FROM debian:trixie-slim AS bash-oracle
+# Docker's official image from its mirror at AWS, which a pull needs no token for.
+FROM public.ecr.aws/docker/library/debian:trixie-slim AS bash-oracle
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates gcc libc6-dev git make \
  && rm -rf /var/lib/apt/lists/*
@@ -13,7 +14,7 @@ RUN git clone https://github.com/ldayton/bash-oracle /src \
  && touch configure && ./configure && make -j"$(nproc)" CFLAGS="-DBASH_ORACLE -O2" \
  && strip bash-oracle
 
-FROM debian:trixie-slim
+FROM public.ecr.aws/docker/library/debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends zsh \
  && rm -rf /var/lib/apt/lists/*
