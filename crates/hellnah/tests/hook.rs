@@ -1463,7 +1463,8 @@ fn a_policy_directory_file_is_never_the_log() -> Result<()> {
 }
 
 /// With `approve_escalations`, `hellnah hook codex` approves an escalation the policy allows;
-/// without it, and for `PreToolUse`, an allow prints nothing. A deny holds on either event.
+/// without it, and for `PreToolUse`, an allow prints nothing. A deny and an ask deny on either
+/// event.
 #[gtest]
 fn approves_codex_escalations_when_asked() -> Result<()> {
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policies");
@@ -1489,6 +1490,12 @@ fn approves_codex_escalations_when_asked() -> Result<()> {
                     then = "deny"
                     reason = "No."
                     examples = [{{ command = "touch a", expect = "deny" }}]
+
+                    [[rule]]
+                    command = "mkdir"
+                    then = "ask"
+                    reason = "Sure?"
+                    examples = [{{ command = "mkdir a", expect = "ask" }}]
                 "#
             ),
         )?;
@@ -1518,15 +1525,21 @@ fn approves_codex_escalations_when_asked() -> Result<()> {
         some(eq("allow"))
     );
     let output = run(&["hook", "codex"], &approving, &payload("PreToolUse"))?;
+    expect_that!(output.status.code(), some(eq(0)));
     expect_that!(output.stdout, is_empty());
     let silent = policy("no-escalations", false)?;
     let output = run(&["hook", "codex"], &silent, &payload("PermissionRequest"))?;
+    expect_that!(output.status.code(), some(eq(0)));
     expect_that!(output.stdout, is_empty());
     for policy in [&approving, &silent] {
         for event in ["PermissionRequest", "PreToolUse"] {
-            let output = run(&["hook", "codex"], policy, &call(event, "touch a"))?;
-            expect_that!(output.status.code(), some(eq(2)), "for {event}");
-            expect_that!(output.stdout, is_empty());
+            for (command, reason) in [("touch a", "No."), ("mkdir a", "Sure?")] {
+                let output = run(&["hook", "codex"], policy, &call(event, command))?;
+                expect_that!(output.status.code(), some(eq(2)), "for {event}");
+                expect_that!(output.stdout, is_empty());
+                let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+                expect_that!(stderr, contains_substring(reason), "for {event}");
+            }
         }
     }
     // A policy that does not load denies an escalation as it denies any call.

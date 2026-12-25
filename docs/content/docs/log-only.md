@@ -45,10 +45,12 @@ One JSON object per call of a tool `hellnah` reads:
 {"actions":[{"command":"git push --force origin main","shells":["bash","zsh"]}],"context":{"aliases":[],"cwd":"/home/me/dev/app","environment":{"CDPATH":null,"HOME":"/home/me","PATH":"/usr/bin:/bin"},"exported":["HOME","PATH","TERM"],"functions":[],"tmp":["/tmp"],"workspace":["/home/me/dev/app"]},"decision":"deny","reasons":["[git push] Force pushes rewrite shared history."],"session_id":"0b1c…","time":1796070190,"tool":"Bash","tool_use_id":"toolu_01…"}
 ```
 
-- `decision` and `reasons`: what `hellnah` would have answered, and why: every deciding rule's
-  reason after what it matched in brackets, as `[git push] …`, and for `harness` what
-  kept the call from being allowed, such as
-  `` no rule allows `tail -3` ``, `could not rule out: …` or `part of the command cannot be analyzed: …`.
+- `decision` and `reasons`: the policy's decision, and why: every deciding rule's reason after what
+  it matched in brackets, as `[git push] …`, and for `harness` what kept the call from being
+  allowed, such as `` no rule allows `tail -3` ``, `could not rule out: …` or
+  `part of the command cannot be analyzed: …`. An `allow` that `hellnah` does not answer, as for a
+  [call that leaves the sandbox]({{< ref "decisions/claude-code.md#a-call-that-leaves-the-sandbox" >}}),
+  is logged as `allow`.
 - `actions`: what the call does, each a shell `command` with the `shells` that may run it, or a
   `tool` with the `files` it names, each an `access` and a `path`, and for an MCP or web tool its
   `input`, whole, as a check reads it.

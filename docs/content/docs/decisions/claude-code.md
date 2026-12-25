@@ -38,9 +38,8 @@ for holds, and no allow does.
 ## A call that leaves the sandbox
 
 Claude can ask to run a Bash command outside Claude Code's sandbox, with
-`dangerouslyDisableSandbox`. An allow would approve that without asking you, so for such a call
-`hellnah` never answers `allow` and leaves it to Claude Code. A deny or an ask holds as for any
-other call.
+`dangerouslyDisableSandbox`. An allow would approve that too, so for such a call `hellnah` never
+answers `allow` and leaves it to Claude Code. A deny or an ask holds as for any other call.
 
 ## When hellnah fails
 

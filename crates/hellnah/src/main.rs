@@ -836,7 +836,7 @@ fn hook(
     // The supervising hook answers the harness; the decision gives it only its outcome.
     say(&match &decided.outcome {
         Ok(found) => {
-            let may_allow = match harness {
+            let may_allow = || match harness {
                 Harness::Claude => !claude::leaves_sandbox(&decided.input),
                 Harness::Codex => {
                     codex::escalates(&decided.input)
@@ -850,8 +850,9 @@ fn hook(
             // may not give.
             let verdict = found
                 .as_ref()
-                .map(|(_, verdict)| verdict.clone())
-                .filter(|verdict| may_allow || verdict.decision != Decision::Allow)
+                .map(|(_, verdict)| verdict)
+                .filter(|verdict| verdict.decision != Decision::Allow || may_allow())
+                .cloned()
                 .unwrap_or_else(|| Verdict {
                     decision: Decision::LetHarnessDecide,
                     reasons: Vec::new(),
