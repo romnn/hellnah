@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use super::Policy;
-use crate::execution::{Effect, Recursion};
+use crate::execution::{Effect, Probe, Recursion};
 use crate::fs::{Entry, Filesystem, FsView};
 use crate::path::{AbsPath, Place};
 use crate::pattern::PathPattern;
@@ -38,6 +38,10 @@ pub(crate) struct Location {
     /// set may hold any path.
     unresolved: bool,
 }
+
+/// The location of the files whose contents are the ones `HEAD` has for them, which only
+/// `outside()` reads: a file that may not be one counts as outside it.
+pub(crate) const COMMITTED: &str = "committed";
 
 impl Locations {
     /// Builds the locations of a request, reading `fs` for the system's aliases of the
@@ -94,6 +98,30 @@ impl Locations {
             Place::Below(_) | Place::Unknown => false,
         }
     }
+}
+
+/// Returns whether a file is in [`COMMITTED`], as the git on the harness's `PATH` tells where the
+/// policy trusts it.
+pub(crate) fn is_committed(
+    file: &Place,
+    locations: &Locations,
+    context: &Context,
+    view: &FsView<'_>,
+) -> bool {
+    let (Place::Exact(path), Some(Some(directories))) = (file, context.environment.get("PATH"))
+    else {
+        return false;
+    };
+    let cwd = view
+        .resolve(&context.cwd, true)
+        .map_or(Place::Unknown, Place::Exact);
+    let git = view.find_program(&cwd, directories, "git");
+    let Place::Exact(program) = &git else {
+        return false;
+    };
+    locations.trusts_program(&git)
+        && Probe::new(path.parent(), program.clone(), context)
+            .is_some_and(|probe| view.committed(&probe, path))
 }
 
 /// The links macOS puts in `/`, which make `/private/tmp` and `/private/var` the names of the

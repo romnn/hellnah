@@ -1260,6 +1260,7 @@ impl Walker<'_, '_> {
                 state.changes.change_refs();
             }
             Some(RepositoryChange::Any) => state.changes.change_repositories(),
+            Some(RepositoryChange::Head) => state.changes.commit(),
             Some(RepositoryChange::Nothing) | None => {}
         }
     }
@@ -1267,7 +1268,7 @@ impl Walker<'_, '_> {
     /// Returns what a git or gh call may change of repository state a later step reads, beyond
     /// the paths it names, or `None` for nothing. Only the git or gh a model describes is known
     /// to change no more than the model says: nothing when it only reads, and for a commit
-    /// nothing where the branch its `HEAD` names is there or `HEAD` is detached; on an unborn
+    /// only where `HEAD` leads when the branch it names is there or it is detached; on an unborn
     /// `HEAD` a commit may make the branch, which every worktree of the repository sees, and
     /// changes no config. Any other call may change anything.
     fn changes_repositories(
@@ -1282,19 +1283,22 @@ impl Walker<'_, '_> {
         if !vouched {
             return Some(RepositoryChange::Any);
         }
-        let changes = match change {
-            _ if read_only == Truth::Yes => false,
-            RepositoryChange::Nothing => false,
-            RepositoryChange::Tracking | RepositoryChange::Local | RepositoryChange::Any => true,
-            RepositoryChange::HeadBranch => !probe
+        if read_only == Truth::Yes || change == RepositoryChange::Nothing {
+            return None;
+        }
+        let keeps_refs = change == RepositoryChange::HeadBranch
+            && probe
                 .and_then(|probe| self.view(state).push(probe, &[]))
                 .is_some_and(|push| {
                     push.head
                         .as_ref()
                         .is_none_or(|head| push.refs.iter().any(|(name, _)| name == head))
-                }),
-        };
-        changes.then_some(change)
+                });
+        Some(if keeps_refs {
+            RepositoryChange::Head
+        } else {
+            change
+        })
     }
 
     /// Returns the fields a program publishes, each file resolved as opening it resolves the
@@ -1441,26 +1445,7 @@ impl Walker<'_, '_> {
         else {
             return None;
         };
-        // git reads its user config under `HOME` and `XDG_CONFIG_HOME`, which must be known if
-        // set.
-        let value = |name: &str| {
-            if self.context.exported.contains(name) {
-                self.context
-                    .environment
-                    .get(name)
-                    .cloned()
-                    .flatten()
-                    .map(Some)
-            } else {
-                Some(None)
-            }
-        };
-        Some(Probe {
-            dir,
-            git: git.clone(),
-            home: value("HOME")?,
-            config_home: value("XDG_CONFIG_HOME")?,
-        })
+        Probe::new(dir, git.clone(), self.context)
     }
 
     /// Returns what a gh run reads from the environment the shell started with, or `None` for
@@ -1491,11 +1476,8 @@ impl Walker<'_, '_> {
         })
     }
 
-    /// Looks a command name up in `PATH` as the shell does, returning the object of the first
-    /// file there that every user may execute, or unknown when the search depends on
-    /// something the walk does not know or finds nothing.
-    ///
-    /// The shell passes over a file nobody may execute, as it passes over a directory.
+    /// Looks a command name up in `PATH` as the shell does, or returns unknown when the search
+    /// depends on something the walk does not know or finds nothing.
     fn locate(&self, state: &State, name: &str) -> Place {
         if self.path_unknown {
             return Place::Unknown;
@@ -1503,36 +1485,8 @@ impl Walker<'_, '_> {
         let Value::Literal(path) = self.var(state, "PATH") else {
             return Place::Unknown;
         };
-        let view = self.view(state);
-        for directory in path.split(':') {
-            // An empty entry is the working directory.
-            let directory = if directory.is_empty() { "." } else { directory };
-            let candidate = format!("{}/{name}", directory.trim_end_matches('/'));
-            let Place::Exact(physical) = physical_place(&view, &state.cwd, &candidate, true) else {
-                return Place::Unknown;
-            };
-            match view.entry_of(&physical) {
-                Some(Entry::File {
-                    executable: Truth::Yes,
-                }) => return Place::Exact(physical),
-                Some(
-                    Entry::Missing
-                    | Entry::Directory
-                    | Entry::File {
-                        executable: Truth::No,
-                    },
-                ) => {}
-                Some(
-                    Entry::Device
-                    | Entry::Symlink(_)
-                    | Entry::File {
-                        executable: Truth::Unknown,
-                    },
-                )
-                | None => return Place::Unknown,
-            }
-        }
-        Place::Unknown
+        self.view(state)
+            .find_program(&state.cwd.physical, &path, name)
     }
 
     /// Runs the programs a program starts, which get the variables set for it too.

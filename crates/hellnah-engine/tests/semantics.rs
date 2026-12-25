@@ -6674,6 +6674,88 @@ fn file_tools_use_path_rules() -> Result<()> {
     Ok(())
 }
 
+/// A file is in `committed` only while it surely holds what `HEAD` has for it, whichever program
+/// or tool reads it (#390).
+#[gtest]
+fn a_committed_file_is_out_of_an_access_rule() -> Result<()> {
+    let policy = |programs: &str| {
+        formatdoc! {r#"
+            [settings]
+            programs = [{programs}]
+
+            [let]
+            env_files = ["**/.env", "**/.env.*"]
+
+            [fixture]
+            paths = ["/w/notes.txt", "/w/small/"]
+            files = {{ "/w/.env" = "PORT=1", "/w/.env.local" = "KEY=s", "/tmp/.env" = "PORT=1" }}
+            links = {{ "/w/my-env" = ".env", "/w/my-key" = ".env.local" }}
+            executables = ["/usr/bin/cat", "/usr/bin/git", "/usr/bin/grep"]
+            repositories = [
+              {{ worktree = "/w", head = "refs/heads/main", refs = ["refs/heads/main"], committed = ["/w/.env", "/w/sub/.env"] }},
+            ]
+
+            [[rule]]
+            command = "*"
+            when = "read_only"
+            then = "allow"
+
+            [[rule]]
+            command = ["echo", "cd", "git add", "git commit", "git fetch", "git switch"]
+            then = "allow"
+
+            [[rule]]
+            access = ["read", "unknown"]
+            when = "inside(env_files) && outside(committed)"
+            then = "ask"
+            examples = [
+              {{ tool = "view", access = "read", path = "/w/.env.local", expect = "ask" }},
+              {{ tool = "view", access = "read", path = "/w/.env", expect = "harness" }},
+            ]
+        "#}
+    };
+    let trusted = policy(r#""/usr/bin/*""#);
+    let failures: Vec<Option<String>> = Policy::parse(&trusted)?
+        .check_examples()
+        .into_iter()
+        .map(|failure| failure.command)
+        .filter(|command| {
+            command
+                .as_ref()
+                .is_some_and(|command| command.contains(".env"))
+        })
+        .collect();
+    expect_that!(failures, is_empty());
+    assert_under(
+        &trusted,
+        &[
+            ("git show HEAD:.env", Allow),
+            ("cat .env", Allow),
+            ("cat /w/sub/../.env", Allow),
+            ("cd sub && cat .env", Allow),
+            ("cat my-env", Allow),
+            ("git log -p -- .env", Allow),
+            ("FOO=1; cat .env", Allow),
+            ("cat .env.local", Ask),
+            ("cat my-key", Ask),
+            ("cat /tmp/.env", Ask),
+            // A step before may have changed the file, `HEAD` or what git reads.
+            ("echo A=1 >> .env; cat .env", Ask),
+            ("git commit -qm x -- .env && cat .env", Ask),
+            ("git switch main && cat .env", Ask),
+            ("echo x > .git/HEAD; cat .env", Ask),
+            ("echo hi > notes.txt && cat .env", Allow),
+            ("git add .env && cat .env", Allow),
+            ("git fetch origin main && cat .env", Allow),
+            // A search names its directory, which no commit holds.
+            ("grep -rn PORT .", Ask),
+            ("grep -rn PORT small", Allow),
+        ],
+    )?;
+    // Only a git the policy trusts is asked.
+    assert_under(&policy(r#""/usr/bin/cat""#), &[("cat .env", Ask)])
+}
+
 /// An unknown fact leaves the call to the harness, while a definite one decides whatever else is
 /// unknown.
 #[gtest]

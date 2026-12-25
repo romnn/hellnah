@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::execution::{Probe, Recursion};
-use crate::path::AbsPath;
+use crate::path::{AbsPath, Place};
 use crate::pattern::{Glob, PathPattern, PatternSearch};
 use crate::repo::{self, CheckoutState, Lookups, PushState, Repo};
 use crate::truth::Truth;
@@ -92,6 +92,12 @@ pub trait Filesystem {
     ) -> Option<Arc<CheckoutState>> {
         None
     }
+
+    /// Returns the text both `HEAD` and the index have for the file `name` in a git run's
+    /// directory, giving up at `deadline`: unknown unless the filesystem can tell.
+    fn committed(&self, _probe: &Probe, _name: &str, _deadline: Instant) -> Option<String> {
+        None
+    }
 }
 
 /// The host's filesystem.
@@ -117,6 +123,10 @@ impl Filesystem for RealFilesystem {
 
     fn checkout(&self, probe: &Probe, name: &str, deadline: Instant) -> Option<Arc<CheckoutState>> {
         repo::checkout(probe, name, deadline)
+    }
+
+    fn committed(&self, probe: &Probe, name: &str, deadline: Instant) -> Option<String> {
+        repo::committed(probe, name, deadline)
     }
 
     fn origins(&self, probe: &Probe, deadline: Instant) -> Option<Arc<Vec<String>>> {
@@ -190,6 +200,8 @@ pub(crate) struct Fixture {
     /// The repositories it declares, each with the object ids of its commits as a checkout
     /// names them; a directory in none is in no repository.
     repositories: Vec<(Arc<Repo>, Arc<PushState>, Vec<String>)>,
+    /// The files whose contents are the ones `HEAD` of their repository has for them.
+    committed: BTreeSet<AbsPath>,
 }
 
 impl Fixture {
@@ -203,6 +215,14 @@ impl Fixture {
     ) {
         self.repositories
             .push((Arc::new(repository), Arc::new(push), commits));
+    }
+
+    /// Declares a file whose contents are the ones `HEAD` of its repository has for it.
+    pub(crate) fn add_committed(&mut self, path: AbsPath) {
+        self.entries.entry(path.clone()).or_insert(Entry::File {
+            executable: Truth::No,
+        });
+        self.committed.insert(path);
     }
 
     /// Returns the innermost declared repository whose worktree holds a probe's directory.
@@ -339,6 +359,14 @@ impl Filesystem for Fixture {
         self.declared(probe).map(|(_, push, _)| Arc::clone(push))
     }
 
+    /// What a file declared as committed holds.
+    fn committed(&self, probe: &Probe, name: &str, _deadline: Instant) -> Option<String> {
+        let path = probe.dir.child(name);
+        self.committed
+            .contains(&path)
+            .then(|| self.contents.get(&path).cloned().unwrap_or_default())
+    }
+
     /// The repository's own config file and the files its settings include, and none outside a
     /// repository.
     fn origins(&self, probe: &Probe, _deadline: Instant) -> Option<Arc<Vec<String>>> {
@@ -441,6 +469,8 @@ pub(crate) struct Changes {
     /// How far the git and gh calls that ran may have changed a repository's state beyond the
     /// paths recorded, as a `git checkout` may.
     repositories: Reach,
+    /// Whether a git commit ran, which moves `HEAD` to another commit.
+    commits: bool,
     /// The repository, by its common git directory, whose refs a change of [`Reach::Tracking`]
     /// added or moved; every other repository's are unknown after it.
     tracked: Option<Box<AbsPath>>,
@@ -575,6 +605,11 @@ impl Changes {
         }
         self.tracked = Some(Box::new(repository));
         self.repositories = self.repositories.max(Reach::Tracking);
+    }
+
+    /// Records that a git commit ran, after which `HEAD` may hold other files.
+    pub(crate) fn commit(&mut self) {
+        self.commits = true;
     }
 
     /// Records that a git call may have changed a repository's refs, `HEAD`, worktrees, branch
@@ -738,6 +773,7 @@ impl Changes {
             .map(|(path, made)| (path.clone(), made.clone()))
             .collect();
         self.repositories = self.repositories.max(other.repositories);
+        self.commits |= other.commits;
         self.tracked = match (self.tracked.take(), &other.tracked) {
             (Some(mine), Some(theirs)) if mine != *theirs => {
                 self.change_refs();
@@ -1094,6 +1130,60 @@ impl FsView<'_> {
             }),
             Entry::Directory | Entry::Device | Entry::Symlink(_) => Some(entry),
         }
+    }
+
+    /// Returns whether the file at a resolved path surely holds the text `HEAD` and the index have
+    /// for it in its repository, where no step before may have changed the file or `HEAD`.
+    pub(crate) fn committed(&self, probe: &Probe, path: &AbsPath) -> bool {
+        let Some(text) = self.text(path) else {
+            return false;
+        };
+        !self.changes.commits
+            && self.state_kept(probe, Reach::Tracking)
+            && path
+                .file_name()
+                .and_then(|name| self.lookups.committed(self.fs, probe, name))
+                == Some(text)
+    }
+
+    /// Looks a program's name up in the directories of a `PATH`, relative ones from `cwd`, and
+    /// returns the object of the first file there that every user may execute, or unknown when
+    /// that depends on something unknown or there is none.
+    ///
+    /// A file nobody may execute is passed over, as a directory is.
+    pub(crate) fn find_program(&self, cwd: &Place, directories: &str, name: &str) -> Place {
+        for directory in directories.split(':') {
+            // An empty entry is the working directory.
+            let candidate = match cwd {
+                _ if directory.starts_with('/') => format!("{directory}/{name}"),
+                Place::Exact(cwd) => format!("{cwd}/{directory}/{name}"),
+                Place::Below(_) | Place::Unknown => return Place::Unknown,
+            };
+            let Some(physical) = self.resolve(&candidate, true) else {
+                return Place::Unknown;
+            };
+            match self.entry_of(&physical) {
+                Some(Entry::File {
+                    executable: Truth::Yes,
+                }) => return Place::Exact(physical),
+                Some(
+                    Entry::Missing
+                    | Entry::Directory
+                    | Entry::File {
+                        executable: Truth::No,
+                    },
+                ) => {}
+                Some(
+                    Entry::Device
+                    | Entry::Symlink(_)
+                    | Entry::File {
+                        executable: Truth::Unknown,
+                    },
+                )
+                | None => return Place::Unknown,
+            }
+        }
+        Place::Unknown
     }
 
     /// Returns the text of the regular file at a resolved path, as [`Lookups::text`] reads it,

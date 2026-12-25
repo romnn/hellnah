@@ -384,15 +384,12 @@ impl<'a> Walk<'a> {
                         written.push(Argument::Let(name.clone()));
                     }
                 }
-                Expr::Ident(name) if predicate.takes_locations() && names::is_location(name) => {
+                Expr::Ident(name)
+                    if predicate.takes_locations()
+                        && (names::is_location(name) || name == names::WRITABLE) =>
+                {
+                    check_location(predicate, name).map_err(|problem| reject(argument, problem))?;
                     written.push(Argument::Location(name.clone()));
-                }
-                Expr::Ident(name) if predicate.takes_locations() && name == names::WRITABLE => {
-                    return Err(reject(
-                        argument,
-                        "`writable` is not built in yet, since hellnah reads no harness settings; \
-                         name your writable roots in a `[let]` list",
-                    ));
                 }
                 _ => {
                     let takes = match predicate {
@@ -566,6 +563,20 @@ fn check_glob(text: &str) -> Result<(), String> {
     crate::pattern::Glob::parse(text)
         .map(|_| ())
         .ok_or_else(|| format!("{text:?} is no glob hellnah can read"))
+}
+
+/// Refuses a location hellnah knows itself that `inside()` or `outside()` cannot take.
+fn check_location(predicate: Predicate, name: &str) -> Result<(), &'static str> {
+    if name == names::WRITABLE {
+        Err(
+            "`writable` is not built in yet, since hellnah reads no harness settings; name your \
+             writable roots in a `[let]` list",
+        )
+    } else if name == crate::policy::COMMITTED && predicate == Predicate::Inside {
+        Err("`committed` is only for `outside()`, which holds unless git shows the file is in it")
+    } else {
+        Ok(())
+    }
 }
 
 /// Returns why a word is not an option spelling `flag()` can find, such as `-f`, `--force` or

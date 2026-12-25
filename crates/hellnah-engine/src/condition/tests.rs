@@ -327,6 +327,10 @@ fn negated_locations_do_not_load() {
             "true != (outside(tmp) || inside(workspace))",
             "write `inside()` with the same locations",
         ),
+        (
+            "inside(workspace, committed)",
+            "`committed` is only for `outside()`, which holds unless git shows the file is in it",
+        ),
     ] {
         expect_that!(
             refused(source, &access).message,

@@ -38,7 +38,7 @@ use crate::models::{
 };
 use crate::path::{AbsPath, Place};
 use crate::pattern::Glob;
-use crate::policy::{Locations, Named, Policy};
+use crate::policy::{COMMITTED, Locations, Named, Policy, is_committed};
 use crate::repo::Repo;
 use crate::request::{Dialect, Request};
 use crate::truth::Truth;
@@ -793,6 +793,7 @@ fn answer(
                 effect,
                 locations,
                 fs,
+                origin,
                 ..
             },
         ) => {
@@ -803,7 +804,8 @@ fn answer(
                     Argument::Let(_) | Argument::Text(_) | Argument::Command(_) => None,
                 })
                 .collect();
-            known(located(predicate, &names, effect, locations, fs))
+            let context = &origin.request.context;
+            known(located(predicate, &names, effect, locations, context, fs))
         }
         (Predicate::Arg, View::Run { run, named, .. }) => {
             arg(spelled, run, *named).map(Value::Bool)
@@ -829,6 +831,7 @@ fn located(
     names: &[String],
     effect: &Effect,
     locations: &Locations,
+    context: &crate::request::Context,
     fs: &FsView<'_>,
 ) -> Truth {
     let answer = |names: &[String]| {
@@ -840,6 +843,14 @@ fn located(
         }
     };
     let truth = answer(names);
+    // `committed` holds no paths, so a file is outside it until git shows that it is committed.
+    if predicate == Predicate::Outside
+        && truth != Truth::No
+        && names.iter().any(|name| name == COMMITTED)
+        && is_committed(&effect.target.object, locations, context, fs)
+    {
+        return Truth::No;
+    }
     let script = match &effect.target.object {
         Place::Exact(path)
             if names.iter().any(|name| name == crate::policy::PROGRAMS)

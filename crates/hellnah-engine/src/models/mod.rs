@@ -594,15 +594,16 @@ pub(crate) fn unread(args: &[Arg]) -> Behavior {
     }
 }
 
-/// What a git or gh call may change of the repository state a later step reads: the name
-/// `HEAD` gives, the config, the names of refs, rebase state and checkouts.
+/// What a git or gh call may change of the repository state a later step reads: what `HEAD`
+/// names and leads to, the config, the names of refs, rebase state and checkouts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RepositoryChange {
     /// None of it, as `git add` changes only the index.
     Nothing,
-    /// The branch an unborn `HEAD` names, which a commit makes, and nothing where that branch
-    /// is there.
+    /// The commit `HEAD` leads to, and the branch an unborn `HEAD` names, which a commit makes.
     HeadBranch,
+    /// The commit `HEAD` leads to alone, as a commit changes where the branch is there.
+    Head,
     /// Refs it adds or moves, and never `HEAD`, the config or a remote's `HEAD`, as a fetch of
     /// named refs, or a push that names its refspecs and sets no upstream, changes them.
     Tracking,
