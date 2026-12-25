@@ -35,6 +35,13 @@ letters, digits, `_` and `-` written as `_`, so a rule names the server `team do
 In an older version such a name splits more than one way: a deny or an ask of any tool it may stand
 for holds, and no allow does.
 
+## A call that leaves the sandbox
+
+Claude can ask to run a Bash command outside Claude Code's sandbox, with
+`dangerouslyDisableSandbox`. An allow would approve that without asking you, so for such a call
+`hellnah` never answers `allow` and leaves it to Claude Code. A deny or an ask holds as for any
+other call.
+
 ## When hellnah fails
 
 - **A policy that does not load** answers every call `hellnah` decides with `deny`, the error

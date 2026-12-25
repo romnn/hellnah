@@ -4,7 +4,7 @@
 //! | --- | --- |
 //! | `deny` | `permissionDecision: "deny"` with the reason |
 //! | `ask` | `permissionDecision: "ask"`, which headless Claude Code turns into a deny |
-//! | `allow` | `permissionDecision: "allow"` |
+//! | `allow` | `permissionDecision: "allow"`, or no output for a call that leaves the sandbox |
 //! | `harness` | no output |
 //!
 //! In log-only mode it answers nothing and records each decision as one JSON line instead.
@@ -137,6 +137,17 @@ fn reported_mcp(payload: &Payload, name: &str) -> Option<Action> {
         .strip_prefix(server.as_str())?
         .strip_prefix("__")?;
     crate::mcp_tool(&server, tool, &payload.tool_input)
+}
+
+/// Returns whether a call asks to run outside the sandbox, which an allow would approve without
+/// Claude Code asking the user: with any `dangerouslyDisableSandbox` but `false`.
+pub(crate) fn leaves_sandbox(payload: &str) -> bool {
+    serde_json::from_str::<Payload>(payload).is_ok_and(|payload| {
+        payload
+            .tool_input
+            .get("dangerouslyDisableSandbox")
+            .is_some_and(|disable| *disable != json!(false))
+    })
 }
 
 /// Returns the answer to print for what a verdict tells, with its final newline, or `None` to

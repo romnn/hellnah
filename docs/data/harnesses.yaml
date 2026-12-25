@@ -40,7 +40,8 @@ harnesses:
       allow: |
         Runs without a prompt or the auto-mode classifier.
 
-        Claude Code's own ask and deny rules still win.
+        Claude Code's own ask and deny rules still win, and a call that asks to leave the sandbox
+        goes to Claude Code.
       harness: |
         Claude Code decides as if `hellnah` were not there, by:
 

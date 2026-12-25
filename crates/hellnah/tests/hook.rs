@@ -233,6 +233,59 @@ fn answers_claude_code() -> Result<()> {
     Ok(())
 }
 
+/// An allow never approves a call that asks to leave the sandbox, which Claude Code would then run
+/// without asking; a deny and an ask hold for it.
+#[gtest]
+fn leaves_a_call_outside_the_sandbox_to_claude_code() -> Result<()> {
+    let policy = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policies/sandbox-escape.toml");
+    std::fs::create_dir_all(policy.parent().or_fail()?)?;
+    std::fs::write(
+        &policy,
+        indoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [[rule]]
+            command = "true"
+            then = "allow"
+            examples = [{ command = "true", expect = "allow" }]
+
+            [[rule]]
+            command = "touch"
+            then = "deny"
+            reason = "No."
+            examples = [{ command = "touch a", expect = "deny" }]
+
+            [[rule]]
+            command = "mkdir"
+            then = "ask"
+            reason = "Sure?"
+            examples = [{ command = "mkdir a", expect = "ask" }]
+        "#},
+    )?;
+    for (command, disable, expected) in [
+        ("true", None, Some("allow")),
+        ("true", Some(serde_json::json!(false)), Some("allow")),
+        ("true", Some(serde_json::json!(true)), None),
+        // A value hellnah does not know may be read as true.
+        ("true", Some(serde_json::json!("true")), None),
+        ("touch a", Some(serde_json::json!(true)), Some("deny")),
+        ("mkdir a", Some(serde_json::json!(true)), Some("ask")),
+    ] {
+        let mut input = serde_json::json!({ "command": command });
+        if let Some(disable) = &disable {
+            input["dangerouslyDisableSandbox"] = disable.clone();
+        }
+        let output = run(&["hook", "claude"], &policy, &payload("Bash", &input))?;
+        expect_that!(output.status.code(), some(eq(0)));
+        let answer = (!output.stdout.is_empty())
+            .then(|| decision(&output))
+            .transpose()?;
+        expect_that!(answer.as_deref(), eq(expected), "for {input}");
+    }
+    Ok(())
+}
+
 /// The hook carries the value of `GH_REPO`, so a rule reads the repository gh acts on from it;
 /// without it, gh would look in a checkout the hook cannot read.
 #[gtest]
@@ -1410,7 +1463,7 @@ fn a_policy_directory_file_is_never_the_log() -> Result<()> {
 }
 
 /// With `approve_escalations`, `hellnah hook codex` approves an escalation the policy allows;
-/// without it, and for `PreToolUse`, an allow prints nothing.
+/// without it, and for `PreToolUse`, an allow prints nothing. A deny holds on either event.
 #[gtest]
 fn approves_codex_escalations_when_asked() -> Result<()> {
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("policies");
@@ -1430,20 +1483,27 @@ fn approves_codex_escalations_when_asked() -> Result<()> {
                     command = "true"
                     then = "allow"
                     examples = [{{ command = "true", expect = "allow" }}]
+
+                    [[rule]]
+                    command = "touch"
+                    then = "deny"
+                    reason = "No."
+                    examples = [{{ command = "touch a", expect = "deny" }}]
                 "#
             ),
         )?;
         Ok(path)
     };
-    let payload = |event: &str| {
+    let call = |event: &str, command: &str| {
         serde_json::json!({
             "hook_event_name": event,
             "tool_name": "Bash",
-            "tool_input": {"command": "true"},
+            "tool_input": {"command": command},
             "cwd": "/w",
         })
         .to_string()
     };
+    let payload = |event: &str| call(event, "true");
     let approving = policy("approve-escalations", true)?;
     let output = run(
         &["hook", "codex"],
@@ -1462,6 +1522,13 @@ fn approves_codex_escalations_when_asked() -> Result<()> {
     let silent = policy("no-escalations", false)?;
     let output = run(&["hook", "codex"], &silent, &payload("PermissionRequest"))?;
     expect_that!(output.stdout, is_empty());
+    for policy in [&approving, &silent] {
+        for event in ["PermissionRequest", "PreToolUse"] {
+            let output = run(&["hook", "codex"], policy, &call(event, "touch a"))?;
+            expect_that!(output.status.code(), some(eq(2)), "for {event}");
+            expect_that!(output.stdout, is_empty());
+        }
+    }
     // A policy that does not load denies an escalation as it denies any call.
     let broken = directory.join("broken-escalations.toml");
     std::fs::write(

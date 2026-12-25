@@ -836,24 +836,26 @@ fn hook(
     // The supervising hook answers the harness; the decision gives it only its outcome.
     say(&match &decided.outcome {
         Ok(found) => {
-            // A tool hellnah has no opinion on is the harness's to decide.
-            let verdict = found.as_ref().map_or_else(
-                || Verdict {
+            let may_allow = match harness {
+                Harness::Claude => !claude::leaves_sandbox(&decided.input),
+                Harness::Codex => {
+                    codex::escalates(&decided.input)
+                        && settings
+                            .as_ref()
+                            .is_some_and(|settings| settings.codex.approve_escalations)
+                }
+                _ => true,
+            };
+            // A tool hellnah has no opinion on is the harness's to decide, and so is an allow it
+            // may not give.
+            let verdict = found
+                .as_ref()
+                .map(|(_, verdict)| verdict.clone())
+                .filter(|verdict| may_allow || verdict.decision != Decision::Allow)
+                .unwrap_or_else(|| Verdict {
                     decision: Decision::LetHarnessDecide,
                     reasons: Vec::new(),
-                },
-                |(_, verdict)| verdict.clone(),
-            );
-            let verdict = match harness {
-                Harness::Codex => codex::for_event(
-                    verdict,
-                    &decided.input,
-                    settings
-                        .as_ref()
-                        .is_some_and(|settings| settings.codex.approve_escalations),
-                ),
-                _ => verdict,
-            };
+                });
             let told = Told::of(&verdict).cut();
             json!({
                 "decision": told.decision.name(),
