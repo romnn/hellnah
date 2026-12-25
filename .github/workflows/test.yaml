@@ -68,6 +68,9 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   cache-on-failure: true
+            - uses: ./.github/actions/base-image
+              with:
+                  dockerfile: crates/hellnah-parser-fuzz/oracle/Dockerfile
             # The fixed default seed makes the pass reproducible: it fails only when a change to
             # brush, the printer, the generator or the seeds turns up a bug the regression corpus
             # lacks.
@@ -98,6 +101,9 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   cache-on-failure: true
+            - uses: ./.github/actions/base-image
+              with:
+                  dockerfile: crates/hellnah-engine/replay/Dockerfile
             - name: Replay effects in offline containers
               run: task test:integration
 

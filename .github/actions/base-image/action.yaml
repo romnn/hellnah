@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/SchemaStore/schemastore/refs/heads/master/src/schemas/json/github-action.json
+name: base image
+description: Loads the image a Dockerfile starts from out of the workflow cache.
+
+# The registry limits pulls per address, and hosted runners share theirs with strangers, so a pull
+# may fail at any time.
+# A build takes an image the daemon already has without asking the registry.
+inputs:
+    dockerfile:
+        description: The Dockerfile whose first `FROM` names the image.
+        required: true
+
+runs:
+    using: composite
+    steps:
+        - name: Read the image's name
+          id: image
+          shell: bash
+          env:
+              DOCKERFILE: ${{ inputs.dockerfile }}
+          run: echo "name=$(awk '$1 == "FROM" { print $2; exit }' "$DOCKERFILE")" >> "$GITHUB_OUTPUT"
+        - name: Restore the image
+          id: cache
+          uses: actions/cache@v6
+          with:
+              path: ${{ runner.temp }}/base-image.tar
+              key: base-image-${{ steps.image.outputs.name }}
+        - name: Load the image
+          if: steps.cache.outputs.cache-hit == 'true'
+          shell: bash
+          run: docker load --input "$RUNNER_TEMP/base-image.tar"
+        - name: Pull the image into the cache
+          if: steps.cache.outputs.cache-hit != 'true'
+          shell: bash
+          env:
+              IMAGE: ${{ steps.image.outputs.name }}
+          run: |
+              docker pull --quiet "$IMAGE"
+              docker save --output "$RUNNER_TEMP/base-image.tar" "$IMAGE"
