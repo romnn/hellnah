@@ -370,9 +370,8 @@ pub(crate) struct Spawn {
     /// Whether the child looks programs up in a `PATH` the walk does not know, such as one of
     /// the program's own or a server's.
     pub(crate) own_path: bool,
-    /// Whether the child gets an environment the walk does not know, such as a server's, in
-    /// which every variable may hold anything.
-    pub(crate) environment_unknown: bool,
+    /// The environment the child starts from, before what the program sets and removes.
+    pub(crate) environment: Environment,
     /// The variables the program sets for the child, or removes where there is no value.
     pub(crate) assigned: Vec<(String, Option<String>)>,
 }
@@ -382,9 +381,22 @@ impl Spawn {
     pub(crate) const INHERIT: Self = Self {
         cwd: ChildCwd::Inherit,
         own_path: false,
-        environment_unknown: false,
+        environment: Environment::Inherited,
         assigned: Vec::new(),
     };
+}
+
+/// The environment a child starts from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Environment {
+    /// The program's own.
+    Inherited,
+    /// The program's own, which its configuration may change in ways its words do not name, as
+    /// sudo's and mise's do: the walk reads it as inherited, and nothing allows the call.
+    Configured,
+    /// One the walk does not know, such as a server's or an emptied one, in which every variable
+    /// may hold anything.
+    Unknown,
 }
 
 /// The shell that runs a child's code.

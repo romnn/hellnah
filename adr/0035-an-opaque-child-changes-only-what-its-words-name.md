@@ -23,9 +23,14 @@ variables. A child process changes none of these.
 - Every path is unknown after such a child where what it runs may be text the command makes: where
   a word is unknown, its standard input is another command's output, or a variable it gets is.
 - An interpreter's code written out in the command is one such child, and its text names no path.
-- A child process gets the variables of what starts it: those the shell exports, those set for the
-  program alone, and those `env` sets or removes. So `GIT_DIR=/x/.git timeout 60 git push` is read as `GIT_DIR=/x/.git git push`
+- A child process gets the variables of what starts it: those the shell exports, and those set for
+  the program alone. So `GIT_DIR=/x/.git timeout 60 git push` is read as `GIT_DIR=/x/.git git push`
   is, which every path being unknown had covered for.
+- What a launcher does to the environment is said of the child it starts, and is no opaque child of
+  its own: what `env` sets and removes, in that order, after the variables it was given. After
+  `env -i` every other variable is unknown. sudo, `mise exec`, `micromux exec` and `systemd-run`
+  pass the environment on as their configuration says, so it is read as passed on. Any of these
+  keeps the call from an allow, and makes no path unknown.
 - Code the shell itself runs and the walk does not read still leaves everything unknown.
 
 ## What this amends

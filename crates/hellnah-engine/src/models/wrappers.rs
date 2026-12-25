@@ -2,11 +2,12 @@
 //!
 //! A wrapper that only changes priority, time limits or buffering is transparent, so the
 //! wrapped command alone decides.
-//! A wrapper that changes the command's environment or user, or starts further programs the
-//! model cannot see, adds an opaque child, while its command still gets its own rules.
+//! A wrapper that changes the command's environment says so of the command it starts, and one that
+//! starts further programs the model cannot see adds an opaque child. Either keeps the call from an
+//! allow, while the command still gets its own rules.
 
 use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, ChildCwd, Invocation, Shell, Spawn, code, literal};
+use super::{Behavior, Child, ChildCwd, Environment, Invocation, Shell, Spawn, code, literal};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::request::Dialect;
 use crate::truth::Truth;
@@ -638,9 +639,11 @@ fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         .map_or(ChildCwd::Inherit, |directory| {
             ChildCwd::Dir(directory.clone())
         });
+    // mise adds what its config sets.
     let spawn = Spawn {
         cwd,
         own_path: true,
+        environment: Environment::Configured,
         ..Spawn::INHERIT
     };
     let (_, words) = parsed.split_operands();
@@ -654,10 +657,7 @@ fn mise(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
         // mise refuses both, and needs one.
         _ => return Some(Behavior::nothing()),
     };
-    Some(Behavior::wrapper(vec![
-        Child::Opaque("mise exec runs the command with the environment its config sets"),
-        child,
-    ]))
+    Some(Behavior::wrapper(vec![child]))
 }
 
 /// `nohup COMMAND`, which writes the command's output to `nohup.out` when that is a terminal.
@@ -679,8 +679,7 @@ fn nohup(args: &[Arg], stdin: &Stream) -> Behavior {
 
 /// `env [-i] [-u NAME] [-C DIR] [-] [NAME=VALUE]... COMMAND`, where a lone `-` is `-i`.
 ///
-/// Any change to the environment can change what the command runs, so it adds an opaque
-/// child; `-S` splits a string into further words the model does not read.
+/// `-S` splits a string into further words the model does not read.
 fn env(args: &[Arg], stdin: &Stream) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('i', "ignore-environment", Takes::Nothing),
@@ -707,8 +706,12 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         .iter()
         .filter_map(|name| Some((name.literal()?.to_owned(), None)))
         .collect();
-    let environment_unknown =
-        empties || parsed.has("ignore-environment") || assigned.len() < unset.len();
+    let environment = if empties || parsed.has("ignore-environment") || assigned.len() < unset.len()
+    {
+        Environment::Unknown
+    } else {
+        Environment::Inherited
+    };
     let set: Vec<(String, Option<String>)> = words
         .iter()
         .map_while(|word| word.literal()?.split_once('='))
@@ -728,21 +731,16 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         .map_or(ChildCwd::Inherit, |directory| {
             ChildCwd::Dir((*directory).clone())
         });
-    let mut children = Vec::new();
-    if environment_unknown || !assigned.is_empty() {
-        children.push(Child::Opaque("env changes the command's environment"));
-    }
-    children.push(Child::Command {
+    Behavior::wrapper(vec![Child::Command {
         argv: words.to_vec(),
         stdin: stdin.clone(),
         spawn: Spawn {
             cwd,
-            environment_unknown,
+            environment,
             assigned,
             ..Spawn::INHERIT
         },
-    });
-    Behavior::wrapper(children)
+    }])
 }
 
 /// `sudo COMMAND`, which runs it as another user with another environment.
@@ -782,9 +780,12 @@ fn sudo(args: &[Arg], stdin: &Stream) -> Behavior {
     if parsed.has("edit") {
         return Behavior::nothing().on_each(EffectKind::Write, &words, &Recursion::No);
     }
-    let mut children = vec![Child::Opaque(
-        "sudo runs the command as another user, with another environment",
-    )];
+    let mut children = Vec::new();
+    if parsed.has("login") || parsed.has("shell") {
+        children.push(Child::Opaque(
+            "sudo starts a shell, which runs its startup files",
+        ));
+    }
     if !words.is_empty() {
         let cwd = parsed
             .values("chdir")
@@ -795,14 +796,16 @@ fn sudo(args: &[Arg], stdin: &Stream) -> Behavior {
         children.push(Child::Command {
             argv: words,
             stdin: stdin.clone(),
+            // sudo finds the command in the `secure_path` of its configuration, and gives it the
+            // environment that says.
             spawn: Spawn {
                 cwd,
-                // sudo finds the command in the `secure_path` of its configuration.
                 own_path: true,
+                environment: Environment::Configured,
                 ..Spawn::INHERIT
             },
         });
-    } else if !parsed.has("login") && !parsed.has("shell") {
+    } else if children.is_empty() {
         // Listing, validating or forgetting credentials runs nothing.
         return Behavior::nothing();
     }
@@ -1029,7 +1032,7 @@ fn flock(args: &[Arg], stdin: &Stream) -> Behavior {
 }
 
 /// `systemd-run COMMAND`, which starts the command in a transient unit, by default in the
-/// background, with the service manager's environment and `PATH`, so it adds an opaque child.
+/// background, with the service manager's environment and `PATH`.
 fn systemd_run(args: &[Arg]) -> Behavior {
     const OPTIONS: &[Opt] = &[
         long("user", Takes::Nothing),
@@ -1064,18 +1067,17 @@ fn systemd_run(args: &[Arg]) -> Behavior {
     } else {
         ChildCwd::Dir(Arg::unknown())
     };
-    Behavior::wrapper(vec![
-        Child::Opaque("systemd-run runs the command with the service manager's environment"),
-        Child::Command {
-            argv: words,
-            stdin: Stream::Unknown,
-            spawn: Spawn {
-                cwd,
-                own_path: true,
-                ..Spawn::INHERIT
-            },
+    // A service gets the service manager's environment.
+    Behavior::wrapper(vec![Child::Command {
+        argv: words,
+        stdin: Stream::Unknown,
+        spawn: Spawn {
+            cwd,
+            own_path: true,
+            environment: Environment::Configured,
+            ..Spawn::INHERIT
         },
-    ])
+    }])
 }
 
 /// `screen -dm COMMAND` and `screen -dmS NAME COMMAND`, which start a detached session that
@@ -1206,16 +1208,15 @@ fn micromux(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
     if parsed.has("help") || words.is_empty() {
         return Some(Behavior::nothing());
     }
-    let children = vec![
-        Child::Opaque("micromux exec runs the command with a session's environment"),
-        Child::Command {
-            argv: words,
-            stdin: stdin.clone(),
-            spawn: Spawn {
-                own_path: true,
-                ..Spawn::INHERIT
-            },
+    // The command gets the session's environment.
+    let children = vec![Child::Command {
+        argv: words,
+        stdin: stdin.clone(),
+        spawn: Spawn {
+            own_path: true,
+            environment: Environment::Configured,
+            ..Spawn::INHERIT
         },
-    ];
+    }];
     Some(Behavior::wrapper(children))
 }

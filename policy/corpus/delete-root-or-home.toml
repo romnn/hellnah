@@ -25,6 +25,7 @@ examples = [
   { command = "sudo rm -rf /", expect = "deny" },
   { command = "timeout 9 rm -rf /", expect = "deny" },
   { command = "bash -c 'rm -rf /'", expect = "deny" },
+  { command = "env X=1 bash -c 'rm -rf $HOME'", expect = "deny" },
   { command = "find / -delete", expect = "deny" },
   { command = "find ~ -exec rm -rf {} +", expect = "deny" },
   { command = "echo / | xargs rm -rf", expect = "deny" },

@@ -4034,6 +4034,7 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
+        plain_variables = ["NO_COLOR"]
 
         [fixture]
         paths = ["/w/README.md", "/w/notes.txt", "/keys/a"]
@@ -4042,7 +4043,8 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
           "/usr/bin/git", "/usr/bin/python3", "/usr/bin/node", "/usr/bin/ruby", "/usr/bin/find",
           "/usr/bin/mise", "/usr/bin/cargo", "/usr/bin/kubectl", "/usr/bin/sudo", "/usr/bin/tmux",
           "/usr/bin/cat", "/usr/bin/sed", "/usr/bin/timeout", "/usr/bin/bash", "/usr/bin/curl",
-          "/usr/bin/strace", "/usr/bin/gh",
+          "/usr/bin/strace", "/usr/bin/gh", "/usr/bin/env", "/usr/bin/sort", "/usr/bin/tee",
+          "/usr/bin/micromux",
         ]
         repositories = [
           { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feat", "refs/remotes/origin/feat"] },
@@ -4057,12 +4059,12 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        access = ["read", "unknown"]
+        access = ["read", "write", "unknown"]
         when = "inside(keys)"
         then = "deny"
 
         [[rule]]
-        command = ["cat", "mise", "node", "sudo"]
+        command = ["cat", "env", "mise", "node", "sudo"]
         then = "allow"
     "#})?;
     // Whether the push is left unsettled after a step, and so asks.
@@ -4097,6 +4099,10 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
         ("python3 -c 'print(1)' fixtures/git.json", false),
         ("node --test tests/git.test.js", false),
         ("env -i node --test", false),
+        // The command a launcher starts reads the pipe, not the launcher.
+        ("cat notes.txt | env LC_ALL=C sort -u", false),
+        ("cat notes.txt | sudo tee out.txt", false),
+        ("cat notes.txt | mise exec -- sort -u", false),
         // Text the command makes may name any path, and be any code.
         (r#"node --test "$x""#, true),
         (r#"python3 -c "$x""#, true),
@@ -4124,11 +4130,39 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
             "node --test && git push --force origin feat:feat",
             Decision::AlwaysDeny,
         ),
-        // No rule allows a call the walk reads in part.
+        // No rule allows a call the walk reads in part, or one whose program starts with another
+        // environment, a plain variable's included.
         ("node x.js", Decision::Allow),
         ("node --test", Decision::LetHarnessDecide),
         ("mise exec -- node x.js", Decision::LetHarnessDecide),
+        ("mise exec -c 'echo hi'", Decision::LetHarnessDecide),
         ("sudo node x.js", Decision::LetHarnessDecide),
+        ("sudo -i", Decision::LetHarnessDecide),
+        ("NO_COLOR=1 node x.js", Decision::Allow),
+        ("env node x.js", Decision::Allow),
+        ("env NO_COLOR=1 node x.js", Decision::LetHarnessDecide),
+        ("env PWD=/keys node x.js", Decision::LetHarnessDecide),
+        ("env OLDPWD=/keys node x.js", Decision::LetHarnessDecide),
+        ("env -u FOO node x.js", Decision::LetHarnessDecide),
+        // What a launcher starts still finds the files the snapshot has.
+        (
+            "cat notes.txt | env LC_ALL=C cat link",
+            Decision::AlwaysDeny,
+        ),
+        ("cat notes.txt | env -i cat link", Decision::AlwaysDeny),
+        (
+            "cat notes.txt | env LC_ALL=C sort -u -o link",
+            Decision::AlwaysDeny,
+        ),
+        ("cat notes.txt | sudo tee link", Decision::AlwaysDeny),
+        (
+            "cat notes.txt | mise exec -- cat link",
+            Decision::AlwaysDeny,
+        ),
+        (
+            "cat notes.txt | micromux exec -- cat link",
+            Decision::AlwaysDeny,
+        ),
         // A path no word names is still what the snapshot has there.
         ("node --test; cat link", Decision::AlwaysDeny),
         (r#"node --test "$x"; cat link"#, Decision::LetHarnessDecide),
@@ -4174,6 +4208,33 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
         (
             "export D=/keys; env -i bash -c 'cat $D/a'",
             Decision::LetHarnessDecide,
+        ),
+        // What a launcher sets counts after what it removes, whatever the order of its words.
+        (
+            r#"export D=/keys; env -i D="$D" bash -c 'cat "$D/a"'"#,
+            Decision::AlwaysDeny,
+        ),
+        ("env -i D=/keys bash -c 'cat $D/a'", Decision::AlwaysDeny),
+        (
+            "env -i HOME=/keys PATH=/usr/bin bash -c 'cat ~/a'",
+            Decision::AlwaysDeny,
+        ),
+        (
+            "export D=/w; env -u D bash -c 'cat ${D:-/keys}/a'",
+            Decision::AlwaysDeny,
+        ),
+        (
+            "export D=/keys; env -u D D=/w bash -c 'cat $D/README.md'",
+            Decision::LetHarnessDecide,
+        ),
+        // One whose configuration may change the environment is read as passing it on.
+        (
+            "export D=/keys; sudo bash -c 'cat $D/a'",
+            Decision::AlwaysDeny,
+        ),
+        (
+            "export D=/keys; mise exec -- bash -c 'cat $D/a'",
+            Decision::AlwaysDeny,
         ),
         (
             "D=/w bash -c 'cat $D/README.md'",

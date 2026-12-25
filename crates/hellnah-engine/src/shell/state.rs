@@ -185,9 +185,9 @@ impl State {
     }
 
     /// Returns the state of a process this shell starts in its directory: it gets the variables
-    /// the shell exports, those in `exported` among them, the ones `assigned` for it alone, and
-    /// the filesystem changes made so far, but no function or alias.
-    pub(crate) fn child(&self, exported: &BTreeSet<String>, assigned: &[(String, Value)]) -> Self {
+    /// the shell exports, those in `exported` among them, and the filesystem changes made so far,
+    /// but no function or alias.
+    pub(crate) fn child(&self, exported: &BTreeSet<String>) -> Self {
         let cwd = Cwd {
             logical: self.cwd.physical.clone(),
             physical: self.cwd.physical.clone(),
@@ -200,18 +200,11 @@ impl State {
             ..Self::process(cwd, self.changes.clone())
         };
         for (name, value) in &self.vars {
-            // The directory gives a process its own `PWD`, and a shell sets `IFS` itself.
-            if matches!(name.as_str(), "PWD" | "OLDPWD" | "IFS") {
-                continue;
-            }
             if self.unexported.contains(name) {
                 child.set_var(name, Value::Unset);
             } else if self.exported.contains(name) || exported.contains(name) {
                 child.set_var(name, value.clone());
             }
-        }
-        for (name, value) in assigned {
-            child.receives(name, value.clone());
         }
         child
     }

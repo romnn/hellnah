@@ -19,7 +19,9 @@
 //! stdin.
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, parse, short};
-use super::{Behavior, Child, ChildCwd, Leading, Shell, Spawn, code, fallback, literal};
+use super::{
+    Behavior, Child, ChildCwd, Environment, Leading, Shell, Spawn, code, fallback, literal,
+};
 use crate::execution::{Arg, Stream, Subcommand};
 use crate::request::Dialect;
 
@@ -698,7 +700,7 @@ fn launched(launch: &Launch, args: &[Arg]) -> Option<Vec<Child>> {
     let spawn = Spawn {
         cwd,
         own_path: true,
-        environment_unknown: true,
+        environment: Environment::Unknown,
         ..Spawn::INHERIT
     };
     // tmux's `default-shell` is `$SHELL` unless its configuration says otherwise.
