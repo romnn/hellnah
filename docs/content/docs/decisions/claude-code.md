@@ -26,6 +26,15 @@ force push:
 {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hellnah: [git push] - Force pushes rewrite shared history."}}
 ```
 
+## MCP tools
+
+Claude Code names an MCP tool `mcp__<server>__<tool>`, with every character of the server's name but
+letters, digits, `_` and `-` written as `_`, so a rule names the server `team docs` as
+`mcp:team_docs/*`. Since version 2.1.274 it reports the server too, so
+`mcp__gateway__tracker__search` is the tool `mcp:gateway/tracker__search` of the server `gateway`.
+In an older version such a name splits more than one way: a deny or an ask of any tool it may stand
+for holds, and no allow does.
+
 ## When hellnah fails
 
 - **A policy that does not load** answers every call `hellnah` decides with `deny`, the error

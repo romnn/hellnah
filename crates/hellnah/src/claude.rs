@@ -28,6 +28,16 @@ pub(crate) struct Payload {
     #[serde(default)]
     tool_input: serde_json::Value,
     cwd: String,
+    /// The server of an MCP tool, which Claude Code reports since 2.1.274.
+    mcp_server: Option<McpServer>,
+}
+
+/// An MCP server as Claude Code reports it.
+#[derive(Debug, Deserialize)]
+struct McpServer {
+    /// The name the user gave it, of which a tool's name writes every character but letters,
+    /// digits, `_` and `-` as `_`.
+    name: String,
 }
 
 /// Reads a payload, or says why it is none.
@@ -68,37 +78,38 @@ pub(crate) fn request(
             )
         })
     };
+    let file = |tool, access, path| vec![Action::file(tool, access, path)];
     // Claude Code runs Bash commands with bash or zsh, whichever it settles on, so both are
     // candidates.
-    let action = match payload.tool_name.as_str() {
-        "Bash" => Action::Shell {
+    let actions = match payload.tool_name.as_str() {
+        "Bash" => vec![Action::Shell {
             command: required("command")?,
             shells: vec![Dialect::Bash, Dialect::Zsh],
-        },
-        "PowerShell" => Action::Shell {
+        }],
+        "PowerShell" => vec![Action::Shell {
             command: required("command")?,
             shells: vec![Dialect::Unmodeled("PowerShell".to_owned())],
-        },
-        "Read" => Action::file("read", FileAccess::Read, required("file_path")?),
-        "Write" => Action::file("write", FileAccess::Write, required("file_path")?),
-        "Edit" | "MultiEdit" => Action::edit(required("file_path")?),
-        "NotebookEdit" => Action::edit(required("notebook_path")?),
-        "Grep" => Action::file(
+        }],
+        "Read" => file("read", FileAccess::Read, required("file_path")?),
+        "Write" => file("write", FileAccess::Write, required("file_path")?),
+        "Edit" | "MultiEdit" => vec![Action::edit(required("file_path")?)],
+        "NotebookEdit" => vec![Action::edit(required("notebook_path")?)],
+        "Grep" => file(
             "search",
             FileAccess::Search,
             optional("path").unwrap_or_else(|| payload.cwd.clone()),
         ),
-        "Glob" => Action::file(
+        "Glob" => file(
             "list",
             FileAccess::List,
             optional("path").unwrap_or_else(|| payload.cwd.clone()),
         ),
-        "LS" => Action::file("list", FileAccess::List, required("path")?),
-        "WebFetch" => crate::fetch(input, optional("url").as_deref()),
-        "WebSearch" => crate::search(input, optional("query").as_deref()),
-        name => match crate::mcp_named(name, input) {
-            Some(action) => action,
-            None => return Ok(None),
+        "LS" => file("list", FileAccess::List, required("path")?),
+        "WebFetch" => vec![crate::fetch(input, optional("url").as_deref())],
+        "WebSearch" => vec![crate::search(input, optional("query").as_deref())],
+        name => match reported_mcp(payload, name) {
+            Some(call) => vec![call],
+            None => crate::mcp_named(name, input),
         },
     };
     let mut context = Context::reported(payload.cwd.clone(), environment);
@@ -109,7 +120,23 @@ pub(crate) fn request(
         context.functions = startup.functions;
         context.aliases = startup.aliases;
     }
-    Ok(Asked::new(context, vec![action]))
+    Ok(Asked::new(context, actions))
+}
+
+/// Returns the call of the MCP tool `name` on the server the payload reports, or `None` when it
+/// reports none that `name` starts with.
+fn reported_mcp(payload: &Payload, name: &str) -> Option<Action> {
+    let kept = |character: char| character.is_ascii_alphanumeric() || "_-".contains(character);
+    let server = payload
+        .mcp_server
+        .as_ref()?
+        .name
+        .replace(|character| !kept(character), "_");
+    let tool = name
+        .strip_prefix("mcp__")?
+        .strip_prefix(server.as_str())?
+        .strip_prefix("__")?;
+    crate::mcp_tool(&server, tool, &payload.tool_input)
 }
 
 /// Returns the answer to print for what a verdict tells, with its final newline, or `None` to
@@ -292,7 +319,7 @@ fn ends_quoted(line: &str, mut quoted: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Environment, Payload, answer, defined_names, request};
+    use super::{Environment, McpServer, Payload, answer, defined_names, request};
     use crate::MAX_ANSWER_BYTES;
     use hellnah_engine::{Action, Decision, Dialect, Reason, Verdict};
 
@@ -301,6 +328,7 @@ mod tests {
             tool_name: tool.to_owned(),
             tool_input: input,
             cwd: "/w/sub".to_owned(),
+            mcp_server: None,
         }
     }
 
@@ -353,8 +381,7 @@ mod tests {
             [Action::Shell { shells, .. }] if matches!(shells.as_slice(), [Dialect::Unmodeled(_)])
         ));
 
-        // Web and MCP tools are named alike in every harness; an MCP name `__` splits more
-        // than one way, and any other tool, gets no answer.
+        // Web and MCP tools are named alike in every harness, and any other tool gets no answer.
         let input = serde_json::json!({"url": "https://example.com", "query": "rust"});
         let named = |tool: &str| {
             request(&payload(tool, input.clone()), &environment, None)
@@ -384,10 +411,51 @@ mod tests {
             named("mcp__plugin_x_docs__lookup"),
             tool("mcp:plugin_x_docs/lookup"),
         );
-        assert_eq!(named("mcp__a__b__c"), None);
-        // `docs___lookup` is server `docs` with tool `_lookup`, or `docs_` with `lookup`.
-        assert_eq!(named("mcp__docs___lookup"), None);
         assert_eq!(named("Task"), None);
+        assert_eq!(named("mcp__broken"), None);
+    }
+
+    /// The server Claude Code reports says where an MCP tool's name starts; without it, the name
+    /// is every tool its `__` may split off.
+    #[test]
+    fn splits_an_mcp_name_at_the_reported_server() {
+        let tools = |name: &str, server: Option<&str>| -> Vec<String> {
+            let mut payload = payload(name, serde_json::json!({}));
+            payload.mcp_server = server.map(|name| McpServer {
+                name: name.to_owned(),
+            });
+            let asked = request(&payload, &Environment::default(), None).unwrap();
+            asked
+                .unwrap()
+                .actions
+                .into_iter()
+                .map(|action| match action {
+                    Action::Tool { tool, .. } => tool,
+                    Action::Shell { command, .. } => command,
+                })
+                .collect()
+        };
+        let name = "mcp__gateway__tracker__search";
+        assert_eq!(
+            tools(name, Some("gateway")),
+            ["mcp:gateway/tracker__search"]
+        );
+        assert_eq!(
+            tools(name, Some("gateway__tracker")),
+            ["mcp:gateway__tracker/search"]
+        );
+        // The tool's name writes the server's other characters as `_`.
+        assert_eq!(
+            tools("mcp__team_docs__a__b", Some("team docs")),
+            ["mcp:team_docs/a__b"]
+        );
+        let either = ["mcp:gateway/tracker__search", "mcp:gateway__tracker/search"];
+        assert_eq!(tools(name, None), either);
+        assert_eq!(tools(name, Some("other")), either);
+        assert_eq!(
+            tools("mcp__docs___lookup", None),
+            ["mcp:docs/_lookup", "mcp:docs_/lookup"],
+        );
     }
 
     /// A tool the adapter knows, without the field it needs, is a malformed payload.

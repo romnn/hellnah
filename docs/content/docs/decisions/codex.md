@@ -26,7 +26,8 @@ A call that has to leave the sandbox, such as `git commit` writing `.git`, escal
 reviewer model or you. With `approve_escalations` on, `hellnah` answers Codex's `PermissionRequest`
 hook, which fires then, and approves the call when the policy allows it, so the reviewer and the
 prompt are skipped. The hook also fires for an MCP call that Codex would ask you to approve, which
-an allow of its tool then approves. Any other escalation goes to them as before.
+an allow of its tool then approves, unless its name, `mcp__<server>__<tool>`, splits more than one
+way, as `mcp__gateway__tracker__search` does. Any other escalation goes to them as before.
 
 ```hellnah {title="~/.config/hellnah/default.toml"}
 [settings.codex]
