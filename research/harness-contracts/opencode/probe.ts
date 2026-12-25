@@ -2,7 +2,7 @@
 // in $PROBE_DIR/mode.opencode, so one plugin covers every probe.
 import { appendFileSync, readFileSync } from "node:fs"
 
-const dir = process.env.PROBE_DIR ?? "/mnt/ssd2/cargo-targets/harness-probes"
+const dir = process.env.PROBE_DIR ?? "/tmp/harness-probes"
 
 function log(kind: string, data: unknown): void {
   appendFileSync(`${dir}/payloads.log`, `${new Date().toISOString()}\topencode\t${kind}\t${JSON.stringify(data)}\n`)

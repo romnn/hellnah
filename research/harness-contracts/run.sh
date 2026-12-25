@@ -6,7 +6,7 @@
 # PROMPT overrides the default prompt; @RAN@ in it stands for the probe file.
 set -u
 
-probe_dir=${PROBE_DIR:-/mnt/ssd2/cargo-targets/harness-probes}
+probe_dir=${PROBE_DIR:-/tmp/harness-probes}
 here=$(cd "$(dirname "$0")" && pwd)
 harness=$1 id=$2 mode=$3
 shift 3

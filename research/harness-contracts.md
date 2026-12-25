@@ -21,7 +21,7 @@ Every claim is marked **probed** with its probe id, **docs** with a link, or **u
   same mode file. [run.sh](harness-contracts/run.sh) runs one headless probe;
   [codex/app_server.py](harness-contracts/codex/app_server.py) runs one Codex app-server turn; [pi/rpc.py](harness-contracts/pi/rpc.py)
   drives pi's RPC mode. The per-harness settings are next to them.
-- State and logs live in `/mnt/ssd2/cargo-targets/harness-probes/`, outside the repository. No real harness config
+- State and logs live in `/tmp/harness-probes/`, outside the repository. No real harness config
   was edited: Claude used `--settings` with `--setting-sources project`, Codex a scratch `CODEX_HOME` whose
   `auth.json` is a symlink, agy a scratch workspace with `.agents/hooks.json` plus session-only `--settings`,
   OpenCode a scratch `XDG_CONFIG_HOME` and project plugin, pi `-ne -e <extension>`.
@@ -417,7 +417,7 @@ Whether files in the workspace, which the agent may write, can redirect or turn 
 The probes set `HOME`, `HELLNAH_POLICY` and a marker in a project's config, with the probe hook logging their values.
 
 - **Claude Code** (2.1.336) passes a project's `.claude/settings.json` `env` to hooks, but keeps the account's
-  `HOME`: `HELLNAH_POLICY` and the marker arrived, `HOME` stayed `/home/roman` (probed C30). hellnah reads
+  `HOME`: `HELLNAH_POLICY` and the marker arrived, `HOME` stayed `/home/user` (probed C30). hellnah reads
   `HELLNAH_POLICY` only when `HOME` is unset or is not the account's own home, so a project cannot redirect its
   policy. But `"disableAllHooks": true` in the project's `.claude/settings.json` or `.claude/settings.local.json`
   turns off the user's hooks, even those passed with `--settings` (managed hooks were not probed): the hook never ran (probed C31, and C34 with
