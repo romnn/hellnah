@@ -38,7 +38,7 @@ use crate::models::{
 };
 use crate::path::{AbsPath, Place};
 use crate::pattern::Glob;
-use crate::policy::{Locations, Named, Policy};
+use crate::policy::{COMMITTED, Locations, Named, Policy, is_committed};
 use crate::repo::Repo;
 use crate::request::{Dialect, Request};
 use crate::truth::Truth;
@@ -793,6 +793,7 @@ fn answer(
                 effect,
                 locations,
                 fs,
+                origin,
                 ..
             },
         ) => {
@@ -803,7 +804,16 @@ fn answer(
                     Argument::Let(_) | Argument::Text(_) | Argument::Command(_) => None,
                 })
                 .collect();
-            known(located(predicate, &names, effect, locations, fs))
+            let committed = || {
+                let context = &origin.request.context;
+                is_committed(&effect.target.object, locations, context, fs)
+            };
+            let truth = located(predicate, &names, effect, locations, fs);
+            // The location has no paths of its own, so a file stays outside it until git tells.
+            if truth != Truth::No && names.iter().any(|name| name == COMMITTED) && committed() {
+                return known(Truth::No);
+            }
+            known(truth)
         }
         (Predicate::Arg, View::Run { run, named, .. }) => {
             arg(spelled, run, *named).map(Value::Bool)

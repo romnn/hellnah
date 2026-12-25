@@ -36,3 +36,4 @@
 | [32](0032-a-fetch-a-push-and-github-calls-keep-a-pushs-facts.md) | A fetch, a push and GitHub calls keep a push's facts |
 | [33](0033-an-access-rule-may-read-which-command-makes-the-change.md) | An access rule may read which command makes the change |
 | [38](0038-a-search-does-not-read-what-its-filters-leave-out.md) | A search does not read what its filters leave out |
+| [39](0039-a-committed-file-is-one-git-shows-unchanged.md) | A committed file is one git shows unchanged |

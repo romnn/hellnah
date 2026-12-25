@@ -32,6 +32,7 @@ the same list, and `hellnah reference git` only the names every call has and git
 | `home` | a location | inside() and outside() |
 | `root` | a location | inside() and outside() |
 | `programs` | a location | inside() and outside() |
+| `committed` | a location | outside() |
 | `git.changes_branches` | a boolean | git branch |
 | `git.checkout` | a string | `git` alone, and every git command hellnah knows but clone, help, init, version |
 | `git.clean_deletes` | a boolean | git clean |

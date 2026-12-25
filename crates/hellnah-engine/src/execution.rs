@@ -6,6 +6,7 @@ use crate::fs::Filter;
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::path::{AbsPath, Place};
+use crate::request::Context;
 use crate::truth::Truth;
 use strum::IntoEnumIterator;
 
@@ -157,6 +158,26 @@ pub struct Probe {
     pub(crate) home: Option<String>,
     /// Where git reads its user config from instead, when the call says.
     pub(crate) config_home: Option<String>,
+}
+
+impl Probe {
+    /// Returns the probe of the program `git` in `dir`, or `None` where the shell exports `HOME` or
+    /// `XDG_CONFIG_HOME`, under which git reads its user config, and the harness did not report it.
+    pub(crate) fn new(dir: AbsPath, git: AbsPath, context: &Context) -> Option<Self> {
+        let value = |name: &str| {
+            if context.exported.contains(name) {
+                context.environment.get(name).cloned().flatten().map(Some)
+            } else {
+                Some(None)
+            }
+        };
+        Some(Self {
+            dir,
+            git,
+            home: value("HOME")?,
+            config_home: value("XDG_CONFIG_HOME")?,
+        })
+    }
 }
 
 /// A program as rules name it.

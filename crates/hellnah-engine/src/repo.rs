@@ -297,8 +297,8 @@ const BUDGET: Duration = Duration::from_secs(1);
 /// A push lookup: where git starts, and the names the push's sources give.
 type PushQuery = (Probe, Vec<String>);
 
-/// A checkout lookup: where git starts, and the name the checkout gives.
-type CheckoutQuery = (Probe, String);
+/// A lookup of a name: where git starts, and the name a checkout gives or a file has.
+type NameQuery = (Probe, String);
 
 /// The repositories and files a decision has looked up, across every shell reading of its
 /// command, so that each is asked once and all of them within one budget.
@@ -310,7 +310,9 @@ pub(crate) struct Lookups {
     /// The files git reads settings from, by probe.
     origins: RefCell<BTreeMap<Probe, Option<Arc<Vec<String>>>>>,
     /// What a checkout of a name finds, by probe and name.
-    checkouts: RefCell<BTreeMap<CheckoutQuery, Option<Arc<CheckoutState>>>>,
+    checkouts: RefCell<BTreeMap<NameQuery, Option<Arc<CheckoutState>>>>,
+    /// The text `HEAD` has for a file, by the file's directory and name.
+    committed: RefCell<BTreeMap<NameQuery, Option<Rc<str>>>>,
     /// The text of each file read, by its resolved path.
     texts: RefCell<BTreeMap<AbsPath, Option<Rc<str>>>>,
     /// How many bytes the reads of files have taken.
@@ -383,6 +385,23 @@ impl Lookups {
         answer
     }
 
+    /// Returns the text `HEAD` has for the file at a resolved path, in whose directory the probe
+    /// is, asking `fs` the first time.
+    pub(crate) fn committed(
+        &self,
+        fs: &dyn Filesystem,
+        probe: &Probe,
+        path: &AbsPath,
+    ) -> Option<Rc<str>> {
+        let key = (probe.clone(), path.components().last()?.to_owned());
+        if let Some(answer) = self.committed.borrow().get(&key) {
+            return answer.clone();
+        }
+        let answer = fs.committed(probe, &key.1, self.deadline()).map(Rc::from);
+        self.committed.borrow_mut().insert(key, answer.clone());
+        answer
+    }
+
     /// Returns the text of the regular file at a resolved path, when it holds at most
     /// [`TEXT_LIMIT`] bytes of UTF-8, asking `fs` the first time, or `None` once the reads would
     /// take more than [`MAX_BYTES_READ`].
@@ -440,6 +459,13 @@ impl Lookups {
         self.deadline.set(Some(deadline));
         deadline
     }
+}
+
+/// Asks git for the text `HEAD` has for the file `name` in a probe's directory, and gives up at
+/// `deadline`. git prints the object as it is, so no filter the repository sets for it runs.
+pub(crate) fn committed(probe: &Probe, name: &str, deadline: Instant) -> Option<String> {
+    let object = format!("HEAD:./{name}");
+    String::from_utf8(query(probe, &["cat-file", "blob", &object], deadline)?).ok()
 }
 
 /// The settings a push reads: its defaults, remotes and groups, branches' upstreams, URL
@@ -1010,6 +1036,64 @@ mod tests {
         // A root ref, which another git call may change, and revision syntax are not read.
         assert_eq!(head, state(false, None, false));
         assert_eq!(caret, state(false, None, false));
+    }
+
+    /// `HEAD` has a committed file's text whatever the working tree or the index holds, from the
+    /// file's own directory, and git runs no filter to tell it.
+    #[test]
+    fn reads_what_head_has_for_a_file() {
+        let Some(git) = installed_git() else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("hellnah-committed-{}", std::process::id()));
+        let text = root.to_string_lossy().into_owned();
+        let git_in = |args: &[&str]| {
+            std::process::Command::new(git.as_str())
+                .args(["-C", &text, "-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        let write = |name: &str, content: &str| std::fs::write(root.join(name), content).unwrap();
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        assert!(git_in(&["init", "-q", "-b", "main"]));
+        let at = |dir: &std::path::Path| Probe {
+            dir: AbsPath::parse(&dir.canonicalize().unwrap().to_string_lossy()).unwrap(),
+            git: git.clone(),
+            home: None,
+            config_home: None,
+        };
+        let later = Instant::now() + Duration::from_secs(10);
+        let head = |dir: &str, name: &str| super::committed(&at(&root.join(dir)), name, later);
+        write(".env", "A=1\n");
+        let unborn = head("", ".env");
+        write("sub/- .env", "B=1\n");
+        assert!(git_in(&["add", "."]));
+        assert!(git_in(&["commit", "-q", "-m", "base"]));
+        // A filter that ran would leave a file behind.
+        write(".gitattributes", ".env filter=mark\n");
+        let mark = format!("touch '{text}/ran'; cat");
+        assert!(git_in(&["config", "filter.mark.clean", &mark]));
+        assert!(git_in(&["config", "filter.mark.smudge", &mark]));
+        write(".env", "A=2\n");
+        write(".env.local", "KEY=s\n");
+        let answers = [
+            head("", ".env"),
+            head("sub", "- .env"),
+            head("", ".env.local"),
+            head("", "sub"),
+            head(".git", "config"),
+            super::committed(&at(&root), ".env", Instant::now()),
+        ];
+        let ran = root.join("ran").exists();
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(unborn, None);
+        let some = |text: &str| Some(text.to_owned());
+        assert_eq!(
+            answers,
+            [some("A=1\n"), some("B=1\n"), None, None, None, None]
+        );
+        assert!(!ran, "a filter ran");
     }
 
     /// git itself says which repository a directory is in, and a directory outside any, or a

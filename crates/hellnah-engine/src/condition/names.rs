@@ -363,10 +363,12 @@ const GIT_MESSAGE: &[Provided] = &[(
 /// cannot know yet, since it reads no harness settings; the name is reserved.
 pub(crate) const WRITABLE: &str = "writable";
 
-/// Returns whether a name is a location hellnah knows itself: the built-in ones, and the
-/// `programs` that the settings name.
+/// Returns whether a name is a location hellnah knows itself: the built-in ones, the
+/// `programs` that the settings name, and the `committed` files that git does.
 pub(crate) fn is_location(name: &str) -> bool {
-    crate::policy::BUILT_IN_LOCATIONS.contains(&name) || name == crate::policy::PROGRAMS
+    crate::policy::BUILT_IN_LOCATIONS.contains(&name)
+        || name == crate::policy::PROGRAMS
+        || name == crate::policy::COMMITTED
 }
 
 /// Returns whether a condition reads a word as a name, or as the namespace of one such as
@@ -569,6 +571,7 @@ pub fn reference(program: Option<&str>) -> Vec<Reference> {
     {
         lines.push(line(location, "a location", "inside() and outside()"));
     }
+    lines.push(line(crate::policy::COMMITTED, "a location", "outside()"));
     for &namespace in NAMESPACES
         .iter()
         .filter(|&&namespace| program.is_none_or(|program| program == namespace))

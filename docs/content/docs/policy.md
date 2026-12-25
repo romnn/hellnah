@@ -126,6 +126,8 @@ Some locations are built in, and no list may take their names:
 - `home`: everything under `HOME`.
 - `root`: everything under `/`.
 - `programs`: the files an allow may run, from [Settings](#settings).
+- `committed`: the files whose contents are the ones `HEAD` has for them. Only `outside()` takes it;
+  see [Rules on paths](#rules-on-paths).
 
 `writable`, the writable roots of the harness's sandbox, is reserved for when hellnah can read them;
 until then, name them in a list of your own.
@@ -202,6 +204,24 @@ examples = [
   effect of a program `hellnah` has no model for.
 - **`inside()`** holds when the path is in any of the lists or locations it names, and
   **`outside()`** when it is in none of them for certain.
+- **`outside(committed)`** leaves out a file whose contents are the ones `HEAD` has for it, which
+  `git show` prints anyway. A project can then commit a `.env` of defaults and keep its secrets in
+  an ignored one:
+
+  ```hellnah
+  [let]
+  env_files = ["**/.env", "**/.env.*"]
+
+  [[rule]]
+  access = "read"
+  when = "inside(env_files) && outside(committed)"
+  then = "ask"
+  ```
+
+  `cat .env` is then out of the rule until the file differs from `HEAD`, the command itself may have
+  changed it or made a commit before, or git cannot tell. git has to be in `programs`. A search of a
+  directory is outside `committed`, whatever it finds there. A repository may commit a real secret,
+  so leave `committed` out where one of yours does.
 - **`by()`** holds when the program that makes the change is one of the commands it names, each
   as a `command` rule names one. It is false for a change a tool or a redirection makes, which no
   program makes, and unknown where the program's words may make it the command. So a rule on

@@ -35,7 +35,7 @@ pub(crate) use corpus::World;
 pub use corpus::{Case, CorpusFile};
 pub(crate) use evaluate::{Evaluator, Outcome, Traced, combine, runs};
 pub use examples::ExampleFailure;
-pub(crate) use locations::{Locations, PROGRAMS};
+pub(crate) use locations::{COMMITTED, Locations, PROGRAMS, is_committed};
 pub(crate) use settings::PlainVariables;
 pub use settings::{CodexSettings, HarnessSettings, Mode, Settings};
 
@@ -211,6 +211,9 @@ struct RepositoryFile {
     /// The object ids of commits, as a checkout names them.
     #[serde(default)]
     commits: Vec<String>,
+    /// The files whose contents are the ones `HEAD` has for them.
+    #[serde(default)]
+    committed: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -637,6 +640,9 @@ fn add_fixture(fixture: &mut Fixture, file: &FixtureFile) -> Result<(), Problem>
             Some(text) => path(text)?,
             None => worktree.clone(),
         };
+        for file in &repository.committed {
+            fixture.add_committed(path(file)?);
+        }
         let refs = repository
             .refs
             .iter()

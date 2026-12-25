@@ -52,7 +52,8 @@ examples = [
   repository is a `worktree` with its `git_dir` when it is not `<worktree>/.git`, its main
   `checkout` when it is not the worktree, the `head`, `config` and `refs` git reports, such as
   `config = { "remote.origin.url" = "git@github.com:me/app.git" }`, and the object ids of its
-  `commits` as a checkout names them, such as `commits = ["0123abc"]`.
+  `commits` as a checkout names them, such as `commits = ["0123abc"]`. Its `committed` lists the
+  files whose contents are the ones `HEAD` has, such as `committed = ["/w/.env"]`.
   A directory in no repository is in none.
 - **Nothing is assumed.** A field left out is one the harness did not report: `HOME` and `PATH` are
   unknown, the workspace has no root, and the filesystem holds only the working directory, the
