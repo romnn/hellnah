@@ -449,7 +449,7 @@ pub(super) fn behavior(args: &[Arg], assigned: &[String]) -> Behavior {
     behavior.other_changes = only_reads.not();
     behavior.unread = verb == "exec";
     // Each may be a directory, of which kubectl may read only some files.
-    behavior = behavior.on_each(EffectKind::Read, files(verb, &parsed), Recursion::Skipping);
+    behavior = behavior.on_each(EffectKind::Read, files(verb, &parsed), &Recursion::Unknown);
     if let Some(parsed) = certain {
         // A command that only reads may still read the files its words name, as `-f` does.
         if only_reads == Truth::Yes {
