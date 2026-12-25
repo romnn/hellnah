@@ -1043,6 +1043,9 @@ impl Walker<'_, '_> {
             self.settle_revision(&state, revision, trusted, &mut facts, &mut specs);
         }
         self.place_from_top(&state, &behavior.from_top, trusted, &mut specs);
+        let branch = trusted
+            .filter(|_| behavior.prints_branch && plain)
+            .and_then(|probe| self.head_branch(&state, probe));
         let mut effects = self.resolve_all(&state, &specs);
         let value_effects = self.resolve_all(&state, &value_specs);
         let changes_repositories = self.changes_repositories(
@@ -1095,7 +1098,10 @@ impl Walker<'_, '_> {
         // A file a variable's value names changes for the steps after the program, so that what
         // the program starts is still read from the snapshot.
         record_changes(&mut state, &value_effects, vouched);
-        let stdout = printed(behavior.stdout, vouched && plain);
+        let stdout = branch.map_or_else(
+            || printed(behavior.stdout, vouched && plain),
+            Stream::Literal,
+        );
         ProgramRun::new(state, stdout, &made, known)
     }
 
@@ -1296,6 +1302,23 @@ impl Walker<'_, '_> {
             Some(RepositoryChange::Head) => state.changes.commit(),
             Some(RepositoryChange::Nothing) | None => {}
         }
+    }
+
+    /// Returns the branch `HEAD` names where a git run acts, or `None` where the walk cannot tell
+    /// and where git does not print it as its name alone: on a detached `HEAD`, on an unborn
+    /// branch, and where another ref has the branch's name.
+    fn head_branch(&self, state: &State, probe: &Probe) -> Option<String> {
+        let view = self.view(state);
+        let push = view.push(probe, &[])?;
+        let branch = push
+            .head
+            .as_deref()?
+            .strip_prefix("refs/heads/")?
+            .to_owned();
+        let names = [branch];
+        let unambiguous = view.push(probe, &names)?.names_branches(&names);
+        let [branch] = names;
+        unambiguous.then_some(branch)
     }
 
     /// Returns what a git or gh call may change of repository state a later step reads, beyond
