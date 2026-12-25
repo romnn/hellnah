@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **A push keeps its facts after a program hellnah cannot read in full (#404).** `git push` after `node --test`, `python3 -m pytest`, `mise exec -- cargo test` or `kubectl apply -f x.yaml` is decided as after `cargo test`.
+- **A push keeps its facts after a program hellnah cannot read in full (#404).** `git push` after `node --test`, `python3 -W ignore x.py`, `mise exec -- cargo test` or `kubectl apply -f x.yaml` is decided as after `cargo test`, and a rule on `./tool` holds for `FOO=1 nice ./tool`.
 - **An assignment sees the ones before it in the same command (#406).** After `D=src F=$D/a.txt`, `$F` is `src/a.txt`, where it was read with the `$D` from before the command.
 - **`plain_variables` can name a variable together with one value (#378).** With `"GIT_EDITOR=true"` in the list, `GIT_EDITOR=true git commit --amend` is decided as `git commit --amend` is, and any other editor as before.
 - **A command in a word with more than 64 brace alternatives meets the rules (#407).** `echo {1..100}$(git clean -fd)` was allowed by a rule on `echo` alone.

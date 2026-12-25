@@ -992,17 +992,18 @@ impl Walker<'_, '_> {
         for (path, target) in links {
             state.changes.link(path, target);
         }
-        // A variable set for a program also reaches the programs it starts, which the walk
-        // reads without it.
+        // A variable set for a program also reaches the programs it starts.
         let reaches_children = !unplain.is_empty() && !behavior.children.is_empty();
-        let mut children = behavior.children;
         // A builtin runs in the shell, which no environment variable redirects.
         if !builtin && (shell_reads_one || reaches_children || self.environment_changed(&state)) {
-            let reason =
-                "the command sets environment variables, which can change what a program runs";
-            children.insert(0, Child::Opaque(reason));
+            self.unread_child(
+                &state,
+                "the command sets environment variables, which can change what a program runs",
+            );
         }
-        self.run_children(&mut state, children, &unplain, gets_made_text);
+        for child in behavior.children {
+            self.run_child(&mut state, child, assigned, gets_made_text);
+        }
         let stdout = printed(behavior.stdout, vouched && plain);
         ProgramRun::new(state, stdout, &made, known)
     }
@@ -1469,30 +1470,20 @@ impl Walker<'_, '_> {
         Place::Unknown
     }
 
-    /// Runs the programs a program starts, which get the variables set for it too.
-    fn run_children(
+    /// Runs what a program starts, which gets the variables `assigned` for the program too.
+    fn run_child(
         &mut self,
         state: &mut State,
-        children: Vec<Child>,
+        child: Child,
         assigned: &[(String, Value)],
         gets_made_text: bool,
     ) {
-        let made = assigned
-            .iter()
-            .any(|(_, value)| matches!(value, Value::Unknown | Value::Integer));
-        for child in children {
-            self.run_child(state, child, made, gets_made_text);
-        }
-    }
-
-    fn run_child(&mut self, state: &mut State, child: Child, made: bool, gets_made_text: bool) {
-        // Code the walk does not read may be text the command makes, which may name any file.
-        let unknown_code = made || gets_made_text || self.passes_made_text(state);
-        // A child inherits the environment and the descriptors, so whatever made text they may
-        // carry.
-        let made = made || self.may_pass_code(state);
+        let mut process = state.child(&self.context.exported, assigned);
         match child {
-            Child::Opaque(reason) if unknown_code => self.opaque_child(state, reason),
+            // Code the walk does not read may be text the command makes, which may name any file.
+            Child::Opaque(reason) if gets_made_text || self.passes_made_text(&process) => {
+                self.opaque_child(state, reason);
+            }
             Child::Opaque(reason) => self.unread_child(state, reason),
             Child::Command { argv, stdin, spawn } => {
                 let Some((first, args)) = argv.split_first() else {
@@ -1511,17 +1502,14 @@ impl Walker<'_, '_> {
                     logical: physical.clone(),
                     physical,
                 };
-                let mut child_state = State::process(cwd, state.changes.clone());
-                if made {
-                    child_state.takes_made_input();
-                }
+                process.cwd = cwd;
                 if spawn.environment_unknown {
-                    child_state.clobber_vars();
+                    process.clobber_vars();
                 } else {
                     // The program hands the `PWD` it received to the shells it starts.
-                    child_state.set_var("PWD", self.exported_pwd(state));
+                    process.set_var("PWD", self.exported_pwd(state));
                     if let Some(oldpwd) = exported_oldpwd(state) {
-                        child_state.set_var("OLDPWD", oldpwd);
+                        process.set_var("OLDPWD", oldpwd);
                     }
                 }
                 self.depth += 1;
@@ -1529,7 +1517,7 @@ impl Walker<'_, '_> {
                 self.path_unknown |= spawn.own_path;
                 // The child may have failed, which the parent does not see.
                 let after = self
-                    .run_program(child_state, word, args, false, &[], &stdin)
+                    .run_program(process, word, args, false, &[], &stdin)
                     .failed;
                 self.path_unknown = path_unknown;
                 self.depth -= 1;
@@ -1541,21 +1529,21 @@ impl Walker<'_, '_> {
                 spawn,
                 errexit,
             } => {
-                self.run_code_child(state, &code, shell, &spawn, errexit, made);
+                process.errexit = errexit;
+                self.run_code_child(state, &process, &code, shell, &spawn);
             }
         }
     }
 
-    /// Runs shell code a program starts, in a new shell, which starts with errexit on if
-    /// `errexit` holds, and does not ignore it where this shell does.
+    /// Runs shell code a program starts, in a new shell, which starts as `process` and does not
+    /// ignore errexit where this shell does.
     fn run_code_child(
         &mut self,
         state: &mut State,
+        process: &State,
         code: &Stream,
         shell: Shell,
         spawn: &Spawn,
-        errexit: bool,
-        made: bool,
     ) {
         let Stream::Literal(code) = code else {
             self.opaque_child(state, "a program runs shell code that is not literal");
@@ -1581,11 +1569,9 @@ impl Walker<'_, '_> {
                 logical,
                 physical: physical.clone(),
             };
-            let mut child_state = State::process(cwd, state.changes.clone());
-            child_state.errexit = errexit;
-            if made {
-                child_state.takes_made_input();
-            }
+            let mut child_state = process.clone();
+            child_state.cwd = cwd;
+            child_state.changes.clone_from(&state.changes);
             if spawn.environment_unknown {
                 child_state.clobber_vars();
             } else if let Some(oldpwd) = exported_oldpwd(state) {
