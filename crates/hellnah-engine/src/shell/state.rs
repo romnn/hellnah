@@ -211,10 +211,20 @@ impl State {
             }
         }
         for (name, value) in assigned {
-            child.set_var(name, value.clone());
-            child.export(name);
+            child.receives(name, value.clone());
         }
         child
+    }
+
+    /// Records that whatever starts this process sets a variable of its environment, or removes
+    /// it where the value is unset.
+    pub(crate) fn receives(&mut self, name: &str, value: Value) {
+        if value == Value::Unset {
+            self.unset(name);
+        } else {
+            self.set_var(name, value);
+            self.export(name);
+        }
     }
 
     /// Returns the value assigned in this shell, `None` when the variable comes from the

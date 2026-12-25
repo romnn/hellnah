@@ -702,11 +702,20 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
     if empties {
         words.remove(0);
     }
-    let assignments = words
+    let unset = parsed.values("unset");
+    let mut assigned: Vec<(String, Option<String>)> = unset
         .iter()
-        .take_while(|word| word.literal().is_some_and(|text| text.contains('=')))
-        .count();
-    let words = words.get(assignments..).unwrap_or_default();
+        .filter_map(|name| Some((name.literal()?.to_owned(), None)))
+        .collect();
+    let environment_unknown =
+        empties || parsed.has("ignore-environment") || assigned.len() < unset.len();
+    let set: Vec<(String, Option<String>)> = words
+        .iter()
+        .map_while(|word| word.literal()?.split_once('='))
+        .map(|(name, value)| (name.to_owned(), Some(value.to_owned())))
+        .collect();
+    let words = words.get(set.len()..).unwrap_or_default();
+    assigned.extend(set);
     if words.first().is_some_and(|word| word.literal().is_none()) {
         return opaque(args, "env runs a command whose name is not literal");
     }
@@ -719,21 +728,20 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         .map_or(ChildCwd::Inherit, |directory| {
             ChildCwd::Dir((*directory).clone())
         });
-    let mut children = vec![Child::Command {
+    let mut children = Vec::new();
+    if environment_unknown || !assigned.is_empty() {
+        children.push(Child::Opaque("env changes the command's environment"));
+    }
+    children.push(Child::Command {
         argv: words.to_vec(),
         stdin: stdin.clone(),
         spawn: Spawn {
             cwd,
+            environment_unknown,
+            assigned,
             ..Spawn::INHERIT
         },
-    }];
-    if assignments > 0
-        || empties
-        || parsed.has("ignore-environment")
-        || !parsed.values("unset").is_empty()
-    {
-        children.push(Child::Opaque("env changes the command's environment"));
-    }
+    });
     Behavior::wrapper(children)
 }
 

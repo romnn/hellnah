@@ -23,8 +23,8 @@ variables. A child process changes none of these.
 - Every path is unknown after such a child where what it runs may be text the command makes: where
   a word is unknown, its standard input is another command's output, or a variable it gets is.
 - An interpreter's code written out in the command is one such child, and its text names no path.
-- A child process gets the variables of what starts it: those the shell exports and those set for
-  the program alone. So `GIT_DIR=/x/.git timeout 60 git push` is read as `GIT_DIR=/x/.git git push`
+- A child process gets the variables of what starts it: those the shell exports, those set for the
+  program alone, and those `env` sets or removes. So `GIT_DIR=/x/.git timeout 60 git push` is read as `GIT_DIR=/x/.git git push`
   is, which every path being unknown had covered for.
 - Code the shell itself runs and the walk does not read still leaves everything unknown.
 

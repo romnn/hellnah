@@ -373,6 +373,8 @@ pub(crate) struct Spawn {
     /// Whether the child gets an environment the walk does not know, such as a server's, in
     /// which every variable may hold anything.
     pub(crate) environment_unknown: bool,
+    /// The variables the program sets for the child, or removes where there is no value.
+    pub(crate) assigned: Vec<(String, Option<String>)>,
 }
 
 impl Spawn {
@@ -381,6 +383,7 @@ impl Spawn {
         cwd: ChildCwd::Inherit,
         own_path: false,
         environment_unknown: false,
+        assigned: Vec::new(),
     };
 }
 
@@ -683,10 +686,11 @@ pub(crate) fn fallback(args: &[Arg]) -> Behavior {
 /// paths its words may name, and any change to a repository where a word names git or gh, which
 /// the call may run.
 pub(crate) fn opaque(args: &[Arg], reason: &'static str) -> Behavior {
-    let names_git = args.iter().filter_map(Arg::literal).any(|word| {
-        word.split(|character: char| !character.is_ascii_alphanumeric())
-            .any(|name| matches!(name, "git" | "gh"))
-    });
+    let names_git = args
+        .iter()
+        .filter_map(Arg::literal)
+        .flat_map(str::split_whitespace)
+        .any(|word| matches!(word.rsplit('/').next(), Some("git" | "gh")));
     Behavior {
         children: vec![Child::Opaque(reason)],
         repository_change: names_git.then_some(RepositoryChange::Any),

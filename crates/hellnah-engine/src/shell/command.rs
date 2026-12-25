@@ -1539,6 +1539,9 @@ impl Walker<'_, '_> {
                     physical,
                 };
                 process.cwd = cwd;
+                for (name, value) in spawn.assigned {
+                    process.receives(&name, value.map_or(Value::Unset, Value::Literal));
+                }
                 if spawn.environment_unknown {
                     process.clobber_vars();
                 } else {

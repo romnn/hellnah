@@ -4094,6 +4094,9 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
             true,
         ),
         ("strace --decode-fds=path -o log cargo test", false),
+        ("python3 -c 'print(1)' fixtures/git.json", false),
+        ("node --test tests/git.test.js", false),
+        ("env -i node --test", false),
         // Text the command makes may name any path, and be any code.
         (r#"node --test "$x""#, true),
         (r#"python3 -c "$x""#, true),
@@ -4154,7 +4157,24 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
             r#"eval "$(mise env -s bash)"; timeout 60 git push origin feat:feat"#,
             Decision::AskUser,
         ),
+        (
+            "env GIT_DIR=/x/.git git push origin feat:feat",
+            Decision::AskUser,
+        ),
         ("D=/keys bash -c 'cat $D/a'", Decision::AlwaysDeny),
+        ("env D=/keys bash -c 'cat $D/a'", Decision::AlwaysDeny),
+        (
+            "export D=/keys; env -u D bash -c 'cat ${D:-/w}/a'",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "export D=/keys; env D=/w bash -c 'cat $D/a'",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "export D=/keys; env -i bash -c 'cat $D/a'",
+            Decision::LetHarnessDecide,
+        ),
         (
             "D=/w bash -c 'cat $D/README.md'",
             Decision::LetHarnessDecide,
