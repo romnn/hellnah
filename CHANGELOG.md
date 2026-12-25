@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **An allow never covers a command git, perf or another program is told to run (#417).** `git submodule foreach`, `git bisect run` and `perf record` get the rules of the command they run, and an option that names a program, such as `git fetch --upload-pack` or `sort --compress-program`, leaves the call to the harness.
 - **`while` and `until` loops, and `for` loops over words hellnah cannot read, are followed (#371).** A deny on a command in the body or after the loop holds, and `while IFS= read -r l; do echo "$l"; done < notes.txt` can be allowed; `read`, `break` and `continue` are `read_only`.
 - **A file that `sed -i` or `sort -o` wrote is still read as a file (#377).** `sed -i s/a/b/ notes.txt; cat notes.txt` is decided as `cat notes.txt` is, where a rule on what may be read could not be settled.
 - **A call is allowed when one shell's reading of it runs nothing and the others allow it (#374).** So `grep -rn --include=*.rs foo src` is no longer held back by zsh, which runs nothing where the glob matches no file, and `command -v` is `read_only`.
