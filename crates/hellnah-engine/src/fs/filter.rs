@@ -1,8 +1,8 @@
 //! What a recursive search surely leaves out of the tree it walks.
 //!
 //! A filter only ever says that a search does not read a name. Where it cannot tell, the search
-//! may read it, so a pattern the walk cannot represent leaves nothing out, and one that lets a
-//! name back in lets every name in.
+//! may read it: a pattern the walk cannot represent leaves nothing out, and where it is one that
+//! lets names back in, it lets every name in.
 
 use std::rc::Rc;
 
@@ -63,7 +63,12 @@ impl Filter {
         parent: &Rc<Ignores>,
     ) -> Rc<Ignores> {
         match self {
-            Self::Grep { .. } => Rc::clone(parent),
+            Self::Rg {
+                hidden: false,
+                ignores: false,
+                ..
+            }
+            | Self::Grep { .. } => Rc::clone(parent),
             Self::Rg { .. } => parent.enter(view, directory),
         }
     }
@@ -104,7 +109,12 @@ impl Filter {
                 ignores: honors,
                 taken,
             } => {
-                let holds = |globs: &[Glob]| globs.iter().any(|glob| glob.matches(name, true));
+                // `rg` tells cases apart but for `--iglob`, and folding narrows `[!a-z]`.
+                let holds = |globs: &[Glob]| {
+                    globs
+                        .iter()
+                        .any(|glob| glob.matches(name, false) || glob.matches(name, true))
+                };
                 if holds(taken) {
                     return false;
                 }
@@ -122,19 +132,21 @@ impl Filter {
 impl Ignores {
     /// Returns what the ignore files say in `directory`, whose parent these hold in.
     fn enter(self: &Rc<Self>, view: &FsView<'_>, directory: &AbsPath) -> Rc<Self> {
-        let is_missing = |name: &str| view.entry_of(&directory.child(name)) == Some(Entry::Missing);
+        let entry = |name: &str| view.entry_of(&directory.child(name));
         let files: Vec<&str> = [".gitignore", ".ignore", ".rgignore"]
             .into_iter()
-            .filter(|file| !is_missing(file))
+            .filter(|file| entry(file) != Some(Entry::Missing))
             .collect();
-        let is_repository = !is_missing(".git");
-        if files.is_empty() && !is_repository {
+        let git = entry(".git");
+        if files.is_empty() && git == Some(Entry::Missing) {
             return Rc::clone(self);
         }
         let mut ignores = Self::clone(self);
-        if is_repository {
-            ignores.repository = true;
+        // A `.git` that may be there may end the repository above, and only one that is there
+        // makes `rg` read `.gitignore`.
+        if git != Some(Entry::Missing) {
             ignores.ignored.retain(|ignored| !ignored.git);
+            ignores.repository = matches!(git, Some(Entry::Directory | Entry::File { .. }));
         }
         for file in files {
             let Some(text) = view.text(&directory.child(file)) else {
@@ -142,7 +154,8 @@ impl Ignores {
                 continue;
             };
             let git = file == ".gitignore";
-            for line in text.lines().map(str::trim_end) {
+            let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+            for line in text.lines().map(|line| line.trim_end_matches(' ')) {
                 if let Some(pattern) = line.strip_prefix('!') {
                     ignores.kept.extend(last_components(pattern));
                 } else if !line.starts_with('#') && (ignores.repository || !git) {
@@ -201,8 +214,11 @@ pub(crate) fn last_components(pattern: &str) -> Vec<Glob> {
     alternatives
         .iter()
         .map(|path| {
-            let path = path.trim_end_matches('/');
-            Glob::parse(path.rsplit('/').next().unwrap_or(path)).unwrap_or_else(Glob::any)
+            // An empty glob names nothing, and leaves `rg` to read what it would without it.
+            let name = path.trim_end_matches('/').rsplit('/').next();
+            name.filter(|name| !name.is_empty())
+                .and_then(Glob::parse)
+                .unwrap_or_else(Glob::any)
         })
         .collect()
 }

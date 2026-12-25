@@ -149,22 +149,21 @@ fn grep_reads(parsed: &Parsed) -> Behavior {
 /// A glob of unknown text may read or skip any file, and so may the ones a file holds, but a
 /// directory only one of the known globs names is still skipped.
 fn grep_filter(parsed: &Parsed) -> Filter {
-    let files = parsed.items.iter().filter_map(|item| match item {
-        Item::Flag { option, value, .. }
-            if ["include", "exclude", "exclude-from"]
-                .iter()
-                .any(|name| option.is(name)) =>
-        {
-            let glob = value.as_ref().and_then(Arg::literal).and_then(Glob::parse);
-            Some(
-                glob.filter(|_| !option.is("exclude-from"))
-                    .map(|glob| (option.is("include"), glob)),
-            )
-        }
-        _ => None,
-    });
+    let files = parsed
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Flag { option, value, .. } if option.is("include") || option.is("exclude") => {
+                let glob = value.as_ref().and_then(Arg::literal).and_then(Glob::parse);
+                Some(glob.map(|glob| (option.is("include"), glob)))
+            }
+            _ => None,
+        })
+        .collect::<Option<_>>();
     Filter::Grep {
-        files: files.collect::<Option<_>>().unwrap_or_default(),
+        files: files
+            .filter(|_| !parsed.has("exclude-from"))
+            .unwrap_or_default(),
         directories: parsed
             .values("exclude-dir")
             .into_iter()

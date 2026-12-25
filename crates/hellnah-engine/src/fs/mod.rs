@@ -1264,16 +1264,21 @@ impl FsView<'_> {
         follow_links: bool,
         filter: Option<&Filter>,
     ) -> Truth {
+        // The patterns are matched against the name as written, and the tree is the one it leads
+        // to, whose changes and ignore files are found under its own.
+        let Some(root) = self.resolve(root.as_str(), true) else {
+            return Truth::Unknown;
+        };
         // A change reaches only the paths it names, so the rest of the tree still decides.
-        if self.changes.path_changed(root) {
+        if self.changes.path_changed(&root) {
             return Truth::Unknown;
         }
         let mut result = Truth::No;
         let mut left = MAX_NAMES_LISTED;
         let above = filter
-            .map(|filter| filter.above(self, root))
+            .map(|filter| filter.above(self, &root))
             .unwrap_or_default();
-        let mut stack = vec![(root.clone(), searches, above)];
+        let mut stack = vec![(root, searches, above)];
         while let Some((directory, searches, above)) = stack.pop() {
             let ignores = match filter {
                 Some(filter) => filter.enter(self, &directory, &above),

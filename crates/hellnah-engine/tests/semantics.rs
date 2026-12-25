@@ -3375,6 +3375,15 @@ fn the_filters_of_a_search_rule_files_out() -> Result<()> {
     let let_in = indoc! {r#"
         paths = ["/w/.git/", "/w/target/.env"]
         files = { "/w/.gitignore" = "target/\n", "/w/.ignore" = "!target\n!.env\n" }"#};
+    // `rg` reads the ignore files above the directory a link leads to, not above the link.
+    let linked = indoc! {r#"
+        paths = ["/data/app/.env", "/w/.git/", "/data/sub/x.env/.env"]
+        links = { "/w/app" = "/data/app", "/w/sub" = "/data/sub" }
+        files = { "/data/.ignore" = "!.env\n", "/w/.gitignore" = "x.env\n" }"#};
+    // Only spaces are trimmed, so this names no `target`.
+    let tab = indoc! {r#"
+        paths = ["/w/.git/", "/w/target/x/.env"]
+        files = { "/w/.gitignore" = "target\t\n", "/w/target/x/.ignore" = "!.env\n" }"#};
     let unread = indoc! {r#"
         paths = ["/w/config/.env"]
         files = { "/w/.ignore" = "!{.e{n,m}v,x}\n" }"#};
@@ -3407,6 +3416,8 @@ fn the_filters_of_a_search_rule_files_out() -> Result<()> {
         (plain, "rg foo -g '**/.e*'", Harness),
         (plain, "rg foo -g 'config/**'", Harness),
         (plain, "rg foo --iglob .ENV", Harness),
+        (plain, "rg foo -g '[!a-z]*'", Harness),
+        (plain, "rg --hidden foo -g ''", Harness),
         (plain, r#"rg foo -g "$x""#, Harness),
         (plain, "rg foo -t sh", Harness),
         (plain, "rg foo -t rust --type-add 'rust:.env'", Harness),
@@ -3445,7 +3456,12 @@ fn the_filters_of_a_search_rule_files_out() -> Result<()> {
         (ignored, "rg foo", Allow),
         (ignored, "rg foo target", Harness),
         (ignored, "rg --no-ignore-vcs foo", Harness),
+        // The glob takes the directory, and leaves out every file it does not name.
         (ignored, "rg foo -g target", Allow),
+        (ignored, "mv .git x; rg foo", Harness),
+        (linked, "rg foo app", Harness),
+        (linked, "rg foo sub", Harness),
+        (tab, "rg foo", Harness),
         (without_git, "rg foo", Harness),
         (below, "rg foo", Harness),
         (let_in, "rg foo", Harness),
