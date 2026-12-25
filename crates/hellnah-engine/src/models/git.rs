@@ -508,11 +508,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     let subcommand = subcommand(&command, rest);
     let (mut behavior, facts) = run_subcommand(&command, rest);
     behavior.published = message_field(&command, &behavior.options, &globals, stdin);
-    let words: Option<Vec<&str>> = rest.iter().map(Arg::literal).collect();
-    behavior.prints_branch = matches!(
-        (command.as_str(), words.as_deref()),
-        ("branch", Some(["--show-current"])) | ("rev-parse", Some(["--abbrev-ref", "HEAD"]))
-    );
+    behavior.prints_branch = prints_branch(&command, rest);
     behavior.leading = Leading {
         options: Parsed {
             items: globals,
@@ -571,6 +567,15 @@ fn prints_and_ends(name: &str, attached: Option<&Arg>) -> Option<Behavior> {
         options: Reading::Unknown,
         ..printed
     })
+}
+
+/// Returns whether a call prints the branch `HEAD` names and nothing else.
+fn prints_branch(command: &str, rest: &[Arg]) -> bool {
+    let words: Option<Vec<&str>> = rest.iter().map(Arg::literal).collect();
+    matches!(
+        (command, words.as_deref()),
+        ("branch", Some(["--show-current"])) | ("rev-parse", Some(["--abbrev-ref", "HEAD"]))
+    )
 }
 
 /// Returns whether a call acts on the repository git finds from its directory, given the options

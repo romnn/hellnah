@@ -6584,7 +6584,7 @@ fn the_current_branch_is_known_where_git_prints_it() -> Result<()> {
             programs = ["/usr/bin/*"]
 
             [fixture]
-            executables = ["/usr/bin/git"]
+            executables = ["/usr/bin/git", "/usr/bin/cat"]
             repositories = [
               {{ worktree = "/w", {head} config = {{ "remote.origin.url" = "o" }}, refs = ["refs/heads/feat", "refs/heads/main", "refs/heads/v2", "refs/tags/v2"] }},
             ]
@@ -6592,7 +6592,12 @@ fn the_current_branch_is_known_where_git_prints_it() -> Result<()> {
             [[rule]]
             command = "git push"
             when = 'git.force || "refs/heads/main" in git.pushed'
-            then = "ask"
+            then = "deny"
+
+            [[rule]]
+            access = "read"
+            when = 'inside("/w/v2")'
+            then = "deny"
         "#}
     };
     let at = |branch: &str| policy(&format!(r#"head = "refs/heads/{branch}","#));
@@ -6613,37 +6618,36 @@ fn the_current_branch_is_known_where_git_prints_it() -> Result<()> {
                 r#"b=$(git branch --show-current); git push -u origin "$b""#,
                 Defer,
             ),
-            (r#"git push -f origin "$(git branch --show-current)""#, Ask),
+            (r#"git push -f origin "$(git branch --show-current)""#, Deny),
             (
                 r#"git switch main; git push -u origin "$(git branch --show-current)""#,
-                Unknown,
+                Ask,
             ),
             (
                 r#"git push -u origin "$(git branch --show-current | cat)""#,
-                Unknown,
+                Ask,
             ),
             (
                 r#"git push -u origin "$(git -c x.y=z branch --show-current)""#,
-                Unknown,
+                Ask,
             ),
-            (r#"git push -u origin "$(git branch)""#, Unknown),
+            (r#"git push -u origin "$(git branch)""#, Ask),
         ],
     )?;
     assert_under(
         &at("main"),
+        &[(r#"git push -u origin "$(git branch --show-current)""#, Deny)],
+    )?;
+    // A detached `HEAD` names no branch.
+    assert_under(
+        &policy(""),
         &[(r#"git push -u origin "$(git branch --show-current)""#, Ask)],
     )?;
-    // A tag of the same name makes git print `heads/v2`, and a detached `HEAD` prints no branch.
-    for policy in [at("v2"), policy("")] {
-        assert_under(
-            &policy,
-            &[(
-                r#"git push -u origin "$(git branch --show-current)""#,
-                Unknown,
-            )],
-        )?;
-    }
-    Ok(())
+    // A tag of the same name makes `git rev-parse` print `heads/v2`.
+    assert_under(
+        &at("v2"),
+        &[(r#"cat "$(git rev-parse --abbrev-ref HEAD)""#, Unknown)],
+    )
 }
 
 /// `git grep` reads the tracked files below the paths it names, so a rule on a file there holds
