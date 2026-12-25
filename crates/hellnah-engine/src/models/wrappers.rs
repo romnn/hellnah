@@ -563,6 +563,29 @@ const PERF_READS: &[&str] = &[
 /// The options that name a program for perf to run.
 const PERF_PROGRAMS: &[&str] = &["--objdump", "--addr2line"];
 
+/// The options with which `perf script` only prints a recording.
+const PERF_SCRIPT: &[Opt] = &[
+    both('i', "input", Takes::Value),
+    both('F', "fields", Takes::Value),
+    both('G', "hide-call-graph", Takes::Nothing),
+    both('c', "comms", Takes::Value),
+    both('C', "cpu", Takes::Value),
+    both('S', "symbols", Takes::Value),
+    both('D', "dump-raw-trace", Takes::Nothing),
+    both('f', "force", Takes::Nothing),
+    both('v', "verbose", Takes::Nothing),
+    both('l', "list", Takes::Nothing),
+    long("header", Takes::Nothing),
+    long("header-only", Takes::Nothing),
+    long("inline", Takes::Nothing),
+    long("no-inline", Takes::Nothing),
+    long("max-stack", Takes::Value),
+    long("ns", Takes::Nothing),
+    long("pid", Takes::Value),
+    long("tid", Takes::Value),
+    long("time", Takes::Value),
+];
+
 /// The options of `perf stat`.
 const PERF_STAT: &[Opt] = &[
     both('e', "event", Takes::Value),
@@ -627,18 +650,22 @@ const PERF_RECORD: &[Opt] = &[
 /// allow needs perf allowed too, and write what they measure to the last `-o FILE`, or for
 /// `record` to `perf.data`.
 ///
-/// The commands that run nothing, both of these without a command and `perf stat report` have no
-/// model, so the result is `None` for them, unless an option names a program to run.
+/// The commands that run nothing, `perf script` where it only prints a recording, both of these
+/// without a command and `perf stat report` have no model, so the result is `None` for them,
+/// unless an option names a program to run.
 /// Any other, such as `perf trace COMMAND`, is opaque.
 fn perf(args: &[Arg], stdin: &Stream) -> Option<Behavior> {
     let (name, rest) = args.split_first()?;
     let names_program = rest
         .iter()
         .any(|word| super::options::word_gives(word, PERF_PROGRAMS) != Truth::No);
+    let prints_recording =
+        || wrapper_options(rest, PERF_SCRIPT).is_some_and(|parsed| command(&parsed).is_empty());
     let (options, default_output) = match name.literal() {
         Some("stat") => (PERF_STAT, None),
         Some("record") => (PERF_RECORD, Some(literal("perf.data"))),
         Some(name) if PERF_READS.contains(&name) && !names_program => return None,
+        Some("script") if prints_recording() => return None,
         _ => {
             return Some(opaque(
                 args,

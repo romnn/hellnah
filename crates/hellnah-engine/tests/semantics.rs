@@ -6278,6 +6278,9 @@ fn an_allow_never_covers_a_command_the_words_name() -> Result<()> {
             ("perf sched record -- git push -f origin main", Unknown),
             ("perf report --objdump=./x", Unknown),
             ("perf list", Allow),
+            ("perf script -i p.data -F comm,ip", Allow),
+            ("perf script -s x.py", Unknown),
+            ("perf script record x git push -f origin main", Unknown),
             (
                 "git bisect run --reset-when-found git push -f origin main",
                 Deny,
