@@ -197,7 +197,7 @@ impl Walker<'_, '_> {
         for item in suffix {
             match item {
                 ast::CommandPrefixOrSuffixItem::AssignmentWord(_, word) if declaration => {
-                    words.push(self.expand(&mut state, &word.value, Mode::Single));
+                    words.push(self.expand(&mut state, &word.value, Mode::Assignment));
                 }
                 other => self.item(&mut state, other, word_mode, &mut words, &mut redirects),
             }
