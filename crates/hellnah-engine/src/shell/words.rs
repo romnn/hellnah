@@ -9,6 +9,7 @@ use brush_parser::word::{
     ParameterTransformOp, SpecialParameter, TildeExpr, WordPiece, WordPieceWithSource,
 };
 
+use super::command::product;
 use super::parse;
 use super::state::{State, Value};
 use super::walk::Walker;
@@ -120,6 +121,17 @@ impl Walker<'_, '_> {
             self.opaque_here(state, "a word brush cannot read");
             return vec![vec![Arg::unknown()]];
         };
+        if mode != Mode::Single
+            && let Some(quoted) = is_all_parameters(&pieces)
+            && let Some(values) = state.parameters.all()
+        {
+            // Each parameter makes words of its own, and none makes no word.
+            let words = values
+                .iter()
+                .map(|value| self.fields(state, &[value_chunk_in(value, quoted, true)], mode))
+                .collect();
+            return product(words).unwrap_or_else(|| vec![vec![Arg::unknown()]]);
+        }
         self.pieces(state, &pieces, false)
             .into_iter()
             .flat_map(|chunks| self.fields(state, &chunks, mode))
@@ -564,15 +576,19 @@ impl Walker<'_, '_> {
                 self.arithmetic(state, index);
                 Value::Unknown
             }
-            Parameter::NamedWithAllIndices { .. } | Parameter::Positional(_) => Value::Unknown,
+            Parameter::NamedWithAllIndices { .. } => Value::Unknown,
+            Parameter::Positional(position) => usize::try_from(*position)
+                .map_or(Value::Unknown, |position| {
+                    state.parameters.get(position).clone()
+                }),
             Parameter::Special(special) => match special {
                 SpecialParameter::PositionalParameterCount
                 | SpecialParameter::LastExitStatus
                 | SpecialParameter::ProcessId
                 | SpecialParameter::LastBackgroundProcessId => Value::Integer,
                 SpecialParameter::AllPositionalParameters { .. }
-                | SpecialParameter::CurrentOptionFlags
-                | SpecialParameter::ShellName => Value::Unknown,
+                | SpecialParameter::CurrentOptionFlags => Value::Unknown,
+                SpecialParameter::ShellName => state.parameters.get(0).clone(),
             },
         }
     }
@@ -826,6 +842,23 @@ fn value_chunk_in(value: &Value, quoted: bool, scalar: bool) -> Chunk {
             stays: quoted && scalar,
             edits: false,
         },
+    }
+}
+
+/// Returns whether double quotes are around `$@` where a word is that alone, and `None` for any
+/// other word.
+fn is_all_parameters(pieces: &[WordPieceWithSource]) -> Option<bool> {
+    let [piece] = pieces else {
+        return None;
+    };
+    match &piece.piece {
+        WordPiece::DoubleQuotedSequence(quoted) => is_all_parameters(quoted).map(|_| true),
+        WordPiece::ParameterExpansion(ParameterExpr::Parameter {
+            parameter:
+                Parameter::Special(SpecialParameter::AllPositionalParameters { concatenate: false }),
+            indirect: false,
+        }) => Some(false),
+        _ => None,
     }
 }
 
