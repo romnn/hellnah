@@ -87,7 +87,8 @@ The load rejects, naming the file, the line and the fix:
 - a git command with words after its subcommand, which git's model never matches, so a rule tests
   them with `arg()`;
 - a comparison with a value of the wrong type, and a pattern that does not compile;
-- `inside()` or `outside()` under a `!`. An effect touches several paths, the name as written,
+- `inside()` or `outside()` under a `!`, on a side of `==` or `!=`, or in the `when` of a rule with
+  an `else`, which negates it (#419). An effect touches several paths, the name as written,
   the file it leads to and what is below it, and each predicate holds when any of them matches,
   erring toward the rule. Their negations err away from it, so `!inside(workspace)` misses a link
   in the workspace that leads out, which `outside(workspace)` catches;

@@ -289,7 +289,8 @@ fn conditions_outside_the_subset_do_not_load() {
 }
 
 /// `inside()` and `outside()` are not each other's negation, so neither loads under a `!`, in
-/// parentheses, under a double negation or deeper in a negated expression.
+/// parentheses, under a double negation or deeper in a negated expression, nor compared with a
+/// truth value (#419).
 #[gtest]
 fn negated_locations_do_not_load() {
     let access = Subject::Access(vec![EffectKind::Write]);
@@ -312,6 +313,14 @@ fn negated_locations_do_not_load() {
         ),
         (
             "!(outside(tmp) || inside(workspace))",
+            "write `inside()` with the same locations",
+        ),
+        (
+            "inside(workspace) == false",
+            "write `outside()` with the same locations",
+        ),
+        (
+            "true != (outside(tmp) || inside(workspace))",
             "write `inside()` with the same locations",
         ),
     ] {
@@ -1741,29 +1750,31 @@ fn inside_reads_the_path_of_an_access() -> Result<()> {
         changes: &changes,
         lookups: &crate::repo::Lookups::default(),
     };
-    let both = Condition::compile(
-        "inside(elsewhere) != inside(workspace)",
-        &Subject::Access(vec![EffectKind::Read]),
-        &lets(&[("elsewhere", &["/elsewhere/**"])]),
-        &BTreeMap::new(),
-        Path::new(""),
-    )
-    .map_err(|err| err.message)
-    .or_fail()?;
     let run = runs("cat README.md").into_iter().next().or_fail()?;
-    let answer = both.evaluate(&View::Access {
-        effect: run.effects.first().or_fail()?,
-        run: &run,
-        policy: &policy,
-        locations: &locations,
-        fs: &fs,
-        origin: &origin(&request("cat", &world)),
-    });
-    expect_that!(
-        answer,
-        ok(eq(&Truth::Yes)),
-        "each call keeps its own answer"
-    );
+    // Each call keeps its own answer: the first is false and the second true.
+    for (source, expected) in [
+        ("inside(elsewhere) && inside(workspace)", Truth::No),
+        ("inside(elsewhere) || inside(workspace)", Truth::Yes),
+    ] {
+        let both = Condition::compile(
+            source,
+            &Subject::Access(vec![EffectKind::Read]),
+            &lets(&[("elsewhere", &["/elsewhere/**"])]),
+            &BTreeMap::new(),
+            Path::new(""),
+        )
+        .map_err(|err| err.message)
+        .or_fail()?;
+        let answer = both.evaluate(&View::Access {
+            effect: run.effects.first().or_fail()?,
+            run: &run,
+            policy: &policy,
+            locations: &locations,
+            fs: &fs,
+            origin: &origin(&request("cat", &world)),
+        });
+        expect_that!(answer, ok(eq(&expected)), "for {source:?}");
+    }
     for (shell, expected) in [("cat .env", Truth::Yes), ("cat README.md", Truth::No)] {
         let run = runs(shell).into_iter().next().or_fail()?;
         let effect = run.effects.first().or_fail()?;

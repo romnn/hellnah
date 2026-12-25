@@ -781,6 +781,14 @@ fn rule(
             })
         })
         .transpose()?;
+    if otherwise.is_some()
+        && let Some(problem) = when.as_ref().and_then(Condition::unnegatable)
+    {
+        return Err(invalid(
+            label,
+            format!("`else` negates `when`: {problem}, in a rule of its own"),
+        ));
+    }
     let mut examples = Vec::new();
     for (index, example) in written.examples.into_iter().enumerate() {
         let (action, expect, cwd) = corpus::example(example).map_err(|problem| {
@@ -1200,6 +1208,22 @@ mod tests {
                     then = "ask"
                     else = "allow""#}),
                 "an allow needs a `command` rule",
+            ),
+            (
+                rule(indoc! {r#"
+                    access = "delete"
+                    when = "inside(workspace)"
+                    then = "ask"
+                    else = "deny""#}),
+                "write `outside()` with the same locations, in a rule of its own",
+            ),
+            (
+                rule(indoc! {r#"
+                    access = "delete"
+                    when = '!by("git") && outside(tmp)'
+                    then = "ask"
+                    else = "deny""#}),
+                "write `inside()` with the same locations, in a rule of its own",
             ),
             (
                 rule(indoc! {r#"
