@@ -1076,11 +1076,12 @@ impl Walker<'_, '_> {
     /// Keeps the effects of a program that change what is there, and returns what is known to be
     /// there where it succeeds: the paths a removal leaves empty and the directories a `mkdir`
     /// makes, read before the program changes anything. A removal of nothing and a `mkdir` of a
-    /// directory that is there change nothing.
+    /// directory that is there change nothing, and a file that replaces anything but a symlink
+    /// changes what an open for output does.
     fn settle_paths(&self, state: &State, effects: &mut Vec<Effect>, vouched: bool) -> Succeeded {
         let view = self.view(state);
         let mut known = Succeeded::default();
-        effects.retain(|effect| {
+        effects.retain_mut(|effect| {
             let (true, Place::Exact(path)) = (vouched, &effect.target.object) else {
                 return true;
             };
@@ -1094,6 +1095,12 @@ impl Walker<'_, '_> {
                 Operation::MakeDirectory if view.is_directory(path) == Truth::Yes => false,
                 Operation::MakeDirectory => {
                     known.directories.extend(view.new_directories(path));
+                    true
+                }
+                Operation::Replace => {
+                    if !matches!(view.entry_of(path), Some(Entry::Symlink(_)) | None) {
+                        effect.operation = Operation::Open;
+                    }
                     true
                 }
                 Operation::Any | Operation::Open | Operation::Touch => true,

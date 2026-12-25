@@ -173,7 +173,7 @@ fn sort(args: &[Arg]) -> Behavior {
     // The temporary files a large sort spills to are bookkeeping.
     Behavior::complete()
         .on_each(EffectKind::Read, &files(&parsed, 0), &Recursion::No)
-        .on_each(EffectKind::Write, parsed.values("output"), &Recursion::No)
+        .on_each_operation(EffectKind::Write, Operation::Open, parsed.values("output"))
 }
 
 /// `uniq [INPUT [OUTPUT]]`, which reads its input and writes its output.

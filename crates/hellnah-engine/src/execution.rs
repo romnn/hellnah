@@ -221,6 +221,9 @@ pub(crate) enum Operation {
     /// Sets the path's times, as `touch` does: what it names keeps its kind and an absent path
     /// may become a regular file, while a device's times change too.
     Touch,
+    /// Puts a new regular file in the path's place, as `sed -i` does: a symlink there is replaced,
+    /// and anything else keeps its kind.
+    Replace,
     /// Removes the path and everything below it, as `rm` does, so where it succeeds nothing is
     /// there.
     Remove,

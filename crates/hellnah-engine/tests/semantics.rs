@@ -3752,6 +3752,81 @@ fn a_rule_names_what_git_worktree_does() -> Result<()> {
     Ok(())
 }
 
+/// `sed -i` puts a regular file in a file's place and `sort -o` opens one for output, so a later step
+/// finds a file there, of unknown content, and a symlink either may leave stays unknown (#377).
+#[gtest]
+fn an_edit_in_place_leaves_a_file() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/notes.txt", "/w/.env", "/w/other.txt"]
+        links = { "/w/link" = "/w/.env", "/w/current" = "/w/other.txt" }
+        executables = [
+          "/usr/bin/cat", "/usr/bin/sed", "/usr/bin/sort", "/usr/bin/ln", "/usr/bin/cp",
+          "/w/tool.sh",
+        ]
+
+        [let]
+        secrets = ["**/.env"]
+
+        [[rule]]
+        access = ["read"]
+        when = "inside(secrets)"
+        then = "ask"
+
+        [[rule]]
+        command = ["cat", "sed", "sort", "ln", "cp", "tool.sh"]
+        then = "allow"
+    "#})?;
+    for (command, expected) in [
+        ("cat notes.txt > c.txt; cat c.txt", Decision::Allow),
+        ("sed -i s/a/b/ notes.txt", Decision::Allow),
+        ("sed -i s/a/b/ notes.txt; cat notes.txt", Decision::Allow),
+        (
+            "sed -i.bak s/a/b/ notes.txt; cat notes.txt notes.txt.bak",
+            Decision::Allow,
+        ),
+        (
+            "sort -o notes.txt notes.txt; cat notes.txt",
+            Decision::Allow,
+        ),
+        ("sort notes.txt -o new.txt; cat new.txt", Decision::Allow),
+        ("sed -i s/a/b/ .env; cat .env", Decision::AskUser),
+        ("sort -o .env notes.txt; cat .env", Decision::AskUser),
+        // `sort` writes through a symlink, which stays one.
+        ("sort -o link notes.txt; cat link", Decision::AskUser),
+        // What a symlink was, or may be, is not followed.
+        (
+            "sed -i s/a/b/ current; cat current",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "ln -sf .env other.txt; sed -i s/a/b/ other.txt; cat other.txt",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "cp -P current notes.txt; sed -i s/a/b/ notes.txt; cat notes.txt",
+            Decision::LetHarnessDecide,
+        ),
+        // The file is still one the command changed, which no rule trusts.
+        (
+            "sed -i s/a/b/ tool.sh; ./tool.sh",
+            Decision::LetHarnessDecide,
+        ),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            verdict.decision,
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// An interpreter's code written out in the command is opaque, so nothing allows the call, but
 /// it runs in the interpreter's own process and changes only what its words name, as a script
 /// from a file does (X1), while code the command makes, and a shell's, leave every later path

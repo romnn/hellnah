@@ -65,8 +65,9 @@ what a program will do.
 - **G4. What a command's words change is changed for the steps written after it.** A write,
   delete, move or unknown effect on a path a step names makes that path, under its resolved name,
   unknown to the later steps, and a file there is no longer one `programs` trusts. The exceptions
-  are a symlink the step makes, which later paths resolve through, and the nothing or empty
-  directory ADR 26 lets a removal or a `mkdir` that succeeded leave. Words hellnah cannot read may
+  are a symlink the step makes, which later paths resolve through, the nothing or empty directory
+  ADR 26 lets a removal or a `mkdir` that succeeded leave, and the file an open for output or an
+  edit in place leaves (ADR 36). Words hellnah cannot read may
   name any path, so every path is unknown after them, but for an interpreter's code written out in
   the command, which runs in its own process (ADR 31).
 - **G5. Text the command makes and then runs is `dynamic_code`.** hellnah follows such text

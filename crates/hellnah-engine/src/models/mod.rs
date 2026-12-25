@@ -270,6 +270,16 @@ impl Behavior {
         self
     }
 
+    /// Adds the write of a new file in each path's place, a final symlink's included.
+    pub(crate) fn on_each_replaced<'a>(mut self, paths: impl IntoIterator<Item = &'a Arg>) -> Self {
+        let written = self.effects.len();
+        self = self.on_each_link(EffectKind::Write, paths, Recursion::No);
+        for effect in self.effects.iter_mut().skip(written) {
+            effect.operation = Operation::Replace;
+        }
+        self
+    }
+
     /// Adds an effect on each path, acting on a final symlink itself rather than its target.
     pub(crate) fn on_each_link<'a>(
         mut self,
