@@ -3836,7 +3836,7 @@ fn an_edit_in_place_leaves_a_file() -> Result<()> {
 /// may run, the steps after it are decided, and a harmless loop can be allowed (#371).
 #[gtest]
 fn loops_are_followed() -> Result<()> {
-    use Decision::{Allow, AlwaysDeny as Deny, AskUser, LetHarnessDecide};
+    use Decision::{Allow, AlwaysDeny as Deny, LetHarnessDecide};
     let policy = Policy::parse(indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
@@ -3931,8 +3931,8 @@ fn loops_are_followed() -> Result<()> {
             Deny,
         ),
         (
-            r#"while read -r d; do rm -rf build; cd "$d"; done < list"#,
-            AskUser,
+            r#"while read -r d; do cat first.txt; cd "$d"; done < list"#,
+            LetHarnessDecide,
         ),
         // A value the walk cannot read stays unknown.
         (r#"for f in $(ls); do cat "$f"; done"#, LetHarnessDecide),
@@ -3950,6 +3950,40 @@ fn loops_are_followed() -> Result<()> {
         (
             "p=x; while read -r l; do echo $p; p=$p-; done < list; git clean -fd",
             Deny,
+        ),
+        // The eight states are counted for each path that reaches the loop.
+        (
+            "if test -f a; then a=1; fi; if test -f b; then b=1; fi; if test -f c; then c=1; fi; \
+             if test -f d; then d=1; fi; while read -r l; do echo x; done < list",
+            Allow,
+        ),
+        // A known word of the list is walked in its place beside unknown ones.
+        (r#"for f in $(ls src) second.txt; do cat "$f"; done"#, Deny),
+        (
+            r#"for f in $(ls src) second.txt; do test -f x && break; cat "$f"; done"#,
+            Deny,
+        ),
+        (
+            r#"for f in first.txt $(ls src) second.txt; do cat first.txt; break; cat "$f"; done"#,
+            Allow,
+        ),
+        // `read` without a name sets `REPLY`, whatever its options are bundled with.
+        (
+            r#"while IFS= read -rd ''; do cat "$REPLY"; done < list"#,
+            LetHarnessDecide,
+        ),
+        (
+            r#"while IFS= read -r -d '' f; do echo "$f"; done < list"#,
+            Allow,
+        ),
+        ("read -rn1 -p 'Go on? ' key; echo $key", Allow),
+        ("read -ra words; echo $words", Allow),
+        ("read -r 'target?file: '; echo x", LetHarnessDecide),
+        (r#"read -r "$x"; git clean -fd"#, Deny),
+        // Where the redirection may fail, the shell goes on without the loop.
+        (
+            r#"set -e; while read -r l; do echo "$l"; done < notes.txt"#,
+            Allow,
         ),
         // A jump leaves only the nearest loop of its own shell.
         ("for i in 1 2; do break; git clean -fd; done", Allow),

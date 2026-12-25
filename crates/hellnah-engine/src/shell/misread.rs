@@ -130,6 +130,7 @@ fn has_open_subscript(text: &str) -> bool {
     is_name(name) && text.matches('[').count() > text.matches(']').count()
 }
 
+/// Returns whether a text is a name a variable may have.
 pub(super) fn is_name(text: &str) -> bool {
     let mut characters = text.chars();
     characters

@@ -5,7 +5,8 @@
 //! walk tracks, and is opaque.
 
 use super::command::{is_declaration, logical_place, physical_place};
-use super::state::{Cwd, Jump, Outcomes, State, Value};
+use super::misread::is_name;
+use super::state::{Cwd, Outcomes, State, Value};
 use super::walk::{Ran, Walker};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::models::{
@@ -217,9 +218,7 @@ impl Walker<'_, '_> {
                         .outcomes
                 }
             }
-            "break" => self.jump(state, name, args, Some(Jump::Break)),
-            "continue" => self.jump(state, name, args, Some(Jump::Continue)),
-            "return" => self.jump(state, name, args, None),
+            "break" | "continue" | "return" => self.jump(state, name, args),
             "trap" if sets_trap(args) => {
                 let reason = "a trap runs code later, in a state the walk cannot see";
                 let mut outcomes = self.stop(state.clone(), reason).outcomes;
@@ -240,7 +239,13 @@ impl Walker<'_, '_> {
                 if adjusted == Ok(false) {
                     return None;
                 }
-                self.emit_builtin(&before, name, args, &[], adjusted_facts(name, args));
+                // An assignment is no change a rule judges, and neither is what `read` sets.
+                let facts = if name == "read" && variables_read(name, args).is_some() {
+                    vec![(READ_ONLY, Truth::Yes)]
+                } else {
+                    Vec::new()
+                };
+                self.emit_builtin(&before, name, args, &[], facts);
                 match adjusted {
                     Ok(_) => Outcomes::both(vec![state]),
                     Err(reason) => self.stop(state, reason).outcomes,
@@ -253,19 +258,23 @@ impl Walker<'_, '_> {
         })
     }
 
-    /// Leaves the rest of the loop's body. The walk runs every command of a function to its end
-    /// and does not count loops, so any other jump leaves a state it did not follow.
-    fn jump(&mut self, state: State, name: &str, args: &[Arg], jump: Option<Jump>) -> Outcomes {
-        let Some(jump) = jump.filter(|_| self.in_loop && args.is_empty()) else {
+    /// Leaves the nearest loop, or its iteration, which takes the path up. The walk runs every
+    /// command of a function to its end and does not count loops, so any other jump leaves a state
+    /// it did not follow.
+    fn jump(&mut self, state: State, name: &str, args: &[Arg]) -> Outcomes {
+        if name == "return" || !args.is_empty() {
             return self
                 .stop(state, "a jump out of a loop or function")
                 .outcomes;
-        };
-        self.emit_builtin(&state, name, args, &[], vec![(READ_ONLY, Truth::Yes)]);
-        Outcomes {
-            jumps: vec![(jump, state)],
-            ..Outcomes::default()
         }
+        self.emit_builtin(&state, name, args, &[], vec![(READ_ONLY, Truth::Yes)]);
+        let mut outcomes = Outcomes::default();
+        if name == "break" {
+            outcomes.breaks.push(state);
+        } else {
+            outcomes.continues.push(state);
+        }
+        outcomes
     }
 
     /// Runs a builtin that only adjusts the shell's state, returning `false` for any other
@@ -577,15 +586,39 @@ fn declare(state: &mut State, name: &str, args: &[Arg]) -> Result<(), &'static s
     Ok(())
 }
 
-/// Returns the facts of a builtin that changes the shell: `read` into plain variables is
-/// `read_only`, as an assignment is no change a rule judges. A subscript may run code.
-fn adjusted_facts(name: &str, args: &[Arg]) -> Vec<(&'static str, Truth)> {
-    let plain = |arg: &Arg| arg.literal().is_some_and(|text| !text.contains('['));
-    if name == "read" && args.iter().all(plain) {
-        vec![(READ_ONLY, Truth::Yes)]
-    } else {
-        Vec::new()
+/// Returns the variables `read` and its kin name, or `None` where a word is unknown, or `read` gets
+/// one that is no plain name, as `a[$(id)]`, whose subscript runs code.
+fn variables_read<'a>(name: &str, args: &'a [Arg]) -> Option<Vec<&'a str>> {
+    let takes_value = match name {
+        "read" => "uptNnida",
+        "mapfile" | "readarray" => "dnOsuc",
+        _ => "",
+    };
+    let mut variables = Vec::new();
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let word = word.literal()?;
+        let Some(letters) = word.strip_prefix('-') else {
+            variables.push(word);
+            continue;
+        };
+        // In `-rd ''` the last letter takes the next word, and in `-d,` the rest of its own.
+        let Some(at) = letters.find(|letter| takes_value.contains(letter)) else {
+            continue;
+        };
+        let (_, option) = letters.split_at(at);
+        let next = match option.get(1..) {
+            Some("") | None => Some(words.next().filter(|value| value.is_one_word())?),
+            Some(_) => None,
+        };
+        if option.starts_with('a') {
+            variables.push(match next {
+                Some(value) => value.literal()?,
+                None => option.get(1..)?,
+            });
+        }
     }
+    (name != "read" || variables.iter().all(|variable| is_name(variable))).then_some(variables)
 }
 
 /// `read` and its kin, which set the variables they name to input the engine cannot see.
@@ -593,51 +626,26 @@ fn adjusted_facts(name: &str, args: &[Arg]) -> Vec<(&'static str, Truth)> {
 /// Every word that is not an option may name a variable, which only makes more variables
 /// unknown; a callback option of `mapfile` runs code.
 fn read_into(state: &mut State, name: &str, args: &[Arg]) -> Result<(), &'static str> {
-    let takes_value: &[&str] = match name {
-        "read" => &["-a", "-d", "-i", "-n", "-N", "-p", "-t", "-u"],
-        "mapfile" | "readarray" => &["-d", "-n", "-O", "-s", "-u", "-c"],
-        _ => &[],
+    let has_callback = |arg: &Arg| {
+        arg.literal()
+            .is_some_and(|word| word.starts_with('-') && word.contains('C'))
     };
-    let mut named = false;
-    let mut index = 0;
-    while let Some(arg) = args.get(index) {
-        index += 1;
-        match arg.literal() {
-            Some(option)
-                if matches!(name, "mapfile" | "readarray")
-                    && option.starts_with('-')
-                    && option.contains('C') =>
-            {
-                return Err("mapfile -C runs a callback");
-            }
-            Some(option) if takes_value.contains(&option) => {
-                if option == "-a"
-                    && let Some(Arg::Literal(array)) = args.get(index)
-                {
-                    state.set_var(array, Value::Unknown);
-                    named = true;
-                }
-                index += 1;
-            }
-            Some(option) if option.starts_with('-') => {}
-            Some(variable) => {
-                state.set_var(variable, Value::Unknown);
-                named = true;
-            }
-            None => {
-                state.clobber_vars();
-                return Ok(());
-            }
-        }
+    if matches!(name, "mapfile" | "readarray") && args.iter().any(has_callback) {
+        return Err("mapfile -C runs a callback");
+    }
+    let Some(mut variables) = variables_read(name, args) else {
+        state.clobber_vars();
+        return Ok(());
+    };
+    if variables.is_empty() {
+        variables = vec!["REPLY", "MAPFILE"];
+    }
+    for variable in variables {
+        state.set_var(variable, Value::Unknown);
     }
     if name == "getopts" {
         state.set_var("OPTARG", Value::Unknown);
         state.set_var("OPTIND", Value::Integer);
-    }
-    if !named {
-        for default in ["REPLY", "MAPFILE"] {
-            state.set_var(default, Value::Unknown);
-        }
     }
     Ok(())
 }

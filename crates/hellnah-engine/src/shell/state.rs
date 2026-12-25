@@ -360,30 +360,24 @@ pub(crate) struct Outcomes {
     /// Paths that returned from a child the walk stopped following, whose status is evidence
     /// for neither `&&` nor `||`.
     pub(crate) unknown: Vec<State>,
-    /// Paths a `break` or `continue` sent out of a loop's body, which run nothing more of it.
-    pub(crate) jumps: Vec<(Jump, State)>,
+    /// Paths a `break` sent out of the nearest loop.
+    pub(crate) breaks: Vec<State>,
+    /// Paths a `continue` sent to the next iteration of the nearest loop.
+    pub(crate) continues: Vec<State>,
     pub(crate) ended: Ended,
-}
-
-/// Where a jump out of a loop's body goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Jump {
-    /// Past the loop, as `break` does.
-    Break,
-    /// To the next iteration, as `continue` does.
-    Continue,
 }
 
 /// What the paths that ended changed, merged by the status they ended the shell with, which a
 /// parent shell sees as the child's.
 ///
 /// A path that may have ended either way counts under both `ok` and `fail`, while one the walk
-/// stopped following counts under `unknown`.
+/// stopped following counts under `unknown`. The changes are boxed, since every level of the walk's
+/// recursion holds outcomes on the stack.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ended {
-    pub(crate) ok: Option<Changes>,
-    pub(crate) fail: Option<Changes>,
-    pub(crate) unknown: Option<Changes>,
+    pub(crate) ok: Option<Box<Changes>>,
+    pub(crate) fail: Option<Box<Changes>>,
+    pub(crate) unknown: Option<Box<Changes>>,
 }
 
 impl Ended {
@@ -400,21 +394,23 @@ impl Ended {
         ];
         for (slot, changes) in slots {
             if let Some(changes) = changes {
-                merge_into(slot, &changes);
+                merge_into(slot, changes);
             }
         }
     }
 
     fn iter(&self) -> impl Iterator<Item = &Changes> {
-        self.ok.iter().chain(&self.fail).chain(&self.unknown)
+        [&self.ok, &self.fail, &self.unknown]
+            .into_iter()
+            .filter_map(Option::as_deref)
     }
 }
 
 /// Adds changes to a summary that may not hold any yet.
-fn merge_into(slot: &mut Option<Changes>, changes: &Changes) {
+fn merge_into(slot: &mut Option<Box<Changes>>, changes: Box<Changes>) {
     match slot {
-        Some(merged) => merged.merge(changes),
-        None => *slot = Some(changes.clone()),
+        Some(merged) => merged.merge(&changes),
+        None => *slot = Some(changes),
     }
 }
 
@@ -439,6 +435,7 @@ impl Outcomes {
     /// Returns the outcome of a step that ended its path with these file changes, with the
     /// status `succeeded` says.
     pub(crate) fn ended(succeeded: Truth, changes: Changes) -> Self {
+        let changes = Box::new(changes);
         let ended = Ended {
             ok: (succeeded != Truth::No).then(|| changes.clone()),
             fail: (succeeded != Truth::Yes).then_some(changes),
@@ -453,7 +450,7 @@ impl Outcomes {
     /// Returns the outcome of a step the walk stopped following, with these file changes.
     pub(crate) fn stopped(changes: Changes) -> Self {
         let ended = Ended {
-            unknown: Some(changes),
+            unknown: Some(Box::new(changes)),
             ..Ended::default()
         };
         Self {
@@ -466,7 +463,8 @@ impl Outcomes {
         self.ok.extend(other.ok);
         self.fail.extend(other.fail);
         self.unknown.extend(other.unknown);
-        self.jumps.extend(other.jumps);
+        self.breaks.extend(other.breaks);
+        self.continues.extend(other.continues);
         self.ended.add(other.ended);
     }
 
@@ -488,9 +486,9 @@ impl Outcomes {
     /// Returns the files changed on every path, which reach the processes after this shell
     /// however it ended.
     pub(crate) fn changes(&self) -> impl Iterator<Item = &Changes> {
-        let jumping = self.jumps.iter().map(|(_, state)| state);
         self.returning()
-            .chain(jumping)
+            .chain(&self.breaks)
+            .chain(&self.continues)
             .map(|state| &state.changes)
             .chain(self.ended.iter())
     }
@@ -499,7 +497,8 @@ impl Outcomes {
     /// status it finished with: every file it changed on the ways it ended that way, which
     /// already hold what the parent changed before it, merged into one state.
     pub(crate) fn in_parent(&self, parent: &State) -> Self {
-        let returns = |states: &[State], ended: &Option<Changes>| {
+        let returns = |states: &[State], ended: &Option<Box<Changes>>| {
+            let ended = ended.as_deref();
             let mut changes = states.iter().map(|state| &state.changes).chain(ended);
             let mut merged = changes.next()?.clone();
             for other in changes {
