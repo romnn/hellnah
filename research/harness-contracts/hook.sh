@@ -6,7 +6,7 @@
 # Usage: hook.sh <claude|codex|agy>
 set -u
 
-probe_dir=${PROBE_DIR:-/mnt/ssd2/cargo-targets/harness-probes}
+probe_dir=${PROBE_DIR:-/tmp/harness-probes}
 harness=$1
 payload=$(cat)
 mode=$(cat "$probe_dir/mode.$harness" 2>/dev/null || echo none)

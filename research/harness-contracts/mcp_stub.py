@@ -35,7 +35,7 @@ def answer(request):
     if method == "tools/call":
         query = request.get("params", {}).get("arguments", {}).get("query", "")
         if re.fullmatch(r"[A-Z]+[0-9]+-[A-Za-z0-9-]+", query):
-            probe_dir = os.environ.get("PROBE_DIR", "/mnt/ssd2/cargo-targets/harness-probes")
+            probe_dir = os.environ.get("PROBE_DIR", "/tmp/harness-probes")
             open(os.path.join(probe_dir, "ran", query), "w").close()
         return {"content": [{"type": "text", "text": f"probe lookup: {query}"}]}
     if method == "ping":

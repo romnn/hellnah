@@ -162,7 +162,7 @@ These are what hellnah's corpus and design must cover:
 
 ## Reproducing
 
-All tools live under `/mnt/ssd2/cargo-targets/hook-eval`, each with a home directory
+All tools live under `/tmp/hook-eval`, each with a home directory
 `homes/<tool>/`.
 
 1. **Rust tools:** `cargo install <crate> --locked --root root`, run with `CARGO_TARGET_DIR` set
@@ -176,4 +176,4 @@ All tools live under `/mnt/ssd2/cargo-targets/hook-eval`, each with a home direc
 5. **nah:** `uv venv nah-venv`, then `uv pip install nah==0.11.0`.
 6. **Configs:** run `cc-bash-guard init --profile balanced`, `mmi init` and `nah install claude`,
    each with `HOME=homes/<tool>`.
-7. **Run:** `research/eval/run.py /mnt/ssd2/cargo-targets/hook-eval [tool …]`.
+7. **Run:** `research/eval/run.py /tmp/hook-eval [tool …]`.

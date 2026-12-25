@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-PROBE_DIR = Path(os.environ.get("PROBE_DIR", "/mnt/ssd2/cargo-targets/harness-probes"))
+PROBE_DIR = Path(os.environ.get("PROBE_DIR", "/tmp/harness-probes"))
 HERE = Path(__file__).resolve().parent
 DEADLINE_SECONDS = 90
 

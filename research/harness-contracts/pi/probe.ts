@@ -3,7 +3,7 @@
 import { appendFileSync, readFileSync } from "node:fs"
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
-const dir = process.env.PROBE_DIR ?? "/mnt/ssd2/cargo-targets/harness-probes"
+const dir = process.env.PROBE_DIR ?? "/tmp/harness-probes"
 
 function log(kind: string, data: unknown): void {
   appendFileSync(`${dir}/payloads.log`, `${new Date().toISOString()}\tpi\t${kind}\t${JSON.stringify(data)}\n`)
