@@ -3566,8 +3566,18 @@ fn a_rule_names_what_git_worktree_does() -> Result<()> {
         then = "deny"
 
         [[rule]]
+        command = "git worktree remove"
+        when = 'flag("--force")'
+        then = "deny"
+
+        [[rule]]
+        command = "git worktree remove"
+        when = 'args == ["-C", ".", "../app"] && git.repo == ""'
+        then = "ask"
+
+        [[rule]]
         command = "git worktree"
-        when = 'arg("prune")'
+        when = 'args == ["prune"]'
         then = "ask"
 
         [[rule]]
@@ -3582,8 +3592,10 @@ fn a_rule_names_what_git_worktree_does() -> Result<()> {
     "#})?;
     for (command, expected) in [
         ("git worktree remove ../app", Allow),
-        ("git -C . worktree remove ../app", Harness),
-        ("git worktree remove --force ../app", Harness),
+        ("git -C . worktree remove ../app", Ask),
+        ("git worktree remove --force ../app", Deny),
+        // The option counts beside a path of unknown text.
+        (r#"git worktree remove --force "$wt""#, Deny),
         ("git worktree move ../app .git/app", Deny),
         ("rm -rf ../app", Deny),
         ("git worktree list", Allow),
@@ -3591,9 +3603,10 @@ fn a_rule_names_what_git_worktree_does() -> Result<()> {
         ("git -c a.b=1 worktree lock ../app", Deny),
         // Every action still shows a rule on `git worktree` its word.
         ("git worktree prune", Ask),
-        ("git -C . worktree prune", Ask),
-        // An action that is not known may be any.
+        ("git worktree repair", Harness),
+        // An action that is not known may be any, and sets no config key.
         (r#"git worktree "$x" ../app"#, Ask),
+        (r#"git -c a.b=1 worktree "$x" ../app"#, Ask),
         ("git worktree", Harness),
     ] {
         let verdict = policy.decide_example(command);

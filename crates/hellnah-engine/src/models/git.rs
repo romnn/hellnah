@@ -905,6 +905,10 @@ fn worktree(args: &[Arg]) -> Behavior {
             ..Behavior::nothing()
         }
         .on_each(EffectKind::Delete, [&Arg::unknown()], &Recursion::Physical),
+        (Some("remove"), _) => Behavior {
+            options: Reading::Known(vec![parsed]),
+            ..fallback(args)
+        },
         _ => fallback(args),
     }
 }
