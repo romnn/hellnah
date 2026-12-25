@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-- **A push keeps its facts after a program hellnah cannot read in full (#404).** `git push` after `node --test`, `python3 -W ignore x.py`, `mise exec -- cargo test` or `kubectl apply -f x.yaml` is decided as after `cargo test`, and a rule on `./tool` holds for `FOO=1 nice ./tool`.
 - **`while` and `until` loops, and `for` loops over words hellnah cannot read, are followed (#371).** A deny on a command in the body or after the loop holds, and `while IFS= read -r l; do echo "$l"; done < notes.txt` can be allowed; `read`, `break` and `continue` are `read_only`.
 - **A file that `sed -i` or `sort -o` wrote is still read as a file (#377).** `sed -i s/a/b/ notes.txt; cat notes.txt` is decided as `cat notes.txt` is, where a rule on what may be read could not be settled.
 - **A call is allowed when one shell's reading of it runs nothing and the others allow it (#374).** So `grep -rn --include=*.rs foo src` is no longer held back by zsh, which runs nothing where the glob matches no file, and `command -v` is `read_only`.
@@ -12,6 +11,7 @@
 - **An allow covers `kubectl apply -f`, `scale`, `patch` and the like (#405).** `run`, `debug`, words after `--` and a word that may name a kubeconfig or a kuberc still keep a call from it.
 - **An access rule can leave out files whose contents are committed (#390).** With `when = "inside(env_files) && outside(committed)"`, `cat .env` is out of the rule while the file holds what `HEAD` has for it, and `.env.local` stays in it.
 - **An allow no longer approves a Claude Code call that asks to leave the sandbox (#411).** With `dangerouslyDisableSandbox`, a Bash call the policy allows is left to Claude Code to decide; a deny or an ask holds.
+- **A push keeps its facts after a program hellnah cannot read in full (#404).** `git push` after `node --test`, `python3 -W ignore x.py`, `mise exec -- cargo test` or `kubectl apply -f x.yaml` is decided as after `cargo test`, and a rule on `./tool` holds for `FOO=1 nice ./tool`.
 - **The steps after a trap on `EXIT` meet the rules (#413).** After `trap 'rm -rf "$T"' EXIT`, a `git push --force` is denied; the trap's own code still keeps the call from an allow.
 - **MCP tool rules apply to a tool whose name holds `__` (#414).** `mcp__gateway__tracker__search` is `mcp:gateway/tracker__search` where Claude Code reports the server; elsewhere a deny or an ask holds for every way the name splits, and no allow does.
 - **A recursive `cp` reads its sources and writes its destination (#415).** `cp -r a ~/x` gets the answer `cp a ~/x` gets from a rule on writes, and so do `-R` and `-a`.
