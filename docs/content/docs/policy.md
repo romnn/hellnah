@@ -213,15 +213,16 @@ examples = [
 
   [[rule]]
   access = ["write", "delete"]
-  when = 'inside(git_directories) && outside(tmp) && !by("git worktree")'
+  when = 'inside(git_directories) && outside(tmp) && !by("git worktree remove")'
   then = "ask"
   reason = "Writing into .git/ bypasses git's own safeguards."
   ```
 
   `git worktree remove ../app-fix` then goes to the harness, since git refuses to remove a
   worktree with changes without `--force`, while `rm -rf ../app-fix` and
-  `git worktree remove ../app-fix 2> .git/log` still ask. git's model reads one subcommand word,
-  so a `command = "git worktree"` rule can ask on `arg("remove") && flag("--force")`.
+  `git worktree remove ../app-fix 2> .git/log` still ask, and a `command = "git worktree remove"`
+  rule can ask on `flag("--force")`. `git worktree` is the one git subcommand whose action a rule
+  names as a second word; for the others, test it with `arg()`.
 - An access rule answers `deny` or `ask`; an allow takes evidence about the whole command.
 
 `inside()` and `outside()` are not each other's negation, so a policy that negates either, with `!`,

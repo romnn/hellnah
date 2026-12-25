@@ -877,8 +877,8 @@ fn located(
 /// Returns where the words a rule's command names sit among a call's words, or `None` when that
 /// is unclear.
 ///
-/// They end where the program's own options before its subcommand do, when its model places
-/// them; otherwise they lead the call, or, when the run `surely` is the command, each is the
+/// They start at the subcommand, when the program's model places it after the program's own
+/// options; otherwise they lead the call, or, when the run `surely` is the command, each is the
 /// only word of its text.
 fn named_at(texts: &[&str], skip: &[String], leading: usize, surely: bool) -> Option<Vec<usize>> {
     let fits = |at: &[usize]| {
@@ -886,8 +886,8 @@ fn named_at(texts: &[&str], skip: &[String], leading: usize, surely: bool) -> Op
             .zip(skip)
             .all(|(&index, word)| texts.get(index) == Some(&word.as_str()))
     };
-    if leading > 0 {
-        let at: Vec<usize> = (leading.checked_sub(skip.len())?..leading).collect();
+    if let Some(subcommand) = leading.checked_sub(1) {
+        let at: Vec<usize> = (subcommand..subcommand + skip.len()).collect();
         return fits(&at).then_some(at);
     }
     let prefix: Vec<usize> = (0..skip.len()).collect();

@@ -335,9 +335,10 @@ fn keys_set(
     {
         return None;
     }
-    // A call whose options before the subcommand are unread may set any key.
-    let Subcommand::Known(command) = &behavior.subcommand else {
-        return None;
+    let command = match &behavior.subcommand {
+        // A call whose options before the subcommand are unread may set any key.
+        Subcommand::Partial(words) if words.is_empty() => return None,
+        Subcommand::Known(words) | Subcommand::Partial(words) => words,
     };
     let mut keys = Vec::new();
     for item in &behavior.leading.options.items {
@@ -489,7 +490,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     };
     let (command, rest) = dispatched(command, args.get(index..).unwrap_or_default());
     let rest = &*rest;
-    let subcommand = Subcommand::Known(vec![command.clone()]);
+    let subcommand = subcommand(&command, rest);
     let (mut behavior, facts) = run_subcommand(&command, rest);
     behavior.published = message_field(&command, &behavior.options, &globals, stdin);
     behavior.leading = Leading {
@@ -515,6 +516,28 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     behavior.subcommand = subcommand;
     behavior.facts = facts;
     behavior
+}
+
+/// Returns the words a rule may name a call by: its subcommand, and for `git worktree` the action,
+/// which git takes only from the next word.
+fn subcommand(command: &str, rest: &[Arg]) -> Subcommand {
+    let mut words = vec![command.to_owned()];
+    if let ("worktree", Some(action)) = (command, rest.first()) {
+        let Some(action) = action.literal() else {
+            return Subcommand::Partial(words);
+        };
+        words.push(action.to_owned());
+    }
+    Subcommand::Known(words)
+}
+
+/// Returns whether calls may be reported by these words, so that a rule can name them.
+pub(crate) fn names_calls(words: &[String]) -> bool {
+    match words {
+        [] | [_] => true,
+        [command, _] => command == "worktree",
+        _ => false,
+    }
 }
 
 /// Returns the subcommand git runs and its words: `git SUBCOMMAND --help …` runs as
@@ -882,6 +905,10 @@ fn worktree(args: &[Arg]) -> Behavior {
             ..Behavior::nothing()
         }
         .on_each(EffectKind::Delete, [&Arg::unknown()], &Recursion::Physical),
+        (Some("remove"), _) => Behavior {
+            options: Reading::Known(vec![parsed]),
+            ..fallback(args)
+        },
         _ => fallback(args),
     }
 }

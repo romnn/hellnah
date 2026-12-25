@@ -3527,6 +3527,99 @@ fn the_filters_of_a_search_rule_files_out() -> Result<()> {
     Ok(())
 }
 
+/// A rule can name what `git worktree` does by its second word, and one on `git worktree` still
+/// covers every action (#388).
+#[gtest]
+fn a_rule_names_what_git_worktree_does() -> Result<()> {
+    use Decision::{Allow, AlwaysDeny as Deny, AskUser as Ask, LetHarnessDecide as Harness};
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/.git/worktrees/app/", "/app/"]
+        executables = ["/usr/bin/git"]
+        repositories = [{ worktree = "/w", head = "refs/heads/main" }]
+
+        [let]
+        git_directories = ["**/.git/**"]
+        app = ["/app"]
+
+        [[rule]]
+        access = ["write", "delete", "unknown"]
+        when = 'inside(git_directories) && !by("git worktree remove")'
+        then = "deny"
+
+        [[rule]]
+        access = "delete"
+        when = 'inside(app) && !by("git worktree remove")'
+        then = "deny"
+
+        [[rule]]
+        command = "git worktree remove"
+        when = 'args == ["../app"] && flags == []'
+        then = "allow"
+
+        [[rule]]
+        command = "git worktree remove"
+        when = 'arg("remove")'
+        then = "deny"
+
+        [[rule]]
+        command = "git worktree remove"
+        when = 'flag("--force")'
+        then = "deny"
+
+        [[rule]]
+        command = "git worktree remove"
+        when = 'args == ["-C", ".", "../app"] && git.repo == ""'
+        then = "ask"
+
+        [[rule]]
+        command = "git worktree"
+        when = 'args == ["prune"]'
+        then = "ask"
+
+        [[rule]]
+        command = "git worktree list"
+        when = 'read_only && !("a.b" in git.config)'
+        then = "allow"
+
+        [[rule]]
+        command = "git worktree lock"
+        when = '"a.b" in git.config'
+        then = "deny"
+    "#})?;
+    for (command, expected) in [
+        ("git worktree remove ../app", Allow),
+        ("git -C . worktree remove ../app", Ask),
+        ("git worktree remove --force ../app", Deny),
+        // The option counts beside a path of unknown text.
+        (r#"git worktree remove --force "$wt""#, Deny),
+        ("git worktree move ../app .git/app", Deny),
+        ("rm -rf ../app", Deny),
+        ("git worktree list", Allow),
+        ("git -c a.b=1 worktree list", Harness),
+        ("git -c a.b=1 worktree lock ../app", Deny),
+        // Every action still shows a rule on `git worktree` its word.
+        ("git worktree prune", Ask),
+        ("git worktree repair", Harness),
+        // An action that is not known may be any, and sets no config key.
+        (r#"git worktree "$x" ../app"#, Ask),
+        (r#"git -c a.b=1 worktree "$x" ../app"#, Ask),
+        ("git worktree", Harness),
+    ] {
+        let verdict = policy.decide_example(command);
+        expect_that!(
+            verdict.decision,
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    Ok(())
+}
+
 /// An interpreter's code written out in the command is opaque, so nothing allows the call, but
 /// it runs in the interpreter's own process and changes only what its words name, as a script
 /// from a file does (X1), while code the command makes, and a shell's, leave every later path
