@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A search is no longer held back by a file its own filters skip (#373).** With a rule on `**/.env`, `rg foo` and `grep -rn foo --include='*.rs' .` can be allowed next to such a file; `rg` still counts as reading a hidden file that `-g`, `-t` or a `!` line in an ignore file lets in.
 - **Breaking: a policy that negates `inside()` or `outside()` with `else` or `== false` does not load (#419).** Either missed a link that leads out of the workspace, as `!inside()` would; give what the `else` was for a rule of its own.
 - **An allow no longer approves a Claude Code call that asks to leave the sandbox (#411).** With `dangerouslyDisableSandbox`, a Bash call the policy allows is left to Claude Code to decide; a deny or an ask holds.
 - **MCP tool rules apply to a tool whose name holds `__` (#414).** `mcp__gateway__tracker__search` is `mcp:gateway/tracker__search` where Claude Code reports the server; elsewhere a deny or an ask holds for every way the name splits, and no allow does.

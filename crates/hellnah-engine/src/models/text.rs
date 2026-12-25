@@ -127,7 +127,7 @@ fn reads(args: &[Arg], options: &'static [Opt]) -> Behavior {
     match gnu(args, options) {
         Some(parsed) if informational(&parsed) => super::asks_for_help(args),
         Some(parsed) => {
-            Behavior::complete().on_each(EffectKind::Read, &files(&parsed, 0), Recursion::No)
+            Behavior::complete().on_each(EffectKind::Read, &files(&parsed, 0), &Recursion::No)
         }
         None => fallback(args),
     }
@@ -172,8 +172,8 @@ fn sort(args: &[Arg]) -> Behavior {
     };
     // The temporary files a large sort spills to are bookkeeping.
     Behavior::complete()
-        .on_each(EffectKind::Read, &files(&parsed, 0), Recursion::No)
-        .on_each(EffectKind::Write, parsed.values("output"), Recursion::No)
+        .on_each(EffectKind::Read, &files(&parsed, 0), &Recursion::No)
+        .on_each(EffectKind::Write, parsed.values("output"), &Recursion::No)
 }
 
 /// `uniq [INPUT [OUTPUT]]`, which reads its input and writes its output.
@@ -212,8 +212,8 @@ fn uniq(args: &[Arg]) -> Behavior {
             .filter(|operand| operand.literal() != Some("-"))
     };
     Behavior::complete()
-        .on_each(EffectKind::Read, named(0).copied(), Recursion::No)
-        .on_each(EffectKind::Write, named(1).copied(), Recursion::No)
+        .on_each(EffectKind::Read, named(0).copied(), &Recursion::No)
+        .on_each(EffectKind::Write, named(1).copied(), &Recursion::No)
 }
 
 /// `diff`, which reads its two operands, and the trees below them with `-r`, through symlinks
@@ -270,7 +270,7 @@ fn diff(args: &[Arg]) -> Behavior {
     } else {
         Recursion::Following
     };
-    Behavior::complete().on_each(EffectKind::Read, &files(&parsed, 0), recursion)
+    Behavior::complete().on_each(EffectKind::Read, &files(&parsed, 0), &recursion)
 }
 
 /// `jq FILTER [FILE...]`, which reads its files, and those `--slurpfile` and `--rawfile` name.
@@ -336,9 +336,9 @@ fn jq(args: &[Arg]) -> Behavior {
             .on_each(
                 EffectKind::Read,
                 &files(&parsed, usize::from(!from_file)),
-                Recursion::No,
+                &Recursion::No,
             )
-            .on_each(EffectKind::Read, &named_files, Recursion::No)
+            .on_each(EffectKind::Read, &named_files, &Recursion::No)
     }
 }
 
@@ -368,7 +368,7 @@ fn mkdir(args: &[Arg]) -> Behavior {
             // mkdir makes nothing through a final symlink: it fails on one, or with `-p` leaves
             // one to a directory as it is.
             let mut behavior =
-                Behavior::nothing().on_each_link(EffectKind::Write, &directories, Recursion::No);
+                Behavior::nothing().on_each_link(EffectKind::Write, &directories, &Recursion::No);
             for effect in &mut behavior.effects {
                 effect.operation = Operation::MakeDirectory;
             }

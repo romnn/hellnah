@@ -4,11 +4,14 @@
 //! the tree below its path, since both programs can walk a tree.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use super::files::{HELP, gnu, informational};
-use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
+use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, Invocation, fallback_tree, literal};
 use crate::execution::{Arg, EffectKind, Recursion, Stream};
+use crate::fs::{Filter, last_components};
+use crate::pattern::Glob;
 
 /// Returns the behavior of `grep` or `rg`, or `None` for another name.
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
@@ -22,8 +25,8 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
 /// `grep`, which reads its files, recursively with `-r` or `-R`, hidden files included, and
 /// its pattern and exclude files.
 ///
-/// `--include` and the `--exclude` options may skip any file below, so with them no
-/// file there is read for certain; `-r` still follows no symlink below its operands.
+/// With `--include` or an `--exclude` option no file below is read for certain, and the ones they
+/// skip surely are not; `-r` still follows no symlink below its operands.
 /// With `POSIXLY_CORRECT` set, GNU grep's options end at the first operand.
 fn grep(invocation: &Invocation<'_>) -> Behavior {
     const OPTIONS: &[Opt] = &[
@@ -119,7 +122,7 @@ fn grep_reads(parsed: &Parsed) -> Behavior {
         (false, false, _) => Recursion::No,
         (true, _, true) => Recursion::Unknown,
         (true, _, false) => Recursion::Following,
-        (false, true, true) => Recursion::Skipping,
+        (false, true, true) => Recursion::Skipping(Rc::new(grep_filter(parsed))),
         (false, true, false) => Recursion::Physical,
     };
     let operands = parsed.operands();
@@ -137,8 +140,83 @@ fn grep_reads(parsed: &Parsed) -> Behavior {
     let mut pattern_files: Vec<&Arg> = parsed.values("file");
     pattern_files.extend(parsed.values("exclude-from"));
     Behavior::complete()
-        .on_each(EffectKind::Read, &files, recursion)
-        .on_each(EffectKind::Read, pattern_files, Recursion::No)
+        .on_each(EffectKind::Read, &files, &recursion)
+        .on_each(EffectKind::Read, pattern_files, &Recursion::No)
+}
+
+/// Returns what the options of `grep` leave out of the trees it searches.
+///
+/// A glob of unknown text may read or skip any file, and so may the ones a file holds, but a
+/// directory only one of the known globs names is still skipped.
+fn grep_filter(parsed: &Parsed) -> Filter {
+    let files = parsed
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Flag { option, value, .. } if option.is("include") || option.is("exclude") => {
+                let glob = value.as_ref().and_then(Arg::literal).and_then(Glob::parse);
+                Some(glob.map(|glob| (option.is("include"), glob)))
+            }
+            _ => None,
+        })
+        .collect::<Option<_>>();
+    Filter::Grep {
+        files: files
+            .filter(|_| !parsed.has("exclude-from"))
+            .unwrap_or_default(),
+        directories: parsed
+            .values("exclude-dir")
+            .into_iter()
+            .filter_map(|glob| Glob::parse(glob.literal()?.trim_end_matches('/')))
+            .collect(),
+    }
+}
+
+/// The types of `rg` that take only the names these globs match; another may take a hidden one,
+/// as `sh` takes `.env`.
+const RG_TYPES: &[(&str, &[&str])] = &[
+    ("go", &["*.go"]),
+    ("js", &["*.cjs", "*.js", "*.jsx", "*.mjs", "*.vue"]),
+    ("py", &["*.py", "*.pyi"]),
+    ("rust", &["*.rs"]),
+    ("ts", &["*.cts", "*.mts", "*.ts", "*.tsx"]),
+];
+
+/// Returns what `rg` leaves out of the trees it searches.
+fn rg_filter(parsed: &Parsed, hidden: bool) -> Filter {
+    let mut taken = Vec::new();
+    for glob in parsed
+        .values("glob")
+        .into_iter()
+        .chain(parsed.values("iglob"))
+    {
+        match glob.literal() {
+            // One that starts with `!` leaves more out.
+            Some(glob) if glob.starts_with('!') => {}
+            Some(glob) => taken.extend(last_components(glob)),
+            None => taken.push(Glob::any()),
+        }
+    }
+    for name in parsed.values("type") {
+        let known = RG_TYPES
+            .iter()
+            .find(|&&(known, _)| name.literal() == Some(known) && !parsed.has("type-add"));
+        match known {
+            Some((_, globs)) => taken.extend(globs.iter().filter_map(|glob| Glob::parse(glob))),
+            None => taken.push(Glob::any()),
+        }
+    }
+    let unread = parsed.has("ignore-file");
+    let ignores = !unread
+        && !parsed.has("unrestricted")
+        && !parsed.items.iter().any(|item| {
+            matches!(item, Item::Flag { option, .. } if option.names().any(|name| name.starts_with("no-ignore")))
+        });
+    Filter::Rg {
+        hidden: !hidden && !unread,
+        ignores,
+        taken,
+    }
 }
 
 /// The options of `rg` the model reads.
@@ -237,9 +315,9 @@ const RG_OPTIONS: &[Opt] = &[
 /// `rg`, which reads the files it is given and every file below the directories it is given,
 /// or below the working directory when it is given none.
 ///
-/// rg skips hidden files unless an ignore file lets it search one, as `!.env` in `.ignore`
-/// does, so a file below is read for certain only when `--hidden`, `-.` or `-uu` makes rg
-/// search hidden files and no glob, type or depth option narrows the search. It follows a
+/// rg skips hidden files unless an ignore file, a glob or a type lets it search one, as `!.env` in
+/// `.ignore` does, so a file below is read for certain only when `--hidden`, `-.` or `-uu` makes
+/// rg search hidden files and no glob, type or depth option narrows the search. It follows a
 /// symlink below only with `-L`.
 /// `--pre` runs its command on every file searched.
 /// The last of `--files`, `--type-list` and the options that pick a kind of search, such as
@@ -303,18 +381,18 @@ fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
         (true, true) => Recursion::Following,
         (true, false) => Recursion::Unknown,
         (false, true) => Recursion::Physical,
-        (false, false) => Recursion::Skipping,
+        (false, false) => Recursion::Skipping(Rc::new(rg_filter(&parsed, hidden))),
     };
     let mut read_files = parsed.values("file");
     read_files.extend(parsed.values("ignore-file"));
     let mut behavior = Behavior::complete();
     if listing {
-        behavior = behavior.on_each(EffectKind::List, &roots, recursion);
+        behavior = behavior.on_each(EffectKind::List, &roots, &recursion);
     }
     if searches {
-        behavior = behavior.on_each(EffectKind::Read, &roots, recursion);
+        behavior = behavior.on_each(EffectKind::Read, &roots, &recursion);
     }
-    behavior = behavior.on_each(EffectKind::Read, read_files, Recursion::No);
+    behavior = behavior.on_each(EffectKind::Read, read_files, &Recursion::No);
     if let Some(&command) = parsed.values("pre").last()
         && searches
     {

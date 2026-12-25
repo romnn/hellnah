@@ -769,7 +769,7 @@ fn sudo(args: &[Arg], stdin: &Stream) -> Behavior {
     };
     let words = command(&parsed);
     if parsed.has("edit") {
-        return Behavior::nothing().on_each(EffectKind::Write, &words, Recursion::No);
+        return Behavior::nothing().on_each(EffectKind::Write, &words, &Recursion::No);
     }
     let mut children = vec![Child::Opaque(
         "sudo runs the command as another user, with another environment",
@@ -878,7 +878,7 @@ fn time(args: &[Arg], stdin: &Stream) -> Behavior {
     if informational(&parsed) {
         return Behavior::nothing();
     }
-    run(command(&parsed), stdin).on_each(EffectKind::Write, parsed.values("output"), Recursion::No)
+    run(command(&parsed), stdin).on_each(EffectKind::Write, parsed.values("output"), &Recursion::No)
 }
 
 /// `strace COMMAND`, which writes its trace with `-o FILE`.
@@ -940,7 +940,7 @@ fn strace(args: &[Arg], stdin: &Stream) -> Behavior {
     if !traces_only || pipes {
         return opaque("strace runs the command differently or pipes its trace to a program");
     }
-    run(words, stdin).on_each(EffectKind::Write, outputs, Recursion::No)
+    run(words, stdin).on_each(EffectKind::Write, outputs, &Recursion::No)
 }
 
 /// `setsid COMMAND`, which runs the command in a new session, in the background unless `-w`

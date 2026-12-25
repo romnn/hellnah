@@ -190,7 +190,7 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
     // An interactive shell runs its startup files, and may ignore `-n`.
     let noexec = noexec && !interactive;
     let mut behavior =
-        Behavior::nothing().on_each(EffectKind::Execute, &startup_files, Recursion::No);
+        Behavior::nothing().on_each(EffectKind::Execute, &startup_files, &Recursion::No);
     let code = if command_mode {
         match operands.first() {
             Some(Arg::Literal(code)) => Some(Stream::Literal(code.clone())),
@@ -210,7 +210,7 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
                 } else {
                     EffectKind::Execute
                 };
-                behavior = behavior.on_each(kind, [script], Recursion::No);
+                behavior = behavior.on_each(kind, [script], &Recursion::No);
                 behavior.effects.extend(fallback(arguments).effects);
                 None
             }
@@ -357,7 +357,7 @@ fn python(args: &[Arg], stdin: &Stream) -> Behavior {
                 effects: fallback(after.unwrap_or_default()).effects,
                 ..Behavior::nothing()
             }
-            .on_each(EffectKind::Execute, [&Arg::unknown()], Recursion::No),
+            .on_each(EffectKind::Execute, [&Arg::unknown()], &Recursion::No),
         };
     }
     interpreter(
@@ -413,7 +413,7 @@ fn script(args: &[Arg], stdin: &Stream) -> Behavior {
                 effects: fallback(arguments).effects,
                 ..Behavior::nothing()
             }
-            .on_each(EffectKind::Execute, [script], Recursion::No)
+            .on_each(EffectKind::Execute, [script], &Recursion::No)
         }
         _ => opaque(OPAQUE_CODE, Truth::Unknown),
     }

@@ -230,13 +230,13 @@ impl Behavior {
         mut self,
         kind: EffectKind,
         paths: impl IntoIterator<Item = &'a Arg>,
-        recursion: Recursion,
+        recursion: &Recursion,
     ) -> Self {
         for path in paths {
             self.effects.push(EffectSpec {
                 kind,
                 path: path.clone(),
-                recursion,
+                recursion: recursion.clone(),
                 follow: true,
                 inside: false,
                 operation: Operation::Any,
@@ -271,13 +271,13 @@ impl Behavior {
         mut self,
         kind: EffectKind,
         paths: impl IntoIterator<Item = &'a Arg>,
-        recursion: Recursion,
+        recursion: &Recursion,
     ) -> Self {
         for path in paths {
             self.effects.push(EffectSpec {
                 kind,
                 path: path.clone(),
-                recursion,
+                recursion: recursion.clone(),
                 follow: false,
                 inside: false,
                 operation: Operation::Any,
@@ -667,7 +667,7 @@ pub(crate) fn fallback(args: &[Arg]) -> Behavior {
 /// program searches when no word names a path, each of which may reach the tree below its
 /// path.
 pub(crate) fn fallback_tree(args: &[Arg]) -> Behavior {
-    let mut behavior = fallback(args).on_each(EffectKind::Unknown, [&literal(".")], Recursion::No);
+    let mut behavior = fallback(args).on_each(EffectKind::Unknown, [&literal(".")], &Recursion::No);
     for effect in &mut behavior.effects {
         effect.recursion = Recursion::Unknown;
     }

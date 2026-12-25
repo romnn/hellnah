@@ -189,10 +189,10 @@ impl Union<'_> {
     }
 
     /// Returns whether the filesystem has a path strictly below `path` in this location,
-    /// ignoring case, through symlinks when `follow_links` is set.
-    fn holds_below(&self, path: &AbsPath, view: &FsView<'_>, follow_links: bool) -> Truth {
+    /// ignoring case, that a walk of `recursion` reaches.
+    fn holds_below(&self, path: &AbsPath, view: &FsView<'_>, recursion: &Recursion) -> Truth {
         let patterns: Vec<&PathPattern> = self.patterns().collect();
-        let found = view.subtree_matches(path, &patterns, true, follow_links);
+        let found = view.subtree_matches(path, &patterns, true, recursion);
         if self.unresolved() {
             found.or(Truth::Unknown)
         } else {
@@ -203,32 +203,32 @@ impl Union<'_> {
     /// Returns whether the effect acts on a path in this location, by its name or its object.
     pub(crate) fn inside(&self, effect: &Effect, view: &FsView<'_>) -> Truth {
         let target = &effect.target;
-        let by_name = self.place_inside(&target.name, effect.recursion, view);
+        let by_name = self.place_inside(&target.name, &effect.recursion, view);
         if by_name == Truth::Yes || target.name == target.object {
             return by_name;
         }
-        by_name.or(self.place_inside(&target.object, effect.recursion, view))
+        by_name.or(self.place_inside(&target.object, &effect.recursion, view))
     }
 
     /// Returns whether the effect acts on a path not in this location, by its name or its
     /// object.
     pub(crate) fn outside(&self, effect: &Effect, view: &FsView<'_>) -> Truth {
         let target = &effect.target;
-        let by_name = self.place_outside(&target.name, effect.recursion, view);
+        let by_name = self.place_outside(&target.name, &effect.recursion, view);
         if by_name == Truth::Yes || target.name == target.object {
             return by_name;
         }
-        by_name.or(self.place_outside(&target.object, effect.recursion, view))
+        by_name.or(self.place_outside(&target.object, &effect.recursion, view))
     }
 
-    fn place_inside(&self, place: &Place, recursion: Recursion, view: &FsView<'_>) -> Truth {
+    fn place_inside(&self, place: &Place, recursion: &Recursion, view: &FsView<'_>) -> Truth {
         match place {
             Place::Exact(path) => {
                 let direct = self.holds(path, true);
-                if direct == Truth::Yes || recursion == Recursion::No {
+                if direct == Truth::Yes || *recursion == Recursion::No {
                     return direct;
                 }
-                let below = self.holds_below(path, view, recursion.may_follow_links());
+                let below = self.holds_below(path, view, recursion);
                 direct.or(below.and(recursion.reaches_below()))
             }
             Place::Below(path) => {
@@ -244,11 +244,11 @@ impl Union<'_> {
         }
     }
 
-    fn place_outside(&self, place: &Place, recursion: Recursion, view: &FsView<'_>) -> Truth {
+    fn place_outside(&self, place: &Place, recursion: &Recursion, view: &FsView<'_>) -> Truth {
         match place {
             Place::Exact(path) => {
                 let direct = self.holds(path, false).not();
-                if direct == Truth::Yes || recursion == Recursion::No {
+                if direct == Truth::Yes || *recursion == Recursion::No {
                     return direct;
                 }
                 // The path is in the location, but the tree below it may reach further:

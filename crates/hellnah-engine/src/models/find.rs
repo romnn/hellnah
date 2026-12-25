@@ -142,9 +142,9 @@ fn find(args: &[Arg], stdin: &Stream) -> Behavior {
         other_changes,
         ..Behavior::nothing()
     }
-    .on_each(EffectKind::List, &starts, recursion)
-    .on_each(EffectKind::Write, &expression.writes, Recursion::No)
-    .on_each(EffectKind::Read, &expression.reads, Recursion::No);
+    .on_each(EffectKind::List, &starts, &recursion)
+    .on_each(EffectKind::Write, &expression.writes, &Recursion::No)
+    .on_each(EffectKind::Read, &expression.reads, &Recursion::No);
     for (action, before) in &expression.actions {
         let tests = expression.tests.get(..*before).unwrap_or_default();
         let matches = matches(&starts, tests, &expression, follows_links);
@@ -156,10 +156,10 @@ fn find(args: &[Arg], stdin: &Stream) -> Behavior {
                         Arg::Unknown { prefix, .. } if !prefix.is_empty() => behavior.on_each_link(
                             EffectKind::Unknown,
                             [&literal(prefix)],
-                            Recursion::Physical,
+                            &Recursion::Physical,
                         ),
                         other => {
-                            behavior.on_each_link(EffectKind::Delete, [other], Recursion::Physical)
+                            behavior.on_each_link(EffectKind::Delete, [other], &Recursion::Physical)
                         }
                     };
                 }

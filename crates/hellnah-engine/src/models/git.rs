@@ -160,8 +160,8 @@ fn on_pathspecs(parsed: Parsed, mut paths: Vec<Arg>, kind: EffectKind) -> Behavi
     Behavior {
         options: Reading::Known(vec![parsed]),
         ..Behavior::nothing()
-            .on_each_link(kind, &paths, Recursion::No)
-            .on_each(kind, &lists, Recursion::No)
+            .on_each_link(kind, &paths, &Recursion::No)
+            .on_each(kind, &lists, &Recursion::No)
     }
 }
 
@@ -182,7 +182,7 @@ fn unread_pathspecs() -> Behavior {
         options: Reading::Unknown,
         ..Behavior::nothing()
     }
-    .on_each(EffectKind::Unknown, [&Arg::unknown()], Recursion::No)
+    .on_each(EffectKind::Unknown, [&Arg::unknown()], &Recursion::No)
 }
 
 /// Returns the key a `-c NAME[=VALUE]` or `--config-env NAME=VARIABLE` setting sets: git ends
@@ -608,7 +608,7 @@ fn place(
             }
         }
     }
-    let mut behavior = behavior.on_each(EffectKind::Unknown, &repository_paths, Recursion::No);
+    let mut behavior = behavior.on_each(EffectKind::Unknown, &repository_paths, &Recursion::No);
     if let Some(directory) = directory {
         for effect in &mut behavior.effects {
             effect.path = join(directory, &effect.path);
@@ -783,7 +783,7 @@ fn fetch(args: &[Arg]) -> Behavior {
     let read = Behavior::nothing().on_each(
         EffectKind::Read,
         source.flatten().as_slice(),
-        Recursion::Unknown,
+        &Recursion::Unknown,
     );
     Behavior {
         from_top: read.effects,
@@ -874,14 +874,14 @@ fn worktree(args: &[Arg]) -> Behavior {
                 repository_change: Some(RepositoryChange::Local),
                 ..Behavior::nothing()
             }
-            .on_each(EffectKind::Delete, [&path], Recursion::Physical)
+            .on_each(EffectKind::Delete, [&path], &Recursion::Physical)
         }
         // It deletes a worktree, wherever git finds the one whose path ends so.
         (Some("remove"), [_]) if !parsed.uncertain() => Behavior {
             options: Reading::Known(vec![parsed]),
             ..Behavior::nothing()
         }
-        .on_each(EffectKind::Delete, [&Arg::unknown()], Recursion::Physical),
+        .on_each(EffectKind::Delete, [&Arg::unknown()], &Recursion::Physical),
         _ => fallback(args),
     }
 }
@@ -987,7 +987,7 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
         repository_change: Some(RepositoryChange::Local),
         ..Behavior::nothing()
     }
-    .on_each(EffectKind::Read, &messages, Recursion::No)
+    .on_each(EffectKind::Read, &messages, &Recursion::No)
 }
 
 /// Returns the child an `--exec` value runs: git runs a word without shell syntax as a program
@@ -1215,9 +1215,9 @@ fn on_paths(parsed: Parsed, paths: &[Arg], kinds: &[EffectKind]) -> Behavior {
         options: Reading::Known(vec![parsed]),
         ..Behavior::nothing()
     }
-    .on_each(EffectKind::Read, &lists, Recursion::No);
+    .on_each(EffectKind::Read, &lists, &Recursion::No);
     for &kind in kinds {
-        behavior = behavior.on_each_link(kind, &changed, Recursion::No);
+        behavior = behavior.on_each_link(kind, &changed, &Recursion::No);
     }
     behavior
 }
@@ -1318,7 +1318,7 @@ fn checkout(args: &[Arg]) -> (Behavior, Vec<(&'static str, Truth)>) {
     let behavior = on_paths(parsed, &paths, kinds).on_each_link(
         EffectKind::Unknown,
         unsettled,
-        Recursion::Unknown,
+        &Recursion::Unknown,
     );
     // A checkout of paths writes them, which its effects name.
     (
@@ -1542,7 +1542,7 @@ fn config(args: &[Arg]) -> Behavior {
     // A word that looks like an option may be the file `--file` names.
     let Some(parsed) = parsed.filter(|parsed| !CONFIG_WRITES.iter().any(|name| parsed.has(name)))
     else {
-        return fallback(args).on_each(EffectKind::Unknown, [&Arg::unknown()], Recursion::No);
+        return fallback(args).on_each(EffectKind::Unknown, [&Arg::unknown()], &Recursion::No);
     };
     let file = parsed.values("file").last().map(|&file| file.clone());
     let flagged = CONFIG_READS.iter().filter(|name| parsed.has(name)).count();
@@ -1556,7 +1556,7 @@ fn config(args: &[Arg]) -> Behavior {
         }
         _ => return fallback(args),
     };
-    Behavior::complete().on_each(kind, &file, Recursion::No)
+    Behavior::complete().on_each(kind, &file, &Recursion::No)
 }
 
 /// The options of `git restore`.
@@ -1787,7 +1787,7 @@ fn commit(args: &[Arg]) -> Behavior {
         ..on_pathspecs(parsed, paths, EffectKind::Read).on_each(
             EffectKind::Read,
             &files,
-            Recursion::No,
+            &Recursion::No,
         )
     }
 }
@@ -1972,13 +1972,13 @@ fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
         return read_with(args, options).on_each(
             EffectKind::Write,
             parsed.values("output"),
-            Recursion::No,
+            &Recursion::No,
         );
     }
     let words: Vec<Arg> = parsed.operands().into_iter().cloned().collect();
     let behavior = Behavior::complete()
-        .on_each(EffectKind::Read, &words, Recursion::No)
-        .on_each(EffectKind::Write, parsed.values("output"), Recursion::No);
+        .on_each(EffectKind::Read, &words, &Recursion::No)
+        .on_each(EffectKind::Write, parsed.values("output"), &Recursion::No);
     Behavior {
         options: Reading::Known(vec![parsed]),
         ..behavior
@@ -2028,7 +2028,7 @@ fn format_patch(args: &[Arg]) -> Behavior {
         options: Reading::Known(vec![parsed]),
         ..fallback(args)
     }
-    .on_each(EffectKind::Write, directory.as_slice(), Recursion::No)
+    .on_each(EffectKind::Write, directory.as_slice(), &Recursion::No)
 }
 
 /// `git remote`, which only prints the configuration when it lists the remotes, with or without
@@ -3108,7 +3108,7 @@ fn init(args: &[Arg]) -> Behavior {
         initialized: Some(directory.clone()),
         ..Behavior::nothing()
     }
-    .on_each(EffectKind::Unknown, [&repository], Recursion::Physical)
+    .on_each(EffectKind::Unknown, [&repository], &Recursion::Physical)
 }
 
 /// `git clone`, whose other options may run a program, as `--upload-pack` does, or set the

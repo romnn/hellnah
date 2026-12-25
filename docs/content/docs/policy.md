@@ -225,8 +225,10 @@ examples = [
 - An access rule answers `deny` or `ask`; an allow takes evidence about the whole command.
 
 `inside()` and `outside()` are not each other's negation, so a policy that negates either, with `!`,
-`== false` or an `else`, does not load. Give what the `else` is meant to cover a rule of its own. An effect touches several paths: the name as written, the file it leads to,
-and what is below it for a recursive effect. `inside()` holds when any of them is in a location,
+`== false` or an `else`, does not load. Give what the `else` is meant to cover a rule of its own. An
+effect touches several paths: the name as written, the file it leads to, and what is below it for a
+recursive effect, but for the files a `grep` or `rg` skips by its options, and `rg` as hidden or
+ignored. `inside()` holds when any of them is in a location,
 and `outside()` when any of them is in none, so both err toward the rule. A link in the workspace
 to `/etc` is both inside and outside it: `rm etc-link/hosts` deletes `/etc/hosts`, which
 `outside(workspace)` catches and `!inside(workspace)` would miss.

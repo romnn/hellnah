@@ -1,5 +1,8 @@
 //! What the walk hands to the policy: executions with their facts and path effects.
 
+use std::rc::Rc;
+
+use crate::fs::Filter;
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::path::{AbsPath, Place};
@@ -227,7 +230,7 @@ pub(crate) enum Operation {
 }
 
 /// Whether an effect also acts on everything below its path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Recursion {
     /// Only the path itself.
     No,
@@ -236,25 +239,33 @@ pub(crate) enum Recursion {
     /// The tree below it, through the symlinks inside, as `grep -R` walks it.
     Following,
     /// Some of the tree below it, without following the symlinks inside, as `grep -r` walks
-    /// it with `--include`.
-    Skipping,
+    /// it with `--include`: any file the filter does not leave out may be one.
+    Skipping(Rc<Filter>),
     /// Maybe the tree below it, maybe through symlinks, as a program without a model may.
     Unknown,
 }
 
 impl Recursion {
     /// Returns whether the effect reaches below its path.
-    pub(crate) const fn reaches_below(self) -> Truth {
+    pub(crate) const fn reaches_below(&self) -> Truth {
         match self {
             Self::No => Truth::No,
             Self::Physical | Self::Following => Truth::Yes,
-            Self::Skipping | Self::Unknown => Truth::Unknown,
+            Self::Skipping(_) | Self::Unknown => Truth::Unknown,
         }
     }
 
     /// Returns whether the walk below the path may pass through a symlink to anywhere.
-    pub(crate) const fn may_follow_links(self) -> bool {
+    pub(crate) const fn may_follow_links(&self) -> bool {
         matches!(self, Self::Following | Self::Unknown)
+    }
+
+    /// Returns what the walk below the path surely leaves out.
+    pub(crate) fn filter(&self) -> Option<&Filter> {
+        match self {
+            Self::Skipping(filter) => Some(filter),
+            Self::No | Self::Physical | Self::Following | Self::Unknown => None,
+        }
     }
 }
 

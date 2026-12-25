@@ -35,3 +35,4 @@
 | [31](0031-an-interpreters-written-code-changes-only-what-its-words-name.md) | An interpreter's written code changes only what its words name |
 | [32](0032-a-fetch-a-push-and-github-calls-keep-a-pushs-facts.md) | A fetch, a push and GitHub calls keep a push's facts |
 | [33](0033-an-access-rule-may-read-which-command-makes-the-change.md) | An access rule may read which command makes the change |
+| [38](0038-a-search-does-not-read-what-its-filters-leave-out.md) | A search does not read what its filters leave out |

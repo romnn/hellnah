@@ -46,7 +46,7 @@ impl Opt {
     }
 
     /// Returns the long names.
-    fn names(&self) -> impl Iterator<Item = &'static str> {
+    pub(crate) fn names(&self) -> impl Iterator<Item = &'static str> {
         self.long.into_iter().chain(self.alias)
     }
 

@@ -390,13 +390,14 @@ impl Lookups {
         if let Some(text) = self.texts.borrow().get(path) {
             return text.clone();
         }
-        let spent = self.bytes_spent.get().saturating_add(TEXT_LIMIT + 1);
-        if spent > MAX_BYTES_READ {
+        let spent = self.bytes_spent.get();
+        if spent + TEXT_LIMIT >= MAX_BYTES_READ {
             return None;
         }
-        self.bytes_spent.set(spent);
-        let text = fs
-            .head(path, TEXT_LIMIT + 1)
+        let head = fs.head(path, TEXT_LIMIT + 1);
+        self.bytes_spent
+            .set(spent + head.as_ref().map_or(0, Vec::len));
+        let text = head
             .filter(|head| head.len() <= TEXT_LIMIT)
             .and_then(|head| String::from_utf8(head).ok())
             .map(Rc::from);
