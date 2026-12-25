@@ -202,6 +202,10 @@ impl Walker<'_, '_> {
                 other => self.item(&mut state, other, word_mode, &mut words, &mut redirects),
             }
         }
+        if let Some(unmatched) = words.iter().position(Vec::is_empty) {
+            words.truncate(unmatched);
+            return self.unmatched(&state, words);
+        }
         // Whether every assignment is certain to succeed, which makes a command of only
         // assignments succeed: a failed command substitution, a read-only variable or an
         // array subscript can make it fail.
@@ -232,11 +236,6 @@ impl Walker<'_, '_> {
                 outcomes.add(ran.outcomes);
                 streams.push(ran.stdout);
             }
-        }
-        // zsh runs nothing where a glob matches no file, and goes on after a program. It ends the
-        // shell after a builtin or a function, where going on only reads more steps.
-        if argvs.is_empty() {
-            outcomes.fail.push(state);
         }
         if command.word_or_name.is_none() && redirects.is_empty() && assignments_succeed {
             outcomes.fail.clear();
@@ -649,97 +648,33 @@ impl Walker<'_, '_> {
         stdin: &Stream,
         stdin_moved: bool,
     ) -> Ran {
-        let Some((first, arguments)) = argv.split_first() else {
+        if argv.is_empty() {
             // Only assignments and redirections: they act on the shell itself.
             for (name, value) in assignments {
                 state.set_var(name, value.clone());
             }
             return Ran::both(vec![state]);
-        };
-        // An unknown name runs an unknown program with its words, which is opaque; expansion
-        // alone makes words, not shell syntax, so it runs no code the command made.
-        let Arg::Literal(name) = first else {
-            return self.stop(state, "the command name is not a literal word");
-        };
-        if self.is_unread_keyword(name) {
-            return self.stop(state, "a zsh keyword brush reads as a command name");
         }
-        self.run_named(state, name, arguments, assignments, stdin, stdin_moved)
+        self.run_named(state, argv, assignments, stdin, stdin_moved)
     }
 
-    /// Runs a command by name: after any precommand modifiers, a function, builtin or program;
-    /// `stdin_moved` says whether the command's own redirections replace its standard input.
+    /// Runs the command its words name; `stdin_moved` says whether the command's own redirections
+    /// replace its standard input.
     fn run_named(
         &mut self,
         state: State,
-        name: &str,
-        args: &[Arg],
+        words: &[Arg],
         assignments: &[(String, Value)],
         stdin: &Stream,
         stdin_moved: bool,
     ) -> Ran {
-        let zsh = self.dialect == Dialect::Zsh;
-        let mut name = name.to_owned();
-        let mut args = args;
-        let mut lookup = Lookup::Anything;
-        let mut nested = false;
-        // Whether an `exec` replaces the shell with the command.
-        let mut replaces = false;
-        // Strip `command`, `builtin`, `exec` and zsh's modifiers, which run the rest of the
-        // words as a command, unless an alias or a function of that name stands in for one.
-        // Each sets how the name after it is looked up.
-        loop {
-            // An alias replaces a command's first word before anything else reads it, and zsh
-            // expands one after a modifier too.
-            if state.aliases.contains(&name) {
-                return self.stop(state, "an alias the shell defined at its start");
-            }
-            let modifier = match name.as_str() {
-                "command" | "builtin" | "exec" => zsh || lookup.finds_builtins(),
-                "noglob" | "nocorrect" | "-" => zsh,
-                _ => false,
-            };
-            if let Some(reason) = self.unfollowed(&state, lookup, &name, modifier, nested, args) {
-                return self.stop(state, reason);
-            }
-            if lookup == Lookup::Anything
-                && let Some(&function) = state.functions.get(&name)
-            {
-                return match function {
-                    Function::Defined(id) => self.call_function(state, id, assignments, stdin),
-                    Function::Startup => {
-                        self.stop(state, "a function the shell defined at its start")
-                    }
-                };
-            }
-            if !modifier {
-                break;
-            }
-            match name.as_str() {
-                "command" | "builtin" | "exec" => {
-                    match modifier_options(&name, args) {
-                        Some(Modified::Run(rest)) => args = rest,
-                        Some(Modified::LookupOnly) => {
-                            let (outcomes, stdout) = self
-                                .run_program(state, "command", args, true, assignments, stdin)
-                                .outcomes();
-                            return Ran { outcomes, stdout };
-                        }
-                        None => {
-                            let reason = "a precommand modifier option the walk does not follow";
-                            return self.stop(state, reason);
-                        }
-                    }
-                    let Some(next) = Lookup::after(&name, &self.dialect) else {
-                        return self.stop(state, "a modifier some shells lack");
-                    };
-                    lookup = next;
-                    replaces |= name == "exec";
-                }
-                "noglob" | "-" => lookup = Lookup::Anything,
-                _ => {}
-            }
-            let Some((first, tail)) = args.split_first() else {
+        let found = match self.find(&state, words) {
+            Ok(found) => found,
+            Err(reason) => return self.stop(state, reason),
+        };
+        let (run, replaces) = match found {
+            Found::Function(id) => return self.call_function(state, id, assignments, stdin),
+            Found::Nothing { replaces } => {
                 // `exec` without a command only applies its redirections to the shell, where one of
                 // standard input changes what every later command reads, which the walk does not
                 // follow.
@@ -747,36 +682,33 @@ impl Walker<'_, '_> {
                     return self.stop(state, "exec changes the shell's standard input");
                 }
                 return Ran::both(vec![state]);
-            };
-            let Arg::Literal(next) = first else {
-                return self.stop(state, "the command name is not a literal word");
-            };
-            name.clone_from(next);
-            args = tail;
-            nested = true;
-        }
-        // A name the walk does not list may still be a builtin a module adds, such as zsh's
-        // `zpty`, so it is neither a program nor known to fail.
-        if lookup == Lookup::Builtins && !self.is_builtin(&name) {
-            return self.stop(state, "a builtin the walk does not know");
-        }
-        if lookup.finds_builtins() && self.is_builtin(&name) {
-            // Assignments before a builtin last while it runs, or after it before a special
-            // builtin in POSIX `sh`, which the walk does not follow, even of a plain variable,
-            // which a builtin may read, as `printf -v 'a[i=VAR]'` does.
-            if !assignments.is_empty() {
-                return self.stop(state, "assignments before a builtin");
             }
-            if let Some(ran) = self.builtin(state.clone(), &name, args, stdin) {
-                return ran;
+            Found::LookupOnly(args) => {
+                let run = self.run_program(state, "command", args, true, assignments, stdin);
+                (run, false)
             }
-            // A builtin that changes nothing the walk tracks, whose model gives its effects.
-            let (outcomes, stdout) = self
-                .run_program(state, &name, args, true, &[], stdin)
-                .outcomes();
-            return Ran { outcomes, stdout };
-        }
-        let run = self.run_program(state, &name, args, false, assignments, stdin);
+            Found::Builtin(name, args) => {
+                // Assignments before a builtin last while it runs, or after it before a special
+                // builtin in POSIX `sh`, which the walk does not follow, even of a plain variable,
+                // which a builtin may read, as `printf -v 'a[i=VAR]'` does.
+                if !assignments.is_empty() {
+                    return self.stop(state, "assignments before a builtin");
+                }
+                if let Some(ran) = self.builtin(state.clone(), name, args, stdin) {
+                    return ran;
+                }
+                // A builtin that changes nothing the walk tracks, whose model gives its effects.
+                (self.run_program(state, name, args, true, &[], stdin), false)
+            }
+            Found::Program {
+                name,
+                args,
+                replaces,
+            } => {
+                let run = self.run_program(state, name, args, false, assignments, stdin);
+                (run, replaces)
+            }
+        };
         // The program replaces the shell, or the shell exits when it cannot start it, so
         // nothing after it runs.
         if replaces {
@@ -787,6 +719,129 @@ impl Walker<'_, '_> {
         }
         let (outcomes, stdout) = run.outcomes();
         Ran { outcomes, stdout }
+    }
+
+    /// Looks up what the shell runs for a command's words: after any precommand modifiers, a
+    /// function, builtin or program; or returns why the walk cannot tell.
+    fn find<'words>(
+        &self,
+        state: &State,
+        words: &'words [Arg],
+    ) -> Result<Found<'words>, &'static str> {
+        // An unknown name runs an unknown program with its words, which is opaque; expansion
+        // alone makes words, not shell syntax, so it runs no code the command made.
+        let Some((Arg::Literal(name), mut args)) = words.split_first() else {
+            return Err("the command name is not a literal word");
+        };
+        if self.is_unread_keyword(name) {
+            return Err("a zsh keyword brush reads as a command name");
+        }
+        let zsh = self.dialect == Dialect::Zsh;
+        let mut name = name;
+        let mut lookup = Lookup::Anything;
+        let mut nested = false;
+        // Whether an `exec` replaces the shell with the command.
+        let mut replaces = false;
+        // Strip `command`, `builtin`, `exec` and zsh's modifiers, which run the rest of the
+        // words as a command, unless an alias or a function of that name stands in for one.
+        // Each sets how the name after it is looked up.
+        loop {
+            // An alias replaces a command's first word before anything else reads it, and zsh
+            // expands one after a modifier too.
+            if state.aliases.contains(name) {
+                return Err("an alias the shell defined at its start");
+            }
+            let modifier = match name.as_str() {
+                "command" | "builtin" | "exec" => zsh || lookup.finds_builtins(),
+                "noglob" | "nocorrect" | "-" => zsh,
+                _ => false,
+            };
+            if let Some(reason) = self.unfollowed(state, lookup, name, modifier, nested, args) {
+                return Err(reason);
+            }
+            if lookup == Lookup::Anything
+                && let Some(&function) = state.functions.get(name)
+            {
+                return match function {
+                    Function::Defined(id) => Ok(Found::Function(id)),
+                    Function::Startup => Err("a function the shell defined at its start"),
+                };
+            }
+            if !modifier {
+                break;
+            }
+            match name.as_str() {
+                "command" | "builtin" | "exec" => {
+                    match modifier_options(name, args) {
+                        Some(Modified::Run(rest)) => args = rest,
+                        Some(Modified::LookupOnly) => return Ok(Found::LookupOnly(args)),
+                        None => {
+                            return Err("a precommand modifier option the walk does not follow");
+                        }
+                    }
+                    let Some(next) = Lookup::after(name, &self.dialect) else {
+                        return Err("a modifier some shells lack");
+                    };
+                    lookup = next;
+                    replaces |= name == "exec";
+                }
+                "noglob" | "-" => lookup = Lookup::Anything,
+                _ => {}
+            }
+            let Some((first, tail)) = args.split_first() else {
+                return Ok(Found::Nothing { replaces });
+            };
+            let Arg::Literal(next) = first else {
+                return Err("the command name is not a literal word");
+            };
+            name = next;
+            args = tail;
+            nested = true;
+        }
+        let builtin = self.is_builtin(name);
+        // A name the walk does not list may still be a builtin a module adds, such as zsh's
+        // `zpty`, so it is neither a program nor known to fail.
+        if lookup == Lookup::Builtins && !builtin {
+            return Err("a builtin the walk does not know");
+        }
+        Ok(if lookup.finds_builtins() && builtin {
+            Found::Builtin(name, args)
+        } else {
+            Found::Program {
+                name,
+                args,
+                replaces,
+            }
+        })
+    }
+
+    /// Returns how a command ends that does not run, since a glob after `words` matches no file
+    /// under zsh.
+    ///
+    /// zsh names the command from its leading words, then globs, and opens its redirections
+    /// last. The error ends the process that globs, which is the child for a program, and the
+    /// shell itself for a builtin, a function or a glob in the name's place.
+    fn unmatched(&mut self, state: &State, words: Vec<Vec<Vec<Arg>>>) -> Ran {
+        let Some(argvs) = product(words) else {
+            return self.stop(state.clone(), "a command with too many possible readings");
+        };
+        let mut outcomes = Outcomes::default();
+        for argv in &argvs {
+            let found = (!argv.is_empty()).then(|| self.find(state, argv));
+            match found {
+                Some(Err(reason)) => outcomes.add(self.stop(state.clone(), reason).outcomes),
+                Some(Ok(Found::Program {
+                    replaces: false, ..
+                })) => outcomes.fail.push(state.clone()),
+                Some(Ok(_)) | None => {
+                    outcomes.add(Outcomes::ended(Truth::No, state.changes.clone()));
+                }
+            }
+        }
+        Ran {
+            outcomes,
+            stdout: Stream::Unknown,
+        }
     }
 
     /// Returns why the walk cannot follow how the shell looks `name` up under `lookup`, if it
@@ -2040,6 +2095,24 @@ fn open_facts(
         open.push((fact, truth.max(floor)));
     }
     open
+}
+
+/// What the shell runs for a command's words.
+enum Found<'words> {
+    /// A function, by its place among the walk's definitions.
+    Function(usize),
+    /// `command -v` or `-V` with these words, which only looks names up.
+    LookupOnly(&'words [Arg]),
+    /// Nothing, after a precommand modifier alone, which `replaces` where it is `exec`.
+    Nothing { replaces: bool },
+    /// A builtin and its arguments.
+    Builtin(&'words str, &'words [Arg]),
+    /// A program and its arguments, which `replaces` the shell after `exec`.
+    Program {
+        name: &'words str,
+        args: &'words [Arg],
+        replaces: bool,
+    },
 }
 
 /// What a precommand modifier leaves to run.

@@ -16,9 +16,10 @@ not allowed in eight days of one decision log held an unquoted `--include=*` (#3
   from one: no program but wrappers `programs` trusts, no code the walk cannot read, and no rule
   that denies, asks or cannot be settled. The rules on writes judge its redirections.
 - An idle reading takes no part in the answer while another reading is not idle.
-- After a command whose glob matches no file, zsh goes on where the command is a program, and ends
-  the shell where it is a builtin or a function. The walk goes on after either, so that every later
-  step counts.
+- zsh names a command from its leading words, then globs, and opens its redirections last. A glob
+  that matches no file ends the process that globs, with a failure: the child for a program, after
+  which the shell goes on, and the shell itself for a builtin, a function or a glob in the name's
+  place. The walk follows it, by the lookup that runs any other command.
 - Where every reading is idle, as for `X=1`, the call is left to the harness, as before.
 - `command -v` and `command -V` are a run of `command` that only reads, as `which` is, rather than
   a step of the shell's own.
@@ -32,8 +33,8 @@ not allowed in eight days of one decision log held an unquoted `--include=*` (#3
 
 - `grep -rn --include=*.rs foo src` is allowed where a rule allows bash's reading of it, whether or
   not a file matches the glob.
-- The rules on writes still judge `> out.txt` in `ls *.nomatch > out.txt`, in every reading, as
-  they do with the glob in quotes.
+- The rules on writes still judge `> out.txt` in `ls *.nomatch > out.txt`, in bash's reading, as
+  they do with the glob in quotes. zsh opens no file there.
 - `command -v jq && jq . x.json` needs an allow for `command` as well as for `jq`, which a rule on
   `read_only` gives.
 

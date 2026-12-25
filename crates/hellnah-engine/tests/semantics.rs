@@ -5636,7 +5636,7 @@ fn a_reading_that_runs_nothing_leaves_the_answer() -> Result<()> {
         then = "deny"
 
         [[rule]]
-        command = "echo"
+        command = ["echo", "exit"]
         then = "allow"
 
         [[rule]]
@@ -5670,9 +5670,22 @@ fn a_reading_that_runs_nothing_leaves_the_answer() -> Result<()> {
             ("command echo ready", Unknown),
             // A variable the lookup reads keeps it from an allow.
             ("PATH=/opt/tools command -v git", Defer),
-            // zsh goes on after the glob, and reads the unquoted `$f` as one name.
+            ("grep -rn --include=*.rs foo src > notes.txt", Allow),
+            ("echo *.nomatch > notes.txt", Allow),
+            // zsh goes on after a program's glob, and reads the unquoted `$f` as one name.
             ("f='notes.txt secret'; ls *.nomatch; cat $f", Ask),
+            ("f='notes.txt secret'; command ls *.nomatch; cat $f", Ask),
+            ("f='notes.txt secret'; env ls *.nomatch; cat $f", Ask),
+            ("f='notes.txt secret'; echo *.nomatch | cat; cat $f", Ask),
             ("ls *.nomatch || rm notes.txt", Deny),
+            // It ends the shell after a builtin's, a function's and `exec`'s.
+            ("f='notes.txt secret'; echo *.nomatch; cat $f", Allow),
+            (
+                "f='notes.txt secret'; g() { ls; }; g *.nomatch; cat $f",
+                Allow,
+            ),
+            ("f='notes.txt secret'; exec ls *.nomatch; cat $f", Allow),
+            ("(echo *.nomatch; exit 0) || cat 'notes.txt secret'", Ask),
             // Where every reading runs nothing, or only wrappers, nothing is allowed.
             ("X=1", Defer),
             ("env", Defer),
