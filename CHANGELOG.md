@@ -3,7 +3,6 @@
 ## Unreleased
 
 - **Breaking: a policy that negates `inside()` or `outside()` with `else` or `== false` does not load (#419).** Either missed a link that leads out of the workspace, as `!inside()` would; give what the `else` was for a rule of its own.
-- **Breaking: a policy that negates `inside()` or `outside()` with `else` or `== false` does not load (#419).** Either missed a link that leads out of the workspace, as `!inside()` would; write two rules, one with `inside()` and one with `outside()`.
 - **An allow no longer approves a Claude Code call that asks to leave the sandbox (#411).** With `dangerouslyDisableSandbox`, a Bash call the policy allows is left to Claude Code to decide; a deny or an ask holds.
 - **MCP tool rules apply to a tool whose name holds `__` (#414).** `mcp__gateway__tracker__search` is `mcp:gateway/tracker__search` where Claude Code reports the server; elsewhere a deny or an ask holds for every way the name splits, and no allow does.
 - **An assignment sees the ones before it in the same command (#406).** After `D=src F=$D/a.txt`, `$F` is `src/a.txt`, where it was read with the `$D` from before the command.
