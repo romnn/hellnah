@@ -73,6 +73,15 @@ static STASH_PUSH: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     [STASH_SAVE, &pathspec].concat()
 });
 
+/// The options of `git stash show`: the diff options, and those for the untracked files.
+static STASH_SHOW: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let own = [
+        both('u', "include-untracked", Takes::Nothing),
+        long("only-untracked", Takes::Nothing),
+    ];
+    [&own, DIFF_OPTIONS].concat()
+});
+
 /// Returns the options of a `git stash` subcommand other than `push`, `save`, `show` and
 /// `list`, from git 2.56; `branch`, `clear`, `create` and `import` take none.
 fn stash_options(subcommand: &str) -> &'static [Opt] {
@@ -100,9 +109,9 @@ fn stash(args: &[Arg]) -> Behavior {
         Some((Arg::Literal(word), _)) if word.starts_with('-') => {
             (args, STASH_PUSH.as_slice(), true)
         }
-        // `show` and `list` hand their words to diff and log, whose options the model does not
-        // read in full.
-        Some((Arg::Literal(word), _)) if word == "show" || word == "list" => return fallback(args),
+        // `list` and `show` hand their words to log and diff.
+        Some((Arg::Literal(word), rest)) if word == "list" => return inspect(rest, &LOG),
+        Some((Arg::Literal(word), rest)) if word == "show" => return inspect(rest, &STASH_SHOW),
         Some((Arg::Literal(word), rest)) => {
             return Behavior {
                 options: Reading::Known(vec![git_parse(rest, stash_options(word))]),
@@ -438,13 +447,20 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
             });
             value.filter(Arg::is_one_word)
         };
-        // These print something and end git, leaving the words after them unread.
-        let terminal = matches!(name, "-v" | "--version" | "-h" | "--help")
+        // These print something and end git, leaving the words after them unread. Help for a
+        // word may open a viewer, while the version only prints.
+        let prints = matches!(name, "-v" | "--version");
+        let terminal = prints
+            || matches!(name, "-h" | "--help")
             || (name == "--exec-path" && attached.is_none());
         if terminal {
             return Behavior {
                 options: Reading::Unknown,
-                ..Behavior::nothing()
+                ..if prints {
+                    Behavior::complete()
+                } else {
+                    Behavior::nothing()
+                }
             };
         }
         if !name.starts_with('-') {
@@ -656,6 +672,14 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "count-objects" => (inspect(rest, COUNT_OBJECTS), Vec::new()),
         "diff-tree" => (inspect(rest, &DIFF_TREE), Vec::new()),
         "range-diff" => (inspect(rest, &RANGE_DIFF), Vec::new()),
+        "merge-base" => (inspect(rest, MERGE_BASE), Vec::new()),
+        "rev-list" => (inspect(rest, &REV_LIST), Vec::new()),
+        "shortlog" => (inspect(rest, &SHORTLOG), Vec::new()),
+        "describe" => (inspect(rest, DESCRIBE), Vec::new()),
+        "blame" => (inspect(rest, BLAME), Vec::new()),
+        "ls-tree" => (inspect(rest, LS_TREE), Vec::new()),
+        "cat-file" => (inspect(rest, CAT_FILE), Vec::new()),
+        "for-each-ref" => (inspect(rest, FOR_EACH_REF), Vec::new()),
         "symbolic-ref" => (symbolic_ref(rest), Vec::new()),
         "reflog" => (reflog(rest), Vec::new()),
         "remote" => (remote(rest), Vec::new()),
@@ -676,7 +700,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "stash" => (stash(rest), Vec::new()),
         "branch" => branch(rest),
         "commit" => (commit(rest), Vec::new()),
-        "tag" => (read_with(rest, TAG), Vec::new()),
+        "tag" => (tag(rest), Vec::new()),
         "rebase" => (read_naming_programs(rest, REBASE, false), Vec::new()),
         "merge" => (read_naming_programs(rest, MERGE, true), Vec::new()),
         "cherry-pick" => (
@@ -693,10 +717,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "submodule" => (submodule(rest), Vec::new()),
         "pull" => (pull(rest), Vec::new()),
         "archive" => (unread_unless_given(rest, &["--exec"]), Vec::new()),
-        "grep" => (
-            unread_unless_given(rest, &["-O", "--open-files-in-pager"]),
-            Vec::new(),
-        ),
+        "grep" => (grep(rest), Vec::new()),
         "ls-remote" => (
             unread_unless_given(rest, &["--upload-pack", "--exec"]),
             Vec::new(),
@@ -799,7 +820,8 @@ fn fetch(args: &[Arg]) -> Behavior {
 
 /// `git push`, which changes the remote-tracking refs of what it pushes, and sets an upstream
 /// with `--set-upstream`, or with `push.autoSetupRemote` where it names no refspec. One that
-/// names its refspecs, sets no upstream and deletes nothing only adds and moves refs.
+/// names its refspecs, sets no upstream and deletes nothing only adds and moves refs, and a dry
+/// run changes nothing.
 fn push(args: &[Arg]) -> Behavior {
     let behavior = read_with(args, PUSH);
     // One that deletes removes the remote-tracking refs of what it deletes too.
@@ -813,17 +835,23 @@ fn push(args: &[Arg]) -> Behavior {
                     .is_none_or(|text| text.trim_start_matches('+').starts_with(':'))
             })
     };
-    let tracking = match &behavior.options {
-        Reading::Known(readings) => readings.iter().all(|parsed| {
-            !parsed.uncertain()
-                && !parsed.has("set-upstream")
-                && parsed.operands().len() > 1
-                && !deletes(parsed)
-        }),
-        _ => false,
+    let change = |parsed: &Parsed| {
+        if parsed.uncertain() {
+            None
+        } else if parsed.has("dry-run") {
+            Some(RepositoryChange::Nothing)
+        } else {
+            let tracks =
+                !parsed.has("set-upstream") && parsed.operands().len() > 1 && !deletes(parsed);
+            tracks.then_some(RepositoryChange::Tracking)
+        }
+    };
+    let repository_change = match &behavior.options {
+        Reading::Known(readings) => readings.first().and_then(change),
+        _ => None,
     };
     Behavior {
-        repository_change: tracking.then_some(RepositoryChange::Tracking),
+        repository_change,
         ..behavior
     }
 }
@@ -2057,7 +2085,10 @@ fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
             .values(name)
             .iter()
             .any(|format| format.literal().is_none_or(verifies_signatures))
-    });
+    }) || parsed
+        .values("sort")
+        .iter()
+        .any(|key| key.literal().is_none_or(|key| key.contains("signature")));
     if parsed.uncertain() {
         return read_with(args, options);
     }
@@ -2084,10 +2115,12 @@ fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
 ///
 /// git reads a value that starts with `format:` or `tformat:`, or that holds a `%`, as a format
 /// string, which verifies signatures only for a `%G` placeholder, with or without a `+`, `-` or
-/// space between, and so does `%%G`, which git does not always read as a literal `%`. Any other
-/// value is a built-in format, which verifies none, or one the configuration names, which may.
+/// space between, and so does `%%G`, which git does not always read as a literal `%`. In a format
+/// for refs the field is `%(signature)`. Any other value is empty or a built-in format, which
+/// verifies none, or one the configuration names, which may.
 fn verifies_signatures(format: &str) -> bool {
     const FORMATS: &[&str] = &[
+        "",
         "oneline",
         "short",
         "medium",
@@ -2103,9 +2136,10 @@ fn verifies_signatures(format: &str) -> bool {
         .or_else(|| format.contains('%').then_some(format));
     match string {
         Some(string) => string.split('%').skip(1).any(|placeholder| {
-            placeholder
-                .trim_start_matches(['+', '-', ' '])
-                .starts_with('G')
+            let placeholder = placeholder.trim_start_matches(['+', '-', ' ']);
+            ["G", "(signature", "(*signature"]
+                .iter()
+                .any(|field| placeholder.starts_with(field))
         }),
         None => !FORMATS.contains(&format),
     }
@@ -2223,6 +2257,8 @@ const DIFF_OPTIONS: &[Opt] = &[
     long("dst-prefix", Takes::Value),
     long("ignore-submodules", Takes::Optional),
     long("submodule", Takes::Optional),
+    long("no-ext-diff", Takes::Nothing),
+    long("no-textconv", Takes::Nothing),
     long("output", Takes::Value),
 ];
 
@@ -2503,6 +2539,262 @@ const SYMBOLIC_REF: &[Opt] = &[
     long("short", Takes::Nothing),
     long("recurse", Takes::Nothing),
 ];
+
+/// The options of `git merge-base`.
+const MERGE_BASE: &[Opt] = &[
+    both('a', "all", Takes::Nothing),
+    long("octopus", Takes::Nothing),
+    long("independent", Takes::Nothing),
+    long("is-ancestor", Takes::Nothing),
+    long("fork-point", Takes::Nothing),
+];
+
+/// The options of `git rev-list`: those of `git log`, and those that count and print commits.
+static REV_LIST: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let own = [
+        long("count", Takes::Nothing),
+        long("objects", Takes::Nothing),
+        long("no-walk", Takes::Optional),
+        long("not", Takes::Nothing),
+        long("stdin", Takes::Nothing),
+        long("header", Takes::Nothing),
+        long("no-commit-header", Takes::Nothing),
+        long("timestamp", Takes::Nothing),
+        long("disk-usage", Takes::Optional),
+        long("min-parents", Takes::Value),
+        long("max-parents", Takes::Value),
+        long("exclude", Takes::Value),
+    ];
+    [LOG.as_slice(), &own].concat()
+});
+
+/// The options of `git shortlog`, whose own letters come before those of `git log`.
+static SHORTLOG: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let own = [
+        both('n', "numbered", Takes::Nothing),
+        both('s', "summary", Takes::Nothing),
+        both('e', "email", Takes::Nothing),
+        both('c', "committer", Takes::Nothing),
+        short('w', Takes::Optional),
+        long("group", Takes::Value),
+    ];
+    [&own, LOG.as_slice()].concat()
+});
+
+/// The options of `git describe`.
+const DESCRIBE: &[Opt] = &[
+    long("contains", Takes::Nothing),
+    long("debug", Takes::Nothing),
+    long("all", Takes::Nothing),
+    long("tags", Takes::Nothing),
+    long("long", Takes::Nothing),
+    long("first-parent", Takes::Nothing),
+    long("exact-match", Takes::Nothing),
+    long("always", Takes::Nothing),
+    long("abbrev", Takes::Optional),
+    long("candidates", Takes::Value),
+    long("match", Takes::Value),
+    long("exclude", Takes::Value),
+    long("dirty", Takes::Optional),
+    long("broken", Takes::Optional),
+];
+
+/// The options of `git blame`, without those that name a file to read, such as `--contents`.
+const BLAME: &[Opt] = &[
+    both('b', "blank-boundary", Takes::Nothing),
+    long("root", Takes::Nothing),
+    long("show-stats", Takes::Nothing),
+    long("progress", Takes::Nothing),
+    long("incremental", Takes::Nothing),
+    both('f', "show-name", Takes::Nothing),
+    both('n', "show-number", Takes::Nothing),
+    both('e', "show-email", Takes::Nothing),
+    both('p', "porcelain", Takes::Nothing),
+    long("line-porcelain", Takes::Nothing),
+    short('c', Takes::Nothing),
+    short('t', Takes::Nothing),
+    short('l', Takes::Nothing),
+    short('s', Takes::Nothing),
+    short('w', Takes::Nothing),
+    short('C', Takes::Optional),
+    short('M', Takes::Optional),
+    short('L', Takes::Value),
+    long("ignore-rev", Takes::Value),
+    long("abbrev", Takes::Optional),
+    long("date", Takes::Value),
+    long("since", Takes::Value),
+    long("first-parent", Takes::Nothing),
+    long("reverse", Takes::Nothing),
+];
+
+/// The options of `git ls-tree`.
+const LS_TREE: &[Opt] = &[
+    short('d', Takes::Nothing),
+    short('r', Takes::Nothing),
+    short('t', Takes::Nothing),
+    short('z', Takes::Nothing),
+    both('l', "long", Takes::Nothing),
+    long("name-only", Takes::Nothing),
+    long("name-status", Takes::Nothing),
+    long("object-only", Takes::Nothing),
+    long("full-name", Takes::Nothing),
+    long("full-tree", Takes::Nothing),
+    long("format", Takes::Value),
+    long("abbrev", Takes::Optional),
+];
+
+/// The options of `git cat-file`, without `--textconv` and `--filters`, which run what the
+/// configuration names for a path.
+const CAT_FILE: &[Opt] = &[
+    short('e', Takes::Nothing),
+    short('p', Takes::Nothing),
+    short('t', Takes::Nothing),
+    short('s', Takes::Nothing),
+    long("batch", Takes::Optional),
+    long("batch-check", Takes::Optional),
+    long("batch-command", Takes::Optional),
+    long("batch-all-objects", Takes::Nothing),
+    long("buffer", Takes::Nothing),
+    long("follow-symlinks", Takes::Nothing),
+    long("unordered", Takes::Nothing),
+    long("use-mailmap", Takes::Nothing),
+];
+
+/// The options of `git for-each-ref`.
+const FOR_EACH_REF: &[Opt] = &[
+    long("count", Takes::Value),
+    long("format", Takes::Value),
+    long("sort", Takes::Value),
+    long("points-at", Takes::Value),
+    long("merged", Takes::Value),
+    long("no-merged", Takes::Value),
+    long("contains", Takes::Value),
+    long("no-contains", Takes::Value),
+    long("exclude", Takes::Value),
+    long("color", Takes::Optional),
+    long("ignore-case", Takes::Nothing),
+    long("omit-empty", Takes::Nothing),
+    long("include-root-refs", Takes::Nothing),
+    long("stdin", Takes::Nothing),
+];
+
+/// The options of `git grep`, without `-O`, which opens a pager, `--textconv`, and `-f`, which
+/// reads patterns from a file, and without those that combine patterns.
+static GREP: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    let own = [
+        short('e', Takes::Value),
+        both('A', "after-context", Takes::Value),
+        both('B', "before-context", Takes::Value),
+        both('C', "context", Takes::Value),
+        both('m', "max-count", Takes::Value),
+        long("max-depth", Takes::Value),
+        long("threads", Takes::Value),
+        long("color", Takes::Optional),
+        both('v', "invert-match", Takes::Nothing),
+        both('i', "ignore-case", Takes::Nothing),
+        both('w', "word-regexp", Takes::Nothing),
+        both('a', "text", Takes::Nothing),
+        short('I', Takes::Nothing),
+        both('r', "recursive", Takes::Nothing),
+        both('E', "extended-regexp", Takes::Nothing),
+        both('G', "basic-regexp", Takes::Nothing),
+        both('F', "fixed-strings", Takes::Nothing),
+        both('P', "perl-regexp", Takes::Nothing),
+        both('n', "line-number", Takes::Nothing),
+        long("column", Takes::Nothing),
+        short('h', Takes::Nothing),
+        short('H', Takes::Nothing),
+        long("full-name", Takes::Nothing),
+        both('l', "files-with-matches", Takes::Nothing).alias("name-only"),
+        both('L', "files-without-match", Takes::Nothing),
+        both('z', "null", Takes::Nothing),
+        both('o', "only-matching", Takes::Nothing),
+        both('c', "count", Takes::Nothing),
+        long("break", Takes::Nothing),
+        long("heading", Takes::Nothing),
+        both('p', "show-function", Takes::Nothing),
+        both('W', "function-context", Takes::Nothing),
+        QUIET,
+        long("all-match", Takes::Nothing),
+        long("cached", Takes::Nothing),
+        long("untracked", Takes::Nothing),
+        long("exclude-standard", Takes::Nothing),
+        long("recurse-submodules", Takes::Nothing),
+    ];
+    let counts = ('0'..='9').map(|digit| short(digit, Takes::Nothing));
+    own.into_iter().chain(counts).collect()
+});
+
+/// `git grep`, which reads tracked files below the paths it names, or below its working
+/// directory, and runs a pager only with `-O`.
+fn grep(args: &[Arg]) -> Behavior {
+    let parsed = git_parse(args, &GREP);
+    let words = parsed.operands();
+    let groups = words
+        .iter()
+        .any(|word| matches!(word.literal(), Some("(" | ")")));
+    if parsed.uncertain() || groups {
+        return unread_unless_given(args, &["-O", "--open-files-in-pager"]);
+    }
+    // The first operand is the pattern, unless `-e` gives one.
+    let has_pattern = !parsed.values("e").is_empty();
+    let mut paths: Vec<Arg> = words
+        .into_iter()
+        .skip(usize::from(!has_pattern))
+        .map(|word| match pathspec(word) {
+            // A pattern matches files below the working directory, unless it climbs out of it.
+            Arg::Unknown { .. }
+                if word
+                    .literal()
+                    .is_some_and(|text| !text.starts_with(':') && !text.contains("..")) =>
+            {
+                literal(".")
+            }
+            path => path,
+        })
+        .collect();
+    if paths.is_empty() {
+        paths.push(literal("."));
+    }
+    Behavior {
+        options: Reading::Known(vec![parsed]),
+        ..Behavior::complete().on_each(EffectKind::Read, &paths, Recursion::Skipping)
+    }
+}
+
+/// `git tag`, which only reads where it lists tags: with `-l`, `-n`, a filter or no operand, and
+/// without an option of its other forms, which delete, verify or make one.
+fn tag(args: &[Arg]) -> Behavior {
+    let parsed = git_parse(args, TAG);
+    let gives = |names: &[&str]| names.iter().any(|name| parsed.has(name));
+    let lists = parsed.operands().is_empty()
+        || gives(&[
+            "list",
+            "n",
+            "contains",
+            "no-contains",
+            "merged",
+            "no-merged",
+            "points-at",
+        ]);
+    let acts = gives(&[
+        "delete",
+        "verify",
+        "annotate",
+        "message",
+        "file",
+        "trailer",
+        "edit",
+        "sign",
+        "local-user",
+        "force",
+    ]);
+    if lists && !acts {
+        inspect(args, TAG)
+    } else {
+        read_with(args, TAG)
+    }
+}
 
 /// The options of `git commit`, from git 2.56, its hidden ones included.
 const COMMIT: &[Opt] = &[

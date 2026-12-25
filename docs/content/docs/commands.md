@@ -485,17 +485,20 @@ with `access = ["unknown"]` covers.
   allowed wherever `ls` is and `programs` holds `timeout`, while the access rules judge its own
   output and lock files;
 - git: `log`, `show`, `diff`, `status`, `rev-parse`, `ls-files`, `check-ignore`, `check-attr`,
-  `show-ref`, `cherry`, `count-objects`, `diff-tree` and `range-diff` with the options that shape
-  what they print, `worktree list`, `symbolic-ref NAME`, `reflog` with `show`, `list`, `exists` or
-  the options of `log`, `branch` when it lists, `remote` alone or with `-v`, `remote get-url`,
+  `show-ref`, `cherry`, `count-objects`, `diff-tree`, `range-diff`, `merge-base`, `rev-list`,
+  `shortlog`, `describe`, `blame`, `ls-tree`, `cat-file`, `for-each-ref` and `grep` with the options
+  that shape what they print, `worktree list`, `stash list`, `stash show`, `symbolic-ref NAME`,
+  `reflog` with `show`, `list`, `exists` or the options of `log`, `branch` and `tag` when they list,
+  `--version`, `remote` alone or with `-v`, `remote get-url`,
   `remote show` with `-n` or without a name, and the `config` reads. `--output`, `--ext-diff`,
-  `--textconv`, `--show-signature`, a format with a `%G` placeholder or a name the configuration
-  defines, `branch --format`, a `branch --sort` key other than a name, date or object id, and
+  `--textconv`, `--show-signature`, `grep -O`, a format with a `%G` or `%(signature)` placeholder or
+  a name the configuration defines, `branch --format`, a `branch --sort` key other than a name, date or object id, and
   `git -p` leave it unknown, and so does `-c`, which makes the call opaque, unless it only sets an
   identity such as `user.name` or `user.email`. A partial
   clone's lazy fetch is trusted as bookkeeping;
 - gh: `pr view`, `pr list`, `pr status`, `pr checks`, `pr diff`, `issue view`, `issue list`,
-  `run view`, `run list` and `repo view`, without `--web`, and `gh api` with a request it proves
+  `run view`, `run list`, `run watch`, `repo view`, `repo list`, `release view`, `release list`,
+  `label list`, `workflow list`, `search issues` and `search prs`, without `--web`, and `gh api` with a request it proves
   only reads, without `--cache`, also where only the start of a quoted endpoint is known, as in
   `gh api "repos/o/r/actions/jobs/$job/logs"`. A merge, a new pull request or issue, a comment,
   an edit, a workflow run and an `api` request that is no plain GET are `no`;
