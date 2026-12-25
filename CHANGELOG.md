@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`rg` is read as usual where the user's environment names a ripgrep config (#418).** With `RIPGREP_CONFIG_PATH` exported, a search of a secret asks again and `read_only` covers a plain one; a config the command names itself still keeps the call from being allowed.
 - **A function and `bash -c` code know the words they are given (#412).** `clean() { rm -rf "$1"; }; clean ~` and `bash -c 'rm -rf "$1"' _ ~` get the answer of `rm -rf ~`, and `$@`, `set --` and `shift` are followed.
 - **An allow never covers a command git, perf or another program is told to run (#417).** `git submodule foreach`, `git bisect run` and `perf record` get the rules of the command they run, and an option that names a program, such as `git fetch --upload-pack` or `sort --compress-program`, leaves the call to the harness.
 - **A push keeps its facts after a program hellnah cannot read in full (#404).** `git push` after `node --test`, `python3 -W ignore x.py`, `mise exec -- cargo test` or `kubectl apply -f x.yaml` is decided as after `cargo test`, and a rule on `./tool` holds for `FOO=1 nice ./tool`.

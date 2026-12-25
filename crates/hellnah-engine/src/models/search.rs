@@ -3,8 +3,6 @@
 //! An argv either model cannot read gets the fallback's unknown effects, each of which may reach
 //! the tree below its path, since both programs can walk a tree.
 
-use std::collections::BTreeSet;
-
 use super::files::{HELP, gnu, informational};
 use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, Invocation, fallback_tree, literal, unread_unless_given};
@@ -14,7 +12,7 @@ use crate::execution::{Arg, EffectKind, Recursion, Stream};
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
     match invocation.name {
         "grep" => Some(grep(invocation)),
-        "rg" => Some(rg(invocation.args, invocation.exported)),
+        "rg" => Some(rg(invocation.args)),
         _ => None,
     }
 }
@@ -244,11 +242,11 @@ const RG_OPTIONS: &[Opt] = &[
 /// `--pre` runs its command on every file searched.
 /// The last of `--files`, `--type-list` and the options that pick a kind of search, such as
 /// `--count`, sets rg's mode, so with both it may search.
-/// A configuration file that `RIPGREP_CONFIG_PATH` names can add any option, so it makes the
-/// run opaque, while `--pre-glob`, `--search-zip` and every option the model does not list
-/// make its effects unknown, and the run opaque beside `--pre` or `--hostname-bin`, which name a
-/// program.
-fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
+/// `--pre-glob`, `--search-zip` and every option the model does not list make its effects
+/// unknown, and the run opaque beside `--pre` or `--hostname-bin`, which name a program.
+/// The configuration file the user's own `RIPGREP_CONFIG_PATH` names is taken as given (ADR 20,
+/// X6).
+fn rg(args: &[Arg]) -> Behavior {
     const SEARCHES: &[&str] = &[
         "count",
         "count-matches",
@@ -269,9 +267,6 @@ fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
         return super::asks_for_help(args);
     }
     let searches = search || (!listing && !types);
-    if exported.contains("RIPGREP_CONFIG_PATH") && !parsed.has("no-config") {
-        return super::opaque(args, "rg reads options from RIPGREP_CONFIG_PATH");
-    }
     // The first operand is the pattern, unless `-e`, `-f` or `--files` stands for it.
     let has_pattern =
         listing || !parsed.values("regexp").is_empty() || !parsed.values("file").is_empty();
