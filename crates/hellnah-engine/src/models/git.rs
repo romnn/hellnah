@@ -513,6 +513,11 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     let subcommand = Subcommand::Known(vec![command.clone()]);
     let (mut behavior, facts) = run_subcommand(&command, rest);
     behavior.published = message_field(&command, &behavior.options, &globals, stdin);
+    let words: Option<Vec<&str>> = rest.iter().map(Arg::literal).collect();
+    behavior.prints_branch = matches!(
+        (command.as_str(), words.as_deref()),
+        ("branch", Some(["--show-current"])) | ("rev-parse", Some(["--abbrev-ref", "HEAD"]))
+    );
     behavior.leading = Leading {
         options: Parsed {
             items: globals,

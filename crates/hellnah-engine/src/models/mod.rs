@@ -66,6 +66,8 @@ pub(crate) struct Behavior {
     /// Whether the program only wraps its children, like `timeout`.
     pub(crate) transparent: bool,
     pub(crate) stdout: Stream,
+    /// Whether it prints the branch `HEAD` names and nothing else, which the walk looks up.
+    pub(crate) prints_branch: bool,
     /// The symlinks it makes, which later commands resolve through.
     pub(crate) links: Vec<Link>,
     /// How the model read the options in the argv.
@@ -149,6 +151,7 @@ impl Behavior {
             children: Vec::new(),
             transparent: false,
             stdout: Stream::Unknown,
+            prints_branch: false,
             links: Vec::new(),
             options: Reading::Raw,
             leading: Leading {
