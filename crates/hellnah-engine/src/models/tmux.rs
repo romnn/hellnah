@@ -19,7 +19,9 @@
 //! stdin.
 
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, parse, short};
-use super::{Behavior, Child, ChildCwd, Leading, Shell, Spawn, code, fallback, literal};
+use super::{
+    Behavior, Child, ChildCwd, Environment, Leading, Shell, Spawn, code, fallback, literal,
+};
 use crate::execution::{Arg, Stream, Subcommand};
 use crate::request::Dialect;
 
@@ -540,9 +542,7 @@ pub(super) fn behavior(args: &[Arg]) -> Behavior {
         .any(|word| word.literal().is_none_or(runs_formats));
     let partial = matches!(behavior.subcommand, Subcommand::Partial(_));
     if partial || delegates || unread || formats || parsed.has("C") || parsed.has("f") {
-        behavior.children.push(Child::Opaque(
-            "tmux runs commands the call does not spell out",
-        ));
+        return behavior.running_words(args, "tmux runs commands the call does not spell out");
     }
     behavior
 }
@@ -698,7 +698,8 @@ fn launched(launch: &Launch, args: &[Arg]) -> Option<Vec<Child>> {
     let spawn = Spawn {
         cwd,
         own_path: true,
-        environment_unknown: true,
+        environment: Environment::Unknown,
+        ..Spawn::INHERIT
     };
     // tmux's `default-shell` is `$SHELL` unless its configuration says otherwise.
     let shell = if launch.user_shell {

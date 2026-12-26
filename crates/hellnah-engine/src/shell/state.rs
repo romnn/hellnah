@@ -141,6 +141,8 @@ pub(crate) struct State {
     /// Whether code the engine could not analyze ran in this shell, so any variable not in
     /// `vars` may hold anything.
     clobbered: bool,
+    /// Whether every variable `vars` does not hold is unknown, rather than the one the harness reports.
+    others_unknown: bool,
     /// Variables the walk exported, which every program it starts receives.
     exported: BTreeSet<String>,
     /// Variables `unset` removed, which lose the export they had until exported again.
@@ -172,6 +174,7 @@ impl State {
             cwd,
             vars: BTreeMap::new(),
             clobbered: false,
+            others_unknown: false,
             exported: BTreeSet::new(),
             unexported: BTreeSet::new(),
             made_input: false,
@@ -184,14 +187,66 @@ impl State {
         }
     }
 
-    /// Returns the value assigned in this shell, `None` when the variable comes from the
-    /// environment the shell started with, and `Unknown` after unanalyzable code ran.
+    /// Returns the state of a process this shell starts in `cwd`: it gets the variables the shell
+    /// exports, those in `exported` among them, and the filesystem changes made so far, but no
+    /// function or alias.
+    pub(crate) fn child(&self, cwd: Cwd, exported: &BTreeSet<String>) -> Self {
+        let mut child = Self {
+            others_unknown: self.others_unknown,
+            exported: self.exported.clone(),
+            unexported: self.unexported.clone(),
+            made_input: self.made_input,
+            ..Self::process(cwd, self.changes.clone())
+        };
+        for (name, value) in &self.vars {
+            if self.unexported.contains(name) {
+                child.set_var(name, Value::Unset);
+            } else if self.exported.contains(name) || exported.contains(name) {
+                child.set_var(name, value.clone());
+            }
+        }
+        child
+    }
+
+    /// Records that whatever starts this process sets a variable of its environment, or removes
+    /// it where the value is unset.
+    pub(crate) fn receives(&mut self, name: &str, value: Value) {
+        if value == Value::Unset {
+            self.unset(name);
+        } else {
+            self.set_var(name, value);
+            self.export(name);
+        }
+    }
+
+    /// Returns the value assigned in this shell or given to it, `None` when it is the one the
+    /// harness reports, and `Unknown` after unanalyzable code ran.
     pub(crate) fn assigned(&self, name: &str) -> Option<Value> {
         match self.vars.get(name) {
             Some(value) => Some(value.clone()),
-            None if self.clobbered => Some(Value::Unknown),
-            None => None,
+            None => self.others_unknown.then_some(Value::Unknown),
         }
+    }
+
+    /// Returns whether a variable the shell sets itself, as `PWD`, still holds what it set.
+    pub(crate) fn keeps_own(&self, name: &str) -> bool {
+        !self.clobbered && !self.vars.contains_key(name)
+    }
+
+    /// Makes `name` a variable a new shell sets itself, whatever it was given.
+    pub(crate) fn resets(&mut self, name: &str) {
+        self.vars.remove(name);
+        self.exported.remove(name);
+        self.unexported.remove(name);
+    }
+
+    /// Replaces the environment this process gets with one the walk does not know.
+    pub(crate) fn starts_unknown(&mut self) {
+        self.vars.clear();
+        self.exported.clear();
+        self.unexported.clear();
+        self.set_var("PWD", Value::Unknown);
+        self.others_unknown = true;
     }
 
     pub(crate) fn set_var(&mut self, name: &str, value: Value) {
@@ -207,6 +262,7 @@ impl State {
     pub(crate) fn clobber_vars(&mut self) {
         self.vars.clear();
         self.clobbered = true;
+        self.others_unknown = true;
     }
 
     /// Returns whether code the walk could not analyze ran in this shell, after which any
@@ -260,7 +316,7 @@ impl State {
         plain: &PlainVariables,
     ) -> bool {
         let inherited = |name: &&String| exported.contains(*name) || may_be_special(name);
-        self.clobbered
+        self.others_unknown
             || self
                 .exported
                 .iter()
@@ -273,7 +329,7 @@ impl State {
 
     /// Returns whether programs this shell starts may get text the command makes, which they
     /// may run as code: through a descriptor above 2 or the environment, as a value the walk
-    /// cannot read in a variable this shell exports, or after code it could not analyze ran.
+    /// cannot read in a variable this shell exports.
     /// A variable the policy calls plain carries no code, whatever its value.
     pub(crate) fn passes_made_text(
         &self,
@@ -284,8 +340,8 @@ impl State {
             (self.exported.contains(name) || exported.contains(name))
                 && !self.unexported.contains(name)
         };
-        self.clobbered
-            || self.made_input
+        self.made_input
+            || self.others_unknown
             || self.vars.iter().any(|(name, value)| {
                 exports(name)
                     && matches!(value, Value::Unknown | Value::Integer)
@@ -335,6 +391,7 @@ impl State {
                 }
             }
             joined.clobbered |= state.clobbered;
+            joined.others_unknown |= state.others_unknown;
             joined.exported.extend(state.exported.iter().cloned());
             functions_differ |= joined.functions != state.functions;
             joined.changes.merge(&state.changes);

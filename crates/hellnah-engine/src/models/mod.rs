@@ -202,7 +202,7 @@ impl Behavior {
             .iter()
             .fold(self.reads_alone(), |read_only, child| {
                 read_only.and(match child {
-                    Child::Opaque(_) | Child::Interpreted(_) => Truth::Unknown,
+                    Child::Opaque(_) => Truth::Unknown,
                     Child::Command { .. } | Child::Code { .. } => Truth::No,
                 })
             })
@@ -246,6 +246,21 @@ impl Behavior {
                 operation: Operation::Any,
             });
         }
+        self
+    }
+
+    /// Adds an opaque child that may run what the call's words hold: any change to a repository
+    /// where one names git or gh.
+    pub(crate) fn running_words(mut self, args: &[Arg], reason: &'static str) -> Self {
+        let names_git = args
+            .iter()
+            .filter_map(Arg::literal)
+            .flat_map(str::split_whitespace)
+            .any(|word| matches!(word.rsplit('/').next(), Some("git" | "gh")));
+        if names_git {
+            self.repository_change = Some(RepositoryChange::Any);
+        }
+        self.children.push(Child::Opaque(reason));
         self
     }
 
@@ -347,12 +362,9 @@ pub(crate) enum Child {
         /// Whether the shell starts with errexit on, as `-e` turns it on.
         errexit: bool,
     },
-    /// Code the engine cannot analyze.
+    /// Code the engine cannot analyze, which runs in a process of its own. The model gives what
+    /// the program's words name as effects, and anything else it changes is its own (ADR 35).
     Opaque(&'static str),
-    /// Code written out in the command, in a language the engine does not read, which an
-    /// interpreter runs in its own process: as opaque, but it changes only what the program's
-    /// words name, as a script it runs from a file does (ADR 20, X1).
-    Interpreted(&'static str),
 }
 
 impl Child {
@@ -373,9 +385,10 @@ pub(crate) struct Spawn {
     /// Whether the child looks programs up in a `PATH` the walk does not know, such as one of
     /// the program's own or a server's.
     pub(crate) own_path: bool,
-    /// Whether the child gets an environment the walk does not know, such as a server's, in
-    /// which every variable may hold anything.
-    pub(crate) environment_unknown: bool,
+    /// The environment the child starts from, before what the program sets and removes.
+    pub(crate) environment: Environment,
+    /// The variables the program sets for the child, or removes where there is no value.
+    pub(crate) assigned: Vec<(String, Option<String>)>,
 }
 
 impl Spawn {
@@ -383,8 +396,26 @@ impl Spawn {
     pub(crate) const INHERIT: Self = Self {
         cwd: ChildCwd::Inherit,
         own_path: false,
-        environment_unknown: false,
+        environment: Environment::Inherited,
+        assigned: Vec::new(),
     };
+
+    /// Returns whether the child starts with an environment other than the program's own.
+    pub(crate) fn changes_environment(&self) -> bool {
+        self.environment != Environment::Inherited || !self.assigned.is_empty()
+    }
+}
+
+/// The environment a child starts from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Environment {
+    /// The program's own.
+    Inherited,
+    /// The program's own, changed in ways the walk does not follow, as sudo's and mise's
+    /// configuration and `env -i` do: it is read as inherited, and nothing allows the call.
+    Configured,
+    /// One the walk does not know, such as a server's, in which every variable may hold anything.
+    Unknown,
 }
 
 /// The shell that runs a child's code.
@@ -436,12 +467,14 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     // command makes while it runs, when it gets any.
     let opaque = behavior.unread
         || behavior.children.iter().any(|child| match child {
-            Child::Opaque(_) | Child::Interpreted(_) => true,
+            Child::Opaque(_) => true,
             Child::Code { code, spawn, .. } => {
-                spawn.own_path || !matches!(code, Stream::Literal(_))
+                spawn.own_path || spawn.changes_environment() || !matches!(code, Stream::Literal(_))
             }
             Child::Command { argv, spawn, .. } => {
-                spawn.own_path || argv.first().is_none_or(|word| word.literal().is_none())
+                spawn.own_path
+                    || spawn.changes_environment()
+                    || argv.first().is_none_or(|word| word.literal().is_none())
             }
         });
     let reports = behavior.facts.iter().any(|&(fact, _)| fact == DYNAMIC_CODE);
@@ -680,6 +713,12 @@ pub(crate) fn fallback(args: &[Arg]) -> Behavior {
         }
     }
     behavior
+}
+
+/// A call whose model does not read what it runs: opaque, with the [`fallback`]'s effects on the
+/// paths its words may name.
+pub(crate) fn opaque(args: &[Arg], reason: &'static str) -> Behavior {
+    fallback(args).running_words(args, reason)
 }
 
 /// What a program that can walk the tree below its operands does with an argv its model

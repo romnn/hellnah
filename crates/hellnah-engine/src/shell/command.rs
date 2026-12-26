@@ -17,8 +17,8 @@ use crate::models::git::{checkout_repository, github_url, switches};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::models::{
-    self, Child, ChildCwd, Cloned, EffectSpec, Invocation, Link, RepositoryChange, Revision, Shell,
-    Spawn, fallback, literal,
+    self, Child, ChildCwd, Cloned, EffectSpec, Environment, Invocation, Link, RepositoryChange,
+    Revision, Shell, Spawn, fallback, literal,
 };
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
@@ -59,6 +59,10 @@ impl Redirected {
         }
     }
 }
+
+/// Why a program that starts with another environment than the shell's keeps a call from an allow.
+const ENVIRONMENT: &str =
+    "the command sets environment variables, which can change what a program runs";
 
 /// Returns whether a name is one of POSIX's special builtins.
 fn is_special_builtin(name: &str) -> bool {
@@ -620,19 +624,20 @@ impl Walker<'_, '_> {
 
     /// Returns the value of a variable in `state`.
     pub(super) fn var(&self, state: &State, name: &str) -> Value {
-        if let Some(value) = state.assigned(name) {
-            return value;
-        }
         match name {
-            "PWD" => state.cwd.logical.exact().map_or(Value::Unknown, |cwd| {
-                Value::Literal(cwd.as_str().to_owned())
-            }),
-            "IFS" => Value::Literal(" \t\n".to_owned()),
-            _ => match self.context.environment.get(name) {
-                Some(Some(value)) => Value::Literal(value.clone()),
-                Some(None) => Value::Unset,
-                None => Value::Unknown,
-            },
+            "PWD" if state.keeps_own(name) => {
+                state.cwd.logical.exact().map_or(Value::Unknown, |cwd| {
+                    Value::Literal(cwd.as_str().to_owned())
+                })
+            }
+            "IFS" if state.keeps_own(name) => Value::Literal(" \t\n".to_owned()),
+            _ => state
+                .assigned(name)
+                .unwrap_or_else(|| match self.context.environment.get(name) {
+                    Some(Some(value)) => Value::Literal(value.clone()),
+                    Some(None) => Value::Unset,
+                    None => Value::Unknown,
+                }),
         }
     }
 
@@ -983,7 +988,7 @@ impl Walker<'_, '_> {
         let mut facts = behavior.facts.clone();
         let mut identity = self.identity(&state, word, builtin, &mut specs);
         let shell_reads_one = assigned.iter().any(|(name, _)| shell_reads(name));
-        if !unplain.is_empty() && !shell_reads_one {
+        if !unplain.is_empty() {
             // A variable may change what the program does, even which code it loads, so only
             // what the argv proves still holds, and a value may name a file it uses.
             let produced = unplain.iter().any(|(_, value)| *value == Value::Unknown);
@@ -994,9 +999,8 @@ impl Walker<'_, '_> {
         // A model describes the program it is named after, which only a trusted file is, so
         // another file may run as code the text the command makes.
         let vouched = self.trusted(&identity);
-        if (!vouched && models::gets_made_text(args, stdin))
-            || (!builtin && self.passes_made_text(&state))
-        {
+        let gets_made_text = models::gets_made_text(args, stdin);
+        if (!vouched && gets_made_text) || (!builtin && self.passes_made_text(&state)) {
             may_run_made_text(&mut facts);
         }
         // A variable set for the program alone may change what it does.
@@ -1068,17 +1072,15 @@ impl Walker<'_, '_> {
         for (path, target) in links {
             state.changes.link(path, target);
         }
-        // A variable set for a program also reaches the programs it starts, which the walk
-        // reads without it.
+        // A variable set for a program also reaches the programs it starts.
         let reaches_children = !unplain.is_empty() && !behavior.children.is_empty();
         // A builtin runs in the shell, which no environment variable redirects.
         if !builtin && (shell_reads_one || reaches_children || self.environment_changed(&state)) {
-            self.opaque_child(
-                &mut state,
-                "the command sets environment variables, which can change what a program runs",
-            );
+            self.unread_child(&state, ENVIRONMENT);
         }
-        self.run_children(&mut state, behavior.children, &unplain);
+        for child in behavior.children {
+            self.run_child(&mut state, child, assigned, gets_made_text);
+        }
         let stdout = printed(behavior.stdout, vouched && plain);
         ProgramRun::new(state, stdout, &made, known)
     }
@@ -1506,33 +1508,64 @@ impl Walker<'_, '_> {
             .find_program(&state.cwd.physical, &path, name)
     }
 
-    /// Runs the programs a program starts, which get the variables set for it too.
-    fn run_children(
-        &mut self,
-        state: &mut State,
-        children: Vec<Child>,
-        assigned: &[(String, Value)],
-    ) {
-        let made = assigned
-            .iter()
-            .any(|(_, value)| matches!(value, Value::Unknown | Value::Integer));
-        for child in children {
-            self.run_child(state, child, made);
+    /// Returns the process a program running in `state` starts as `spawn` says, given the
+    /// variables `assigned` for the program itself: it gets what the shell exports, its
+    /// directory, the variables set for the program, then the environment its launcher gives it,
+    /// and last what the launcher sets and removes.
+    fn spawned(&self, state: &State, assigned: &[(String, Value)], spawn: &Spawn) -> State {
+        let physical = self.child_directory(state, &spawn.cwd);
+        let cwd = Cwd {
+            logical: physical.clone(),
+            physical,
+        };
+        let mut process = state.child(cwd, &self.context.exported);
+        // A program hands the `PWD` it received to the shells it starts.
+        process.set_var("PWD", self.exported_pwd(state));
+        if let Some(oldpwd) = exported_oldpwd(state) {
+            process.set_var("OLDPWD", oldpwd);
+        }
+        for (name, value) in assigned {
+            process.receives(name, value.clone());
+        }
+        match spawn.environment {
+            Environment::Inherited | Environment::Configured => {}
+            Environment::Unknown => process.starts_unknown(),
+        }
+        for (name, value) in &spawn.assigned {
+            let value = value.clone().map_or(Value::Unset, Value::Literal);
+            process.receives(name, value);
+        }
+        process
+    }
+
+    /// Records that a launcher changes the environment of what it starts, which keeps the call
+    /// from an allow whatever the variable, and changes no file.
+    fn changes_environment(&mut self, state: &State, spawn: &Spawn) {
+        if spawn.changes_environment() {
+            self.unread_child(state, ENVIRONMENT);
         }
     }
 
-    fn run_child(&mut self, state: &mut State, child: Child, made: bool) {
-        // A child inherits the environment and the descriptors, so whatever made text they may
-        // carry.
-        let made = made || self.passes_made_text(state);
+    /// Runs what a program starts, which gets the variables `assigned` for the program too.
+    fn run_child(
+        &mut self,
+        state: &mut State,
+        child: Child,
+        assigned: &[(String, Value)],
+        gets_made_text: bool,
+    ) {
         match child {
-            Child::Opaque(reason) => self.opaque_child(state, reason),
-            Child::Interpreted(reason) => self.emit(
-                state,
-                &Execution::Opaque {
-                    reason: reason.to_owned(),
-                },
-            ),
+            Child::Opaque(reason) => {
+                // Code the walk does not read may be text the command makes, which may name any
+                // file.
+                if gets_made_text
+                    || self.passes_made_text(&self.spawned(state, assigned, &Spawn::INHERIT))
+                {
+                    self.opaque_child(state, reason);
+                } else {
+                    self.unread_child(state, reason);
+                }
+            }
             Child::Command { argv, stdin, spawn } => {
                 let Some((first, args)) = argv.split_first() else {
                     return;
@@ -1545,30 +1578,14 @@ impl Walker<'_, '_> {
                     self.opaque_child(state, "programs nest too deeply to analyze");
                     return;
                 }
-                let physical = self.child_directory(state, &spawn.cwd);
-                let cwd = Cwd {
-                    logical: physical.clone(),
-                    physical,
-                };
-                let mut child_state = State::process(cwd, state.changes.clone());
-                if made {
-                    child_state.takes_made_input();
-                }
-                if spawn.environment_unknown {
-                    child_state.clobber_vars();
-                } else {
-                    // The program hands the `PWD` it received to the shells it starts.
-                    child_state.set_var("PWD", self.exported_pwd(state));
-                    if let Some(oldpwd) = exported_oldpwd(state) {
-                        child_state.set_var("OLDPWD", oldpwd);
-                    }
-                }
+                self.changes_environment(state, &spawn);
+                let process = self.spawned(state, assigned, &spawn);
                 self.depth += 1;
                 let path_unknown = self.path_unknown;
                 self.path_unknown |= spawn.own_path;
                 // The child may have failed, which the parent does not see.
                 let after = self
-                    .run_program(child_state, word, args, false, &[], &stdin)
+                    .run_program(process, word, args, false, &[], &stdin)
                     .failed;
                 self.path_unknown = path_unknown;
                 self.depth -= 1;
@@ -1580,64 +1597,39 @@ impl Walker<'_, '_> {
                 spawn,
                 errexit,
             } => {
-                self.run_code_child(state, &code, shell, &spawn, errexit, made);
-            }
-        }
-    }
-
-    /// Runs shell code a program starts, in a new shell, which starts with errexit on if
-    /// `errexit` holds, and does not ignore it where this shell does.
-    fn run_code_child(
-        &mut self,
-        state: &mut State,
-        code: &Stream,
-        shell: Shell,
-        spawn: &Spawn,
-        errexit: bool,
-        made: bool,
-    ) {
-        let Stream::Literal(code) = code else {
-            self.opaque_child(state, "a program runs shell code that is not literal");
-            return;
-        };
-        let Some(dialects) = self.dialects(state, shell) else {
-            self.opaque_child(
-                state,
-                "a program runs code in a shell the walk does not read",
-            );
-            return;
-        };
-        let physical = self.child_directory(state, &spawn.cwd);
-        // The code is read once in each dialect it may run in, so a rule that holds in any of
-        // them applies.
-        for dialect in dialects {
-            let logical = if spawn.environment_unknown {
-                Place::Unknown
-            } else {
-                self.shell_start(state, &physical, &dialect)
-            };
-            let cwd = Cwd {
-                logical,
-                physical: physical.clone(),
-            };
-            let mut child_state = State::process(cwd, state.changes.clone());
-            child_state.errexit = errexit;
-            if made {
-                child_state.takes_made_input();
-            }
-            if spawn.environment_unknown {
-                child_state.clobber_vars();
-            } else if let Some(oldpwd) = exported_oldpwd(state) {
-                child_state.set_var("OLDPWD", oldpwd);
-            }
-            let path_unknown = self.path_unknown;
-            self.path_unknown |= spawn.own_path;
-            let errexit_ignored = std::mem::replace(&mut self.errexit_ignored, false);
-            let ran = self.run_code(code, &dialect, child_state, &Stream::Unknown);
-            self.errexit_ignored = errexit_ignored;
-            self.path_unknown = path_unknown;
-            for changes in ran.outcomes.changes() {
-                state.changes.merge(changes);
+                let Stream::Literal(code) = code else {
+                    self.opaque_child(state, "a program runs shell code that is not literal");
+                    return;
+                };
+                let Some(dialects) = self.dialects(state, shell) else {
+                    self.opaque_child(
+                        state,
+                        "a program runs code in a shell the walk does not read",
+                    );
+                    return;
+                };
+                self.changes_environment(state, &spawn);
+                // The code is read once in each dialect it may run in, so a rule that holds in
+                // any of them applies.
+                for dialect in dialects {
+                    let mut started = self.spawned(state, assigned, &spawn);
+                    started.errexit = errexit;
+                    // A new shell names its directory by the `PWD` it gets, and sets its own.
+                    let physical = started.cwd.physical.clone();
+                    started.cwd.logical = self.shell_start(&started, &physical, &dialect);
+                    started.resets("PWD");
+                    started.resets("IFS");
+                    let path_unknown = self.path_unknown;
+                    self.path_unknown |= spawn.own_path;
+                    // A new shell does not ignore errexit where this one does.
+                    let errexit_ignored = std::mem::replace(&mut self.errexit_ignored, false);
+                    let ran = self.run_code(&code, &dialect, started, &Stream::Unknown);
+                    self.errexit_ignored = errexit_ignored;
+                    self.path_unknown = path_unknown;
+                    for changes in ran.outcomes.changes() {
+                        state.changes.merge(changes);
+                    }
+                }
             }
         }
     }
@@ -1645,20 +1637,18 @@ impl Walker<'_, '_> {
     /// Returns the dialects of the shell that runs a child's code: the one the program names,
     /// or for the user's shell all three the walk reads, since a server such as tmux's may pick
     /// another and `sh` may be bash, when the `SHELL` the program gets is bash, zsh, sh or dash,
-    /// and `None` otherwise.
+    /// `sh` when it gets none, and `None` otherwise.
     fn dialects(&self, state: &State, shell: Shell) -> Option<Vec<Dialect>> {
         let Shell::Named(dialect) = shell else {
-            if state.unexported("SHELL") {
-                return None;
-            }
-            let Value::Literal(path) = self.var(state, "SHELL") else {
-                return None;
+            return match self.var(state, "SHELL") {
+                Value::Unset => Some(vec![Dialect::Sh]),
+                Value::Literal(path) => matches!(
+                    path.rsplit('/').next(),
+                    Some("bash" | "zsh" | "sh" | "dash")
+                )
+                .then(|| vec![Dialect::Bash, Dialect::Zsh, Dialect::Sh]),
+                Value::Integer | Value::Unknown => None,
             };
-            return matches!(
-                path.rsplit('/').next(),
-                Some("bash" | "zsh" | "sh" | "dash")
-            )
-            .then(|| vec![Dialect::Bash, Dialect::Zsh, Dialect::Sh]);
         };
         Some(vec![dialect])
     }

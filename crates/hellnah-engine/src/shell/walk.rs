@@ -244,15 +244,21 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         self.emit(state, &Execution::Run(Box::new(run)));
     }
 
-    /// Records an opaque execution in a child process, which may have changed any file but not
-    /// this shell.
-    pub(super) fn opaque_child(&mut self, state: &mut State, reason: &str) {
+    /// Records an opaque execution in a child process, which changes nothing in this shell. The
+    /// files it may change are those of its program's own effects.
+    pub(super) fn unread_child(&mut self, state: &State, reason: &str) {
         self.emit(
             state,
             &Execution::Opaque {
                 reason: reason.to_owned(),
             },
         );
+    }
+
+    /// Records an opaque execution in a child process whose code or words the walk does not know,
+    /// which may have changed any file but not this shell.
+    pub(super) fn opaque_child(&mut self, state: &mut State, reason: &str) {
+        self.unread_child(state, reason);
         state.changes.record_everything();
     }
 

@@ -174,7 +174,7 @@ fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'sta
 fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
     let options = match shell_options(args, dialect) {
         Ok(options) => options,
-        Err((reason, dynamic)) => return opaque(reason, dynamic),
+        Err((reason, dynamic)) => return opaque(args, reason, dynamic),
     };
     let ShellOptions {
         command_mode,
@@ -222,7 +222,19 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
         behavior.other_changes = Truth::No;
     } else if let Some(code) = code {
         behavior.facts.push((DYNAMIC_CODE, dynamic(&code)));
-        behavior.children.push(code_child(code, dialect, errexit));
+        match dialect {
+            Dialect::Unmodeled(_) => {
+                let reason = "code for a shell the engine does not model";
+                behavior.effects.extend(fallback(operands).effects);
+                behavior = behavior.running_words(operands, reason);
+            }
+            Dialect::Bash | Dialect::Zsh | Dialect::Sh => behavior.children.push(Child::Code {
+                code,
+                shell: Shell::Named(dialect.clone()),
+                spawn: Spawn::INHERIT,
+                errexit,
+            }),
+        }
     }
     if startup {
         behavior.children.push(Child::Opaque(
@@ -230,19 +242,6 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
         ));
     }
     behavior
-}
-
-/// Returns the child that runs a shell's code, in this shell's dialect.
-fn code_child(code: Stream, dialect: &Dialect, errexit: bool) -> Child {
-    match dialect {
-        Dialect::Unmodeled(_) => Child::Opaque("code for a shell the engine does not model"),
-        Dialect::Bash | Dialect::Zsh | Dialect::Sh => Child::Code {
-            code,
-            shell: Shell::Named(dialect.clone()),
-            spawn: Spawn::INHERIT,
-            errexit,
-        },
-    }
 }
 
 /// Returns whether an unknown word may be an option rather than the code or script.
@@ -383,11 +382,11 @@ fn interpreter(args: &[Arg], stdin: &Stream, code: &[&str], info: &[&str]) -> Be
             if rest.is_empty() {
                 code_with_arguments(&code, &[])
             } else {
-                opaque(OPAQUE_CODE, dynamic(&code).or(Truth::Unknown))
+                opaque(args, OPAQUE_CODE, dynamic(&code).or(Truth::Unknown))
             }
         }
         [Arg::Literal(option), ..] if option.starts_with('-') && option != "-" => {
-            opaque(OPAQUE_CODE, Truth::Unknown)
+            opaque(args, OPAQUE_CODE, Truth::Unknown)
         }
         _ => script(args, stdin),
     }
@@ -415,7 +414,7 @@ fn script(args: &[Arg], stdin: &Stream) -> Behavior {
             }
             .on_each(EffectKind::Execute, [script], &Recursion::No)
         }
-        _ => opaque(OPAQUE_CODE, Truth::Unknown),
+        _ => opaque(args, OPAQUE_CODE, Truth::Unknown),
     }
 }
 
@@ -434,25 +433,14 @@ fn code_stream(word: Option<&Arg>) -> Stream {
 }
 
 /// Returns what an interpreter does with `code` and the words after it, the script's
-/// arguments: opaque, and where the code is written out in the command, it runs in the
-/// interpreter's own process and changes only the paths the arguments may name, as a script
-/// from a file does (ADR 31).
+/// arguments, which alone may name paths, as they may for a script from a file.
 fn code_with_arguments(code: &Stream, arguments: &[Arg]) -> Behavior {
-    if !matches!(code, Stream::Literal(_)) {
-        return opaque(OPAQUE_CODE, dynamic(code));
-    }
-    Behavior {
-        facts: vec![(DYNAMIC_CODE, Truth::No)],
-        effects: fallback(arguments).effects,
-        children: vec![Child::Interpreted(OPAQUE_CODE)],
-        ..Behavior::nothing()
-    }
+    opaque(arguments, OPAQUE_CODE, dynamic(code))
 }
 
-fn opaque(reason: &'static str, dynamic: Truth) -> Behavior {
+fn opaque(args: &[Arg], reason: &'static str, dynamic: Truth) -> Behavior {
     Behavior {
         facts: vec![(DYNAMIC_CODE, dynamic)],
-        children: vec![Child::Opaque(reason)],
-        ..Behavior::nothing()
+        ..super::opaque(args, reason)
     }
 }

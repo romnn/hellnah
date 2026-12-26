@@ -1,7 +1,7 @@
 //! Models for `find` and `xargs`, which run other programs on paths they find or read.
 
 use super::options::{Opt, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, ChildCwd, Invocation, Spawn, literal};
+use super::{Behavior, Child, ChildCwd, Invocation, Spawn, fallback_tree, literal, opaque};
 use crate::execution::{Arg, EffectKind, Recursion, Stream};
 use crate::pattern::Glob;
 use crate::truth::Truth;
@@ -19,7 +19,7 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
 const VALUE_TESTS: &str = "\
     -path -ipath -wholename -iwholename -regex -iregex -lname -ilname -type -xtype -user \
     -group -uid -gid -perm -size -mtime -atime -ctime -mmin -amin -cmin -inum -links -used \
-    -fstype -context";
+    -fstype -context -newerat -newerBt -newerct -newermt";
 
 /// Tests without a value that may be false for any path.
 const PLAIN_TESTS: &str = "\
@@ -108,7 +108,8 @@ fn find(args: &[Arg], stdin: &Stream) -> Behavior {
                 break;
             }
             Arg::Unknown { .. } => {
-                return opaque("a find start point or expression is not literal");
+                let reason = "a find start point or expression is not literal";
+                return fallback_tree(args).running_words(args, reason);
             }
             other => starts.push(other.clone()),
         }
@@ -116,7 +117,7 @@ fn find(args: &[Arg], stdin: &Stream) -> Behavior {
     }
     let expression = match expression(args.get(index..).unwrap_or_default()) {
         Ok(expression) => expression,
-        Err(reason) => return opaque(reason),
+        Err(reason) => return fallback_tree(args).running_words(args, reason),
     };
     let follows_links = follows_links || expression.follows_links;
     if expression.starts_from_file {
@@ -404,13 +405,6 @@ fn exec_children(action: &ExecAction, matches: &[Arg], stdin: &Stream) -> Vec<Ch
         .collect()
 }
 
-fn opaque(reason: &'static str) -> Behavior {
-    Behavior {
-        children: vec![Child::Opaque(reason)],
-        ..Behavior::nothing()
-    }
-}
-
 /// The most input xargs is modeled for, in bytes.
 ///
 /// POSIX makes xargs's default command line at least `LINE_MAX` long, which is at least 2048
@@ -447,7 +441,7 @@ fn xargs(args: &[Arg], stdin: &Stream) -> Behavior {
         },
     );
     if parsed.uncertain() {
-        return opaque("an xargs option is not modeled");
+        return opaque(args, "an xargs option is not modeled");
     }
     if parsed.has("help") || parsed.has("version") {
         return Behavior::nothing();
@@ -484,7 +478,7 @@ fn xargs(args: &[Arg], stdin: &Stream) -> Behavior {
                     other => other,
                 })
                 .collect(),
-            Some(_) => return opaque("the xargs placeholder is not literal"),
+            Some(_) => return opaque(args, "the xargs placeholder is not literal"),
             None => {
                 command.push(Arg::unknown());
                 command
@@ -516,7 +510,7 @@ fn xargs(args: &[Arg], stdin: &Stream) -> Behavior {
                     .push(Child::command(replace(line), &Stream::Unknown));
             }
         }
-        Some(_) => return opaque("the xargs placeholder is not literal"),
+        Some(_) => return opaque(args, "the xargs placeholder is not literal"),
         None => {
             command.extend(input.split_whitespace().map(literal));
             behavior

@@ -67,9 +67,9 @@ what a program will do.
   unknown to the later steps, and a file there is no longer one `programs` trusts. The exceptions
   are a symlink the step makes, which later paths resolve through, the nothing or empty directory
   ADR 26 lets a removal or a `mkdir` that succeeded leave, and the file an open for output or an
-  edit in place leaves (ADR 36). Words hellnah cannot read may
-  name any path, so every path is unknown after them, but for an interpreter's code written out in
-  the command, which runs in its own process (ADR 31).
+  edit in place leaves (ADR 36). Words of unknown text may name any path, so every path is unknown
+  after them, and after code hellnah cannot read that the shell itself runs, while such code in a
+  process of its own changes what its words name (ADR 35).
 - **G5. Text the command makes and then runs is `dynamic_code`.** hellnah follows such text
   through pipes, substitutions, variables, the environment and descriptors. Text that reaches a
   program through a file is the run of that file, which the `execute` rules and G4 judge. Text a
