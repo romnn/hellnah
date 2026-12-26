@@ -717,9 +717,9 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "rev-list" => (inspect(rest, &REV_LIST), Vec::new()),
         "shortlog" => (inspect(rest, &SHORTLOG), Vec::new()),
         "describe" => (inspect(rest, DESCRIBE), Vec::new()),
-        "blame" => (inspect(rest, BLAME), Vec::new()),
+        "blame" => (inspect_with(rest, BLAME, files), Vec::new()),
         "ls-tree" => (inspect(rest, LS_TREE), Vec::new()),
-        "cat-file" => (inspect(rest, CAT_FILE), Vec::new()),
+        "cat-file" => (inspect_with(rest, CAT_FILE, staged), Vec::new()),
         "for-each-ref" => (inspect(rest, FOR_EACH_REF), Vec::new()),
         "symbolic-ref" => (symbolic_ref(rest), Vec::new()),
         "reflog" => (reflog(rest), Vec::new()),
@@ -2182,7 +2182,7 @@ fn files(parsed: &Parsed) -> Vec<Arg> {
         .collect()
 }
 
-/// Returns the files `git show` prints as they are staged, which no commit need hold.
+/// Returns the files a command prints as they are staged, which no commit need hold.
 fn staged(parsed: &Parsed) -> Vec<Arg> {
     let (objects, _) = parsed.split_operands();
     (objects.into_iter())
@@ -2737,15 +2737,14 @@ const LS_TREE: &[Opt] = &[
 ];
 
 /// The options of `git cat-file`, without `--textconv` and `--filters`, which run what the
-/// configuration names for a path.
+/// configuration names for a path, and without `--batch` and `--batch-command`, which print the
+/// objects their input names, staged files among them.
 const CAT_FILE: &[Opt] = &[
     short('e', Takes::Nothing),
     short('p', Takes::Nothing),
     short('t', Takes::Nothing),
     short('s', Takes::Nothing),
-    long("batch", Takes::Optional),
     long("batch-check", Takes::Optional),
-    long("batch-command", Takes::Optional),
     long("batch-all-objects", Takes::Nothing),
     long("buffer", Takes::Nothing),
     long("follow-symlinks", Takes::Nothing),

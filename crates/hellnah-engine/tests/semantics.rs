@@ -6736,6 +6736,7 @@ fn history_reads_no_file_it_names() -> Result<()> {
             ("git log -p --follow .env", Allow),
             ("git show HEAD -- .env", Allow),
             ("git show HEAD:app/.env", Allow),
+            ("git cat-file -p HEAD:app/.env", Allow),
             ("git reflog show -- .env", Allow),
             ("git diff-tree -p HEAD -- .env", Allow),
             ("git range-diff main~1 main feature -- .env", Allow),
@@ -6745,6 +6746,8 @@ fn history_reads_no_file_it_names() -> Result<()> {
             ("git status --short .env", Ask),
             ("git show :.env", Unknown),
             ("git show :2:app/.env", Unknown),
+            ("git cat-file -p :.env", Unknown),
+            ("echo :.env | git cat-file --batch", Defer),
             (r#"git show ":$file""#, Unknown),
             ("git diff :2:.env :3:.env", Unknown),
             // Words that leave out a path, and paths after `--`, name no staged file.
