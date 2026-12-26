@@ -731,7 +731,19 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         .map_or(ChildCwd::Inherit, |directory| {
             ChildCwd::Dir((*directory).clone())
         });
-    Behavior::wrapper(vec![Child::Command {
+    // What a variable with an unread value makes the program do is not read, so the call stays
+    // opaque beside the program the rules are to see.
+    let unread = (assigned.iter())
+        .any(|(_, value)| (value.as_ref()).is_some_and(|value| value.literal().is_none()));
+    let mut behavior = if unread {
+        opaque(
+            args,
+            "env sets a variable to a value the model does not read",
+        )
+    } else {
+        Behavior::wrapper(Vec::new())
+    };
+    behavior.children.push(Child::Command {
         argv: words.to_vec(),
         stdin: stdin.clone(),
         spawn: Spawn {
@@ -740,7 +752,8 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
             assigned,
             ..Spawn::INHERIT
         },
-    }])
+    });
+    behavior
 }
 
 /// Returns the variable a word given to `env` surely sets, and the value it sets it to.

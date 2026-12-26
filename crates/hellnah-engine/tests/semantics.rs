@@ -4254,6 +4254,11 @@ fn a_child_is_read_with_the_environment_it_gets() -> Result<()> {
             r#"env "$x" git push --force origin feat"#,
             Decision::LetHarnessDecide,
         ),
+        // What such a variable makes git do is unknown, and so is the repository after it.
+        (
+            r#"env GIT_DIR="$x" git status && git push origin feat:feat"#,
+            Decision::AskUser,
+        ),
         // What a launcher sets counts after what it removes, whatever the order of its words.
         (
             r#"export D=/keys; env -i D="$D" bash -c 'cat "$D/a"'"#,
