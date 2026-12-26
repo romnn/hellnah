@@ -6611,9 +6611,10 @@ fn git_grep_reads_the_files_it_searches() -> Result<()> {
             // Without a `--` before it, a word may be a revision, whose whole tree git searches.
             ("git grep foo HEAD", Unknown),
             ("git grep -- foo HEAD", Unknown),
-            ("git grep foo HEAD --", Unknown),
-            ("git grep foo HEAD -- ':!vendor'", Unknown),
-            ("git grep foo HEAD -- src", Allow),
+            // Before one, it is a revision, and git searches no file.
+            ("git grep foo HEAD --", Allow),
+            ("git grep foo HEAD -- config/.env", Allow),
+            ("git grep foo $words -- config/.env", Unknown),
             // An exclusion only narrows the search.
             ("git grep foo -- src ':!*.lock' ':(exclude)src/b'", Allow),
             ("git grep foo -- ':!vendor'", Unknown),
@@ -6758,6 +6759,8 @@ fn history_reads_no_file_it_names() -> Result<()> {
             (r#"git show "$object""#, Unknown),
             ("git show --format=%GS HEAD -- .env", Ask),
             ("git blame .env", Ask),
+            ("git blame ^HEAD~3 -- .env", Ask),
+            ("git blame HEAD -- .env", Allow),
         ],
     )
 }

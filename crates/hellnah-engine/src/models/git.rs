@@ -717,7 +717,7 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "rev-list" => (inspect(rest, &REV_LIST), Vec::new()),
         "shortlog" => (inspect(rest, &SHORTLOG), Vec::new()),
         "describe" => (inspect(rest, DESCRIBE), Vec::new()),
-        "blame" => (inspect_with(rest, BLAME, files), Vec::new()),
+        "blame" => (inspect_with(rest, BLAME, blamed), Vec::new()),
         "ls-tree" => (inspect(rest, LS_TREE), Vec::new()),
         "cat-file" => (inspect_with(rest, CAT_FILE, staged), Vec::new()),
         "for-each-ref" => (inspect(rest, FOR_EACH_REF), Vec::new()),
@@ -2182,6 +2182,17 @@ fn files(parsed: &Parsed) -> Vec<Arg> {
         .collect()
 }
 
+/// Returns the files of the working tree `git blame` may print: the one it names, unless a commit
+/// before a `--` says which version to print. A `^COMMIT` only says where the history ends.
+fn blamed(parsed: &Parsed) -> Vec<Arg> {
+    let (before, _) = parsed.split_operands();
+    let commit = |word: &&Arg| word.literal().is_some_and(|text| !text.starts_with('^'));
+    if parsed.ended_options() && before.iter().any(commit) {
+        return Vec::new();
+    }
+    files(parsed)
+}
+
 /// Returns the files a command prints as they are staged, which no commit need hold.
 fn staged(parsed: &Parsed) -> Vec<Arg> {
     let (objects, _) = parsed.split_operands();
@@ -2820,6 +2831,7 @@ static GREP: LazyLock<Vec<Opt>> = LazyLock::new(|| {
 /// `git grep`, which reads tracked files below the paths it names, or below its working
 /// directory, and runs a pager only with `-O`.
 ///
+/// A word between the pattern and a `--` names a revision, and git then searches that and no file.
 /// Without a `--`, a word may name a revision, whose whole tree git then searches.
 fn grep(args: &[Arg]) -> Behavior {
     let parsed = git_parse(args, &GREP);
@@ -2831,6 +2843,12 @@ fn grep(args: &[Arg]) -> Behavior {
     let pattern = usize::from(parsed.values("e").is_empty());
     // The words before a `--` are no paths, unless it comes before the pattern, where git drops it.
     let separated = parsed.ended_options() && before.len() >= pattern;
+    if separated && before.len() > pattern && before.iter().all(|word| word.is_one_word()) {
+        return Behavior {
+            options: Reading::Known(vec![parsed]),
+            ..Behavior::complete()
+        };
+    }
     let words = if separated {
         after
     } else {
