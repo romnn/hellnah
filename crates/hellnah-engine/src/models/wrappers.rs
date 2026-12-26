@@ -10,6 +10,7 @@ use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse,
 use super::{Behavior, Child, ChildCwd, Environment, Invocation, Shell, Spawn, code, literal};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::request::Dialect;
+use crate::shell::Value;
 use crate::truth::Truth;
 
 /// Returns the behavior of a wrapper, or `None` when the name is not one.
@@ -702,10 +703,6 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         words.remove(0);
     }
     let unset = parsed.values("unset");
-    let mut assigned: Vec<(String, Option<Arg>)> = unset
-        .iter()
-        .filter_map(|name| Some((name.literal()?.to_owned(), None)))
-        .collect();
     let environment = if empties
         || parsed.has("ignore-environment")
         || unset.iter().any(|name| name.literal().is_none())
@@ -714,11 +711,11 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
     } else {
         Environment::Inherited
     };
-    let set: Vec<(String, Option<Arg>)> = (words.iter().map_while(assignment))
-        .map(|(name, value)| (name, Some(value)))
+    let unset = (unset.iter())
+        .filter_map(|name| name.literal().map(str::to_owned))
         .collect();
+    let set: Vec<(String, Value)> = words.iter().map_while(assignment).collect();
     let words = words.get(set.len()..).unwrap_or_default();
-    assigned.extend(set);
     if words.first().is_some_and(|word| word.literal().is_none()) {
         return opaque(args, "env runs a command whose name is not literal");
     }
@@ -731,37 +728,27 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         .map_or(ChildCwd::Inherit, |directory| {
             ChildCwd::Dir((*directory).clone())
         });
-    // What a variable with an unread value makes the program do is not read, so the call stays
-    // opaque beside the program the rules are to see.
-    let unread = (assigned.iter())
-        .any(|(_, value)| (value.as_ref()).is_some_and(|value| value.literal().is_none()));
-    let mut behavior = if unread {
-        opaque(
-            args,
-            "env sets a variable to a value the model does not read",
-        )
-    } else {
-        Behavior::wrapper(Vec::new())
-    };
-    behavior.children.push(Child::Command {
+    Behavior::wrapper(vec![Child::Command {
         argv: words.to_vec(),
         stdin: stdin.clone(),
         spawn: Spawn {
             cwd,
             environment,
-            assigned,
+            unset,
+            set,
             ..Spawn::INHERIT
         },
-    });
-    behavior
+    }])
 }
 
-/// Returns the variable a word given to `env` surely sets, and the value it sets it to.
-fn assignment(word: &Arg) -> Option<(String, Arg)> {
+/// Returns the variable a word given to `env` surely sets, and its value.
+///
+/// A word that may be several, as an unquoted `D=$x` is, may name the program too.
+fn assignment(word: &Arg) -> Option<(String, Value)> {
     match word {
         Arg::Literal(text) => {
             let (name, value) = text.split_once('=')?;
-            Some((name.to_owned(), Arg::Literal(value.to_owned())))
+            Some((name.to_owned(), Value::Literal(value.to_owned())))
         }
         Arg::Unknown {
             prefix,
@@ -769,7 +756,7 @@ fn assignment(word: &Arg) -> Option<(String, Arg)> {
             ..
         } => {
             let (name, _) = prefix.split_once('=')?;
-            Some((name.to_owned(), Arg::unknown()))
+            Some((name.to_owned(), Value::Unknown))
         }
         Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => None,
     }

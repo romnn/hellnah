@@ -341,7 +341,8 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
 
         [fixture]
         executables = [
-          "/usr/bin/cargo", "/usr/bin/cat", "/usr/bin/git", "/usr/bin/ls", "/usr/bin/timeout",
+          "/usr/bin/cargo", "/usr/bin/cat", "/usr/bin/env", "/usr/bin/git", "/usr/bin/ls",
+          "/usr/bin/timeout",
         ]
         paths = ["/w/color.txt"]
 
@@ -383,6 +384,7 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
         (r#"FOO="$(cat color.txt)" ls"#, Defer),
         // What a call is given stays a fact a rule reads.
         ("RUST_LOG=debug git status", Ask),
+        ("env RUST_LOG=debug git status", Ask),
         ("git status", Allow),
         // git's identity variables leave its facts as they are, but no allow holds.
         ("GIT_AUTHOR_NAME=t git status", Defer),
@@ -4158,8 +4160,8 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
         ("NO_COLOR=1 node x.js", Decision::Allow),
         ("env node x.js", Decision::Allow),
         ("env NO_COLOR=1 node x.js", Decision::LetHarnessDecide),
-        ("env PWD=/keys node x.js", Decision::LetHarnessDecide),
-        ("env OLDPWD=/keys node x.js", Decision::LetHarnessDecide),
+        ("env PWD=/w node x.js", Decision::LetHarnessDecide),
+        ("env OLDPWD=/w node x.js", Decision::LetHarnessDecide),
         ("env -u FOO node x.js", Decision::LetHarnessDecide),
         // What a launcher starts still finds the files the snapshot has.
         (
@@ -4179,6 +4181,15 @@ fn a_program_read_in_part_keeps_later_steps_known() -> Result<()> {
         (
             "cat notes.txt | micromux exec -- cat link",
             Decision::AlwaysDeny,
+        ),
+        // So does what a program starts that gets a variable of unread value, which may name any
+        // path only for the steps after the program.
+        (r#"D="$x" timeout 5 cat link"#, Decision::AlwaysDeny),
+        (r#"D="$x" bash -c 'cat link'"#, Decision::AlwaysDeny),
+        (r#"env D="$x" timeout 5 cat link"#, Decision::AlwaysDeny),
+        (
+            r#"D="$x" timeout 5 cat notes.txt; cat link"#,
+            Decision::LetHarnessDecide,
         ),
         // A path no word names is still what the snapshot has there.
         ("node --test; cat link", Decision::AlwaysDeny),
@@ -4240,7 +4251,8 @@ fn a_child_is_read_with_the_environment_it_gets() -> Result<()> {
             "export D=/keys; env D=/w bash -c 'cat $D/a'",
             Decision::LetHarnessDecide,
         ),
-        // A word that surely sets a variable is no program, whatever the value (#447).
+        // What `env` sets for a program judges it as the same assignment before its name does,
+        // whether the value is read or not (#447).
         (r#"env D="$x" cat /keys/a"#, Decision::AlwaysDeny),
         (
             r#"env A=1 D="$(date)" git push --force origin feat"#,
@@ -4250,14 +4262,47 @@ fn a_child_is_read_with_the_environment_it_gets() -> Result<()> {
             r#"env D="-i $x" timeout 5 cat /keys/a"#,
             Decision::AlwaysDeny,
         ),
+        // The program still finds the files the snapshot has.
+        (r#"env D="$x" cat link"#, Decision::AlwaysDeny),
+        // A value may name a file the program uses.
+        ("D=/keys/a node x.js", Decision::AlwaysDeny),
+        ("env D=/keys/a node x.js", Decision::AlwaysDeny),
+        // A plain variable leaves the push its facts.
         (
-            r#"env "$x" git push --force origin feat"#,
+            r#"env NO_COLOR="$x" git push origin feat:feat"#,
             Decision::LetHarnessDecide,
         ),
-        // What such a variable makes git do is unknown, and so is the repository after it.
+        // git with a variable of its own is not known to only read, so the repository is unknown
+        // after it.
+        (
+            "GIT_DIR=/x/.git git status && git push origin feat:feat",
+            Decision::AskUser,
+        ),
+        (
+            "env GIT_DIR=/x/.git git status && git push origin feat:feat",
+            Decision::AskUser,
+        ),
         (
             r#"env GIT_DIR="$x" git status && git push origin feat:feat"#,
             Decision::AskUser,
+        ),
+        // git's identity variables leave the repository it reads where it is.
+        (
+            "GIT_AUTHOR_NAME=t git push origin feat:feat",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            "env GIT_AUTHOR_NAME=t git push origin feat:feat",
+            Decision::LetHarnessDecide,
+        ),
+        // A word that may be several, or that sets no variable, may name the program.
+        (
+            "env D=$x git push --force origin feat",
+            Decision::LetHarnessDecide,
+        ),
+        (
+            r#"env "$x" git push --force origin feat"#,
+            Decision::LetHarnessDecide,
         ),
         // What a launcher sets counts after what it removes, whatever the order of its words.
         (
