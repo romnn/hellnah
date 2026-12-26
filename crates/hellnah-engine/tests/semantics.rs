@@ -6305,6 +6305,128 @@ fn quoted_text_nests_nothing() -> Result<()> {
     )
 }
 
+/// git prints history without opening the files its words name, so a rule on reading a file holds
+/// only for a command that may open it, or prints what is staged (#445).
+#[gtest]
+fn history_reads_no_file_it_names() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/.env", "/w/app/.env"]
+        executables = ["/usr/bin/git"]
+
+        [let]
+        env_files = ["**/.env"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = ["read", "unknown"]
+        when = "inside(env_files)"
+        then = "ask"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("git log --oneline -- .env", Allow),
+            ("git log -p --follow .env", Allow),
+            ("git show HEAD -- .env", Allow),
+            ("git show HEAD:app/.env", Allow),
+            ("git reflog show -- .env", Allow),
+            ("git diff-tree -p HEAD -- .env", Allow),
+            ("git range-diff main~1 main feature -- .env", Allow),
+            ("git check-ignore -v .env", Allow),
+            ("git diff -- .env", Ask),
+            ("git diff HEAD -- .env", Ask),
+            ("git status --short .env", Ask),
+            ("git show :app/.env", Ask),
+            // What an unread word names, or an option not known to only read does, stays unknown.
+            (r#"git show "$object""#, Unknown),
+            ("git show --format=%GS HEAD -- .env", Ask),
+            ("git blame .env", Ask),
+        ],
+    )
+}
+
+/// Quoted text counts toward no bound on how deeply code nests, so a long message keeps
+/// the call readable, while code that does nest that deep, in a `bash -c` string too, stays
+/// opaque (#376).
+#[gtest]
+fn quoted_text_nests_nothing() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/bash", "/usr/bin/cat"]
+
+        [[rule]]
+        command = "git clean"
+        then = "deny"
+
+        [[rule]]
+        command = ["git commit", "cat"]
+        then = "allow"
+
+        [[rule]]
+        command = "git commit"
+        when = 'flag("--no-verify") || git.message.matches("^WIP")'
+        then = "deny"
+    "#};
+    let message = "(x) ".repeat(65);
+    let notes = "- see [the notes](docs/n1.md) if `it` fails for you!\n".repeat(70);
+    let commit = |subject: &str, after: &str| {
+        formatdoc! {r#"
+            git commit -m "$(cat <<'END'
+            {subject}
+            {notes}END
+            {after})""#}
+    };
+    let nested = format!("{}git clean -fd{}", "( ".repeat(65), " )".repeat(65));
+    // Files whose first line looks like the name of an array's element, or starts with a bracket.
+    let settings = formatdoc! {"
+        [settings]
+        {notes}"};
+    let script = formatdoc! {"
+        items[0] = 1
+        {notes}"};
+    assert_under(
+        policy,
+        &[
+            (&format!("git commit -m '{message}'"), Allow),
+            (&format!("git clean -fd; git commit -m '{message}'"), Deny),
+            (
+                &format!(r#"git clean -fd; git commit -m "{message}""#),
+                Deny,
+            ),
+            (
+                &commit("fix ${x}, ${user.name} and ${{ matrix.os }}", ""),
+                Allow,
+            ),
+            (&commit(r#"fix { "a": 1 }"#, ""), Allow),
+            (&commit("WIP", ""), Deny),
+            (&format!("git clean -fd && {}", commit("fix", "")), Deny),
+            (&here_document("'END'", &notes), Allow),
+            (&here_document("'END'", &script), Allow),
+            (
+                &format!("git clean -fd && {}", here_document("'END'", &settings)),
+                Deny,
+            ),
+            (
+                &here_document("END", &format!("${{x}} {}", notes.replace('`', ""))),
+                Allow,
+            ),
+            (&format!("bash -c '{nested}'"), Unknown),
+            (&commit("fix", &nested), Unknown),
+        ],
+    )
+}
+
 /// The walk reads what a word runs however many alternatives its braces make, and gives brush's
 /// word grammar no text that nests past the bound, also where a brace sequence or an array
 /// element moves a quote (#376, #407) or in a here-document whose expansions run (#398).
