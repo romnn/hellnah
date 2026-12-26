@@ -150,9 +150,10 @@ fn names_program(name: &str) -> bool {
 /// what runs.
 fn may_be_plain(name: &str) -> bool {
     // The names hellnah reads, which keep their meaning however a policy calls them.
-    const READ: &[&str] = &["POSIXLY_CORRECT", "RIPGREP_CONFIG_PATH"];
+    const READ: &[&str] = &["POSIXLY_CORRECT"];
     const READ_PREFIXES: &[&str] = &["GH_", "GIT_", "KUBE"];
-    // The names that choose code: the shells' and the loader's.
+    // The names that choose code: the shells', the loader's and that of ripgrep's config, which
+    // may name a program to run.
     const RUNS: &[&str] = &[
         "BASH_CMDS",
         "BASH_ENV",
@@ -173,6 +174,7 @@ fn may_be_plain(name: &str) -> bool {
         "PROMPT_COMMAND",
         "PS4",
         "READNULLCMD",
+        "RIPGREP_CONFIG_PATH",
         "SHELLOPTS",
         "ZDOTDIR",
     ];
