@@ -30,6 +30,7 @@ use std::collections::BTreeSet;
 
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
+use crate::shell::Value;
 use crate::truth::Truth;
 use options::{Leading, Parsed, Reading};
 
@@ -385,10 +386,12 @@ pub(crate) struct Spawn {
     /// Whether the child looks programs up in a `PATH` the walk does not know, such as one of
     /// the program's own or a server's.
     pub(crate) own_path: bool,
-    /// The environment the child starts from, before what the program sets and removes.
+    /// The environment the child starts from, before what the program removes and sets.
     pub(crate) environment: Environment,
-    /// The variables the program sets for the child, or removes where there is no value.
-    pub(crate) assigned: Vec<(String, Option<String>)>,
+    /// The variables the program removes for the child.
+    pub(crate) unset: Vec<String>,
+    /// The variables the program sets for the child, after those it removes.
+    pub(crate) set: Vec<(String, Value)>,
 }
 
 impl Spawn {
@@ -397,12 +400,13 @@ impl Spawn {
         cwd: ChildCwd::Inherit,
         own_path: false,
         environment: Environment::Inherited,
-        assigned: Vec::new(),
+        unset: Vec::new(),
+        set: Vec::new(),
     };
 
     /// Returns whether the child starts with an environment other than the program's own.
     pub(crate) fn changes_environment(&self) -> bool {
-        self.environment != Environment::Inherited || !self.assigned.is_empty()
+        self.environment != Environment::Inherited || !self.unset.is_empty() || !self.set.is_empty()
     }
 }
 

@@ -19,6 +19,8 @@
 - **Printing history no longer counts as reading the files it names (#445).** A rule that asks before `.env` files are read leaves `git log -p -- .env` and `git check-ignore .env` alone, while `git diff` still asks.
 - **An assignment sees the ones before it in the same command (#406).** After `D=src F=$D/a.txt`, `$F` is `src/a.txt`, where it was read with the `$D` from before the command.
 - **A tilde after `=` is the home directory where the shell expands it (#410).** `declare D=~/x; rm -rf $D`, `local d=~/x`, `dd of=~/out` and `make PREFIX=~/.local` are judged by the paths they name, where `~` was read as a file in the working directory.
+- **What a program starts still meets the path rules when a variable set for it has a value hellnah cannot read (#447).** `TOKEN="$(cat t)" timeout 60 cat link` is denied where a rule denies reading the file the link leads to.
+- **`env NAME=value PROGRAM` is decided as `NAME=value PROGRAM` is, but for an allow (#447).** `env GIT_SSH_COMMAND="ssh -i $KEY" git push --force` meets a rule on a forced push, and `git.env` holds what `env` sets.
 - **`plain_variables` can name a variable together with one value (#378).** With `"GIT_EDITOR=true"` in the list, `GIT_EDITOR=true git commit --amend` is decided as `git commit --amend` is, and any other editor as before.
 - **A long script is read whole (#416).** The limit on how deeply code nests holds for each command of a script alone, so a deny on a step after the 64th `if`, `&&` or `$(` holds, and one that nests too deeply no longer hides the commands before it.
 - **A command in a word with more than 64 brace alternatives meets the rules (#407).** `echo {1..100}$(git clean -fd)` was allowed by a rule on `echo` alone.

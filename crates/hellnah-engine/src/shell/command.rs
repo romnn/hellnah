@@ -959,7 +959,8 @@ impl Walker<'_, '_> {
     /// Runs a program, or a builtin that changes nothing the walk tracks, through its model and
     /// returns the state after it and its output.
     ///
-    /// `assigned` holds the variables the command line itself sets for the program.
+    /// `assigned` holds the variables set for the program alone: by the command line before its
+    /// name, or by the launcher that starts it.
     pub(super) fn run_program(
         &mut self,
         mut state: State,
@@ -987,13 +988,14 @@ impl Walker<'_, '_> {
         let mut facts = behavior.facts.clone();
         let mut identity = self.identity(&state, word, builtin, &mut specs);
         let shell_reads_one = assigned.iter().any(|(name, _)| shell_reads(name));
+        let mut value_specs = Vec::new();
         if !unplain.is_empty() {
             // A variable may change what the program does, even which code it loads, so only
             // what the argv proves still holds, and a value may name a file it uses.
             let produced = unplain.iter().any(|(_, value)| *value == Value::Unknown);
             facts = open_facts(name, &behavior.subcommand, &facts, produced);
             identity = Identity::File(Place::Unknown);
-            specs.extend(fallback(&words(unplain.iter().map(|(_, value)| value))).effects);
+            value_specs = fallback(&words(unplain.iter().map(|(_, value)| value))).effects;
         }
         // A model describes the program it is named after, which only a trusted file is, so
         // another file may run as code the text the command makes.
@@ -1033,6 +1035,7 @@ impl Walker<'_, '_> {
         }
         self.place_from_top(&state, &behavior.from_top, trusted, &mut specs);
         let mut effects = self.resolve_all(&state, &specs);
+        let value_effects = self.resolve_all(&state, &value_specs);
         let changes_repositories = self.changes_repositories(
             &state,
             repository_change,
@@ -1052,7 +1055,7 @@ impl Walker<'_, '_> {
             program: Some(program),
             facts,
             lists: behavior.lists,
-            effects: effects.clone(),
+            effects: [effects.as_slice(), &value_effects].concat(),
             transparent: behavior.transparent,
             published,
         };
@@ -1080,6 +1083,9 @@ impl Walker<'_, '_> {
         for child in behavior.children {
             self.run_child(&mut state, child, assigned, gets_made_text);
         }
+        // A file a variable's value names changes for the steps after the program, so that what
+        // the program starts is still read from the snapshot.
+        record_changes(&mut state, &value_effects, vouched);
         let stdout = printed(behavior.stdout, vouched && plain);
         ProgramRun::new(state, stdout, &made, known)
     }
@@ -1510,7 +1516,7 @@ impl Walker<'_, '_> {
     /// Returns the process a program running in `state` starts as `spawn` says, given the
     /// variables `assigned` for the program itself: it gets what the shell exports, its
     /// directory, the variables set for the program, then the environment its launcher gives it,
-    /// and last what the launcher sets and removes.
+    /// and last what the launcher removes and sets.
     fn spawned(&self, state: &State, assigned: &[(String, Value)], spawn: &Spawn) -> State {
         let physical = self.child_directory(state, &spawn.cwd);
         let cwd = Cwd {
@@ -1530,9 +1536,11 @@ impl Walker<'_, '_> {
             Environment::Inherited | Environment::Configured => {}
             Environment::Unknown => process.starts_unknown(),
         }
-        for (name, value) in &spawn.assigned {
-            let value = value.clone().map_or(Value::Unset, Value::Literal);
-            process.receives(name, value);
+        for name in &spawn.unset {
+            process.receives(name, Value::Unset);
+        }
+        for (name, value) in &spawn.set {
+            process.receives(name, value.clone());
         }
         process
     }
@@ -1565,7 +1573,11 @@ impl Walker<'_, '_> {
                     self.unread_child(state, reason);
                 }
             }
-            Child::Command { argv, stdin, spawn } => {
+            Child::Command {
+                argv,
+                stdin,
+                mut spawn,
+            } => {
                 let Some((first, args)) = argv.split_first() else {
                     return;
                 };
@@ -1578,13 +1590,17 @@ impl Walker<'_, '_> {
                     return;
                 }
                 self.changes_environment(state, &spawn);
+                // What a launcher sets for a program judges it as assignments before its name
+                // do, so the program is read as the shell's are: with the variables set for it,
+                // in a process that does not hold them.
+                let set = std::mem::take(&mut spawn.set);
                 let process = self.spawned(state, assigned, &spawn);
                 self.depth += 1;
                 let path_unknown = self.path_unknown;
                 self.path_unknown |= spawn.own_path;
                 // The child may have failed, which the parent does not see.
                 let after = self
-                    .run_program(process, word, args, false, &[], &stdin)
+                    .run_program(process, word, args, false, &set, &stdin)
                     .failed;
                 self.path_unknown = path_unknown;
                 self.depth -= 1;
@@ -1600,7 +1616,8 @@ impl Walker<'_, '_> {
                     self.opaque_child(state, "a program runs shell code that is not literal");
                     return;
                 };
-                let Some(dialects) = self.dialects(state, shell) else {
+                let program = self.spawned(state, assigned, &Spawn::INHERIT);
+                let Some(dialects) = self.dialects(&program, shell) else {
                     self.opaque_child(
                         state,
                         "a program runs code in a shell the walk does not read",

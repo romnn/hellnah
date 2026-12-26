@@ -10,6 +10,7 @@ use super::options::{Item, Opt, Parsed, Style, Syntax, Takes, both, long, parse,
 use super::{Behavior, Child, ChildCwd, Environment, Invocation, Shell, Spawn, code, literal};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::request::Dialect;
+use crate::shell::Value;
 use crate::truth::Truth;
 
 /// Returns the behavior of a wrapper, or `None` when the name is not one.
@@ -702,10 +703,6 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         words.remove(0);
     }
     let unset = parsed.values("unset");
-    let mut assigned: Vec<(String, Option<String>)> = unset
-        .iter()
-        .filter_map(|name| Some((name.literal()?.to_owned(), None)))
-        .collect();
     let environment = if empties
         || parsed.has("ignore-environment")
         || unset.iter().any(|name| name.literal().is_none())
@@ -714,13 +711,11 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
     } else {
         Environment::Inherited
     };
-    let set: Vec<(String, Option<String>)> = words
-        .iter()
-        .map_while(|word| word.literal()?.split_once('='))
-        .map(|(name, value)| (name.to_owned(), Some(value.to_owned())))
+    let unset = (unset.iter())
+        .filter_map(|name| name.literal().map(str::to_owned))
         .collect();
+    let set: Vec<(String, Value)> = words.iter().map_while(assignment).collect();
     let words = words.get(set.len()..).unwrap_or_default();
-    assigned.extend(set);
     if words.first().is_some_and(|word| word.literal().is_none()) {
         return opaque(args, "env runs a command whose name is not literal");
     }
@@ -739,10 +734,32 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         spawn: Spawn {
             cwd,
             environment,
-            assigned,
+            unset,
+            set,
             ..Spawn::INHERIT
         },
     }])
+}
+
+/// Returns the variable a word given to `env` surely sets, and its value.
+///
+/// A word that may be several, as an unquoted `D=$x` is, may name the program too.
+fn assignment(word: &Arg) -> Option<(String, Value)> {
+    match word {
+        Arg::Literal(text) => {
+            let (name, value) = text.split_once('=')?;
+            Some((name.to_owned(), Value::Literal(value.to_owned())))
+        }
+        Arg::Unknown {
+            prefix,
+            one_word: true,
+            ..
+        } => {
+            let (name, _) = prefix.split_once('=')?;
+            Some((name.to_owned(), Value::Unknown))
+        }
+        Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => None,
+    }
 }
 
 /// `sudo COMMAND`, which runs it as another user with another environment.
