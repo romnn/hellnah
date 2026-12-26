@@ -1128,6 +1128,10 @@ fn code_knows_the_words_it_is_given() -> Result<()> {
             (r#"view() { shift 2; cat "$1"; }; view .env b c"#, Allow),
             (r#"view() { shift "$n"; cat "$1"; }; view a b"#, Unknown),
             (r#"view() { shift 3; cat "$1"; }; view a b"#, Unknown),
+            (
+                r#"view() { while cat "$1"; do shift; done; }; view a .env"#,
+                Deny,
+            ),
             (r#"bash -c 'rm -rf "$1"' _ .env"#, Deny),
             (r#"bash -c 'rm -rf "$1"' _ a"#, Allow),
             (r#"bash -c 'cat "$0"' .env"#, Deny),
