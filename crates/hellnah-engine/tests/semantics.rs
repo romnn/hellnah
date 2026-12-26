@@ -6305,6 +6305,61 @@ fn quoted_text_nests_nothing() -> Result<()> {
     )
 }
 
+/// git prints history without opening the files its words name, so a rule on reading a file holds
+/// only for a command that may open it, and may hold for one that prints what is staged (#445).
+#[gtest]
+fn history_reads_no_file_it_names() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/.env", "/w/app/.env"]
+        executables = ["/usr/bin/git"]
+
+        [let]
+        env_files = ["**/.env"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = ["read", "unknown"]
+        when = "inside(env_files)"
+        then = "ask"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("git log --oneline -- .env", Allow),
+            ("git log -p --follow .env", Allow),
+            ("git show HEAD -- .env", Allow),
+            ("git show HEAD:app/.env", Allow),
+            ("git reflog show -- .env", Allow),
+            ("git diff-tree -p HEAD -- .env", Allow),
+            ("git range-diff main~1 main feature -- .env", Allow),
+            ("git check-ignore -v .env", Allow),
+            ("git diff -- .env", Ask),
+            ("git diff HEAD -- .env", Ask),
+            ("git status --short .env", Ask),
+            ("git show :.env", Unknown),
+            ("git show :2:app/.env", Unknown),
+            (r#"git show ":$file""#, Unknown),
+            ("git diff :2:.env :3:.env", Unknown),
+            // Words that leave out a path, and paths after `--`, name no staged file.
+            ("git show HEAD -- ':!app/.env'", Allow),
+            ("git diff HEAD ':!package-lock.json'", Allow),
+            (r#"git show HEAD -- "$file""#, Allow),
+            // What an unread word names, or an option not known to only read does, stays unknown.
+            (r#"git show "$object""#, Unknown),
+            ("git show --format=%GS HEAD -- .env", Ask),
+            ("git blame .env", Ask),
+        ],
+    )
+}
+
 /// The walk reads what a word runs however many alternatives its braces make, and gives brush's
 /// word grammar no text that nests past the bound, also where a brace sequence or an array
 /// element moves a quote (#376, #407) or in a here-document whose expansions run (#398).
