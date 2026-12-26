@@ -6628,7 +6628,7 @@ fn the_current_branch_is_known_where_git_prints_it() -> Result<()> {
             ),
             (
                 r#"git push -u origin "$(git branch --show-current | cat)""#,
-                Ask,
+                Defer,
             ),
             (
                 r#"git push -u origin "$(git -c x.y=z branch --show-current)""#,
