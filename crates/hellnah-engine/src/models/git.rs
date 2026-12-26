@@ -19,6 +19,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::execution::Probe;
+use crate::fs::Filter;
 use crate::path::AbsPath;
 use crate::repo::{CheckoutState, PushState, Repo};
 use std::sync::{Arc, LazyLock};
@@ -2862,9 +2863,14 @@ fn grep(args: &[Arg]) -> Behavior {
     if !separated || paths.is_empty() {
         paths.push(literal("."));
     }
+    // It leaves out the files git does not track, which the walk does not know.
+    let tracked = Recursion::Skipping(Rc::new(Filter::Grep {
+        files: Vec::new(),
+        directories: Vec::new(),
+    }));
     Behavior {
         options: Reading::Known(vec![parsed]),
-        ..Behavior::complete().on_each(EffectKind::Read, &paths, Recursion::Skipping)
+        ..Behavior::complete().on_each(EffectKind::Read, &paths, &tracked)
     }
 }
 
