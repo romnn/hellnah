@@ -966,10 +966,12 @@ fn reflog(args: &[Arg]) -> Behavior {
 
 /// How git starts a program or code at the top of a worktree or in a submodule, which the walk
 /// does not know.
-const ELSEWHERE: Spawn = Spawn {
-    cwd: ChildCwd::Dir(Arg::unknown()),
-    ..Spawn::INHERIT
-};
+fn elsewhere() -> Spawn {
+    Spawn {
+        cwd: ChildCwd::Dir(Arg::unknown()),
+        ..Spawn::INHERIT
+    }
+}
 
 /// The merge strategies git has itself.
 const STRATEGIES: &[&str] = &["ort", "recursive", "resolve", "octopus", "ours", "subtree"];
@@ -1043,7 +1045,7 @@ fn exec_child(command: &Arg) -> Child {
     if runs_without_shell(command) {
         elsewhere(vec![command.clone()])
     } else {
-        code(command, Shell::Named(Dialect::Sh), ELSEWHERE)
+        code(command, Shell::Named(Dialect::Sh), elsewhere())
     }
 }
 
@@ -1062,7 +1064,7 @@ fn elsewhere(argv: Vec<Arg>) -> Child {
     Child::Command {
         argv,
         stdin: Stream::Unknown,
-        spawn: ELSEWHERE,
+        spawn: elsewhere(),
     }
 }
 
@@ -1112,7 +1114,7 @@ fn submodule(args: &[Arg]) -> Behavior {
         None => return unplaced(),
     }
     let child = match after_switches(rest, &["-q", "--quiet", "--recursive"]) {
-        [word] => code(word, Shell::Named(Dialect::Sh), ELSEWHERE),
+        [word] => code(word, Shell::Named(Dialect::Sh), elsewhere()),
         [first, ..] if !runs_without_shell(first) => return unplaced(),
         command => elsewhere(command.to_vec()),
     };
