@@ -451,8 +451,9 @@ const MAX_SYMLINK_HOPS: u32 = 40;
 /// is unknown.
 pub(crate) const MAX_NAMES_LISTED: usize = 4096;
 
-/// How many paths below a directory [`FsView::matches_below`] gives.
-const MAX_MATCHES: usize = 32;
+/// How many paths below a directory [`FsView::matches_below`] gives, few enough for a condition to
+/// ask git about each within the time a decision has for it.
+const MAX_MATCHES: usize = 8;
 
 /// Paths that earlier commands on the same path of the walk may have changed.
 ///

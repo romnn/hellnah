@@ -7418,7 +7418,7 @@ fn a_search_meets_a_rule_by_one_path() -> Result<()> {
             [fixture]
             paths = ["/w/app/main.rs", "/w/vault/secrets/key"]
             files = {{ "/w/app/.env" = "PORT=1", "/w/local/.env" = "PORT=1", "/w/local/.env.local" = "KEY=s", "/w/docs/.env.example" = "KEY=", "/w/both/.env.example" = "KEY=", "/w/both/.env" = "KEY=s" }}
-            links = {{ "/w/linked/.env" = "/w/app/.env", "/w/alias" = "app" }}
+            links = {{ "/w/linked/.env.example" = "/w/both/.env", "/w/alias" = "app" }}
             executables = ["/usr/bin/git", "/usr/bin/grep", "/usr/bin/rg"]
             repositories = [
               {{ worktree = "/w", head = "refs/heads/main", refs = ["refs/heads/main"], committed = ["/w/app/.env", "/w/local/.env"] }},
@@ -7447,8 +7447,9 @@ fn a_search_meets_a_rule_by_one_path() -> Result<()> {
             ("rg --hidden PORT app", Allow),
             ("grep -rn PORT .", Ask),
             ("grep -rn PORT local", Ask),
-            // A link stands for two paths, so what it leads to is not judged on its own.
-            ("grep -rn PORT linked", Ask),
+            // Only the files its options leave in count, and those only may be read.
+            ("grep -rn --include=.env PORT local", Allow),
+            ("grep -rn --include=.env.local PORT local", Unknown),
             ("grep -rn PORT alias", Ask),
             // A step before may have changed the file, added another, or moved `HEAD`.
             ("echo KEY=s >> app/.env; grep -rn PORT app", Ask),
@@ -7462,6 +7463,8 @@ fn a_search_meets_a_rule_by_one_path() -> Result<()> {
             ("grep -rn KEY docs", Allow),
             ("grep -rn KEY both", Ask),
             ("grep -rn KEY app", Ask),
+            // A link's name is an exception here, and the file it leads to is none.
+            ("grep -rn KEY linked", Ask),
         ],
     )?;
     // A list that holds the whole tree rules no file out, and either of two lists may hold one.
