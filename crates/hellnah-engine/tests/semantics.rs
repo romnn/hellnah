@@ -4240,6 +4240,20 @@ fn a_child_is_read_with_the_environment_it_gets() -> Result<()> {
             "export D=/keys; env D=/w bash -c 'cat $D/a'",
             Decision::LetHarnessDecide,
         ),
+        // A word that surely sets a variable is no program, whatever the value (#447).
+        (r#"env D="$x" cat /keys/a"#, Decision::AlwaysDeny),
+        (
+            r#"env A=1 D="$(date)" git push --force origin feat"#,
+            Decision::AlwaysDeny,
+        ),
+        (
+            r#"env D="-i $x" timeout 5 cat /keys/a"#,
+            Decision::AlwaysDeny,
+        ),
+        (
+            r#"env "$x" git push --force origin feat"#,
+            Decision::LetHarnessDecide,
+        ),
         // What a launcher sets counts after what it removes, whatever the order of its words.
         (
             r#"export D=/keys; env -i D="$D" bash -c 'cat "$D/a"'"#,

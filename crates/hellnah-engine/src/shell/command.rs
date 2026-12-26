@@ -1531,7 +1531,12 @@ impl Walker<'_, '_> {
             Environment::Unknown => process.starts_unknown(),
         }
         for (name, value) in &spawn.assigned {
-            let value = value.clone().map_or(Value::Unset, Value::Literal);
+            let value = match value {
+                None => Value::Unset,
+                Some(word) => {
+                    (word.literal()).map_or(Value::Unknown, |text| Value::Literal(text.to_owned()))
+                }
+            };
             process.receives(name, value);
         }
         process

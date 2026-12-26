@@ -702,7 +702,7 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
         words.remove(0);
     }
     let unset = parsed.values("unset");
-    let mut assigned: Vec<(String, Option<String>)> = unset
+    let mut assigned: Vec<(String, Option<Arg>)> = unset
         .iter()
         .filter_map(|name| Some((name.literal()?.to_owned(), None)))
         .collect();
@@ -714,10 +714,8 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
     } else {
         Environment::Inherited
     };
-    let set: Vec<(String, Option<String>)> = words
-        .iter()
-        .map_while(|word| word.literal()?.split_once('='))
-        .map(|(name, value)| (name.to_owned(), Some(value.to_owned())))
+    let set: Vec<(String, Option<Arg>)> = (words.iter().map_while(assignment))
+        .map(|(name, value)| (name, Some(value)))
         .collect();
     let words = words.get(set.len()..).unwrap_or_default();
     assigned.extend(set);
@@ -743,6 +741,25 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
             ..Spawn::INHERIT
         },
     }])
+}
+
+/// Returns the variable a word given to `env` surely sets, and the value it sets it to.
+fn assignment(word: &Arg) -> Option<(String, Arg)> {
+    match word {
+        Arg::Literal(text) => {
+            let (name, value) = text.split_once('=')?;
+            Some((name.to_owned(), Arg::Literal(value.to_owned())))
+        }
+        Arg::Unknown {
+            prefix,
+            one_word: true,
+            ..
+        } => {
+            let (name, _) = prefix.split_once('=')?;
+            Some((name.to_owned(), Arg::unknown()))
+        }
+        Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => None,
+    }
 }
 
 /// `sudo COMMAND`, which runs it as another user with another environment.

@@ -388,7 +388,7 @@ pub(crate) struct Spawn {
     /// The environment the child starts from, before what the program sets and removes.
     pub(crate) environment: Environment,
     /// The variables the program sets for the child, or removes where there is no value.
-    pub(crate) assigned: Vec<(String, Option<String>)>,
+    pub(crate) assigned: Vec<(String, Option<Arg>)>,
 }
 
 impl Spawn {
