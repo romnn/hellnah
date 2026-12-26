@@ -36,8 +36,7 @@ A `check()` cannot settle it. It reads the machine before the command runs, so i
 - `cat .env` leaves the rule while `.env` is as committed, for a tool's read as for a command's.
 - A repository may commit a real secret. The location says nothing about that, so a policy decides
   whether to name it (ADR 6).
-- A search names its directory, which is no committed file, so `grep -rn API_PORT .` still asks where
-  the only `.env` below is committed.
+- A search names its directory, which is no committed file. ADR 40 settles it by the files below.
 
 ## References
 

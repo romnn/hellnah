@@ -451,6 +451,9 @@ const MAX_SYMLINK_HOPS: u32 = 40;
 /// is unknown.
 pub(crate) const MAX_NAMES_LISTED: usize = 4096;
 
+/// How many paths below a directory [`FsView::matches_below`] gives.
+const MAX_MATCHES: usize = 32;
+
 /// Paths that earlier commands on the same path of the walk may have changed.
 ///
 /// A write, delete or unknown effect on a path changes that path, everything below it and the
@@ -1335,21 +1338,58 @@ impl FsView<'_> {
         let mut found = Truth::No;
         // The other walk finds the links, which would make this one list every directory.
         if !literal.is_empty() {
-            found = self.walk_subtree(root, literal, false, recursion.filter());
+            found = self.walk_subtree(root, literal, false, recursion.filter(), |_, _| true);
         }
         if found != Truth::Yes && (!wild.is_empty() || follow_links) {
-            found = found.or(self.walk_subtree(root, wild, follow_links, recursion.filter()));
+            found = found.or(self.walk_subtree(
+                root,
+                wild,
+                follow_links,
+                recursion.filter(),
+                |_, _| true,
+            ));
         }
         found
+    }
+
+    /// Returns the paths strictly below `root` that match one of `patterns`, ignoring case, and
+    /// that a walk of `recursion` may reach.
+    ///
+    /// Gives `None` where the walk may have missed one, where one is a symlink, which stands for
+    /// two paths, and where there are more than [`MAX_MATCHES`].
+    pub(crate) fn matches_below(
+        &self,
+        root: &AbsPath,
+        patterns: &[&PathPattern],
+        recursion: &Recursion,
+    ) -> Option<Vec<AbsPath>> {
+        let searches = (patterns.iter())
+            .map(|pattern| pattern.search_from(root, true))
+            .filter(|search| !search.is_dead())
+            .collect();
+        let follow_links = recursion.may_follow_links();
+        let mut paths = Vec::new();
+        let walk = self.walk_subtree(
+            root,
+            searches,
+            follow_links,
+            recursion.filter(),
+            |path, entry| {
+                paths.push(path.clone());
+                paths.len() > MAX_MATCHES || matches!(entry, Entry::Symlink(_))
+            },
+        );
+        (walk == Truth::No).then_some(paths)
     }
 
     /// Returns whether the tree below `root` holds a symlink, through which a walk that follows
     /// links may leave it.
     pub(crate) fn subtree_has_links(&self, root: &AbsPath) -> Truth {
-        self.walk_subtree(root, Vec::new(), true, None)
+        self.walk_subtree(root, Vec::new(), true, None, |_, _| true)
     }
 
-    /// Walks the tree below `root` once, with the part of each pattern still to match.
+    /// Walks the tree below `root` once, with the part of each pattern still to match, until a
+    /// match for which `stops` holds.
     ///
     /// A directory where no search has a wildcard left is not listed: the walk looks up the
     /// names they need, which count toward no limit, and nothing below it is listed either, so
@@ -1361,6 +1401,7 @@ impl FsView<'_> {
         searches: Vec<PatternSearch<'_>>,
         follow_links: bool,
         filter: Option<&Filter>,
+        mut stops: impl FnMut(&AbsPath, &Entry) -> bool,
     ) -> Truth {
         // The patterns are matched against the name as written, and the tree is the one it leads
         // to, whose changes and ignore files are found under its own.
@@ -1439,7 +1480,7 @@ impl FsView<'_> {
                 if entry == Entry::Missing {
                     continue;
                 }
-                if next.iter().any(PatternSearch::accepts) {
+                if next.iter().any(PatternSearch::accepts) && stops(&child, &entry) {
                     return Truth::Yes;
                 }
                 match entry {

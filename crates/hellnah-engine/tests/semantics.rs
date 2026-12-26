@@ -7400,6 +7400,95 @@ fn a_committed_file_is_out_of_an_access_rule() -> Result<()> {
     assert_under(&policy(r#""/usr/bin/cat""#), &[("cat .env", Ask)])
 }
 
+/// A rule holds for a search when its whole condition holds for one path the search reads, not
+/// when each part holds for another, and stays where that path is not known (#446).
+#[gtest]
+fn a_search_meets_a_rule_by_one_path() -> Result<()> {
+    let decide = |when: &str, cases: &[(&str, Expect)]| {
+        let policy = formatdoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [let]
+            env_files = ["**/.env", "**/.env.*"]
+            examples = ["**/.env.example"]
+            secrets = ["**/secrets/**"]
+            vault = ["/w/vault/secrets"]
+
+            [fixture]
+            paths = ["/w/app/main.rs", "/w/vault/secrets/key"]
+            files = {{ "/w/app/.env" = "PORT=1", "/w/local/.env" = "PORT=1", "/w/local/.env.local" = "KEY=s", "/w/docs/.env.example" = "KEY=", "/w/both/.env.example" = "KEY=", "/w/both/.env" = "KEY=s" }}
+            links = {{ "/w/linked/.env" = "/w/app/.env", "/w/alias" = "app" }}
+            executables = ["/usr/bin/git", "/usr/bin/grep", "/usr/bin/rg"]
+            repositories = [
+              {{ worktree = "/w", head = "refs/heads/main", refs = ["refs/heads/main"], committed = ["/w/app/.env", "/w/local/.env"] }},
+            ]
+
+            [[rule]]
+            command = "*"
+            when = "read_only"
+            then = "allow"
+
+            [[rule]]
+            command = ["echo", "git commit"]
+            then = "allow"
+
+            [[rule]]
+            access = ["read", "unknown"]
+            when = '{when}'
+            then = "ask"
+        "#};
+        assert_under(&policy, cases)
+    };
+    decide(
+        "inside(env_files) && outside(committed)",
+        &[
+            ("grep -rn PORT app", Allow),
+            ("rg --hidden PORT app", Allow),
+            ("grep -rn PORT .", Ask),
+            ("grep -rn PORT local", Ask),
+            // A link stands for two paths, so what it leads to is not judged on its own.
+            ("grep -rn PORT linked", Ask),
+            ("grep -rn PORT alias", Ask),
+            // A step before may have changed the file, added another, or moved `HEAD`.
+            ("echo KEY=s >> app/.env; grep -rn PORT app", Ask),
+            ("echo KEY=s > app/.env.local; grep -rn PORT app", Ask),
+            ("git commit -qm x; grep -rn PORT app", Ask),
+        ],
+    )?;
+    decide(
+        "inside(env_files) && outside(examples)",
+        &[
+            ("grep -rn KEY docs", Allow),
+            ("grep -rn KEY both", Ask),
+            ("grep -rn KEY app", Ask),
+        ],
+    )?;
+    // A list that holds the whole tree rules no file out, and either of two lists may hold one.
+    for when in [
+        "inside(workspace) && inside(env_files) && outside(committed)",
+        "outside(committed) && (inside(env_files) || inside(secrets))",
+    ] {
+        decide(
+            when,
+            &[("grep -rn PORT app", Allow), ("grep -rn PORT local", Ask)],
+        )?;
+    }
+    // Where a file in no list meets the condition, there is none to judge.
+    for when in [
+        "outside(committed)",
+        "inside(env_files) || outside(committed)",
+        "inside(workspace) && outside(committed)",
+    ] {
+        decide(when, &[("grep -rn PORT app", Ask)])?;
+    }
+    // The files in a directory that is in a list itself are judged too.
+    decide(
+        "inside(secrets) && outside(vault)",
+        &[("grep -rn PORT vault", Ask), ("grep -rn PORT app", Allow)],
+    )
+}
+
 /// An unknown fact leaves the call to the harness, while a definite one decides whatever else is
 /// unknown.
 #[gtest]

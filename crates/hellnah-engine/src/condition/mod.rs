@@ -29,7 +29,7 @@ use names::{Name, Predicate, PushName};
 pub use names::{Reference, reference};
 
 use crate::check::Check;
-use crate::execution::{Arg, Effect, EffectKind, Run};
+use crate::execution::{Arg, Effect, EffectKind, Recursion, Run, Target};
 use crate::fs::Entry;
 use crate::fs::FsView;
 use crate::models::{
@@ -257,6 +257,100 @@ impl Condition {
 
     /// Evaluates the condition, or reports how evaluating it failed: a check that gave no
     /// answer, or a defect of hellnah.
+    pub(crate) fn evaluate(&self, view: &View<'_>) -> Result<Truth, String> {
+        let truth = self.evaluate_without(&[], view)?;
+        if truth != Truth::No && self.holds_for_no_path(view)? {
+            return Ok(Truth::No);
+        }
+        Ok(truth)
+    }
+
+    /// Returns whether an effect on a directory and what is below it surely meets the condition
+    /// with no single one of those paths.
+    ///
+    /// Each `inside()` and `outside()` answers for all of them at once, so an `outside()` meant as
+    /// an exception holds for some other path. A condition negates neither, so where it fails
+    /// without the `inside()` calls that divide the tree, only a path in one of their lists can
+    /// meet it.
+    fn holds_for_no_path(&self, view: &View<'_>) -> Result<bool, String> {
+        let &View::Access {
+            effect,
+            run,
+            policy,
+            locations,
+            fs,
+            origin,
+        } = view
+        else {
+            return Ok(false);
+        };
+        let Place::Exact(root) = &effect.target.object else {
+            return Ok(false);
+        };
+        if effect.recursion == Recursion::No
+            || effect.target.name != effect.target.object
+            || !(self.locations_read()).any(|(_, predicate, _)| predicate == Predicate::Outside)
+            || self.runs_checks()
+        {
+            return Ok(false);
+        }
+        let fails_for = |path: &AbsPath| {
+            let place = Place::Exact(path.clone());
+            let effect = Effect {
+                target: Target {
+                    name: place.clone(),
+                    object: place,
+                },
+                recursion: Recursion::No,
+                ..effect.clone()
+            };
+            let view = View::Access {
+                effect: &effect,
+                run,
+                policy,
+                locations,
+                fs,
+                origin,
+            };
+            Ok::<bool, String>(self.evaluate_without(&[], &view)? == Truth::No)
+        };
+        if !fails_for(root)? {
+            return Ok(false);
+        }
+        let (dividing, names): (Vec<usize>, Vec<Vec<String>>) = self
+            .locations_read()
+            .filter(|(_, predicate, names)| {
+                *predicate == Predicate::Inside && locations.of(names).divides(root)
+            })
+            .map(|(index, _, names)| (index, names))
+            .unzip();
+        if self.evaluate_without(&dividing, view)? != Truth::No {
+            return Ok(false);
+        }
+        let Some(paths) = (locations.of(&names.concat())).paths_below(root, fs, &effect.recursion)
+        else {
+            return Ok(false);
+        };
+        for path in &paths {
+            if !fails_for(path)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Returns its `inside()` and `outside()` calls, each with its place among the calls and the
+    /// locations it names.
+    fn locations_read(&self) -> impl Iterator<Item = (usize, Predicate, Vec<String>)> {
+        (self.calls.iter().enumerate()).filter_map(|(index, call)| match &call.kind {
+            Kind::Predicate(predicate, arguments) if predicate.takes_locations() => {
+                Some((index, *predicate, locations_named(arguments)))
+            }
+            Kind::Predicate(..) | Kind::Compare { .. } | Kind::Check(_) => None,
+        })
+    }
+
+    /// Evaluates the condition with the `inside()` calls at `inside` answered no.
     ///
     /// A call is answered only once CEL looks its variable up, so a call in a branch CEL skips
     /// does no work: each pass answers one unanswered call CEL read, for the next pass, until
@@ -265,7 +359,7 @@ impl Condition {
     /// needed, one whose yes and no give different results, unsettled counting as one, for
     /// some yes or no of the other unanswered checks. With no check needed, the condition is
     /// unknown. A name or answer hellnah cannot work out stays unbound.
-    pub(crate) fn evaluate(&self, view: &View<'_>) -> Result<Truth, String> {
+    fn evaluate_without(&self, inside: &[usize], view: &View<'_>) -> Result<Truth, String> {
         let demand = Demand(Mutex::new(Pending {
             variables: self
                 .calls
@@ -296,6 +390,12 @@ impl Condition {
         context
             .add_function("matches", matches)
             .map_err(|err| err.to_string())?;
+        for &index in inside {
+            if let Some(call) = self.calls.get(index) {
+                demand.answered(index);
+                context.add_variable_from_value(variable(call.id), false);
+            }
+        }
         loop {
             let result = context.resolve(&self.expression);
             let read = demand.take_read();
@@ -797,13 +897,7 @@ fn answer(
                 ..
             },
         ) => {
-            let names: Vec<String> = arguments
-                .iter()
-                .filter_map(|argument| match argument {
-                    Argument::Location(name) => Some(name.clone()),
-                    Argument::Let(_) | Argument::Text(_) | Argument::Command(_) => None,
-                })
-                .collect();
+            let names = locations_named(arguments);
             let context = &origin.request.context;
             known(located(predicate, &names, effect, locations, context, fs))
         }
@@ -823,6 +917,16 @@ fn answer(
         | (Predicate::Inside | Predicate::Outside | Predicate::By, View::Run { .. })
         | (_, View::Call { .. }) => None,
     }
+}
+
+/// Returns the locations among a call's arguments.
+fn locations_named(arguments: &[Argument]) -> Vec<String> {
+    (arguments.iter())
+        .filter_map(|argument| match argument {
+            Argument::Location(name) => Some(name.clone()),
+            Argument::Let(_) | Argument::Text(_) | Argument::Command(_) => None,
+        })
+        .collect()
 }
 
 /// Returns whether an effect acts inside, or outside, the union of the named locations.

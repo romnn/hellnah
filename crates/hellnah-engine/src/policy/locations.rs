@@ -212,6 +212,23 @@ impl Union<'_> {
         self.any(|pattern| pattern.covers_subtree(path, fold))
     }
 
+    /// Returns whether `inside` may hold for some paths at or below `path` and not for others.
+    pub(crate) fn divides(&self, path: &AbsPath) -> bool {
+        self.holds_subtree(path, true) == Truth::No
+    }
+
+    /// Returns the paths strictly below `path` in this location that a walk of `recursion` may
+    /// reach, or `None` where they are not surely all known.
+    pub(crate) fn paths_below(
+        &self,
+        path: &AbsPath,
+        view: &FsView<'_>,
+        recursion: &Recursion,
+    ) -> Option<Vec<AbsPath>> {
+        let patterns: Vec<&PathPattern> = self.patterns().collect();
+        view.matches_below(path, &patterns, recursion)
+    }
+
     fn may_hold_at_or_below(&self, path: &AbsPath, fold: bool) -> Truth {
         self.any(|pattern| pattern.could_match_at_or_below(path, fold))
     }
