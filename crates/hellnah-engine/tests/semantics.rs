@@ -6328,6 +6328,7 @@ fn an_allow_never_covers_a_command_the_words_name() -> Result<()> {
             ("git ls-remote --heads origin", Allow),
             ("git archive -o a.tar HEAD", Allow),
             ("git grep -n foo", Allow),
+            ("git clone -bfeature ../project checkout", Allow),
             ("sort --files0-from=list", Allow),
             ("rg --mmap foo", Allow),
             ("dpkg -i a.deb", Allow),

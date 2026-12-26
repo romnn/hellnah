@@ -3310,10 +3310,12 @@ fn clone(args: &[Arg]) -> Behavior {
         }),
         _ => None,
     };
-    Behavior {
-        cloned,
-        ..unread_unless_given(args, &["-u", "--upload-pack", "-c", "--config"])
-    }
+    let behavior = if parsed.uncertain() {
+        unread_unless_given(args, &["-u", "--upload-pack", "-c", "--config"])
+    } else {
+        super::unread(args)
+    };
+    Behavior { cloned, ..behavior }
 }
 
 /// Returns the one github.com repository a checkout's remotes name, as `owner/name`, following
