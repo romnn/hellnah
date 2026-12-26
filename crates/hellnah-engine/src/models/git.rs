@@ -966,7 +966,7 @@ fn reflog(args: &[Arg]) -> Behavior {
 
 /// How git starts a program or code at the top of a worktree or in a submodule, which the walk
 /// does not know.
-fn elsewhere() -> Spawn {
+fn in_unknown_directory() -> Spawn {
     Spawn {
         cwd: ChildCwd::Dir(Arg::unknown()),
         ..Spawn::INHERIT
@@ -1045,7 +1045,7 @@ fn exec_child(command: &Arg) -> Child {
     if runs_without_shell(command) {
         elsewhere(vec![command.clone()])
     } else {
-        code(command, Shell::Named(Dialect::Sh), elsewhere())
+        code(command, Shell::Named(Dialect::Sh), in_unknown_directory())
     }
 }
 
@@ -1064,7 +1064,7 @@ fn elsewhere(argv: Vec<Arg>) -> Child {
     Child::Command {
         argv,
         stdin: Stream::Unknown,
-        spawn: elsewhere(),
+        spawn: in_unknown_directory(),
     }
 }
 
@@ -1114,7 +1114,7 @@ fn submodule(args: &[Arg]) -> Behavior {
         None => return unplaced(),
     }
     let child = match after_switches(rest, &["-q", "--quiet", "--recursive"]) {
-        [word] => code(word, Shell::Named(Dialect::Sh), elsewhere()),
+        [word] => code(word, Shell::Named(Dialect::Sh), in_unknown_directory()),
         [first, ..] if !runs_without_shell(first) => return unplaced(),
         command => elsewhere(command.to_vec()),
     };
