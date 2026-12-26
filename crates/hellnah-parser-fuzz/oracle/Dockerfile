@@ -3,6 +3,7 @@
 # is ever evaluated on the host.
 
 # From Docker Hub, which does not limit what GitHub's runners pull, as its mirror at AWS does.
+# CI builds from the copy that .github/actions/base-image keeps, which names this image too.
 FROM debian:trixie-slim AS bash-oracle
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates gcc libc6-dev git make \

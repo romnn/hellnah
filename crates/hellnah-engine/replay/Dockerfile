@@ -8,6 +8,7 @@
 # the replay reads from the trace as a setup failure.
 
 # From Docker Hub, which does not limit what GitHub's runners pull, as its mirror at AWS does.
+# CI builds from the copy that .github/actions/base-image keeps, which names this image too.
 FROM debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git jq python3-minimal ripgrep rsync strace tmux zsh \
