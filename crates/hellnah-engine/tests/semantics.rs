@@ -4377,7 +4377,19 @@ fn a_child_is_read_with_the_environment_it_gets() -> Result<()> {
             r#"env -u PWD bash -c 'bash -c "cat \$PWD/link"'"#,
             Decision::AlwaysDeny,
         ),
-        // Without `SHELL`, a program that runs code runs it with `sh`.
+        // A program that runs code runs it with the `SHELL` it gets, and without one with `sh`.
+        (
+            "env SHELL=/usr/bin/fish flock /tmp/l -c 'echo hi' && git push origin feat:feat",
+            Decision::AskUser,
+        ),
+        (
+            "SHELL=/usr/bin/fish flock /tmp/l -c 'echo hi' && git push origin feat:feat",
+            Decision::AskUser,
+        ),
+        (
+            "export SHELL=/usr/bin/fish; env SHELL=/bin/bash flock /tmp/l -c 'cat /keys/a'",
+            Decision::AlwaysDeny,
+        ),
         (
             "env -i PATH=/usr/bin flock /tmp/l -c 'cat /keys/a'",
             Decision::AlwaysDeny,

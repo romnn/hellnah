@@ -1616,7 +1616,8 @@ impl Walker<'_, '_> {
                     self.opaque_child(state, "a program runs shell code that is not literal");
                     return;
                 };
-                let Some(dialects) = self.dialects(state, shell) else {
+                let program = self.spawned(state, assigned, &Spawn::INHERIT);
+                let Some(dialects) = self.dialects(&program, shell) else {
                     self.opaque_child(
                         state,
                         "a program runs code in a shell the walk does not read",
