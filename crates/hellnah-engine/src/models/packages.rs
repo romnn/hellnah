@@ -4,12 +4,12 @@
 //! A query names packages and patterns, not files, and reads only the database, so it is
 //! complete with no effects. `dpkg -l` starts a pager only when its output is a terminal, as git
 //! does. Any other action, option or word leaves the argv unread, since the same programs
-//! install and remove packages, and options such as dpkg's `--pre-invoke` and apt's `-o` can
-//! make them run other programs.
+//! install and remove packages, and opaque where it may be an option such as dpkg's
+//! `--pre-invoke` or apt's `-o`, which can make them run another program.
 
 use super::files::gnu;
 use super::options::{Opt, Takes, both};
-use super::{Behavior, unread};
+use super::{Behavior, unread_unless_given};
 use crate::execution::Arg;
 
 /// Returns the behavior of a package manager's query, or `None` when the name is not one.
@@ -37,6 +37,9 @@ const DPKG_QUERY: &[Opt] = &[
     both('f', "showformat", Takes::Value),
 ];
 
+/// dpkg's options that name a command it runs.
+const INVOKES: &[&str] = &["--pre-invoke", "--post-invoke", "--status-logger"];
+
 fn query(args: &[Arg], options: &'static [Opt]) -> Behavior {
     match gnu(args, options) {
         Some(parsed)
@@ -46,7 +49,7 @@ fn query(args: &[Arg], options: &'static [Opt]) -> Behavior {
         {
             Behavior::complete()
         }
-        Some(_) | None => unread(args),
+        Some(_) | None => unread_unless_given(args, INVOKES),
     }
 }
 
@@ -64,6 +67,6 @@ fn apt_cache(args: &[Arg]) -> Behavior {
     if query && packages {
         Behavior::complete()
     } else {
-        unread(args)
+        unread_unless_given(args, &["-o", "--option", "-c", "--config-file"])
     }
 }

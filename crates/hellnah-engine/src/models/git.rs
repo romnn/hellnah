@@ -26,7 +26,7 @@ use std::sync::{Arc, LazyLock};
 use super::published::{self, Cleanup, Published};
 use super::{
     Behavior, Child, ChildCwd, Cloned, EffectSpec, RepositoryChange, Revision, Shell, Spawn,
-    climbs_after_a_name, code, fallback, join, literal,
+    climbs_after_a_name, code, fallback, join, literal, opaque, unread_unless_given,
 };
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
@@ -407,14 +407,18 @@ fn config_elsewhere(parsed: &Parsed) -> bool {
 fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     let mut cwd: Option<Arg> = None;
     let mut repository_paths = Vec::new();
-    let mut opaque = None;
+    let mut runs_programs = None;
     let mut globals = Vec::new();
     let mut index = 0;
     // An option the table does not hold may end git before the subcommand, as
     // `--html-path` does, so then no word is known to be an option.
     let unread = || Behavior {
+        subcommand: Subcommand::Partial(Vec::new()),
         options: Reading::Unknown,
-        ..Behavior::unknown(Subcommand::Partial(Vec::new()), &[], args)
+        ..opaque(
+            args,
+            "git options the model cannot read may hide a command git runs",
+        )
     };
     // git's own options before the subcommand.
     let command = loop {
@@ -435,14 +439,8 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
             });
             value.filter(Arg::is_one_word)
         };
-        // These print something and end git, leaving the words after them unread.
-        let terminal = matches!(name, "-v" | "--version" | "-h" | "--help")
-            || (name == "--exec-path" && attached.is_none());
-        if terminal {
-            return Behavior {
-                options: Reading::Unknown,
-                ..Behavior::nothing()
-            };
+        if let Some(printed) = prints_and_ends(name, attached.as_ref()) {
+            return printed;
         }
         if !name.starts_with('-') {
             break word.to_owned();
@@ -470,7 +468,8 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
             ("-c" | "--config-env" | "--exec-path", Some(value))
                 if !sets_identity(option, Some(value)) =>
             {
-                opaque = Some("git runs with configuration or programs from its command line");
+                runs_programs =
+                    Some("git runs with configuration or programs from its command line");
             }
             ("--git-dir" | "--work-tree", Some(path)) => {
                 // git places the paths a subcommand names in a work tree of unknown name too.
@@ -501,16 +500,13 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
         words: index,
     };
     if command == "push" && push_runs_programs(rest) {
-        opaque = Some("git push may run a program from its command line or push submodules");
+        runs_programs = Some("git push may run a program from its command line or push submodules");
     }
     let mut behavior = place(behavior, &command, repository_paths, cwd.as_ref());
-    // A `git config` whose options its parse cannot place, such as `--blob`, may act elsewhere.
-    let elsewhere = points_elsewhere(&behavior.leading.options.items)
-        || (command == "config"
-            && config_options(rest).is_none_or(|parsed| config_elsewhere(&parsed)));
-    behavior.repository =
-        (!elsewhere && acts_on_repository(&command)).then(|| cwd.unwrap_or_else(|| literal(".")));
-    if let Some(reason) = opaque {
+    if acts_here(&command, rest, &behavior.leading.options.items) {
+        behavior.repository = Some(cwd.unwrap_or_else(|| literal(".")));
+    }
+    if let Some(reason) = runs_programs {
         behavior.children.push(Child::Opaque(reason));
     }
     behavior.subcommand = subcommand;
@@ -538,6 +534,27 @@ pub(crate) fn names_calls(words: &[String]) -> bool {
         [command, _] => command == "worktree",
         _ => false,
     }
+}
+
+/// Returns what git does for an option before its subcommand that prints something and ends git,
+/// leaving the words after it unread, or `None` for any other.
+fn prints_and_ends(name: &str, attached: Option<&Arg>) -> Option<Behavior> {
+    let ends = matches!(name, "-v" | "--version" | "-h" | "--help")
+        || (name == "--exec-path" && attached.is_none());
+    ends.then(|| Behavior {
+        options: Reading::Unknown,
+        ..Behavior::nothing()
+    })
+}
+
+/// Returns whether a call acts on the repository git finds from its directory, given the options
+/// before the subcommand. A `git config` whose options its parse cannot place, such as `--blob`,
+/// may act elsewhere.
+fn acts_here(command: &str, rest: &[Arg], globals: &[Item]) -> bool {
+    acts_on_repository(command)
+        && !points_elsewhere(globals)
+        && (command != "config"
+            || config_options(rest).is_some_and(|parsed| !config_elsewhere(&parsed)))
 }
 
 /// Returns the subcommand git runs and its words: `git SUBCOMMAND --help …` runs as
@@ -708,24 +725,24 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
             Vec::new(),
         ),
         "am" => (read_with(rest, AM), Vec::new()),
-        // These run a program or command their words may name, as `bisect run`, `submodule
-        // foreach`, `grep -O` and the `--upload-pack` of a fetch do, which the model does not
-        // read.
-        "archive" | "bisect" | "grep" | "ls-remote" | "pull" | "submodule" => {
-            (super::unread(rest), Vec::new())
-        }
+        "bisect" => (bisect(rest), Vec::new()),
+        "submodule" => (submodule(rest), Vec::new()),
+        "pull" => (pull(rest), Vec::new()),
+        "archive" => (unread_unless_given(rest, &["--exec"]), Vec::new()),
+        "grep" => (
+            unread_unless_given(rest, &["-O", "--open-files-in-pager"]),
+            Vec::new(),
+        ),
+        "ls-remote" => (
+            unread_unless_given(rest, &["--upload-pack", "--exec"]),
+            Vec::new(),
+        ),
         "clone" => (clone(rest), Vec::new()),
         "init" => (init(rest), Vec::new()),
         command if COMMANDS.split_whitespace().any(|known| known == command) => {
             (fallback(rest), Vec::new())
         }
-        _ => {
-            let mut behavior = fallback(rest);
-            behavior
-                .children
-                .push(Child::Opaque("a git alias or external command"));
-            (behavior, Vec::new())
-        }
+        _ => (opaque(rest, "a git alias or external command"), Vec::new()),
     }
 }
 
@@ -770,11 +787,12 @@ const FETCH: &[Opt] = &[
 ];
 
 /// `git fetch`, which reads the repository its first operand names, which may be a path or a
-/// bundle as well as a remote, and changes no remote with only [`FETCH`]'s options; any other may
-/// name a program it runs. A fetch of named refs that prunes nothing only adds and moves refs.
+/// bundle as well as a remote, and changes no remote with only [`FETCH`]'s options, while
+/// `--upload-pack` names a program it runs. A fetch of named refs that prunes nothing only adds
+/// and moves refs.
 fn fetch(args: &[Arg]) -> Behavior {
     let Some(mut behavior) = local(args, FETCH) else {
-        return super::unread(args);
+        return unread_unless_given(args, &["--upload-pack"]);
     };
     let operands = match &behavior.options {
         Reading::Known(readings) => readings.first().map(Parsed::operands),
@@ -946,6 +964,18 @@ fn reflog(args: &[Arg]) -> Behavior {
     }
 }
 
+/// How git starts a program or code at the top of a worktree or in a submodule, which the walk
+/// does not know.
+fn in_unknown_directory() -> Spawn {
+    Spawn {
+        cwd: ChildCwd::Dir(Arg::unknown()),
+        ..Spawn::INHERIT
+    }
+}
+
+/// The merge strategies git has itself.
+const STRATEGIES: &[&str] = &["ort", "recursive", "resolve", "octopus", "ours", "subtree"];
+
 /// The behavior of a subcommand that integrates commits, which changes no remote, and runs the
 /// command each `--exec` names and the program `git-merge-NAME` a `--strategy` other than git's
 /// own names, both at the top of the worktree, which the walk does not know; [`read_with`]'s
@@ -954,21 +984,16 @@ fn reflog(args: &[Arg]) -> Behavior {
 fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: bool) -> Behavior {
     let parsed = git_parse(args, options);
     if parsed.uncertain() {
-        let mut behavior = read_with(args, options);
-        behavior.children.push(Child::Opaque(
-            "git options the model cannot read may name a command it runs",
-        ));
-        return behavior;
+        return Behavior {
+            options: Reading::Known(vec![parsed]),
+            ..opaque(
+                args,
+                "git options the model cannot read may name a command it runs",
+            )
+        };
     }
-    let top = Spawn {
-        cwd: ChildCwd::Dir(Arg::unknown()),
-        ..Spawn::INHERIT
-    };
     let commands = parsed.values("exec");
-    let mut children: Vec<Child> = commands
-        .iter()
-        .map(|command| exec_child(command, &top))
-        .collect();
+    let mut children: Vec<Child> = commands.iter().map(|command| exec_child(command)).collect();
     let strategies = parsed.values("strategy");
     let chosen = if every_strategy {
         strategies.as_slice()
@@ -980,7 +1005,7 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
     };
     for strategy in chosen {
         match strategy.literal() {
-            Some("ort" | "recursive" | "resolve" | "octopus" | "ours" | "subtree") => {}
+            Some(name) if STRATEGIES.contains(&name) => {}
             Some(name) => {
                 // git passes each `-X` option on before the arguments it makes itself.
                 let mut words = vec![literal(&format!("git-merge-{name}"))];
@@ -998,11 +1023,7 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
                     });
                 }
                 words.push(Arg::unknown());
-                children.push(Child::Command {
-                    argv: words,
-                    stdin: Stream::Unknown,
-                    spawn: top.clone(),
-                });
+                children.push(elsewhere(words));
             }
             None => children.push(Child::Opaque("a merge strategy of unknown name")),
         }
@@ -1020,19 +1041,113 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
 
 /// Returns the child an `--exec` value runs: git runs a word without shell syntax as a program
 /// it looks up itself, and any other as `sh -c` code.
-fn exec_child(command: &Arg, spawn: &Spawn) -> Child {
+fn exec_child(command: &Arg) -> Child {
+    if runs_without_shell(command) {
+        elsewhere(vec![command.clone()])
+    } else {
+        code(command, Shell::Named(Dialect::Sh), in_unknown_directory())
+    }
+}
+
+/// Returns whether git runs a command whose first word is `word` as a program it looks up
+/// itself, rather than as `sh -c` code.
+fn runs_without_shell(word: &Arg) -> bool {
     // The characters git's `prepare_shell_cmd` hands to a shell, a set rather than lines.
     // ast-grep-ignore: rust-multiline-string-needs-indoc
     const SHELL_SYNTAX: &str = "|&;<>()$`\\\"' \t\n*?[#~=%";
-    match command.literal() {
-        Some(word) if !word.contains(|character| SHELL_SYNTAX.contains(character)) => {
-            Child::Command {
-                argv: vec![command.clone()],
-                stdin: Stream::Unknown,
-                spawn: spawn.clone(),
+    word.literal()
+        .is_some_and(|word| !word.contains(|character| SHELL_SYNTAX.contains(character)))
+}
+
+/// Returns the child that runs a program git starts in another directory.
+fn elsewhere(argv: Vec<Arg>) -> Child {
+    Child::Command {
+        argv,
+        stdin: Stream::Unknown,
+        spawn: in_unknown_directory(),
+    }
+}
+
+/// `git bisect`, which runs the words after `run` as a program at the top of the worktree, and
+/// under `visualize` what its words name.
+fn bisect(args: &[Arg]) -> Behavior {
+    let Some((subcommand, rest)) = args.split_first() else {
+        return super::unread(args);
+    };
+    match subcommand.literal() {
+        Some("run") => {
+            // git's own option comes before the program.
+            let program = rest.iter().skip_while(|word| {
+                word.literal()
+                    .is_some_and(|word| word.split('=').next() == Some("--reset-when-found"))
+            });
+            Behavior {
+                children: vec![elsewhere(program.cloned().collect())],
+                ..Behavior::nothing()
             }
         }
-        Some(_) | None => code(command, Shell::Named(Dialect::Sh), spawn.clone()),
+        Some("visualize" | "view") | None => opaque(
+            args,
+            "git bisect may run a command the model does not place",
+        ),
+        Some(_) => super::unread(args),
+    }
+}
+
+/// `git submodule`, whose `foreach` runs the words after its options in each submodule: one word
+/// as `sh -c` code, and several as a program, unless the first holds shell syntax.
+fn submodule(args: &[Arg]) -> Behavior {
+    let unplaced = || {
+        opaque(
+            args,
+            "git submodule may run a command the model does not place",
+        )
+    };
+    // git reads its options by their exact spelling, before the subcommand and after it.
+    let words = after_switches(args, &["-q", "--quiet", "--cached"]);
+    let Some((subcommand, rest)) = words.split_first() else {
+        return super::unread(args);
+    };
+    match subcommand.literal() {
+        Some("foreach") => {}
+        Some(_) => return super::unread(args),
+        None => return unplaced(),
+    }
+    let child = match after_switches(rest, &["-q", "--quiet", "--recursive"]) {
+        [word] => code(word, Shell::Named(Dialect::Sh), in_unknown_directory()),
+        [first, ..] if !runs_without_shell(first) => return unplaced(),
+        command => elsewhere(command.to_vec()),
+    };
+    Behavior {
+        children: vec![child],
+        ..Behavior::nothing()
+    }
+}
+
+/// Returns the words after the `switches` an argv starts with.
+fn after_switches<'a>(args: &'a [Arg], switches: &[&str]) -> &'a [Arg] {
+    let given = args
+        .iter()
+        .take_while(|arg| arg.literal().is_some_and(|word| switches.contains(&word)))
+        .count();
+    args.get(given..).unwrap_or_default()
+}
+
+/// `git pull`, which may run a program as its fetch's `--upload-pack`, or as its merge's strategy
+/// other than git's own.
+fn pull(args: &[Arg]) -> Behavior {
+    let own_strategies = git_parse(args, MERGE)
+        .values("strategy")
+        .into_iter()
+        .all(|strategy| {
+            strategy
+                .literal()
+                .is_some_and(|name| STRATEGIES.contains(&name))
+        });
+    if own_strategies {
+        unread_unless_given(args, &["--upload-pack"])
+    } else {
+        opaque(args, "a merge strategy other than git's own is a program")
     }
 }
 
@@ -3178,9 +3293,8 @@ fn init(args: &[Arg]) -> Behavior {
     .on_each(EffectKind::Unknown, [&repository], &Recursion::Physical)
 }
 
-/// `git clone`, whose other options may run a program, as `--upload-pack` does, or set the
-/// new checkout's config, and which with only [`CLONE`]'s names its source and its new
-/// checkout.
+/// `git clone`, which with only [`CLONE`]'s options names its source and its new checkout, while
+/// `--upload-pack` names a program it runs, and `--config` may set one.
 fn clone(args: &[Arg]) -> Behavior {
     let parsed = git_parse(args, CLONE);
     let cloned = match parsed.operands().as_slice() {
@@ -3196,10 +3310,12 @@ fn clone(args: &[Arg]) -> Behavior {
         }),
         _ => None,
     };
-    Behavior {
-        cloned,
-        ..super::unread(args)
-    }
+    let behavior = if parsed.uncertain() {
+        unread_unless_given(args, &["-u", "--upload-pack", "-c", "--config"])
+    } else {
+        super::unread(args)
+    };
+    Behavior { cloned, ..behavior }
 }
 
 /// Returns the one github.com repository a checkout's remotes name, as `owner/name`, following

@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use super::files::{HELP, gnu, informational};
 use super::options::{Item, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Child, Invocation, fallback_tree, literal};
+use super::{Behavior, Child, Invocation, fallback_tree, literal, unread_unless_given};
 use crate::execution::{Arg, EffectKind, Recursion, Stream};
 use crate::fs::{Filter, last_components};
 use crate::pattern::Glob;
@@ -324,7 +324,8 @@ const RG_OPTIONS: &[Opt] = &[
 /// `--count`, sets rg's mode, so with both it may search.
 /// A configuration file that `RIPGREP_CONFIG_PATH` names can add any option, so it makes the
 /// run opaque, while `--pre-glob`, `--search-zip` and every option the model does not list
-/// make its effects unknown and leave what it runs unread, such as the program `--pre` names.
+/// make its effects unknown, and the run opaque beside `--pre` or `--hostname-bin`, which name a
+/// program.
 fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
     const SEARCHES: &[&str] = &[
         "count",
@@ -335,8 +336,8 @@ fn rg(args: &[Arg], exported: &BTreeSet<String>) -> Behavior {
     ];
     let Some(parsed) = gnu(args, RG_OPTIONS) else {
         return Behavior {
-            unread: true,
-            ..fallback_tree(args)
+            effects: fallback_tree(args).effects,
+            ..unread_unless_given(args, &["--pre", "--hostname-bin"])
         };
     };
     let listing = parsed.has("files");
