@@ -1043,6 +1043,8 @@ impl Walker<'_, '_> {
             self.settle_revision(&state, revision, trusted, &mut facts, &mut specs);
         }
         self.place_from_top(&state, &behavior.from_top, trusted, &mut specs);
+        let branch = trusted.filter(|_| behavior.prints_branch && plain);
+        let stdout = self.printed(&state, behavior.stdout, branch, vouched && plain);
         let mut effects = self.resolve_all(&state, &specs);
         let value_effects = self.resolve_all(&state, &value_specs);
         let changes_repositories = self.changes_repositories(
@@ -1057,7 +1059,7 @@ impl Walker<'_, '_> {
         let made_checkout = vouched
             .then(|| self.made_checkout(&state, made, lookup))
             .flatten();
-        let run = Run {
+        let execution = Execution::Run(Box::new(Run {
             tool: None,
             repository: probe,
             gh: self.gh_environment(&state, name, &unplain),
@@ -1067,8 +1069,7 @@ impl Walker<'_, '_> {
             effects: [effects.as_slice(), &value_effects].concat(),
             transparent: behavior.transparent,
             published,
-        };
-        let execution = Execution::Run(Box::new(run));
+        }));
         self.emit(&state, &execution);
         let links: Vec<(AbsPath, String)> = behavior
             .links
@@ -1095,7 +1096,6 @@ impl Walker<'_, '_> {
         // A file a variable's value names changes for the steps after the program, so that what
         // the program starts is still read from the snapshot.
         record_changes(&mut state, &value_effects, vouched);
-        let stdout = printed(behavior.stdout, vouched && plain);
         ProgramRun::new(state, stdout, &made, known)
     }
 
@@ -1296,6 +1296,40 @@ impl Walker<'_, '_> {
             Some(RepositoryChange::Head) => state.changes.commit(),
             Some(RepositoryChange::Nothing) | None => {}
         }
+    }
+
+    /// Returns what a program prints, given the repository whose current `branch` it prints, if it
+    /// does, where edits hold only for the trusted program a model describes, run with the
+    /// environment the shell started with.
+    fn printed(
+        &self,
+        state: &State,
+        stdout: Stream,
+        branch: Option<&Probe>,
+        trusted: bool,
+    ) -> Stream {
+        match branch.and_then(|probe| self.head_branch(state, probe)) {
+            Some(branch) => Stream::Literal(branch),
+            None if matches!(stdout, Stream::Edits) && !trusted => Stream::Unknown,
+            None => stdout,
+        }
+    }
+
+    /// Returns the branch `HEAD` names where a git run acts, or `None` where the walk cannot tell
+    /// and where git does not print it as its name alone: on a detached `HEAD`, on an unborn
+    /// branch, and where another ref has the branch's name.
+    fn head_branch(&self, state: &State, probe: &Probe) -> Option<String> {
+        let view = self.view(state);
+        let push = view.push(probe, &[])?;
+        let branch = push
+            .head
+            .as_deref()?
+            .strip_prefix("refs/heads/")?
+            .to_owned();
+        let names = [branch];
+        let unambiguous = view.push(probe, &names)?.names_branches(&names);
+        let [branch] = names;
+        unambiguous.then_some(branch)
     }
 
     /// Returns what a git or gh call may change of repository state a later step reads, beyond
@@ -2155,15 +2189,6 @@ pub(super) fn product<T: Clone>(items: Vec<Vec<Vec<T>>>) -> Option<Vec<Vec<T>>> 
         readings = next;
     }
     Some(readings)
-}
-
-/// Returns what a program prints, where edits hold only for the trusted program a model
-/// describes, run with the environment the shell started with.
-fn printed(stdout: Stream, trusted: bool) -> Stream {
-    match stdout {
-        Stream::Edits if !trusted => Stream::Unknown,
-        stdout => stdout,
-    }
 }
 
 #[cfg(test)]

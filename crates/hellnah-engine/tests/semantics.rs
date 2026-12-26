@@ -6574,6 +6574,85 @@ fn git_reads_keep_the_repository() -> Result<()> {
     )
 }
 
+/// The branch `git branch --show-current` and `git rev-parse --abbrev-ref HEAD` print is the one
+/// `HEAD` names, until a step may switch it (#403).
+#[gtest]
+fn the_current_branch_is_known_where_git_prints_it() -> Result<()> {
+    let policy = |head: &str| {
+        formatdoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [let]
+            tagged = ["/w/v2"]
+
+            [fixture]
+            executables = ["/usr/bin/git", "/usr/bin/cat"]
+            repositories = [
+              {{ worktree = "/w", {head} config = {{ "remote.origin.url" = "o" }}, refs = ["refs/heads/feat", "refs/heads/main", "refs/heads/v2", "refs/tags/v2"] }},
+            ]
+
+            [[rule]]
+            command = "git push"
+            when = 'git.force || "refs/heads/main" in git.pushed'
+            then = "deny"
+
+            [[rule]]
+            access = "read"
+            when = "inside(tagged)"
+            then = "deny"
+        "#}
+    };
+    let at = |branch: &str| policy(&format!(r#"head = "refs/heads/{branch}","#));
+    assert_under(
+        &at("feat"),
+        &[
+            ("git push -u origin feat", Defer),
+            (
+                r#"git push -u origin "$(git branch --show-current)""#,
+                Defer,
+            ),
+            (
+                r#"git push -u origin "$(git rev-parse --abbrev-ref HEAD)""#,
+                Defer,
+            ),
+            ("git push -u origin $(git branch --show-current)", Defer),
+            (
+                r#"b=$(git branch --show-current); git push -u origin "$b""#,
+                Defer,
+            ),
+            (r#"git push -f origin "$(git branch --show-current)""#, Deny),
+            (
+                r#"git switch main; git push -u origin "$(git branch --show-current)""#,
+                Ask,
+            ),
+            (
+                r#"git push -u origin "$(git branch --show-current | cat)""#,
+                Defer,
+            ),
+            (
+                r#"git push -u origin "$(git -c x.y=z branch --show-current)""#,
+                Ask,
+            ),
+            (r#"git push -u origin "$(git branch)""#, Ask),
+        ],
+    )?;
+    assert_under(
+        &at("main"),
+        &[(r#"git push -u origin "$(git branch --show-current)""#, Deny)],
+    )?;
+    // A detached `HEAD` names no branch.
+    assert_under(
+        &policy(""),
+        &[(r#"git push -u origin "$(git branch --show-current)""#, Ask)],
+    )?;
+    // A tag of the same name makes `git rev-parse` print `heads/v2`.
+    assert_under(
+        &at("v2"),
+        &[(r#"cat "$(git rev-parse --abbrev-ref HEAD)""#, Unknown)],
+    )
+}
+
 /// `git grep` reads the tracked files below the paths it names, so a rule on a file there holds
 /// (#402).
 #[gtest]
