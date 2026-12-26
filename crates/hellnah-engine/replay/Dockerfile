@@ -7,8 +7,9 @@
 # One that gets arguments it does not stand in for runs `/usr/lib/hellnah/unexpected`, which
 # the replay reads from the trace as a setup failure.
 
-# Docker's official image from its mirror at AWS, which a pull needs no token for.
-FROM public.ecr.aws/docker/library/debian:trixie-slim
+# From Docker Hub, which does not limit what GitHub's runners pull, as its mirror at AWS does.
+# CI builds from the copy that .github/actions/base-image keeps, which names this image too.
+FROM debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git jq python3-minimal ripgrep rsync strace tmux zsh \
  && rm -rf /var/lib/apt/lists/* \
