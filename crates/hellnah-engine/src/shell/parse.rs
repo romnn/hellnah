@@ -1,6 +1,6 @@
 //! Parsing shell text with brush-parser, recovering the commands before a syntax error.
 
-use brush_parser::word::{self, BraceExpressionOrText, WordPieceWithSource};
+use brush_parser::word::{self, BraceExpressionOrText, WordPiece, WordPieceWithSource};
 use brush_parser::{ParserOptions, Token, ast};
 
 use crate::request::Dialect;
@@ -84,101 +84,143 @@ fn first_command<'a>(
     None
 }
 
-/// Counts the openers in text, quoted or not: every `(`, `{`, `[`, `` ` `` and `!`, every `&&`
-/// and `||`, and every `if`, `while`, `until`, `for`, `case` and `coproc` between characters
-/// that cannot belong to a name.
+/// Counts the openers in a program's tokens: every `(`, `&&` and `||`, every word that is a keyword
+/// a compound command starts with, `{`, `[[` or `!`, and the [`arithmetic_openers`] of a word that
+/// starts with the name of an array's element.
 ///
-/// Over a program's tokens, the count is never less than how deeply parsing, walking or dropping
-/// the tree recurses. brush's grammar recurses once per compound command, which starts with one
-/// of these, and once per `!` or parenthesis in a `[[ ]]` test, where each `&&` and `||` nests
-/// the tree one level deeper; its tokenizer bounds `${` and `$(` within a word on its own.
-/// A closing bracket or keyword never subtracts, since a quoted one closes nothing.
-fn openers(text: &str) -> usize {
-    let characters = text
-        .chars()
-        .filter(|character| matches!(character, '(' | '{' | '[' | '`' | '!'))
-        .count();
-    let operators = text.matches("&&").count() + text.matches("||").count();
-    let keywords = text
-        .split(|character: char| !(character.is_alphanumeric() || character == '_'))
-        .filter(|word| matches!(*word, "if" | "while" | "until" | "for" | "case" | "coproc"))
-        .count();
-    characters + operators + keywords
-}
-
-/// Counts the [`openers`] in a program's tokens, leaving out what the grammar keeps as text:
-/// here-document bodies, any part of which the walk parses on its own, and quoted text.
+/// The count is never less than how deeply parsing, walking or dropping the tree recurses.
+/// brush's grammar recurses once per compound command, which starts with one of these, and once per
+/// `!` or parenthesis in a `[[ ]]` test, where each `&&` and `||` nests the tree one level deeper.
+/// It tries the words of a command as assignments, and reads the subscript in the name of one as
+/// arithmetic.
+/// The rest of a word is text to it, and so is the body of a here-document, which [`word`] and
+/// [`here_document`] bound.
 fn token_openers(tokens: &[Token]) -> usize {
-    tokens
-        .iter()
-        .enumerate()
-        .map(|(index, token)| {
-            let before = tokens.get(..index).unwrap_or_default();
-            match (before, token) {
-                // The tokenizer gives a body as the word after `<<` and the delimiter.
-                ([.., Token::Operator(operator, _), Token::Word(..)], Token::Word(..))
-                    if operator == "<<" || operator == "<<-" =>
-                {
-                    0
+    let mut count = 0;
+    // The grammar takes the token after `<<` and its delimiter as the body, whatever it holds, so
+    // a `<<` in that place starts no here-document.
+    let mut body = None;
+    for (index, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Operator(operator, _) => {
+                if body != Some(index) && matches!(operator.as_str(), "<<" | "<<-") {
+                    body = Some(index + 2);
                 }
-                (_, Token::Word(word, _)) => unquoted_openers(word),
-                (_, Token::Operator(operator, _)) => openers(operator),
+                count += usize::from(matches!(operator.as_str(), "(" | "&&" | "||"));
             }
-        })
-        .sum()
+            Token::Word(..) if body == Some(index) => {}
+            Token::Word(word, _) => {
+                count += match word.as_str() {
+                    "if" | "while" | "until" | "for" | "case" | "coproc" | "{" | "[[" | "!" => 1,
+                    word if names_an_element(word) => arithmetic_openers(word),
+                    _ => 0,
+                };
+            }
+        }
+    }
+    count
 }
 
-/// Counts the [`openers`] in a word outside its quoted text. From its first `$` or backtick on,
-/// which may open an expansion with quotes of its own, all of the word counts, and so does a
-/// quote that holds one.
-fn unquoted_openers(word: &str) -> usize {
-    let text = |from: usize, to: usize| word.get(from..to).unwrap_or_default();
-    let mut count = 0;
-    let mut counted = 0;
+/// Returns whether a word starts as the name of an array's element does: with a name and `[`.
+fn names_an_element(word: &str) -> bool {
+    let rest = after_name(word);
+    rest.starts_with('[') && rest.len() < word.len()
+}
+
+/// Returns text without the variable's name it may start with.
+fn after_name(text: &str) -> &str {
+    text.trim_start_matches(|character: char| character.is_ascii_alphanumeric() || character == '_')
+}
+
+/// Counts every `(`, `[` and `${` in text, through which arithmetic nests.
+fn arithmetic_openers(text: &str) -> usize {
+    text.matches(['(', '[']).count() + text.matches("${").count()
+}
+
+/// Counts the openers in text whose expansions run: the [`arithmetic_openers`] from the first `$((`
+/// on, or the first `${` that goes on after its parameter's name.
+///
+/// The count is never less than how deeply brush's word grammar recurses, which is through the
+/// words in `${ }` and through arithmetic.
+/// It takes the code of a command substitution as one piece, whose end the tokenizer finds within a
+/// bound of its own, and which the walk parses apart.
+fn expansion_openers(text: &str) -> usize {
+    // brush reads `${VERSION}` as a name alone, and `${{ matrix.os }}` and `${user.name}` as text.
+    let goes_on = |(index, _): &(usize, &str)| {
+        !after_name(text.get(index + 2..).unwrap_or_default()).starts_with(['}', '{', '.'])
+    };
+    let expansion = text.match_indices("${").find(goes_on);
+    let arithmetic = text.match_indices("$((").next();
+    expansion
+        .into_iter()
+        .chain(arithmetic)
+        .map(|(index, _)| index)
+        .min()
+        .and_then(|first| text.get(first..))
+        .map_or(0, arithmetic_openers)
+}
+
+/// Returns the part of a word its expansions are in: from its first `$` or backtick outside single
+/// quotes on.
+fn from_first_expansion(word: &str) -> &str {
     let mut quote = None;
     let mut characters = word.char_indices();
     while let Some((index, character)) = characters.next() {
         match (quote, character) {
-            (None | Some('"'), '$' | '`') => break,
+            (None | Some('"'), '$' | '`') => return word.get(index..).unwrap_or_default(),
             (None | Some('"'), '\\') => {
                 characters.next();
             }
-            (None, '\'' | '"') => {
-                count += openers(text(counted, index));
-                counted = index;
-                quote = Some(character);
-            }
-            (Some(open), _) if open == character => {
-                counted = index + 1;
-                quote = None;
-            }
+            (None, '\'' | '"') => quote = Some(character),
+            (Some(open), _) if open == character => quote = None,
             _ => {}
         }
     }
-    count + openers(text(counted, word.len()))
+    ""
 }
 
 /// Splits a word into its pieces, or returns `None` where brush cannot read it or it nests too
 /// deeply to.
 ///
-/// brush's word grammar recurses as its program grammar does, and the walk gives it text that no
-/// token of the program holds, such as the words brace expansion makes, so the bound is checked
-/// on the text it gets.
+/// The walk gives it text that no token of the program holds, such as the words brace expansion
+/// makes, so the bound is checked on the text it gets.
 pub(crate) fn word(text: &str, dialect: &Dialect) -> Option<Vec<WordPieceWithSource>> {
-    if unquoted_openers(text) > MAX_OPENERS {
+    if expansion_openers(from_first_expansion(text)) > MAX_OPENERS {
         return None;
     }
     word::parse(text, &options(dialect)).ok()
 }
 
+/// Splits the body of a here-document whose expansions run, or of arithmetic, into its pieces, or
+/// returns `None` as [`word`] does.
+pub(crate) fn here_document(body: &str, dialect: &Dialect) -> Option<Vec<WordPieceWithSource>> {
+    if expansion_openers(body) > MAX_OPENERS {
+        return None;
+    }
+    word::parse_heredoc(body, &options(dialect)).ok()
+}
+
 /// Splits a word into its brace expressions and the text around them, or returns `None` as
 /// [`word`] does.
 pub(crate) fn braces(text: &str, dialect: &Dialect) -> Option<Vec<BraceExpressionOrText>> {
-    if unquoted_openers(text) > MAX_OPENERS {
+    let pieces = word(text, dialect)?;
+    // A brace opens an expression only in unquoted text.
+    let braces: usize = pieces
+        .iter()
+        .map(|piece| match &piece.piece {
+            WordPiece::Text(text) => text.matches('{').count(),
+            _ => 0,
+        })
+        .sum();
+    let whole = || vec![BraceExpressionOrText::Text(text.to_owned())];
+    if braces == 0 {
+        return Some(whole());
+    }
+    if braces + expansion_openers(from_first_expansion(text)) > MAX_OPENERS {
         return None;
     }
-    let pieces = word::parse_brace_expansions(text, &options(dialect)).ok()?;
-    Some(pieces.unwrap_or_else(|| vec![BraceExpressionOrText::Text(text.to_owned())]))
+    let expressions = word::parse_brace_expansions(text, &options(dialect)).ok()?;
+    Some(expressions.unwrap_or_else(whole))
 }
 
 /// Returns whether code may hold a zsh numeric glob such as `<1-10>` or `<->`, quoted or not.
@@ -246,18 +288,23 @@ mod tests {
         parse(code, &Dialect::Bash).is_some_and(|parsed| !parsed.rest_opaque)
     }
 
-    /// A here-document's body is text, so its parentheses do not count toward the bound, while
-    /// code after it, or after a `<<` that starts none, still does.
+    /// A here-document's body is text, so its brackets do not count toward the bound, however it
+    /// starts, while code after it, or after a `<<` that starts none, still does.
     #[test]
     fn bodies_do_not_nest() {
-        let body = "f(x)\n".repeat(70);
-        let note = indoc::formatdoc!(
-            "
-            cat > notes.txt <<'EOF'
-            {body}EOF
-        "
-        );
-        assert!(reads(&note));
+        let body = "f(x) [1, 2]\n".repeat(70);
+        for start in ["", "[settings]", "items[0] = 1", r#"hosts["a"] = {"#] {
+            for delimiter in ["EOF", "'EOF'"] {
+                let note = indoc::formatdoc!(
+                    "
+                    git clean -fd && cat > notes.txt <<{delimiter}
+                    {start}
+                    {body}EOF
+                "
+                );
+                assert!(reads(&note), "{note}");
+            }
+        }
         let deep = format!("{}{}", "(".repeat(70), ")".repeat(70));
         assert!(!reads(&indoc::formatdoc!(
             "
@@ -271,6 +318,10 @@ mod tests {
             echo $(( 1 << 2 ))
             {deep}"
         )));
+        // The grammar takes the second `<<` as the body of the first, so the word after `z` is one
+        // of the command, which it tries as an assignment.
+        let subscripts = "a[".repeat(70);
+        assert!(!reads(&format!("((x << y << z {subscripts} ) )")));
     }
 
     /// The commands before a syntax error on a later line are recovered, as bash runs them.
@@ -359,6 +410,66 @@ mod tests {
         assert!(parsed.rest_opaque);
     }
 
+    /// A word or a here-document's body is split unless its expansions nest past the bound, however
+    /// the quotes before them stand, and its braces likewise.
+    #[test]
+    fn bounds_a_words_nesting() {
+        let dialect = Dialect::Bash;
+        let nested = format!("$(( {}1{} ))", "(".repeat(70), ")".repeat(70));
+        let links = "[x](y)\n".repeat(70);
+        let defaults = format!("{}1{}", "${x:-".repeat(70), "}".repeat(70));
+        let message = indoc::formatdoc! {r#"
+            "$(cat <<'EOF'
+            ${{{{ matrix.os }}}} {{ "a": "${{x}}" }} ${{user.name}}
+            {links}EOF
+            )""#};
+        for (word, splits) in [
+            (nested.clone(), false),
+            (defaults, false),
+            (
+                format!("$(( {}1{} ))", "a[".repeat(70), "]".repeat(70)),
+                false,
+            ),
+            (message.clone(), true),
+            (format!(r#""{nested}""#), false),
+            (format!("'{nested}'"), true),
+            (format!(r#""$['"']"{nested}"#), false),
+            (format!(r#""$(echo '"')"{nested}"#), false),
+            // A here-document's body stands in the source of the word its line breaks.
+            (
+                indoc::formatdoc! {"
+                $(cat <<EOF) 'abc
+                '
+                EOF
+                x'{nested}"},
+                false,
+            ),
+        ] {
+            assert_eq!(super::word(&word, &dialect).is_some(), splits, "{word}");
+        }
+        assert!(super::here_document(&format!("'{nested}'"), &dialect).is_none());
+        for expansion in ["${VERSION}", "${{ matrix.os }}", "${user.name}"] {
+            assert!(super::here_document(&format!("{expansion} {links}"), &dialect).is_some());
+        }
+        assert!(super::here_document(&format!("${{VERSION:-1}} {links}"), &dialect).is_none());
+
+        let braces = format!("{}{}", "{a,".repeat(70), "}".repeat(70));
+        assert!(super::braces(&braces, &dialect).is_none());
+        for whole in [format!("'{braces}'"), message] {
+            let found = super::braces(&whole, &dialect);
+            assert!(
+                matches!(found.as_deref(), Some([super::BraceExpressionOrText::Text(text)]) if *text == whole),
+                "{whole}"
+            );
+        }
+        let moved = indoc::formatdoc! {r#"
+            $(cat <<EOF) "abc
+            "
+            EOF
+            x"{braces}"y""#};
+        assert!(super::braces(&moved, &dialect).is_none());
+    }
+
     /// zsh's numeric globs are found wherever they stand.
     #[test]
     fn finds_numeric_globs() {
@@ -377,38 +488,20 @@ mod tests {
         assert!(!reads(&keywords));
         let quoted = "( echo ')' ".repeat(70);
         assert!(!reads(&quoted));
-        // Quoted text nests nothing, but an expansion in double quotes may, and so may what
-        // follows a `$` that opens one after a line continuation.
-        let nested = format!("$(( {}1{} ))", "(".repeat(70), ")".repeat(70));
         for (code, parses) in [
+            // The grammar keeps a word as text, whatever it holds.
             (format!("git commit -m '{}'", "(x) ".repeat(70)), true),
-            (format!(r#"git commit -m "{}""#, "(x) ".repeat(70)), true),
-            (format!(r#"echo "{nested}""#), false),
-            (format!(r#"echo "$['"']"{nested}"#), false),
+            (format!(r#"echo "{}" if"#, "$(( (1) ))".repeat(70)), true),
+            // It reads the name of an assignment, whose subscript is arithmetic.
+            (format!("{}1{}=1", "a[".repeat(70), "]".repeat(70)), false),
+            (format!("echo {}", "a[".repeat(70)), false),
             (
-                indoc::formatdoc! {r#"
-                echo "$\
-                (echo '"')"{nested}"#},
+                format!("a[$(( {}1{} ))]=1", "(".repeat(70), ")".repeat(70)),
                 false,
             ),
-            // A here-document's body stands in the source of the word its line breaks.
-            (
-                indoc::formatdoc! {r#"
-                echo $(cat <<EOF) "abc
-                "
-                EOF
-                x"{open}{close}"y""#,
-                open = "{a,".repeat(70), close = "}".repeat(70)},
-                false,
-            ),
-            (
-                indoc::formatdoc! {"
-                echo $(cat <<EOF) 'abc
-                '
-                EOF
-                x'{nested}"},
-                false,
-            ),
+            ("a[1]=1 ".repeat(30), true),
+            // A word that starts with a bracket names no element.
+            ("[ -f a ] || ls [a-z]*; ".repeat(30), true),
             // A comment ends at its line break, a backslash before it or not, and nests nothing.
             (
                 indoc::indoc! {r"
