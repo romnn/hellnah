@@ -6306,7 +6306,7 @@ fn quoted_text_nests_nothing() -> Result<()> {
 }
 
 /// git prints history without opening the files its words name, so a rule on reading a file holds
-/// only for a command that may open it, or prints what is staged (#445).
+/// only for a command that may open it, and may hold for one that prints what is staged (#445).
 #[gtest]
 fn history_reads_no_file_it_names() -> Result<()> {
     let policy = indoc! {r#"
@@ -6344,7 +6344,14 @@ fn history_reads_no_file_it_names() -> Result<()> {
             ("git diff -- .env", Ask),
             ("git diff HEAD -- .env", Ask),
             ("git status --short .env", Ask),
-            ("git show :app/.env", Ask),
+            ("git show :.env", Unknown),
+            ("git show :2:app/.env", Unknown),
+            (r#"git show ":$file""#, Unknown),
+            ("git diff :2:.env :3:.env", Unknown),
+            // Words that leave out a path, and paths after `--`, name no staged file.
+            ("git show HEAD -- ':!app/.env'", Allow),
+            ("git diff HEAD ':!package-lock.json'", Allow),
+            (r#"git show HEAD -- "$file""#, Allow),
             // What an unread word names, or an option not known to only read does, stays unknown.
             (r#"git show "$object""#, Unknown),
             ("git show --format=%GS HEAD -- .env", Ask),

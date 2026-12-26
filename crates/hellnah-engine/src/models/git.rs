@@ -662,12 +662,12 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         "help" => (Behavior::nothing(), Vec::new()),
         "config" => (config(rest), Vec::new()),
         "log" => (inspect(rest, &LOG), Vec::new()),
-        "show" => (show(rest), Vec::new()),
-        "diff" => (inspect_files(rest, &DIFF), Vec::new()),
+        "show" => (inspect_with(rest, &LOG, staged), Vec::new()),
+        "diff" => (inspect_with(rest, &DIFF, files), Vec::new()),
         "format-patch" => (format_patch(rest), Vec::new()),
-        "status" => (inspect_files(rest, STATUS), Vec::new()),
+        "status" => (inspect_with(rest, STATUS, files), Vec::new()),
         "rev-parse" => (inspect(rest, REV_PARSE), Vec::new()),
-        "ls-files" => (inspect_files(rest, LS_FILES), Vec::new()),
+        "ls-files" => (inspect_with(rest, LS_FILES, files), Vec::new()),
         "check-ignore" => (inspect(rest, CHECK_IGNORE), Vec::new()),
         "check-attr" => (inspect(rest, CHECK_ATTR), Vec::new()),
         "show-ref" => (inspect(rest, SHOW_REF), Vec::new()),
@@ -1980,12 +1980,17 @@ fn branch_changes(parsed: &Parsed) -> (Truth, Truth) {
     }
 }
 
-/// A command that only reads the repository, with the options `options` lists, of which only
-/// `--output` writes, the file it names; any other option, a word the parse cannot place, or a
-/// format that may verify signatures and so run gpg leaves the fallback's effects.
-///
-/// A path among its words picks commits or entries of the index, and git opens no such file.
+/// A command that only reads the repository. A path among its words picks commits or entries of the
+/// index, and git opens no such file.
 fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
+    inspect_with(args, options, |_| Vec::new())
+}
+
+/// A command that only reads the repository and the files `reads` finds among its words, with the
+/// options `options` lists, of which only `--output` writes, the file it names; any other option, a
+/// word the parse cannot place, or a format that may verify signatures and so run gpg leaves the
+/// fallback's effects.
+fn inspect_with(args: &[Arg], options: &'static [Opt], reads: fn(&Parsed) -> Vec<Arg>) -> Behavior {
     let parsed = git_parse(args, options);
     let verifies = ["format", "pretty"].iter().any(|name| {
         parsed
@@ -2004,33 +2009,47 @@ fn inspect(args: &[Arg], options: &'static [Opt]) -> Behavior {
             &Recursion::No,
         );
     }
-    let behavior =
-        Behavior::complete().on_each(EffectKind::Write, parsed.values("output"), &Recursion::No);
+    let behavior = Behavior::complete()
+        .on_each(EffectKind::Read, &reads(&parsed), &Recursion::No)
+        .on_each(EffectKind::Write, parsed.values("output"), &Recursion::No);
     Behavior {
         options: Reading::Known(vec![parsed]),
         ..behavior
     }
 }
 
-/// [`inspect`] for a command that may open the files its words name.
-fn inspect_files(args: &[Arg], options: &'static [Opt]) -> Behavior {
-    let files: Vec<Arg> = (git_parse(args, options).operands().into_iter())
-        .cloned()
-        .collect();
-    inspect(args, options).on_each(EffectKind::Read, &files, &Recursion::No)
+/// Returns the files a command may open that compares the working tree.
+fn files(parsed: &Parsed) -> Vec<Arg> {
+    (parsed.operands().into_iter())
+        .map(|word| {
+            if may_be_staged(word) {
+                Arg::unknown()
+            } else {
+                word.clone()
+            }
+        })
+        .collect()
 }
 
-/// `git show`, which prints history, and for `:PATH` the staged file, which no commit need hold.
-fn show(args: &[Arg]) -> Behavior {
-    let staged: Vec<Arg> = (git_parse(args, &LOG).operands().into_iter())
-        .filter(|word| match word {
-            Arg::Literal(text) => text.starts_with(':'),
-            Arg::Unknown { prefix, .. } => prefix.is_empty() || prefix.starts_with(':'),
-            Arg::Below { .. } | Arg::Pipe(_) => false,
-        })
-        .cloned()
-        .collect();
-    inspect(args, &LOG).on_each(EffectKind::Read, &staged, &Recursion::No)
+/// Returns the files `git show` prints as they are staged, which no commit need hold.
+fn staged(parsed: &Parsed) -> Vec<Arg> {
+    let (objects, _) = parsed.split_operands();
+    (objects.into_iter())
+        .filter(|word| may_be_staged(word))
+        .map(|_| Arg::unknown())
+        .collect()
+}
+
+/// Returns whether a word may name a staged file, as `:PATH` and `:2:PATH` do, which the model does
+/// not work out; `:/`, `:!`, `:^` and `:(` start a search of the commits or a pattern of paths.
+fn may_be_staged(word: &Arg) -> bool {
+    let start = match word {
+        Arg::Literal(text) => text,
+        Arg::Unknown { prefix, .. } if prefix.is_empty() => return true,
+        Arg::Unknown { prefix, .. } => prefix,
+        Arg::Below { .. } | Arg::Pipe(_) => return false,
+    };
+    (start.strip_prefix(':')).is_some_and(|rest| !rest.starts_with(['/', '!', '^', '(']))
 }
 
 /// Returns whether git may verify signatures to print commits in the `--format` or `--pretty`
