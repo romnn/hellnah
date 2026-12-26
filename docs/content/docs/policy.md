@@ -219,9 +219,8 @@ examples = [
   ```
 
   `cat .env` is then out of the rule until the file differs from `HEAD`, the command itself may have
-  changed it or made a commit before, or git cannot tell. git has to be in `programs`. A search of a
-  directory is outside `committed`, whatever it finds there. A repository may commit a real secret,
-  so leave `committed` out where one of yours does.
+  changed it or made a commit before, or git cannot tell. git has to be in `programs`. A repository
+  may commit a real secret, so leave `committed` out where one of yours does.
 - **`by()`** holds when the program that makes the change is one of the commands it names, each
   as a `command` rule names one. It is false for a change a tool or a redirection makes, which no
   program makes, and unknown where the program's words may make it the command. So a rule on
@@ -253,6 +252,11 @@ ignored. `inside()` holds when any of them is in a location,
 and `outside()` when any of them is in none, so both err toward the rule. A link in the workspace
 to `/etc` is both inside and outside it: `rm etc-link/hosts` deletes `/etc/hosts`, which
 `outside(workspace)` catches and `!inside(workspace)` would miss.
+
+With an exception such as `inside(env_files) && outside(committed)`, a rule holds for a search only
+when both hold for the same path: `grep -rn API_PORT .` is out of it where every `.env` below is
+committed, and in it where an ignored `.env.local` lies there. Where `hellnah` cannot tell which
+files those are, as below a link, the rule holds.
 
 Access rules cover the files a tool names too: Claude Code's `Read` reads its file, `Write`, `Edit`,
 `MultiEdit` and `NotebookEdit` write theirs, `Grep` searches and `Glob` and `LS` list a directory,
