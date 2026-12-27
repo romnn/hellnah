@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.7.0
+
 - **The branch `$(git branch --show-current)` prints is known (#403).** `git push -u origin "$(git branch --show-current)"` gets the answer of the push with the branch written out, and so does `$(git rev-parse --abbrev-ref HEAD)`.
 - **More of git's and gh's reads are `read_only` and keep what a later push needs (#402).** `git merge-base`, `rev-list`, `describe`, `blame`, `grep`, `shortlog`, `ls-tree`, `cat-file`, `for-each-ref`, `tag -l`, `stash list` and `show`, `gh run watch`, `release view` and the like no longer make a push after them ask, and neither does `git push --dry-run`.
 - **`rg` is read as usual where the user's environment names a ripgrep config (#418).** With `RIPGREP_CONFIG_PATH` exported, a search of a secret asks again and `read_only` covers a plain one; a config the command names itself still keeps the call from being allowed.
