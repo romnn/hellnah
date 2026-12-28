@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A glob that ends in a slash is read as the shell reads it (#462).** In `for d in */; do cat "${d}.env"; done` hellnah took `$d` for `app` rather than `app/`, checked `app.env` and missed a rule on `app/.env`.
 - **Breaking: a policy that compares a repository with anything but a repository name does not load (#454).** `gh.repo in agent_repos` never matched an entry such as `Acme/Tool`, `github.com/acme/tool` or `acme/*`; write `acme/tool`, or use `matches_glob()` for a glob.
 - **A glob in a directory with thousands of names is expanded (#456).** `rg foo ~/.cargo/registry/src/*/serde-1*/src/lib.rs` can be allowed, and a `git push` after it is decided as it would be without it.
 - **`$(git rev-parse HEAD)` is known to be one word and no option (#452).** `gh pr merge 12 --match-head-commit $(git rev-parse HEAD)` is decided as with the commit id written out, and so is `git rebase --onto main $base` after `base=$(git rev-parse HEAD~1)`.

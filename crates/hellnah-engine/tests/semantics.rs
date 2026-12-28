@@ -5214,6 +5214,45 @@ fn errexit_ends_the_shell_where_a_command_fails() -> Result<()> {
     Ok(())
 }
 
+/// Only a directory matches a glob that ends in a slash, and each word keeps the slash.
+#[gtest]
+fn a_glob_keeps_its_final_slash() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/cat"]
+        paths = ["/w/app-1/.env", "/w/app-1/notes.txt", "/w/app-2.txt", "/w/app-1.env"]
+        links = { "/w/to-app" = "app-1", "/w/to-notes" = "app-2.txt" }
+
+        [let]
+        secrets = ["/w/app-1/.env"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "deny"
+    "#})?;
+    assert_decisions_under(
+        &policy,
+        &[
+            (r#"for d in app-*/; do cat "${d}.env"; done"#, Deny),
+            (r#"for d in app-*/; do cat "${d}notes.txt"; done"#, Allow),
+            (r#"for d in to-*/; do cat "${d}.env"; done"#, Deny),
+            // No other name matches, so the loop runs once, for the directory.
+            (r#"for d in *-?/; do cat "$d/notes.txt"; done"#, Allow),
+            (r#"for d in app-*; do cat "${d}.env"; done"#, Allow),
+        ],
+    );
+    Ok(())
+}
+
 /// One list of globs names the repositories an agent works on, for the calls that act on the
 /// checkout as for those that push it.
 #[gtest]
