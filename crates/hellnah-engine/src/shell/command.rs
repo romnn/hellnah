@@ -1687,11 +1687,10 @@ impl Walker<'_, '_> {
                     return;
                 };
                 self.changes_environment(state, &spawn);
-                // The code is read once in each dialect it may run in, each time from the state
-                // before it, so a rule that holds in any of them applies.
-                let before = state.clone();
+                // The code is read once in each dialect it may run in, so a rule that holds in
+                // any of them applies.
                 for dialect in dialects {
-                    let mut started = self.spawned(&before, assigned, &spawn);
+                    let mut started = self.spawned(state, assigned, &spawn);
                     started.errexit = errexit;
                     started.parameters = Parameters::of_code(&arguments);
                     // A new shell names its directory by the `PWD` it gets, and sets its own.
@@ -1716,23 +1715,21 @@ impl Walker<'_, '_> {
 
     /// Returns the dialects of the shell that runs a child's code: the one the program names,
     /// or for the user's shell all three the walk reads, since a server such as tmux's may pick
-    /// another, when the `SHELL` the program gets is bash, zsh, sh or dash, `sh` when it gets
-    /// none, and `None` otherwise. `sh` is read as bash too, which it is on some systems.
+    /// another and `sh` may be bash, when the `SHELL` the program gets is bash, zsh, sh or dash,
+    /// `sh` when it gets none, and `None` otherwise.
     fn dialects(&self, state: &State, shell: Shell) -> Option<Vec<Dialect>> {
-        let sh = vec![Dialect::Sh, Dialect::Bash];
-        match shell {
-            Shell::Named(Dialect::Sh) => Some(sh),
-            Shell::Named(dialect) => Some(vec![dialect]),
-            Shell::User => match self.var(state, "SHELL") {
-                Value::Unset => Some(sh),
+        let Shell::Named(dialect) = shell else {
+            return match self.var(state, "SHELL") {
+                Value::Unset => Some(vec![Dialect::Sh]),
                 Value::Literal(path) => matches!(
                     path.rsplit('/').next(),
                     Some("bash" | "zsh" | "sh" | "dash")
                 )
                 .then(|| vec![Dialect::Bash, Dialect::Zsh, Dialect::Sh]),
                 Value::Holds(_) | Value::Unknown => None,
-            },
-        }
+            };
+        };
+        Some(vec![dialect])
     }
 
     /// Returns the directory a child starts in, which a new process has only physically.

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **`sh -c` code is read as bash reads it too, since `sh` is bash on macOS and some Linux systems (#472).** `sh -c 'cat {.env,notes.txt}'` meets a rule on `.env`.
+- **`sh -c 'cat {.env,notes.txt}'` meets a rule on `.env` (#472).** `sh` is bash on macOS and some Linux systems, where it expands the braces.
 - **`"$rev:$file"` is read as the word it is (#468).** `git show "$rev:$file"` and `git show "$rev:README.md"` can be allowed; `"$rev:src/lib.rs"` stays unread, since zsh takes its `:s` for a modifier, and `"${rev}:src/lib.rs"` is read.
 - **A glob that ends in a slash is read as the shell reads it (#462).** In `for d in */; do cat "${d}.env"; done` hellnah took `$d` for `app` rather than `app/`, checked `app.env` and missed a rule on `app/.env`.
 - **Breaking: a policy that compares a repository with anything but a repository name does not load (#454).** `gh.repo in agent_repos` never matched an entry such as `Acme/Tool`, `github.com/acme/tool` or `acme/*`; write `acme/tool`, or use `matches_glob()` for a glob.
