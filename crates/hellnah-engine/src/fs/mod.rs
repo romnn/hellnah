@@ -1498,7 +1498,8 @@ impl FsView<'_> {
         result
     }
 
-    /// Expands a shell glob whose components are each a literal name or a pattern.
+    /// Expands a shell glob whose components are each a literal name or a pattern. An empty name
+    /// at the end stands for a final slash, which each word keeps and only a directory matches.
     ///
     /// `prefix` is the word text before the first component, `/` for an absolute glob and empty
     /// for a relative one, and `start` is the physical directory it names.
@@ -1577,7 +1578,8 @@ impl FsView<'_> {
         for (text, path) in candidates {
             if needs_existence_check {
                 match self.entry_of(&path) {
-                    Some(Entry::Missing) => continue,
+                    Some(Entry::Directory) => {}
+                    Some(entry) if entry == Entry::Missing || text.ends_with('/') => continue,
                     Some(_) => {}
                     None => return GlobExpansion::Unknown,
                 }

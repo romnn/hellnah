@@ -782,6 +782,10 @@ impl Walker<'_, '_> {
         }
         // dash reads `[^a]` as a set holding `^`, bash and zsh as `[!a]`.
         let caret_negates = self.dialect != Dialect::Sh;
+        // The empty name after a final slash is kept, as only directories match `*/`.
+        let slash = text
+            .ends_with('/')
+            .then(|| Some(GlobComponent::Literal(String::new())));
         let components: Option<Vec<GlobComponent>> = field
             .split(|&(character, _)| character == '/')
             .filter(|component| !component.is_empty())
@@ -792,6 +796,7 @@ impl Walker<'_, '_> {
                     None => GlobComponent::Pattern(glob),
                 })
             })
+            .chain(slash)
             .collect();
         // A `[` without a closing `]` is no wildcard, so a word such as the test command `[` is
         // the word itself, whatever the filesystem holds.
