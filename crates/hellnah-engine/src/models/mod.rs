@@ -484,22 +484,23 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
     if !reports && opaque && gets_made_text(invocation.args, invocation.stdin) {
         behavior.facts.push((DYNAMIC_CODE, Truth::Unknown));
     }
-    if let Some(stdout) = prints(invocation.name, invocation.args) {
-        behavior.stdout = stdout;
+    if prints_edits(invocation.name, invocation.args) {
+        behavior.stdout = Stream::Edits;
     }
     behavior
 }
 
-/// Returns what an argv of a program without a model prints, where the walk reads it: a number
-/// for `date +%s`, and environment edits that bash and zsh read alike for `mise env -s bash` and
-/// `-s zsh`. The policy's `[options]` tables still read these programs' calls.
-fn prints(program: &str, args: &[Arg]) -> Option<Stream> {
-    let words: Option<Vec<&str>> = args.iter().map(Arg::literal).collect();
-    match (program, words?.as_slice()) {
-        ("date", ["+%s"]) => Some(Stream::Number),
-        ("mise", ["env", "-s" | "--shell", "bash" | "zsh"]) => Some(Stream::Edits),
-        _ => None,
-    }
+/// Returns whether an argv prints only environment edits that bash and zsh read alike:
+/// `mise env -s bash` and `-s zsh`, which leave the program without a model, so that the
+/// policy's `[options]` table still reads mise's other calls.
+fn prints_edits(program: &str, args: &[Arg]) -> bool {
+    program == "mise"
+        && matches!(
+            args,
+            [env, flag, shell] if env.literal() == Some("env")
+                && matches!(flag.literal(), Some("-s" | "--shell"))
+                && matches!(shell.literal(), Some("bash" | "zsh"))
+        )
 }
 
 /// Returns what a call that asks for help or the version does: nothing but print where that

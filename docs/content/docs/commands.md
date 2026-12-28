@@ -414,7 +414,7 @@ run:
   strings, regular expressions and comments, a single `|`, `system`, `getline`, `close`, `fflush`,
   `ARGV`, `SYMTAB` and `@` reach out, and so does a `>` or `>>` in a `print` or `printf` statement
   outside parentheses, while elsewhere `>` compares; and
-  `basename` and `dirname`, which read nothing. Their options that some builds read differently, or
+  `basename`, `dirname` and a `date` that prints the time, which read nothing. Their options that some builds read differently, or
   that read more files or load code, such as `nm --plugin`, are left to the fallback;
 - redirections such as `> file` and `2>> log`, whatever the program;
 - shells and interpreters running a script named by a path, such as `bash ./build.sh` or

@@ -1,7 +1,7 @@
 //! Models for programs that only read what they name and print what they find: `nl`, `comm`,
 //! `column`, `od`, `stat`, `readlink`, `df`, the checksum programs, `file`, `realpath`, `du`,
 //! `which`, `readelf` and `nm`, `awk` with a program the model reads, which is opaque otherwise,
-//! and `basename` and `dirname`, which read nothing.
+//! and `basename`, `dirname` and `date`, which read nothing.
 //!
 //! GNU, BSD and uutils builds share these names but not their syntax, so each table holds only
 //! the options every build reads alike or rejects, and any other option leaves the argv to the
@@ -15,7 +15,7 @@ use std::str::Chars;
 use super::files::{HELP, VERSION, informational};
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, fallback, fallback_tree};
-use crate::execution::{Arg, EffectKind, Recursion};
+use crate::execution::{Arg, EffectKind, Recursion, Stream};
 
 /// Returns the behavior of a reading program, or `None` when the name is not one.
 pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
@@ -45,9 +45,33 @@ pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
         // Of `command`, only `command -v` and `-V` get here; the walk runs any other as the words
         // after it.
         "basename" | "command" | "dirname" => Behavior::complete(),
+        "date" => date(args),
         _ => return None,
     };
     Some(behavior)
+}
+
+/// `date` where it prints the time, given a format, UTC or ISO 8601; any other word may set the
+/// clock or name a file.
+fn date(args: &[Arg]) -> Behavior {
+    let words: Option<Vec<&str>> = args.iter().map(Arg::literal).collect();
+    match words {
+        Some(words)
+            if words
+                .iter()
+                .all(|word| *word == "-u" || word.starts_with('+') || word.starts_with("-I")) =>
+        {
+            Behavior {
+                stdout: if words == ["+%s"] {
+                    Stream::Number
+                } else {
+                    Stream::Unknown
+                },
+                ..Behavior::complete()
+            }
+        }
+        Some(_) | None => fallback(args),
+    }
 }
 
 /// An argv as every build reads it: the flags GNU's syntax finds, and the files either syntax

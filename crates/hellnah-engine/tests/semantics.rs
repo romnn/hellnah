@@ -2005,7 +2005,12 @@ fn a_number_is_known_wherever_a_variable_keeps_it() -> Result<()> {
         executables = ["/usr/bin/cat", "/usr/bin/date"]
 
         [[rule]]
-        command = ["cat", "date", "echo", "exit"]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        command = "exit"
         then = "allow"
     "#})?;
     assert_decisions_under(
@@ -2035,6 +2040,11 @@ fn a_number_is_known_wherever_a_variable_keeps_it() -> Result<()> {
             ("IFS=0; cat notes.txt; exit $?", Unknown),
             // `$!` is empty before the first background job.
             ("exit $!", Unknown),
+            // `date` only prints where no word may set the clock or name a file.
+            ("date; date -u +%FT%TZ; date -Is", Allow),
+            ("date 122816402026", Defer),
+            ("date -r notes.txt +%s", Defer),
+            ("date -u", Allow),
         ],
     );
     Ok(())
