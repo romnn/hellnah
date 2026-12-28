@@ -214,7 +214,7 @@ impl Walker<'_, '_> {
     /// brush leaves a `$` it cannot expand as text, as zsh's `${(f)x}` and bash's bad
     /// substitutions, and reads zsh's `$x[1]` and `$x:h` as a parameter and text, while zsh
     /// takes a subscript or modifier. A `:` before any other character is text in zsh too, as in
-    /// `$rev:$path` and `$rev:README.md`.
+    /// `$rev:$file` and `$rev:README.md`.
     fn misread_after(
         &self,
         previous: Option<&WordPieceWithSource>,

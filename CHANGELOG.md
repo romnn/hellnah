@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **`"$rev:$path"` is read as the word it is (#468).** `git show "$rev:$path"` and `git show "$rev:README.md"` can be allowed; `"$rev:src/lib.rs"` stays unread, since zsh takes its `:s` for a modifier, and `"${rev}:src/lib.rs"` is read.
+- **`"$rev:$file"` is read as the word it is (#468).** `git show "$rev:$file"` and `git show "$rev:README.md"` can be allowed; `"$rev:src/lib.rs"` stays unread, since zsh takes its `:s` for a modifier, and `"${rev}:src/lib.rs"` is read.
 - **A glob that ends in a slash is read as the shell reads it (#462).** In `for d in */; do cat "${d}.env"; done` hellnah took `$d` for `app` rather than `app/`, checked `app.env` and missed a rule on `app/.env`.
 - **Breaking: a policy that compares a repository with anything but a repository name does not load (#454).** `gh.repo in agent_repos` never matched an entry such as `Acme/Tool`, `github.com/acme/tool` or `acme/*`; write `acme/tool`, or use `matches_glob()` for a glob.
 - **A `for` loop over a glob that matches nothing is no longer held back (#466).** `for f in src/*.rs; do cat "$f"; done` is decided as `cat src/*.rs` is, though zsh runs neither.
