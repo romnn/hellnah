@@ -168,6 +168,9 @@ fn shell_options(args: &[Arg], dialect: &Dialect) -> Result<ShellOptions, (&'sta
 /// is not interactive reads that code and runs none of it, and with `-e` or `-o errexit` it
 /// runs it with errexit on.
 ///
+/// A shell that runs code only wraps the commands in it, so it needs no allow of its own. A script
+/// file is a program like any other.
+///
 /// Only options that trace, stop early, restrict or select the mode are followed, with `-o`
 /// and `-O` values from [`is_plain_option`] and [`is_plain_shopt_option`]; any other option is
 /// opaque.
@@ -234,13 +237,16 @@ fn shell(args: &[Arg], stdin: &Stream, dialect: &Dialect) -> Behavior {
                 behavior.effects.extend(fallback(operands).effects);
                 behavior = behavior.running_words(operands, reason);
             }
-            Dialect::Bash | Dialect::Zsh | Dialect::Sh => behavior.children.push(Child::Code {
-                code,
-                arguments,
-                shell: Shell::Named(dialect.clone()),
-                spawn: Spawn::INHERIT,
-                errexit,
-            }),
+            Dialect::Bash | Dialect::Zsh | Dialect::Sh => {
+                behavior.transparent = true;
+                behavior.children.push(Child::Code {
+                    code,
+                    arguments,
+                    shell: Shell::Named(dialect.clone()),
+                    spawn: Spawn::INHERIT,
+                    errexit,
+                });
+            }
         }
     }
     if startup {

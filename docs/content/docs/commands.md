@@ -421,6 +421,8 @@ run:
   `python3 tool.py`. The run is placed at the script only when that is a regular file: a shell
   runs a missing script from `PATH`, Python runs a directory's `__main__.py`, and node tries
   `tool.js` for a missing `tool`, so any other operand runs a file `hellnah` does not know;
+- shells running code written out in the command, such as `bash -c 'cat a | head'` or a
+  here-document. The commands in it get their own rules, and the shell needs no allow of its own;
 - wrappers that run another command, such as `timeout`, `nice`, `nohup`, `stdbuf`, `time` and
   `watch`, whose command gets its own rules. `sudo`, and `env` when it changes the environment, also
   keep the call from being allowed, since the command then runs as another user or with variables

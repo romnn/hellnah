@@ -7607,6 +7607,65 @@ fn sh_expands_braces() -> Result<()> {
     )
 }
 
+/// A shell that runs code written out in the command only wraps the commands in it (#469).
+#[gtest]
+fn a_shell_needs_no_allow_for_code_it_is_given() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/notes.txt", "/w/script.sh"]
+        executables = ["/usr/bin/bash", "/usr/bin/cat", "/usr/bin/head", "/usr/bin/sh", "/usr/bin/timeout", "/usr/bin/zsh"]
+
+        [let]
+        secrets = ["**/.env"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "ask"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("bash -c 'cat notes.txt | head -5'", Allow),
+            ("sh -c 'cat notes.txt'", Allow),
+            ("zsh -c pwd", Allow),
+            ("timeout 12 bash -c 'cat notes.txt; pwd'", Allow),
+            (r#"bash -c 'cat "$1"' _ notes.txt"#, Allow),
+            (
+                indoc! {"
+                    bash <<'EOF'
+                    cat notes.txt
+                    EOF
+                "},
+                Allow,
+            ),
+            // The commands in the code get their own rules.
+            ("bash -c 'cat .env'", Ask),
+            ("bash -c 'cat notes.txt; make'", Defer),
+            // A script is a program of its own, and code nobody can read stays unknown.
+            ("bash script.sh", Defer),
+            (r#"bash -c "$code""#, Unknown),
+            ("cat script.sh | bash", Unknown),
+            ("bash -lc 'cat notes.txt'", Unknown),
+            // The shell itself may run more than its code.
+            ("BASH_ENV=env.sh bash -c 'cat notes.txt'", Unknown),
+            (
+                "cat() { make; }; export -f cat; bash -c 'cat notes.txt'",
+                Unknown,
+            ),
+            ("./bash -c 'cat notes.txt'", Defer),
+        ],
+    )
+}
+
 /// A POSIX shell, as `sh` is, exits when a special builtin's redirection fails, so a step
 /// after `exec PROGRAM` never runs there, while bash goes on.
 #[gtest]
