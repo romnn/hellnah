@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`bash -c` needs no allow of its own (#469).** `timeout 12 bash -c 'cat notes.txt; rg foo src'` is allowed where `cat` and `rg` are and `programs` holds `bash`; `bash -lc`, a script file and code hellnah cannot read are held back as before.
 - **`sh -c 'cat {.env,notes.txt}'` meets a rule on `.env` (#472).** `sh` is bash on macOS and some Linux systems, where it expands the braces.
 - **`"$rev:$file"` is read as the word it is (#468).** `git show "$rev:$file"` and `git show "$rev:README.md"` can be allowed; `"$rev:src/lib.rs"` stays unread, since zsh takes its `:s` for a modifier, and `"${rev}:src/lib.rs"` is read.
 - **A glob that ends in a slash is read as the shell reads it (#462).** In `for d in */; do cat "${d}.env"; done` hellnah took `$d` for `app` rather than `app/`, checked `app.env` and missed a rule on `app/.env`.
