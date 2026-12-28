@@ -447,9 +447,13 @@ impl Filesystem for Fixture {
 /// How many symlinks one resolution may follow, as Linux allows.
 const MAX_SYMLINK_HOPS: u32 = 40;
 
-/// How many names one walk below a path or one glob expansion may go through, beyond which it
-/// is unknown.
-pub(crate) const MAX_NAMES_LISTED: usize = 4096;
+/// How many names one walk below a path may go through, and how many paths one glob expansion may
+/// match, beyond which it is unknown: each may cost a look at the filesystem.
+const MAX_PATHS_READ: usize = 4096;
+
+/// How many names one glob expansion may go through, beyond which it is unknown. A name costs only
+/// its place in a listing, and Cargo's registry holds thousands in one directory.
+pub(crate) const MAX_NAMES_LISTED: usize = 32 * 1024;
 
 /// How many paths below a directory [`FsView::matches_below`] gives, few enough for a condition to
 /// ask git about each within the time a decision has for it.
@@ -1414,7 +1418,7 @@ impl FsView<'_> {
             return Truth::Unknown;
         }
         let mut result = Truth::No;
-        let mut left = MAX_NAMES_LISTED;
+        let mut left = MAX_PATHS_READ;
         let above = filter
             .map(|filter| filter.above(self, &root))
             .unwrap_or_default();
@@ -1510,7 +1514,8 @@ impl FsView<'_> {
         dot_entries: bool,
     ) -> GlobExpansion {
         let mut candidates = vec![(prefix.to_owned(), start.clone())];
-        let mut left = MAX_NAMES_LISTED;
+        let mut names_left = MAX_NAMES_LISTED;
+        let mut matches_left = MAX_PATHS_READ;
         let mut needs_existence_check = false;
         for component in components {
             let mut next = Vec::new();
@@ -1535,12 +1540,13 @@ impl FsView<'_> {
                         if self.listing_changed(&directory) {
                             return GlobExpansion::Unknown;
                         }
-                        let Some(listed) =
-                            self.list(&directory).filter(|names| names.len() <= left)
+                        let Some(listed) = self
+                            .list(&directory)
+                            .filter(|names| names.len() <= names_left)
                         else {
                             return GlobExpansion::Unknown;
                         };
-                        left -= listed.len();
+                        names_left -= listed.len();
                         let mut names: Vec<&str> = listed.iter().map(String::as_str).collect();
                         if dot_entries {
                             names.extend([".", ".."]);
@@ -1551,6 +1557,10 @@ impl FsView<'_> {
                             if !hidden_allowed || !glob.matches(name, false) {
                                 continue;
                             }
+                            let Some(rest) = matches_left.checked_sub(1) else {
+                                return GlobExpansion::Unknown;
+                            };
+                            matches_left = rest;
                             let Some(physical) = self.resolve(&format!("{directory}/{name}"), true)
                             else {
                                 return GlobExpansion::Unknown;
@@ -1878,7 +1888,7 @@ mod tests {
         }
     }
 
-    /// A walk stops at the listing that takes it over [`super::MAX_NAMES_LISTED`] names, a
+    /// A walk stops at the listing that takes it over [`super::MAX_PATHS_READ`] names, a
     /// directory that holds more included, and lists nothing after it.
     #[test]
     fn walks_stop_at_their_limit() {
@@ -2013,7 +2023,7 @@ mod tests {
         let mut fixture = Fixture::default();
         fixture.add_path("/h/.config/app/token").unwrap();
         fixture.add_path("/h/.config/zcache/key").unwrap();
-        for index in 0..=super::MAX_NAMES_LISTED {
+        for index in 0..=super::MAX_PATHS_READ {
             fixture
                 .add_path(&format!("/h/.config/zcache/f{index}"))
                 .unwrap();
@@ -2051,8 +2061,8 @@ mod tests {
         );
     }
 
-    /// A glob expansion goes through at most [`super::MAX_NAMES_LISTED`] names, however often
-    /// symlinks lead it through the same directory.
+    /// A glob expansion matches at most [`super::MAX_PATHS_READ`] paths, however often symlinks
+    /// lead it through the same directory.
     #[test]
     fn glob_expansions_are_bounded() {
         let mut fixture = Fixture::default();
@@ -2078,6 +2088,36 @@ mod tests {
             view.expand_glob("", &path("/w"), &one, false),
             GlobExpansion::Matches(_)
         ));
+    }
+
+    /// Names that do not match cost a glob little, so a directory with more of them than it may
+    /// match paths is read, up to [`super::MAX_NAMES_LISTED`].
+    #[test]
+    fn a_glob_finds_a_few_names_among_many() {
+        let mut fixture = Fixture::default();
+        for index in 0..6000 {
+            fixture
+                .add_path(&format!("/src/crate-{index}/lib.rs"))
+                .unwrap();
+        }
+        let changes = Changes::default();
+        let view = FsView {
+            fs: &fixture,
+            changes: &changes,
+            lookups: &crate::repo::Lookups::default(),
+        };
+        let lib = |glob: &str| {
+            let components = [
+                GlobComponent::Pattern(Glob::parse(glob).unwrap()),
+                GlobComponent::Literal("lib.rs".into()),
+            ];
+            view.expand_glob("", &path("/src"), &components, false)
+        };
+        assert!(
+            matches!(lib("crate-5999*"), GlobExpansion::Matches(words) if words == ["crate-5999/lib.rs"])
+        );
+        assert!(matches!(lib("other-*"), GlobExpansion::NoMatch));
+        assert!(matches!(lib("*"), GlobExpansion::Unknown));
     }
 
     /// The start of a FIFO is never read, since opening one waits for a writer.
