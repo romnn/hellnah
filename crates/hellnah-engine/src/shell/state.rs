@@ -13,8 +13,8 @@ use crate::truth::Truth;
 pub(crate) enum Function {
     /// One the command defines, by its id in the walker's arena.
     Defined(usize),
-    /// One the shell defined at its start, such as from the user's startup files or the
-    /// environment, whose body is unknown.
+    /// One the shell defined at its start, such as from the user's startup files, whose body
+    /// is unknown.
     Startup,
 }
 
