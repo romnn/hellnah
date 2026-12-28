@@ -284,6 +284,12 @@ impl State {
         }
     }
 
+    /// Records the functions the shell defines at its start.
+    pub(crate) fn define_at_start<'a>(&mut self, names: impl Iterator<Item = &'a str>) {
+        self.functions
+            .extend(names.map(|name| (name.to_owned(), Function::Startup)));
+    }
+
     /// Returns the state of a process this shell starts in `cwd`: it gets the variables the shell
     /// exports, those in `exported` among them, and the filesystem changes made so far, but no
     /// function or alias.

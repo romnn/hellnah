@@ -245,6 +245,14 @@ impl Context {
         }
     }
 
+    /// Returns the functions every bash started in the environment defines: those a shell above
+    /// it exported, which bash passes on as variables named `BASH_FUNC_NAME%%`.
+    pub(crate) fn exported_functions(&self) -> impl Iterator<Item = &str> {
+        self.exported
+            .iter()
+            .filter_map(|name| name.strip_prefix("BASH_FUNC_")?.strip_suffix("%%"))
+    }
+
     /// Returns the home directory the environment reports.
     #[must_use]
     pub fn home(&self) -> Option<&str> {

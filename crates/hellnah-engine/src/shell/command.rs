@@ -1693,6 +1693,9 @@ impl Walker<'_, '_> {
                     let mut started = self.spawned(state, assigned, &spawn);
                     started.errexit = errexit;
                     started.parameters = Parameters::of_code(&arguments);
+                    if dialect == Dialect::Bash {
+                        started.define_at_start(self.context.exported_functions());
+                    }
                     // A new shell names its directory by the `PWD` it gets, and sets its own.
                     let physical = started.cwd.physical.clone();
                     started.cwd.logical = self.shell_start(&started, &physical, &dialect);

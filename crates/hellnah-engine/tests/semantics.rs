@@ -8196,6 +8196,30 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
     Ok(())
 }
 
+/// Every bash defines the functions its environment holds, so a call of one is opaque in the shell
+/// a command starts too (#469).
+#[gtest]
+fn exported_functions_are_opaque_in_every_bash() -> Result<()> {
+    let policy = policy()?;
+    for (command, expected) in [
+        ("git push --force", Unknown),
+        ("bash -c 'git push --force'", Unknown),
+        ("timeout 5 git push --force", Deny),
+        ("zsh -c 'git push --force'", Deny),
+    ] {
+        let request = Request {
+            action: shell(command, &[Dialect::Bash]),
+            context: Context {
+                exported: ["PATH".to_owned(), "BASH_FUNC_git%%".to_owned()].into(),
+                ..context()
+            },
+        };
+        let decided = outcome(&hellnah_engine::decide(&policy, &request, &OneFile));
+        expect_that!(decided, eq(expected), "for {command:?}");
+    }
+    Ok(())
+}
+
 /// A function or alias the shell defines at its start runs code the walk cannot see. A
 /// function stays until the command removes or replaces it and is missing from a fresh shell,
 /// while an alias replaces the command's name before any function is looked up.
