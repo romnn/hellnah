@@ -1533,6 +1533,12 @@ fn a_repository_name_is_compared_with_repository_names() {
                 Some(r#"is equal to "Acme/Tool"; write "acme/tool""#),
             ),
             ("github.com/acme/tool", Some(r#"write "acme/tool""#)),
+            ("acme/tool.git", Some(r#"write "acme/tool""#)),
+            (
+                "https://github.com/Acme/Tool.git",
+                Some(r#"write "acme/tool""#),
+            ),
+            ("github.com/acme", Some("is no repository name")),
             ("tool", Some("is no repository name")),
             ("acme/*", Some("`matches_glob()` takes globs")),
         ] {

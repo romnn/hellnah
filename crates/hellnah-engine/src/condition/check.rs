@@ -250,7 +250,7 @@ impl<'a> Walk<'a> {
         if arguments.is_empty() {
             return Err(reject(node, takes));
         }
-        let mut excluded = Vec::new();
+        let (mut matches_some, mut leaves_some_out) = (false, false);
         for argument in arguments {
             let entries = match &argument.expr {
                 Expr::Literal(LiteralValue::String(text)) => vec![text.to_string()],
@@ -266,18 +266,18 @@ impl<'a> Walk<'a> {
                     reject(argument, format!("{glob:?} is no glob hellnah can read"))
                 })?;
                 self.found.globs.insert(glob.to_owned(), parsed);
-                excluded.push(leaves_out);
+                matches_some |= !leaves_out;
+                leaves_some_out |= leaves_out;
             }
         }
-        if excluded.is_empty() || excluded.contains(&false) {
-            Ok(())
-        } else {
-            Err(reject(
+        if leaves_some_out && !matches_some {
+            return Err(reject(
                 node,
                 "`matches_glob()` needs a glob that says what matches; one that starts with `!` \
                  only leaves out",
-            ))
+            ));
         }
+        Ok(())
     }
 
     /// Checks that each entry of the `[let]` list `name` is what `predicate` takes.
@@ -617,7 +617,8 @@ fn repository(node: &IdedExpr) -> Result<(), Rejected> {
 
 /// Returns why no repository name is equal to a text, if none is, and what to write instead.
 fn check_repository(text: &str) -> Result<(), String> {
-    match crate::models::gh::named_repository(text, Some("github.com")) {
+    let named = text.strip_suffix(".git").unwrap_or(text);
+    match crate::models::gh::named_repository(named, Some("github.com")) {
         Some(name) if name == text => Ok(()),
         Some(name) => Err(format!(
             "no repository name is equal to {text:?}; write {name:?}"
