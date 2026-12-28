@@ -1547,20 +1547,20 @@ impl FsView<'_> {
                             return GlobExpansion::Unknown;
                         };
                         names_left -= listed.len();
-                        let mut names: Vec<&str> = listed.iter().map(String::as_str).collect();
-                        if dot_entries {
-                            names.extend([".", ".."]);
-                        }
+                        let dots: &[&str] = if dot_entries { &[".", ".."] } else { &[] };
+                        let mut names: Vec<&str> = listed
+                            .iter()
+                            .map(String::as_str)
+                            .chain(dots.iter().copied())
+                            .filter(|name| glob.starts_with_dot() || !name.starts_with('.'))
+                            .filter(|name| glob.matches(name, false))
+                            .collect();
+                        let Some(rest) = matches_left.checked_sub(names.len()) else {
+                            return GlobExpansion::Unknown;
+                        };
+                        matches_left = rest;
                         names.sort_unstable();
                         for name in names {
-                            let hidden_allowed = glob.starts_with_dot() || !name.starts_with('.');
-                            if !hidden_allowed || !glob.matches(name, false) {
-                                continue;
-                            }
-                            let Some(rest) = matches_left.checked_sub(1) else {
-                                return GlobExpansion::Unknown;
-                            };
-                            matches_left = rest;
                             let Some(physical) = self.resolve(&format!("{directory}/{name}"), true)
                             else {
                                 return GlobExpansion::Unknown;
@@ -2016,8 +2016,7 @@ mod tests {
     }
 
     /// A path a location names in full is looked up, so the walk its other patterns need can
-    /// run out of names, in `zcache` here, before it would reach the path, and a directory too
-    /// large to list does not hide one either.
+    /// run out of names, in `zcache` here, before it would reach the path.
     #[test]
     fn literal_paths_do_not_wait_on_the_walk() {
         let mut fixture = Fixture::default();
@@ -2090,34 +2089,40 @@ mod tests {
         ));
     }
 
-    /// Names that do not match cost a glob little, so a directory with more of them than it may
-    /// match paths is read, up to [`super::MAX_NAMES_LISTED`].
+    /// Names that do not match cost a glob little, so it finds a few among more than it may match
+    /// paths, up to [`super::MAX_NAMES_LISTED`] names.
     #[test]
     fn a_glob_finds_a_few_names_among_many() {
-        let mut fixture = Fixture::default();
-        for index in 0..6000 {
-            fixture
-                .add_path(&format!("/src/crate-{index}/lib.rs"))
-                .unwrap();
+        /// A directory of this many directories, each of which holds the same again.
+        struct Crates(usize);
+        impl super::Filesystem for Crates {
+            fn entry(&self, _: &AbsPath) -> Option<Entry> {
+                Some(Entry::Directory)
+            }
+            fn list(&self, _: &AbsPath, limit: usize) -> Option<Vec<String>> {
+                let names = 0..self.0.min(limit.saturating_add(1));
+                Some(names.map(|index| format!("crate-{index}")).collect())
+            }
         }
-        let changes = Changes::default();
-        let view = FsView {
-            fs: &fixture,
-            changes: &changes,
-            lookups: &crate::repo::Lookups::default(),
-        };
-        let lib = |glob: &str| {
-            let components = [
-                GlobComponent::Pattern(Glob::parse(glob).unwrap()),
-                GlobComponent::Literal("lib.rs".into()),
-            ];
+        let expand = |count: usize, glob: &str| {
+            let view = FsView {
+                fs: &Crates(count),
+                changes: &Changes::default(),
+                lookups: &crate::repo::Lookups::default(),
+            };
+            let components = [GlobComponent::Pattern(Glob::parse(glob).unwrap())];
             view.expand_glob("", &path("/src"), &components, false)
         };
+        let most = super::MAX_NAMES_LISTED;
         assert!(
-            matches!(lib("crate-5999*"), GlobExpansion::Matches(words) if words == ["crate-5999/lib.rs"])
+            matches!(expand(most, "crate-9999*"), GlobExpansion::Matches(words) if words == ["crate-9999"])
         );
-        assert!(matches!(lib("other-*"), GlobExpansion::NoMatch));
-        assert!(matches!(lib("*"), GlobExpansion::Unknown));
+        assert!(matches!(expand(most, "other-*"), GlobExpansion::NoMatch));
+        assert!(matches!(expand(most, "*"), GlobExpansion::Unknown));
+        assert!(matches!(
+            expand(most + 1, "crate-9999*"),
+            GlobExpansion::Unknown
+        ));
     }
 
     /// The start of a FIFO is never read, since opening one waits for a writer.
