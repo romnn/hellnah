@@ -155,7 +155,7 @@ impl Walker<'_, '_> {
             // `export` and `unset` are the builtins.
             "eval"
                 if matches!(self.dialect, Dialect::Bash | Dialect::Zsh)
-                    && matches!(args, [word] if word.holds_only(Content::Edits))
+                    && matches!(args, [word] if word.content() == Some(Content::Edits))
                     && ["export", "unset"].iter().all(|name| {
                         !state.functions.contains_key(*name) && !state.aliases.contains(*name)
                     }) =>
@@ -374,7 +374,7 @@ impl Walker<'_, '_> {
     fn cd(&self, state: State, name: &str, args: &[Arg]) -> Outcomes {
         let oldpwd = match self.var(&state, "OLDPWD") {
             Value::Literal(text) if !text.is_empty() => Some(text),
-            Value::Literal(_) | Value::Unset | Value::Integer | Value::Unknown => None,
+            Value::Literal(_) | Value::Unset | Value::Holds(_) | Value::Unknown => None,
         };
         let target = if name == "cd" {
             cd_target(args, &self.dialect, oldpwd)
@@ -384,7 +384,7 @@ impl Walker<'_, '_> {
         let cwd = match &target {
             Some(CdTarget::Home) => match self.var(&state, "HOME") {
                 Value::Literal(home) if !home.is_empty() => self.entered(&state, &home, false),
-                Value::Literal(_) | Value::Unset | Value::Integer | Value::Unknown => {
+                Value::Literal(_) | Value::Unset | Value::Holds(_) | Value::Unknown => {
                     Cwd::unknown()
                 }
             },
@@ -656,7 +656,7 @@ fn read_into(state: &mut State, name: &str, args: &[Arg]) -> Result<(), &'static
     }
     if name == "getopts" {
         state.set_var("OPTARG", Value::Unknown);
-        state.set_var("OPTIND", Value::Integer);
+        state.set_var("OPTIND", Value::Holds(Content::Number));
     }
     Ok(())
 }
@@ -720,7 +720,7 @@ fn exit_status(args: &[Arg]) -> Option<Truth> {
                 _ => Some(Truth::No),
             }
         }
-        [word] if word.holds_only(Content::Number) => Some(Truth::Unknown),
+        [word] if word.content() == Some(Content::Number) => Some(Truth::Unknown),
         _ => None,
     }
 }

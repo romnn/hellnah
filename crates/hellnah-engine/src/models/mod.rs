@@ -30,7 +30,7 @@ pub(crate) use shells::{is_plain_letter, is_plain_option, is_plain_shopt_option,
 
 use std::collections::BTreeSet;
 
-use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream, Subcommand};
+use crate::execution::{Arg, Content, EffectKind, Operation, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
 use crate::shell::Value;
 use crate::truth::Truth;
@@ -70,9 +70,7 @@ pub(crate) struct Behavior {
     pub(crate) children: Vec<Child>,
     /// Whether the program only wraps its children, like `timeout`.
     pub(crate) transparent: bool,
-    pub(crate) stdout: Stream,
-    /// Whether it prints the branch `HEAD` names and nothing else, which the walk looks up.
-    pub(crate) prints_branch: bool,
+    pub(crate) stdout: Output,
     /// The symlinks it makes, which later commands resolve through.
     pub(crate) links: Vec<Link>,
     /// How the model read the options in the argv.
@@ -145,6 +143,18 @@ pub(crate) struct Link {
     pub(crate) replaces_symlink: bool,
 }
 
+/// What a program prints on its standard output.
+#[derive(Clone, Debug)]
+pub(crate) enum Output {
+    /// This, whatever state it runs in.
+    Stream(Stream),
+    /// The branch `HEAD` names in the repository it acts on.
+    Branch,
+    /// The id a revision names in the repository it acts on, or the revision itself where the
+    /// repository has none of that name.
+    Revision,
+}
+
 impl Behavior {
     /// A program that does nothing the policy can see.
     pub(crate) const fn nothing() -> Self {
@@ -155,8 +165,7 @@ impl Behavior {
             effects: Vec::new(),
             children: Vec::new(),
             transparent: false,
-            stdout: Stream::Unknown,
-            prints_branch: false,
+            stdout: Output::Stream(Stream::Unknown),
             links: Vec::new(),
             options: Reading::Raw,
             leading: Leading {
@@ -485,7 +494,7 @@ pub(crate) fn behavior(invocation: &Invocation<'_>) -> Behavior {
         behavior.facts.push((DYNAMIC_CODE, Truth::Unknown));
     }
     if prints_edits(invocation.name, invocation.args) {
-        behavior.stdout = Stream::Edits;
+        behavior.stdout = Output::Stream(Stream::Holds(Content::Edits));
     }
     behavior
 }

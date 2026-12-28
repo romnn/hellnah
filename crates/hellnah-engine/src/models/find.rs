@@ -2,7 +2,7 @@
 
 use super::options::{Opt, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, ChildCwd, Invocation, Spawn, fallback_tree, literal, opaque};
-use crate::execution::{Arg, Content, EffectKind, Recursion, Stream};
+use crate::execution::{Arg, EffectKind, Recursion, Stream};
 use crate::pattern::Glob;
 use crate::truth::Truth;
 
@@ -201,7 +201,7 @@ fn matches(
             Truth::Unknown => matches.push(Arg::Unknown {
                 prefix: text.clone(),
                 one_word: false,
-                content: Content::Anything,
+                content: None,
             }),
             Truth::No => {}
         }

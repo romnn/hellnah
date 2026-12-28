@@ -8,16 +8,16 @@ use super::state::{Cwd, Function, Outcomes, Parameters, State, Value, shell_read
 use super::walk::{MAX_DEPTH, Ran, Walker, merge_streams};
 use super::words::Mode;
 use crate::execution::{
-    Arg, Effect, EffectKind, Execution, GhEnvironment, Identity, Operation, Probe, Program,
-    Recursion, Run, Stream, Subcommand, Target,
+    Arg, Content, Effect, EffectKind, Execution, GhEnvironment, Identity, Operation, Probe,
+    Program, Recursion, Run, Stream, Subcommand, Target,
 };
 use crate::fs::{Checkout, Entry, FsView};
 use crate::models::git::{checkout_repository, github_url, switches};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::models::{
-    self, Child, ChildCwd, Cloned, EffectSpec, Environment, Invocation, Link, RepositoryChange,
-    Revision, Shell, Spawn, fallback, literal,
+    self, Child, ChildCwd, Cloned, EffectSpec, Environment, Invocation, Link, Output,
+    RepositoryChange, Revision, Shell, Spawn, fallback, literal,
 };
 use crate::path::{AbsPath, Place};
 use crate::request::Dialect;
@@ -254,7 +254,7 @@ impl Walker<'_, '_> {
         let stdout = match merge_streams(streams) {
             _ if redirected.stdout_moved || may_fail => Stream::Unknown,
             // What else goes there may be any text.
-            Stream::Edits | Stream::Number if redirected.stdout_shared => Stream::Unknown,
+            Stream::Holds(_) if redirected.stdout_shared => Stream::Unknown,
             stdout => stdout,
         };
         Ran { outcomes, stdout }
@@ -375,7 +375,7 @@ impl Walker<'_, '_> {
                 (_, true, Value::Literal(appended)) => match &existing {
                     Value::Literal(existing) => Value::Literal(format!("{existing}{appended}")),
                     Value::Unset => Value::Literal(appended),
-                    Value::Integer | Value::Unknown => Value::Unknown,
+                    Value::Holds(_) | Value::Unknown => Value::Unknown,
                 },
                 (_, true, _) => Value::Unknown,
                 (_, false, value) => value,
@@ -631,7 +631,9 @@ impl Walker<'_, '_> {
             }
             "IFS" if state.keeps_own(name) => Value::Literal(" \t\n".to_owned()),
             // The seconds since the shell started, whatever its environment holds.
-            "SECONDS" if state.keeps_own(name) && self.dialect != Dialect::Sh => Value::Integer,
+            "SECONDS" if state.keeps_own(name) && self.dialect != Dialect::Sh => {
+                Value::Holds(Content::Number)
+            }
             _ => state
                 .assigned(name)
                 .unwrap_or_else(|| match self.context.environment.get(name) {
@@ -1003,7 +1005,7 @@ impl Walker<'_, '_> {
         if !unplain.is_empty() {
             // A variable may change what the program does, even which code it loads, so only
             // what the argv proves still holds, and a value may name a file it uses.
-            let produced = unplain.iter().any(|(_, value)| *value == Value::Unknown);
+            let produced = unplain.iter().any(|(_, value)| value.may_be_code());
             facts = open_facts(name, &behavior.subcommand, &facts, produced);
             identity = Identity::File(Place::Unknown);
             value_specs = fallback(&words(unplain.iter().map(|(_, value)| value))).effects;
@@ -1020,7 +1022,6 @@ impl Walker<'_, '_> {
         // A call that only reads, as `git status` does, leaves every repository as it was.
         let read_only = behavior.read_only().and(unset);
         facts.push((models::READ_ONLY, read_only));
-        let repository_change = behavior.repository_change;
         let program = Program {
             name: name.to_owned(),
             subcommand: behavior.subcommand.clone(),
@@ -1045,13 +1046,12 @@ impl Walker<'_, '_> {
             self.settle_revision(&state, revision, trusted, &mut facts, &mut specs);
         }
         self.place_from_top(&state, &behavior.from_top, trusted, &mut specs);
-        let branch = trusted.filter(|_| behavior.prints_branch && plain);
-        let stdout = self.printed(&state, behavior.stdout, branch, vouched && plain);
+        let stdout = self.printed(&state, behavior.stdout, probe.as_ref(), vouched && plain);
         let mut effects = self.resolve_all(&state, &specs);
         let value_effects = self.resolve_all(&state, &value_specs);
         let changes_repositories = self.changes_repositories(
             &state,
-            repository_change,
+            behavior.repository_change,
             vouched,
             read_only,
             probe.as_ref(),
@@ -1300,21 +1300,29 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Returns what a program prints, given the repository whose current `branch` it prints, if it
-    /// does, where edits and a number hold only for the trusted program a model describes, run
-    /// with the environment the shell started with.
+    /// Returns what a program that acts on `repository` prints. What a model knows of it holds
+    /// only where the program is `vouched` for: trusted, and run with the environment the shell
+    /// started with.
     fn printed(
         &self,
         state: &State,
-        stdout: Stream,
-        branch: Option<&Probe>,
-        trusted: bool,
+        output: Output,
+        repository: Option<&Probe>,
+        vouched: bool,
     ) -> Stream {
-        match branch.and_then(|probe| self.head_branch(state, probe)) {
-            Some(branch) => Stream::Literal(branch),
-            None if matches!(stdout, Stream::Edits | Stream::Number) && !trusted => Stream::Unknown,
-            None => stdout,
-        }
+        let probe = repository.filter(|_| vouched);
+        let known = match output {
+            Output::Stream(Stream::Holds(_)) if !vouched => None,
+            Output::Stream(stream) => Some(stream),
+            Output::Branch => probe
+                .and_then(|probe| self.head_branch(state, probe))
+                .map(Stream::Literal),
+            // git prints nothing where it finds no repository.
+            Output::Revision => probe
+                .and_then(|probe| self.view(state).kept_repository(probe))
+                .map(|_| Stream::Holds(Content::Plain)),
+        };
+        known.unwrap_or(Stream::Unknown)
     }
 
     /// Returns the branch `HEAD` names where a git run acts, or `None` where the walk cannot tell
@@ -1710,7 +1718,7 @@ impl Walker<'_, '_> {
                     Some("bash" | "zsh" | "sh" | "dash")
                 )
                 .then(|| vec![Dialect::Bash, Dialect::Zsh, Dialect::Sh]),
-                Value::Integer | Value::Unknown => None,
+                Value::Holds(_) | Value::Unknown => None,
             };
         };
         Some(vec![dialect])
@@ -1765,7 +1773,7 @@ impl Walker<'_, '_> {
                 Some(_) | None => Place::Unknown,
             },
             Value::Unset => physical.clone(),
-            Value::Unknown | Value::Integer => Place::Unknown,
+            Value::Unknown | Value::Holds(_) => Place::Unknown,
         }
     }
 
@@ -1957,8 +1965,8 @@ fn words<'a>(values: impl Iterator<Item = &'a Value>) -> Vec<Arg> {
     values
         .filter_map(|value| match value {
             Value::Literal(text) => Some(Arg::Literal(text.clone())),
-            Value::Unknown => Some(Arg::unknown()),
-            Value::Unset | Value::Integer => None,
+            Value::Unset | Value::Holds(Content::Number) => None,
+            Value::Holds(_) | Value::Unknown => Some(Arg::unknown()),
         })
         .collect()
 }

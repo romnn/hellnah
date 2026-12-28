@@ -26,10 +26,10 @@ use std::sync::{Arc, LazyLock};
 
 use super::published::{self, Cleanup, Published};
 use super::{
-    Behavior, Child, ChildCwd, Cloned, EffectSpec, RepositoryChange, Revision, Shell, Spawn,
-    climbs_after_a_name, code, fallback, join, literal, opaque, unread_unless_given,
+    Behavior, Child, ChildCwd, Cloned, EffectSpec, Output, RepositoryChange, Revision, Shell,
+    Spawn, climbs_after_a_name, code, fallback, join, literal, opaque, unread_unless_given,
 };
-use crate::execution::{Arg, Content, EffectKind, Operation, Recursion, Stream, Subcommand};
+use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
 use crate::truth::Truth;
 
@@ -508,7 +508,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     let subcommand = subcommand(&command, rest);
     let (mut behavior, facts) = run_subcommand(&command, rest);
     behavior.published = message_field(&command, &behavior.options, &globals, stdin);
-    behavior.prints_branch = prints_branch(&command, rest);
+    behavior.stdout = printed(&command, rest);
     behavior.leading = Leading {
         options: Parsed {
             items: globals,
@@ -569,13 +569,29 @@ fn prints_and_ends(name: &str, attached: Option<&Arg>) -> Option<Behavior> {
     })
 }
 
-/// Returns whether a call prints the branch `HEAD` names and nothing else.
-fn prints_branch(command: &str, rest: &[Arg]) -> bool {
+/// Returns what a call prints, which is known for a branch and for one revision. `--short` and
+/// `--verify` may print nothing.
+fn printed(command: &str, rest: &[Arg]) -> Output {
     let words: Option<Vec<&str>> = rest.iter().map(Arg::literal).collect();
-    matches!(
-        (command, words.as_deref()),
-        ("branch", Some(["--show-current"])) | ("rev-parse", Some(["--abbrev-ref", "HEAD"]))
-    )
+    match (command, words.as_deref()) {
+        ("branch", Some(["--show-current"])) | ("rev-parse", Some(["--abbrev-ref", "HEAD"])) => {
+            Output::Branch
+        }
+        ("rev-parse", Some([revision])) if is_plain_revision(revision) => Output::Revision,
+        _ => Output::Stream(Stream::Unknown),
+    }
+}
+
+/// Returns whether a word is one revision, for which git prints one line, and no shell splits or
+/// expands that, as for `HEAD~1` and `HEAD^{tree}`. `a..b` and `HEAD^-` print a line for each side,
+/// and a revision with an `@`, such as `@{u}`, may print nothing.
+fn is_plain_revision(word: &str) -> bool {
+    word.starts_with(|first: char| first.is_ascii_alphanumeric())
+        && !word.contains("..")
+        && !word.contains("^-")
+        && word
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "._/~^{}:-".contains(character))
 }
 
 /// Returns whether a call acts on the repository git finds from its directory, given the options
@@ -630,7 +646,7 @@ fn option_word(arg: &Arg) -> Option<(&str, &str, Option<Arg>)> {
                 Some(Arg::Unknown {
                     prefix: value.to_owned(),
                     one_word: true,
-                    content: Content::Anything,
+                    content: None,
                 }),
             ))
         }
@@ -1060,7 +1076,7 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
                         } => Arg::Unknown {
                             prefix: format!("--{prefix}"),
                             one_word: *one_word,
-                            content: Content::Anything,
+                            content: None,
                         },
                         Arg::Below { .. } | Arg::Pipe(_) => Arg::unknown(),
                     });
