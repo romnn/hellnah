@@ -2029,6 +2029,15 @@ fn a_number_is_known_wherever_a_variable_keeps_it() -> Result<()> {
                 "s=$(date +%s); cat notes.txt; echo $(( $(date +%s) - s ))",
                 Allow,
             ),
+            // Divided by a literal above zero, the result is a number as any other.
+            ("echo $((SECONDS / 60)); cat notes.txt", Allow),
+            ("m=$((SECONDS / 60)); echo $((m % 60)) $((2 ** 10))", Allow),
+            (
+                indoc! {r#"
+                    s=$(date +%s); cat notes.txt; e=$(( $(date +%s) - s ))
+                    echo "$((e / 60))m $((e % 60))s""#},
+                Allow,
+            ),
             // Any other text may be code to arithmetic, and may leave bash running.
             ("r=$(cat notes.txt); echo $((r + 1))", Unknown),
             ("s=$(date +%H:%M); echo $((s + 1))", Unknown),
@@ -2036,7 +2045,8 @@ fn a_number_is_known_wherever_a_variable_keeps_it() -> Result<()> {
             ("s=$(PATH=/tmp date +%s); echo $((s + 1))", Unknown),
             (r#"exit "$(cat notes.txt)""#, Unknown),
             ("r=1$(cat notes.txt); exit $r", Unknown),
-            // bash goes on to the next line after a division by zero, without the step.
+            // By zero, or to a negative power, arithmetic fails: bash then drops the rest of the
+            // line and runs the next one, and dash ends.
             (
                 indoc! {"
                     d=$?
@@ -2051,6 +2061,18 @@ fn a_number_is_known_wherever_a_variable_keeps_it() -> Result<()> {
                     echo $((r + 1))"},
                 Unknown,
             ),
+            // `(( ))` only fails, with its assignment left out.
+            (
+                indoc! {"
+                    r=$(cat notes.txt); d=$?
+                    (( r = 60 / d ))
+                    echo $((r + 1))"},
+                Unknown,
+            ),
+            ("cat notes.txt; d=$?; echo $((60 / d))", Unknown),
+            ("cat notes.txt; echo $((60 % $?))", Unknown),
+            ("cat notes.txt; d=$?; echo $((2 ** d))", Unknown),
+            ("cat notes.txt; r=$?; (( r /= r )); echo $r", Unknown),
             // A digit in `IFS` splits a number.
             ("IFS=0; cat notes.txt; exit $?", Unknown),
             // `$!` is empty before the first background job.

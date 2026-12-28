@@ -76,9 +76,10 @@ impl Walker<'_, '_> {
                     walker.expression(state, right, depth);
                 });
             }
-            ArithmeticExpr::BinaryOp(_, left, right) => {
+            ArithmeticExpr::BinaryOp(operator, left, right) => {
                 self.expression(state, left, depth);
                 self.expression(state, right, depth);
+                self.operate(state, *operator, right);
             }
             ArithmeticExpr::Conditional(condition, then, otherwise) => {
                 self.expression(state, condition, depth);
@@ -91,15 +92,32 @@ impl Walker<'_, '_> {
                 self.expression(state, value, depth);
                 self.assign(state, target, depth);
             }
-            ArithmeticExpr::BinaryAssignment(_, target, value) => {
+            ArithmeticExpr::BinaryAssignment(operator, target, value) => {
                 self.reference(state, target, depth);
                 self.expression(state, value, depth);
+                self.operate(state, *operator, value);
                 self.assign(state, target, depth);
             }
             ArithmeticExpr::UnaryAssignment(_, target) => {
                 self.reference(state, target, depth);
                 self.assign(state, target, depth);
             }
+        }
+    }
+
+    /// Applies a binary operator to its operands, already walked: a division, a remainder or a
+    /// power is opaque where it may fail, by zero or to a negative power. bash then leaves out
+    /// the step that expands it with the rest of its line and runs the next line, and dash ends.
+    ///
+    /// Only a literal above zero on the right rules that out: a number the walk does not know
+    /// reads as `0`, and a negative one is no literal.
+    fn operate(&mut self, state: &mut State, operator: BinaryOperator, right: &ArithmeticExpr) {
+        let may_fail = matches!(
+            operator,
+            BinaryOperator::Divide | BinaryOperator::Modulo | BinaryOperator::Power
+        );
+        if may_fail && !matches!(right, ArithmeticExpr::Literal(1..)) {
+            self.opaque_here(state, "arithmetic with a division or a power that may fail");
         }
     }
 
