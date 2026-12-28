@@ -338,7 +338,7 @@ impl Walker<'_, '_> {
             }
             WordPiece::ArithmeticExpression(expression) => {
                 self.arithmetic(state, &expression.value);
-                vec![vec![Chunk::Number]]
+                vec![vec![result_of(&expression.value, quoted)]]
             }
         }
     }
@@ -888,6 +888,19 @@ fn value_chunk_in(value: &Value, quoted: bool, scalar: bool) -> Chunk {
             stays: quoted && scalar,
             edits: false,
         },
+    }
+}
+
+/// Returns the chunk the result of `$((…))` makes. bash goes on after a division by zero, with the
+/// step that needed the result left out, so what a later step reads may be no number.
+fn result_of(arithmetic: &str, quoted: bool) -> Chunk {
+    if arithmetic.contains(['/', '%']) {
+        Chunk::Unknown {
+            stays: quoted,
+            edits: false,
+        }
+    } else {
+        Chunk::Number
     }
 }
 

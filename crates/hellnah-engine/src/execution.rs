@@ -19,8 +19,8 @@ pub(crate) enum Arg {
     /// double-quoted `"$x"` always is.
     ///
     /// When `prefix` is not empty, the first of them exists and starts with it, which is
-    /// enough to recognize `--force-with-lease=$ref` as that flag. `content` is what the text
-    /// after it holds.
+    /// enough to recognize `--force-with-lease=$ref` as that flag. `content` is what the whole
+    /// word holds.
     Unknown {
         prefix: String,
         one_word: bool,

@@ -2036,6 +2036,21 @@ fn a_number_is_known_wherever_a_variable_keeps_it() -> Result<()> {
             ("s=$(PATH=/tmp date +%s); echo $((s + 1))", Unknown),
             (r#"exit "$(cat notes.txt)""#, Unknown),
             ("r=1$(cat notes.txt); exit $r", Unknown),
+            // bash goes on to the next line after a division by zero, without the step.
+            (
+                indoc! {"
+                    d=$?
+                    exit $((1 / d))
+                    rm notes.txt"},
+                Unknown,
+            ),
+            (
+                indoc! {"
+                    r=$(cat notes.txt)
+                    r=$((1 / 0))
+                    echo $((r + 1))"},
+                Unknown,
+            ),
             // A digit in `IFS` splits a number.
             ("IFS=0; cat notes.txt; exit $?", Unknown),
             // `$!` is empty before the first background job.

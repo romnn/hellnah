@@ -253,7 +253,7 @@ impl Walker<'_, '_> {
             .any(|effect| effect.path.literal() != Some("/dev/null"));
         let stdout = match merge_streams(streams) {
             _ if redirected.stdout_moved || may_fail => Stream::Unknown,
-            // What else goes there is no edit.
+            // What else goes there may be any text.
             Stream::Edits | Stream::Number if redirected.stdout_shared => Stream::Unknown,
             stdout => stdout,
         };
