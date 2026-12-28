@@ -1992,6 +1992,101 @@ fn words_and_arithmetic_run_code() -> Result<()> {
     Ok(())
 }
 
+/// A value that is always a number holds no code, so arithmetic on it runs nothing, and `exit`
+/// ends every shell with it.
+#[gtest]
+fn a_number_is_known_wherever_a_variable_keeps_it() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/notes.txt"]
+        executables = ["/usr/bin/cat", "/usr/bin/date"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        command = "exit"
+        then = "allow"
+    "#})?;
+    assert_decisions_under(
+        &policy,
+        &[
+            ("cat notes.txt; exit $?", Allow),
+            ("cat notes.txt; r=$?; echo done; exit $r", Allow),
+            (r#"cat notes.txt; r=$?; echo done; exit "$r""#, Allow),
+            ("cat notes.txt; exit $(( $? + 1 ))", Allow),
+            // What runs after the shell ended does not run.
+            ("cat notes.txt; exit $?; rm notes.txt", Allow),
+            ("cat notes.txt; r=$?; echo $((r + 1))", Allow),
+            ("echo $((SECONDS / 60))", Allow),
+            ("s=$SECONDS; echo $((SECONDS - s))", Allow),
+            (
+                "s=$(date +%s); cat notes.txt; echo $(( $(date +%s) - s ))",
+                Allow,
+            ),
+            // Divided by a literal above zero, the result is a number as any other.
+            ("echo $((SECONDS / 60)); cat notes.txt", Allow),
+            ("m=$((SECONDS / 60)); echo $((m % 60)) $((2 ** 10))", Allow),
+            (
+                indoc! {r#"
+                    s=$(date +%s); cat notes.txt; e=$(( $(date +%s) - s ))
+                    echo "$((e / 60))m $((e % 60))s""#},
+                Allow,
+            ),
+            // Any other text may be code to arithmetic, and may leave bash running.
+            ("r=$(cat notes.txt); echo $((r + 1))", Unknown),
+            ("s=$(date +%H:%M); echo $((s + 1))", Unknown),
+            ("s=$(date +%s | cat); echo $((s + 1))", Unknown),
+            ("s=$(PATH=/tmp date +%s); echo $((s + 1))", Unknown),
+            (r#"exit "$(cat notes.txt)""#, Unknown),
+            ("r=1$(cat notes.txt); exit $r", Unknown),
+            // By zero, or to a negative power, arithmetic fails: bash then drops the rest of the
+            // line and runs the next one, and dash ends.
+            (
+                indoc! {"
+                    d=$?
+                    exit $((1 / d))
+                    rm notes.txt"},
+                Unknown,
+            ),
+            (
+                indoc! {"
+                    r=$(cat notes.txt)
+                    r=$((1 / 0))
+                    echo $((r + 1))"},
+                Unknown,
+            ),
+            // `(( ))` only fails, with its assignment left out.
+            (
+                indoc! {"
+                    r=$(cat notes.txt); d=$?
+                    (( r = 60 / d ))
+                    echo $((r + 1))"},
+                Unknown,
+            ),
+            ("cat notes.txt; d=$?; echo $((60 / d))", Unknown),
+            ("cat notes.txt; echo $((60 % $?))", Unknown),
+            ("cat notes.txt; d=$?; echo $((2 ** d))", Unknown),
+            ("cat notes.txt; r=$?; (( r /= r )); echo $r", Unknown),
+            // A digit in `IFS` splits a number.
+            ("IFS=0; cat notes.txt; exit $?", Unknown),
+            // `$!` is empty before the first background job.
+            ("exit $!", Unknown),
+            // `date` only prints where no word may set the clock or name a file.
+            ("date; date -u +%FT%TZ; date -Is", Allow),
+            ("date 122816402026", Defer),
+            ("date -r notes.txt +%s", Defer),
+            ("date -u", Allow),
+        ],
+    );
+    Ok(())
+}
+
 /// A shell started without a script runs its stdin, which is code when it is literal.
 #[gtest]
 fn programs_on_stdin() -> Result<()> {

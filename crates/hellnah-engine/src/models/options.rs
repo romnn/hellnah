@@ -13,7 +13,7 @@
 
 use std::rc::Rc;
 
-use crate::execution::Arg;
+use crate::execution::{Arg, Content};
 use crate::truth::Truth;
 
 /// Whether an option takes a value.
@@ -569,7 +569,7 @@ pub(crate) fn parse(args: &[Arg], syntax: &Syntax) -> Parsed {
                 let attached = Arg::Unknown {
                     prefix: value.to_owned(),
                     one_word: true,
-                    edits: false,
+                    content: Content::Anything,
                 };
                 // The option's name alone, since its value is unknown, even whether it is empty.
                 let word = format!("--{name}");
@@ -756,7 +756,7 @@ fn short_options(
                     Arg::Unknown {
                         prefix: text,
                         one_word: true,
-                        edits: false,
+                        content: Content::Anything,
                     }
                 } else {
                     Arg::Literal(text)
@@ -807,7 +807,7 @@ fn short_options(
 #[cfg(test)]
 mod tests {
     use super::{Style, Syntax, Takes, both, long, parse, word_gives};
-    use crate::execution::Arg;
+    use crate::execution::{Arg, Content};
     use crate::truth::Truth;
 
     /// A listed option is given by its word or `--long=value`, and may be given by a bundle, an
@@ -832,7 +832,7 @@ mod tests {
         let word = |prefix: &str, one_word| Arg::Unknown {
             prefix: prefix.to_owned(),
             one_word,
-            edits: false,
+            content: Content::Anything,
         };
         assert_eq!(word_gives(&word("web-", true), &["--file"]), Truth::No);
         assert_eq!(
@@ -901,7 +901,7 @@ mod tests {
         let unknown = |prefix: &str| Arg::Unknown {
             prefix: prefix.to_owned(),
             one_word: true,
-            edits: false,
+            content: Content::Anything,
         };
         let with = |text: &str, arg: Arg, after: &str| {
             let mut args = words(text);
@@ -948,7 +948,7 @@ mod tests {
         prefixed.push(Arg::Unknown {
             prefix: "main".to_owned(),
             one_word: false,
-            edits: false,
+            content: Content::Anything,
         });
         assert!(parse(&prefixed, &PUSH).uncertain());
         let mut value = words("-o");
@@ -959,7 +959,7 @@ mod tests {
         one.push(Arg::Unknown {
             prefix: String::new(),
             one_word: true,
-            edits: false,
+            content: Content::Anything,
         });
         one.extend(words("--force"));
         let parsed = parse(&one, &PUSH);
@@ -982,7 +982,7 @@ mod tests {
             vec![Arg::Unknown {
                 prefix: prefix.to_owned(),
                 one_word: true,
-                edits: false,
+                content: Content::Anything,
             }]
         };
         let parsed = parse(&tail("-uopush-"), &PUSH);
@@ -993,7 +993,7 @@ mod tests {
             vec![&Arg::Unknown {
                 prefix: "push-".to_owned(),
                 one_word: true,
-                edits: false,
+                content: Content::Anything,
             }]
         );
         assert_eq!(parsed.gives("-o"), Truth::Yes);

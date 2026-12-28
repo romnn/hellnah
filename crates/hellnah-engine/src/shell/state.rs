@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::execution::Arg;
+use crate::execution::{Arg, Content};
 use crate::fs::Changes;
 use crate::path::Place;
 use crate::policy::PlainVariables;
@@ -110,6 +110,17 @@ pub(crate) enum Value {
     Unknown,
 }
 
+impl Value {
+    /// Returns the value one word gives a variable or a parameter.
+    pub(crate) fn of(word: &Arg) -> Self {
+        match word {
+            Arg::Literal(text) => Self::Literal(text.clone()),
+            word if word.holds_only(Content::Number) => Self::Integer,
+            Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => Self::Unknown,
+        }
+    }
+}
+
 /// What `$0`, `$1` and those after it hold.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Parameters {
@@ -136,7 +147,7 @@ impl Parameters {
         let mut parameters = Self::unknown();
         match words.split_first() {
             Some((name, arguments)) if name.is_one_word() => {
-                parameters.zero = value_of(name);
+                parameters.zero = Value::of(name);
                 parameters.set(arguments);
             }
             // The first word may be none or several, so any word may be any parameter.
@@ -152,7 +163,7 @@ impl Parameters {
             .iter()
             .position(|word| !word.is_one_word())
             .unwrap_or(words.len());
-        self.known = words.iter().take(single).map(value_of).collect();
+        self.known = words.iter().take(single).map(Value::of).collect();
         self.rest = if single == words.len() {
             Value::Unset
         } else {
@@ -188,12 +199,6 @@ impl Parameters {
     pub(crate) fn all(&self) -> Option<&[Value]> {
         (self.rest == Value::Unset).then_some(&self.known)
     }
-}
-
-/// Returns the value one word gives a parameter.
-fn value_of(word: &Arg) -> Value {
-    word.literal()
-        .map_or(Value::Unknown, |text| Value::Literal(text.to_owned()))
 }
 
 /// A shell's working directory, as it names it and as the kernel holds it.

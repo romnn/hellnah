@@ -19,18 +19,29 @@ pub(crate) enum Arg {
     /// double-quoted `"$x"` always is.
     ///
     /// When `prefix` is not empty, the first of them exists and starts with it, which is
-    /// enough to recognize `--force-with-lease=$ref` as that flag. `edits` marks one word that
-    /// holds only [`Stream::Edits`], as `"$(mise env -s bash)"` does.
+    /// enough to recognize `--force-with-lease=$ref` as that flag. `content` is what the whole
+    /// word holds.
     Unknown {
         prefix: String,
         one_word: bool,
-        edits: bool,
+        content: Content,
     },
     /// One path at or below `root`, written starting with `root`, such as a match `find` passes
     /// to `-exec`.
     Below { root: String },
     /// The path of a pipe that carries this content, from a process substitution.
     Pipe(Stream),
+}
+
+/// What is known of text the walk cannot spell out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Content {
+    /// Anything.
+    Anything,
+    /// Only [`Stream::Edits`], as `"$(mise env -s bash)"` holds.
+    Edits,
+    /// Only a whole number, as `$?` holds.
+    Number,
 }
 
 impl Arg {
@@ -47,11 +58,19 @@ impl Arg {
         Self::Unknown {
             prefix: String::new(),
             one_word: false,
-            edits: false,
+            content: Content::Anything,
         }
     }
 
-    /// Returns whether the argument is exactly one word: anything but an unknown run of words.
+    /// Returns whether the argument is one word that holds `content` and nothing else.
+    pub(crate) fn holds_only(&self, content: Content) -> bool {
+        matches!(
+            self,
+            Self::Unknown { prefix, one_word: true, content: held }
+                if prefix.is_empty() && *held == content
+        )
+    }
+
     /// Returns whether the argument surely gives at least one word: it is one, or starts with
     /// known text.
     pub(crate) fn surely_a_word(&self) -> bool {
@@ -63,6 +82,7 @@ impl Arg {
         }
     }
 
+    /// Returns whether the argument is exactly one word: anything but an unknown run of words.
     pub(crate) const fn is_one_word(&self) -> bool {
         !matches!(
             self,
@@ -87,16 +107,18 @@ pub(crate) enum Stream {
     /// Output the command makes that only sets and unsets environment variables, quoted so that
     /// bash and zsh read it alike, as `mise env -s bash` prints.
     Edits,
+    /// One whole number, as `date +%s` prints.
+    Number,
 }
 
 impl Stream {
     /// Returns the stream as text the command makes while it runs, unless its text is known.
     ///
-    /// Only an `eval` of a substitution reads [`Self::Edits`] as edits, so a pipe carries them
-    /// as any other text.
+    /// Only a substitution reads [`Self::Edits`] and [`Self::Number`] as what they are, so a pipe
+    /// carries them as any other text.
     pub(crate) fn produced(self) -> Self {
         match self {
-            Self::Unknown | Self::Edits => Self::Produced,
+            Self::Unknown | Self::Edits | Self::Number => Self::Produced,
             other => other,
         }
     }

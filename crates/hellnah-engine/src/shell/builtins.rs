@@ -8,7 +8,7 @@ use super::command::{is_declaration, logical_place, physical_place};
 use super::misread::is_name;
 use super::state::{Cwd, Outcomes, State, Value};
 use super::walk::{Ran, Walker};
-use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
+use crate::execution::{Arg, Content, EffectKind, Operation, Recursion, Stream};
 use crate::models::{
     EffectSpec, READ_ONLY, is_plain_letter, is_plain_option, is_plain_shopt_option, names_option,
 };
@@ -155,7 +155,7 @@ impl Walker<'_, '_> {
             // `export` and `unset` are the builtins.
             "eval"
                 if matches!(self.dialect, Dialect::Bash | Dialect::Zsh)
-                    && matches!(args, [Arg::Unknown { edits: true, .. }])
+                    && matches!(args, [word] if word.holds_only(Content::Edits))
                     && ["export", "unset"].iter().all(|name| {
                         !state.functions.contains_key(*name) && !state.aliases.contains(*name)
                     }) =>
@@ -708,8 +708,8 @@ fn is_option(text: &str) -> bool {
 }
 
 /// Returns whether the shell ends with success for `exit` with these words, or `None` for a
-/// form the shells read differently: `exit` ends it alike without a status, or with one from 0
-/// to 255 in plain digits.
+/// form the shells read differently: `exit` ends it alike without a status, with one from 0
+/// to 255 in plain digits, or with a number the walk does not know.
 fn exit_status(args: &[Arg]) -> Option<Truth> {
     match args {
         // The status of the last command, which the walk does not keep.
@@ -720,6 +720,7 @@ fn exit_status(args: &[Arg]) -> Option<Truth> {
                 _ => Some(Truth::No),
             }
         }
+        [word] if word.holds_only(Content::Number) => Some(Truth::Unknown),
         _ => None,
     }
 }

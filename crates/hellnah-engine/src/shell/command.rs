@@ -253,8 +253,8 @@ impl Walker<'_, '_> {
             .any(|effect| effect.path.literal() != Some("/dev/null"));
         let stdout = match merge_streams(streams) {
             _ if redirected.stdout_moved || may_fail => Stream::Unknown,
-            // What else goes there is no edit.
-            Stream::Edits if redirected.stdout_shared => Stream::Unknown,
+            // What else goes there may be any text.
+            Stream::Edits | Stream::Number if redirected.stdout_shared => Stream::Unknown,
             stdout => stdout,
         };
         Ran { outcomes, stdout }
@@ -349,7 +349,7 @@ impl Walker<'_, '_> {
                 .expand(state, &word.value, Mode::Single)
                 .iter()
                 .map(|alternative| match alternative.as_slice() {
-                    [Arg::Literal(text)] => Value::Literal(text.clone()),
+                    [word] => Value::of(word),
                     _ => Value::Unknown,
                 })
                 .collect(),
@@ -630,6 +630,8 @@ impl Walker<'_, '_> {
                 })
             }
             "IFS" if state.keeps_own(name) => Value::Literal(" \t\n".to_owned()),
+            // The seconds since the shell started, whatever its environment holds.
+            "SECONDS" if state.keeps_own(name) && self.dialect != Dialect::Sh => Value::Integer,
             _ => state
                 .assigned(name)
                 .unwrap_or_else(|| match self.context.environment.get(name) {
@@ -1299,8 +1301,8 @@ impl Walker<'_, '_> {
     }
 
     /// Returns what a program prints, given the repository whose current `branch` it prints, if it
-    /// does, where edits hold only for the trusted program a model describes, run with the
-    /// environment the shell started with.
+    /// does, where edits and a number hold only for the trusted program a model describes, run
+    /// with the environment the shell started with.
     fn printed(
         &self,
         state: &State,
@@ -1310,7 +1312,7 @@ impl Walker<'_, '_> {
     ) -> Stream {
         match branch.and_then(|probe| self.head_branch(state, probe)) {
             Some(branch) => Stream::Literal(branch),
-            None if matches!(stdout, Stream::Edits) && !trusted => Stream::Unknown,
+            None if matches!(stdout, Stream::Edits | Stream::Number) && !trusted => Stream::Unknown,
             None => stdout,
         }
     }
