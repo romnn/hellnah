@@ -846,14 +846,20 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     }
 
     /// Expands a `for` loop's words, every one of them, into the values it walks, `None` for one
-    /// that may be any number of words, or for all of them when there are too many.
+    /// that may be any number of words, or for all of them when there are too many. zsh runs no
+    /// loop where a glob matches nothing, so that has no value.
     fn loop_values(&mut self, state: &mut State, words: &[ast::Word]) -> Vec<Option<Value>> {
         let mut values = Vec::new();
+        let mut runs = true;
         for word in words {
             match self.expand(state, &word.value, Mode::Fields).as_slice() {
+                [] => runs = false,
                 [fields] => values.extend(fields.iter().map(one_word)),
                 _ => values.push(None),
             }
+        }
+        if !runs {
+            values.clear();
         }
         if values.len() > MAX_ITERATIONS {
             values = vec![None];
