@@ -45,14 +45,14 @@ the same list, and `hellnah reference git` only the names every call has and git
 | `git.hard` | a boolean | git reset |
 | `git.message` | a string | git commit, git tag |
 | `git.pinned_lease` | a boolean | git push |
-| `git.push_repo` | a string | git push |
+| `git.push_repo` | a repository name | git push |
 | `git.pushed` | a list of strings | git push |
 | `git.rebasing` | a boolean | `git` alone, and every git command hellnah knows but clone, help, init, version |
 | `git.remote_default` | a string | git push |
 | `git.remotes` | a list of strings | `git` alone, and every git command hellnah knows but clone, help, init, version |
-| `git.repo` | a string | `git` alone, and every git command hellnah knows but clone, help, init, version |
+| `git.repo` | a repository name | `git` alone, and every git command hellnah knows but clone, help, init, version |
 | `gh.body` | a string | gh issue comment, gh issue create, gh issue edit, gh pr comment, gh pr create, gh pr edit, gh pr review |
 | `gh.notes` | a string | gh release create |
-| `gh.repo` | a string | gh pr merge |
+| `gh.repo` | a repository name | gh pr merge |
 | `gh.title` | a string | gh issue create, gh issue edit, gh pr create, gh pr edit, gh release create |
 | `kubectl.reads_secrets` | a boolean | `kubectl` alone, and every kubectl command hellnah knows |

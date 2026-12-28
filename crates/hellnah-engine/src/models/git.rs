@@ -3752,16 +3752,21 @@ pub(crate) fn github_url(url: &str) -> Option<String> {
 }
 
 /// Returns a github.com repository's name as `owner/name` in lowercase, which GitHub compares
-/// without regard to case, or `None` when either part holds anything but letters, digits, `-`,
-/// `_` and `.`.
+/// without regard to case, or `None` for one GitHub gives no repository: either part holds
+/// letters, digits, `-` and `_`, and only the name `.` too, though it never ends in `.git`.
 pub(crate) fn github_name(owner: &str, name: &str) -> Option<String> {
-    let plain = |part: &str| {
-        !matches!(part, "" | "." | "..")
+    let plain = |part: &str, others: &str| {
+        !part.is_empty()
             && part
                 .chars()
-                .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character))
+                .all(|character| character.is_ascii_alphanumeric() || others.contains(character))
     };
-    (plain(owner) && plain(name)).then(|| format!("{owner}/{name}").to_ascii_lowercase())
+    let full = format!("{owner}/{name}").to_ascii_lowercase();
+    (plain(owner, "-_")
+        && plain(name, "-_.")
+        && !matches!(name, "." | "..")
+        && full.strip_suffix(".git").is_none())
+    .then_some(full)
 }
 
 /// Returns a remote's default branch as git last saw it, from its remote-tracking `HEAD`, or

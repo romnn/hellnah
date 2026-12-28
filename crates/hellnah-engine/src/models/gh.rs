@@ -467,7 +467,7 @@ pub(crate) fn repository(
 ///
 /// Without `GH_HOST`, gh puts a bare name on the only host its config names, if there is one,
 /// which hellnah does not read, so such a name is unknown.
-fn named_repository(named: &str, host: Option<&str>) -> Option<String> {
+pub(crate) fn named_repository(named: &str, host: Option<&str>) -> Option<String> {
     if let Some(repository) = git::github_url(named) {
         return Some(repository);
     }
