@@ -23,6 +23,11 @@ use crate::request::Dialect;
 /// How many alternatives a word may expand to, from brace expansion or `${x:-y}` forks.
 const MAX_ALTERNATIVES: usize = 64;
 
+/// The characters that start a modifier in zsh after `$name:`, as in `$name:h`.
+const ZSH_MODIFIERS: &[char] = &[
+    '&', 'a', 'A', 'c', 'e', 'f', 'F', 'g', 'h', 'l', 'P', 'q', 'Q', 'r', 's', 't', 'u', 'w', 'W',
+];
+
 /// How an expanded word is used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -208,7 +213,8 @@ impl Walker<'_, '_> {
     ///
     /// brush leaves a `$` it cannot expand as text, as zsh's `${(f)x}` and bash's bad
     /// substitutions, and reads zsh's `$x[1]` and `$x:h` as a parameter and text, while zsh
-    /// takes a subscript or modifier.
+    /// takes a subscript or modifier. A `:` before any other character is text in zsh too, as in
+    /// `$rev:$file` and `$rev:README.md`.
     fn misread_after(
         &self,
         previous: Option<&WordPieceWithSource>,
@@ -225,7 +231,11 @@ impl Walker<'_, '_> {
                     _ => 1,
                 };
                 let unbraced = previous.end_index.saturating_sub(previous.start_index) <= name + 1;
-                self.dialect == Dialect::Zsh && unbraced && text.starts_with(['[', ':'])
+                let suffix = text.starts_with('[')
+                    || text
+                        .strip_prefix(':')
+                        .is_some_and(|rest| rest.starts_with(ZSH_MODIFIERS));
+                self.dialect == Dialect::Zsh && unbraced && suffix
             }
             _ => false,
         }
