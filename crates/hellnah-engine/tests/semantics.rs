@@ -3769,7 +3769,7 @@ fn a_rule_names_what_git_worktree_does() -> Result<()> {
 
         [[rule]]
         command = "git worktree remove"
-        when = 'args == ["-C", ".", "../app"] && git.repo == ""'
+        when = 'args == ["-C", ".", "../app"] && git.repo == "acme/app"'
         then = "ask"
 
         [[rule]]

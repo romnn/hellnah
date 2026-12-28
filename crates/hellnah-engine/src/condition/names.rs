@@ -15,6 +15,8 @@ pub(crate) enum Type {
     String,
     /// A list of strings.
     Strings,
+    /// A github.com repository, as `owner/name` in lowercase.
+    Repository,
 }
 
 impl Type {
@@ -24,6 +26,7 @@ impl Type {
             Self::Bool => "a boolean",
             Self::String => "a string",
             Self::Strings => "a list of strings",
+            Self::Repository => "a repository name",
         }
     }
 }
@@ -330,7 +333,7 @@ const GIT: &[Provided] = &[
 const GIT_REPOSITORY: &[Provided] = &[
     ("checkout", Name::Checkout, Type::String),
     ("rebasing", Name::Rebasing, Type::Bool),
-    ("repo", Name::Repository, Type::String),
+    ("repo", Name::Repository, Type::Repository),
     ("remotes", Name::Remotes, Type::Strings),
 ];
 
@@ -349,11 +352,15 @@ const GIT_PUSH: &[Provided] = &[
         Name::Push(PushName::PinnedLease),
         Type::Bool,
     ),
-    ("push_repo", Name::Push(PushName::Repository), Type::String),
+    (
+        "push_repo",
+        Name::Push(PushName::Repository),
+        Type::Repository,
+    ),
 ];
 
 /// The names of `gh pr merge`.
-const GH_PR_MERGE: &[Provided] = &[("repo", Name::GhRepository, Type::String)];
+const GH_PR_MERGE: &[Provided] = &[("repo", Name::GhRepository, Type::Repository)];
 
 /// The message of a `git commit` or `git tag`.
 const GIT_MESSAGE: &[Provided] = &[(

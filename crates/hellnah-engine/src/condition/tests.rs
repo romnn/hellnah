@@ -1511,6 +1511,82 @@ fn options_and_words_are_read_from_the_parse() {
     }
 }
 
+/// A repository name is compared only with text that can be one, so that a list with a name no
+/// repository has, as in capitals, does not load rather than never match.
+#[gtest]
+fn a_repository_name_is_compared_with_repository_names() {
+    for name in ["gh.repo", "git.repo", "git.push_repo"] {
+        let subject = command(if name == "gh.repo" {
+            "gh pr merge"
+        } else {
+            "git push"
+        });
+        let problem = |source: &str, lists: &BTreeMap<String, Vec<String>>| {
+            Condition::compile(source, &subject, lists, &BTreeMap::new(), Path::new(""))
+                .err()
+                .map(|error| error.message)
+        };
+        for (entry, wanted) in [
+            ("acme/tool", None),
+            (
+                "Acme/Tool",
+                Some(r#"is equal to "Acme/Tool"; write "acme/tool""#),
+            ),
+            ("github.com/acme/tool", Some(r#"write "acme/tool""#)),
+            ("tool", Some("is no repository name")),
+            ("acme/*", Some("`matches_glob()` takes globs")),
+        ] {
+            let lists = lets(&[("repos", &["acme/app", entry])]);
+            for source in [
+                format!("{name} in repos"),
+                format!("{name} in [{entry:?}]"),
+                format!("{name} == {entry:?}"),
+                format!("{entry:?} != {name}"),
+            ] {
+                let message = problem(&source, &lists);
+                match wanted {
+                    Some(wanted) => {
+                        expect_that!(message, some(contains_substring(wanted)), "{source}");
+                    }
+                    None => expect_that!(message, none(), "{source}"),
+                }
+            }
+            // The same list may hold anything where no repository name is looked for in it.
+            expect_that!(problem("args.exists(a, a in repos)", &lists), none());
+        }
+        let none_listed = lets(&[]);
+        for (source, wanted) in [
+            (
+                format!("{name} in args"),
+                "is looked for in a `[let]` list or a list of names in quotes",
+            ),
+            (
+                format!("args.exists(a, a == {name})"),
+                "this is a string, where a repository name belongs",
+            ),
+            (
+                format!("{name} == true"),
+                "this is a boolean, where a repository name belongs",
+            ),
+        ] {
+            expect_that!(
+                problem(&source, &none_listed),
+                some(contains_substring(wanted)),
+                "{source}"
+            );
+        }
+        // As text, a repository name is read as any other.
+        for source in [
+            format!(r#"{name}.startsWith("acme/")"#),
+            format!(r#"{name}.endsWith("/tool")"#),
+            format!(r#"{name}.matches("^acme/")"#),
+            format!(r#"{name}.matches_glob("acme/*")"#),
+        ] {
+            expect_that!(problem(&source, &none_listed), none(), "{source}");
+        }
+    }
+}
+
 /// `matches_glob()` holds for a string that one of its globs matches and none after a `!` does,
 /// in any order.
 #[gtest]

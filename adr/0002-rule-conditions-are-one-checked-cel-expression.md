@@ -88,7 +88,8 @@ The load rejects, naming the file, the line and the fix:
   provide each name, and the load checks against it;
 - a git command with words after its subcommand, which git's model never matches, so a rule tests
   them with `arg()`;
-- a comparison with a value of the wrong type, and a pattern that does not compile;
+- a comparison with a value of the wrong type, and a pattern that does not compile. A repository
+  name has a type of its own, so text that is no `owner/name` in lowercase fails beside one (#454);
 - `inside()` or `outside()` under a `!`, in an `==` or `!=` that may negate it, such as `== false`,
   or in the `when` of a rule with an `else`, which negates it (#419). An effect touches several paths, the name as written,
   the file it leads to and what is below it, and each predicate holds when any of them matches,

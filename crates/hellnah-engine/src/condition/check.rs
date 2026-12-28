@@ -195,7 +195,7 @@ impl<'a> Walk<'a> {
                 };
                 let negates = usize::from(!keeps(left) && !keeps(right));
                 self.negations += negates;
-                let checked = self.expr(left).and_then(|ty| self.expect(right, ty));
+                let checked = self.sides(left, right);
                 self.negations -= negates;
                 checked.map(|()| Type::Bool)
             }
@@ -205,12 +205,15 @@ impl<'a> Walk<'a> {
                 Ok(Type::Bool)
             }
             (operators::IN, None, [item, list]) => {
-                self.expect(item, Type::String)?;
+                let item = self.text(item)?;
                 self.expect(list, Type::Strings)?;
+                if item == Type::Repository {
+                    self.repositories(list)?;
+                }
                 Ok(Type::Bool)
             }
             ("startsWith" | "endsWith" | "matches", Some(target), [argument]) => {
-                self.expect(target, Type::String)?;
+                self.text(target)?;
                 let Expr::Literal(LiteralValue::String(text)) = &argument.expr else {
                     return Err(reject(
                         argument,
@@ -227,7 +230,7 @@ impl<'a> Walk<'a> {
                 Ok(Type::Bool)
             }
             (names::MATCHES_GLOB, Some(target), arguments) => {
-                self.expect(target, Type::String)?;
+                self.text(target)?;
                 self.globs(node, arguments)?;
                 Ok(Type::Bool)
             }
@@ -543,15 +546,86 @@ impl<'a> Walk<'a> {
         if found == wanted {
             Ok(())
         } else {
-            Err(reject(
-                node,
-                format!(
-                    "this is {}, where {} belongs",
-                    found.describe(),
-                    wanted.describe()
-                ),
-            ))
+            Err(misplaced(node, found, wanted))
         }
+    }
+
+    /// Checks a string, which a repository name is too, and returns which of the two it is.
+    fn text(&mut self, node: &IdedExpr) -> Result<Type, Rejected> {
+        match self.expr(node)? {
+            text @ (Type::String | Type::Repository) => Ok(text),
+            other => Err(misplaced(node, other, Type::String)),
+        }
+    }
+
+    /// Checks the two sides of `==` or `!=`, which are of one type; a string in quotes is a
+    /// repository name where it can be one.
+    fn sides(&mut self, left: &IdedExpr, right: &IdedExpr) -> Result<(), Rejected> {
+        match (self.expr(left)?, self.expr(right)?) {
+            (Type::Repository, Type::String) => repository(right),
+            (Type::String, Type::Repository) => repository(left),
+            (wanted, found) if found != wanted => Err(misplaced(right, found, wanted)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Checks that a list a repository name is looked for in holds repository names.
+    fn repositories(&self, list: &IdedExpr) -> Result<(), Rejected> {
+        match &list.expr {
+            Expr::List(list) => list.elements.iter().try_for_each(repository),
+            Expr::Ident(name) if self.lets.contains_key(name) => self
+                .lets
+                .get(name)
+                .into_iter()
+                .flatten()
+                .try_for_each(|entry| check_repository(entry))
+                .map_err(|problem| {
+                    reject(
+                        list,
+                        format!("`{name}` holds repository names here: {problem}"),
+                    )
+                }),
+            _ => Err(reject(
+                list,
+                "a repository name is looked for in a `[let]` list or a list of names in quotes",
+            )),
+        }
+    }
+}
+
+/// Refuses a value of one type where another belongs.
+fn misplaced(node: &IdedExpr, found: Type, wanted: Type) -> Rejected {
+    reject(
+        node,
+        format!(
+            "this is {}, where {} belongs",
+            found.describe(),
+            wanted.describe()
+        ),
+    )
+}
+
+/// Checks that a node is a repository name in quotes.
+fn repository(node: &IdedExpr) -> Result<(), Rejected> {
+    match &node.expr {
+        Expr::Literal(LiteralValue::String(text)) => {
+            check_repository(text).map_err(|problem| reject(node, problem))
+        }
+        _ => Err(misplaced(node, Type::String, Type::Repository)),
+    }
+}
+
+/// Returns why no repository name is equal to a text, if none is, and what to write instead.
+fn check_repository(text: &str) -> Result<(), String> {
+    match crate::models::gh::named_repository(text, Some("github.com")) {
+        Some(name) if name == text => Ok(()),
+        Some(name) => Err(format!(
+            "no repository name is equal to {text:?}; write {name:?}"
+        )),
+        None => Err(format!(
+            "{text:?} is no repository name, which is `owner/name` in lowercase; \
+             `matches_glob()` takes globs"
+        )),
     }
 }
 
