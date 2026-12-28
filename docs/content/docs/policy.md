@@ -477,7 +477,11 @@ lists every name and predicate it may use, with its type and the calls that prov
 - `in` against `args`, a `[let]` list or a list of strings in quotes, `==` and `!=` with a value
   of the name's type, `.all()` and `.exists()` over a list, and `startsWith`, `endsWith` and
   `matches` with a string in quotes. `matches` searches with a regular expression, so `^(…)$`
-  makes it match the whole string.
+  makes it match the whole string;
+- `matches_glob()` on any string, such as `gh.repo.matches_glob(agent_repos)`, which takes globs in
+  quotes or `[let]` lists as `arg()` does. It is true when a glob matches the whole string and none
+  that starts with `!` does, in any order, so `["acme/*", "!acme/handbook"]` names every repository
+  of one owner but one.
 
 So a rule can deny a commit whose message credits a model, wherever the message's lines say so:
 

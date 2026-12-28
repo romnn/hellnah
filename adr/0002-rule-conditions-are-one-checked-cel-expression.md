@@ -65,7 +65,9 @@ these bad forms", so an option nobody listed falls to `else`.
   `git.checkout` and the text a call publishes, such as `git.message`;
 - strings in quotes, `true`, `false` and lists of strings in quotes;
 - `in` against a list, `==` and `!=` between a name and a value of its type, `.all()` and
-  `.exists()` over a list name, and `startsWith`, `endsWith` and `matches` with a literal argument.
+  `.exists()` over a list name, `startsWith`, `endsWith` and `matches` with a literal argument, and
+  `matches_glob()` on a string, which takes globs in quotes or `[let]` lists as `arg()` does, those
+  that start with `!` leaving out what they match (#453).
 
 Arithmetic, ternaries, `has()`, indexing such as `args[0]` and string building fail the load.
 

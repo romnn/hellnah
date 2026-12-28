@@ -20,10 +20,10 @@ use std::time::Instant;
 use cel::common::ast::Expr;
 use cel::common::value::CowVal;
 use cel::context::VariableResolver;
-use cel::extractors::This;
+use cel::extractors::{Arguments, This};
 use cel::{Context, Env, ExecutionError, IdedExpr, Program, Value};
 
-use check::{Argument, Walk};
+use check::{Argument, Walk, excluding};
 pub(crate) use names::is_built_in;
 use names::{Name, Predicate, PushName};
 pub use names::{Reference, reference};
@@ -120,6 +120,8 @@ pub(crate) struct Condition {
     lets: BTreeMap<String, Vec<String>>,
     /// The patterns of `matches`, compiled once.
     patterns: Arc<BTreeMap<String, regex::Regex>>,
+    /// The globs of `matches_glob`, parsed once, by their text without a `!` before it.
+    globs: Arc<BTreeMap<String, Glob>>,
 }
 
 /// The call a condition is evaluated for, as a check reads it.
@@ -226,6 +228,7 @@ impl Condition {
             calls: found.calls,
             lets: found.lets,
             patterns: Arc::new(found.patterns),
+            globs: Arc::new(found.globs),
         })
     }
 
@@ -387,8 +390,13 @@ impl Condition {
                 .map(|compiled| Value::Bool(compiled.is_match(&text)))
                 .ok_or_else(|| ExecutionError::function_error("matches", "an unchecked pattern"))
         };
+        let globs = Arc::clone(&self.globs);
+        let matches_glob = move |This(text): This<Arc<String>>, Arguments(entries): Arguments| {
+            matches_glob(&globs, &text, &entries)
+        };
         context
             .add_function("matches", matches)
+            .and_then(|()| context.add_function(names::MATCHES_GLOB, matches_glob))
             .map_err(|err| err.to_string())?;
         for &index in inside {
             if let Some(call) = self.calls.get(index) {
@@ -1119,6 +1127,38 @@ fn compared(option: &str, comparison: Comparison, text: &str, view: &View<'_>) -
         },
     };
     known(truth)
+}
+
+/// Returns whether an entry of the strings and lists `entries` matches `text`, and none that
+/// starts with `!` does.
+fn matches_glob(
+    globs: &BTreeMap<String, Glob>,
+    text: &str,
+    entries: &[Value],
+) -> Result<Value, ExecutionError> {
+    let mut matched = false;
+    for entry in entries.iter().flat_map(|entry| match entry {
+        Value::List(entries) => entries.as_slice(),
+        entry => std::slice::from_ref(entry),
+    }) {
+        let glob = match entry {
+            Value::String(entry) => {
+                let (excludes, glob) = excluding(entry);
+                globs.get(glob).map(|glob| (excludes, glob))
+            }
+            _ => None,
+        };
+        let (excludes, glob) = glob.ok_or_else(|| {
+            ExecutionError::function_error(names::MATCHES_GLOB, "an unchecked glob")
+        })?;
+        if glob.matches(text, false) {
+            if excludes {
+                return Ok(Value::Bool(false));
+            }
+            matched = true;
+        }
+    }
+    Ok(Value::Bool(matched))
 }
 
 /// Returns whether one of a run's arguments, after the words a rule's command names, matches

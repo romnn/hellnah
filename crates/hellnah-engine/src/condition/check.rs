@@ -10,18 +10,20 @@ use cel::common::ast::{CallExpr, ComprehensionExpr, Expr, IdedExpr, LiteralValue
 use super::names::{self, Name, Predicate, Type};
 use super::{Call, Comparison, Kind, Subject};
 use crate::check::Check;
+use crate::pattern::Glob;
 
 /// The accumulator the `all` and `exists` macros expand to.
 const ACCUMULATOR: &str = "@result";
 
 /// What the walk collects: the names the condition reads, by spelling, the predicate calls,
-/// the `[let]` lists and the patterns of `matches`.
+/// the `[let]` lists, and the patterns of `matches` and globs of `matches_glob`.
 #[derive(Default)]
 pub(super) struct Found {
     pub(super) names: BTreeMap<String, Name>,
     pub(super) calls: Vec<Call>,
     pub(super) lets: BTreeMap<String, Vec<String>>,
     pub(super) patterns: BTreeMap<String, regex::Regex>,
+    pub(super) globs: BTreeMap<String, Glob>,
 }
 
 /// Why a part of the condition is not accepted: the node at fault and the message.
@@ -224,12 +226,54 @@ impl<'a> Walk<'a> {
                 }
                 Ok(Type::Bool)
             }
+            (names::MATCHES_GLOB, Some(target), arguments) => {
+                self.expect(target, Type::String)?;
+                self.globs(node, arguments)?;
+                Ok(Type::Bool)
+            }
             (names::CHECK, None, arguments) => self.check(node, arguments),
             (_, None, arguments) if Predicate::named(name).is_some() => {
                 let predicate = Predicate::named(name).unwrap_or(Predicate::Flag);
                 self.predicate(node, predicate, arguments)
             }
             _ => Err(reject(node, unaccepted(name))),
+        }
+    }
+
+    /// Checks what a `matches_glob()` call takes: globs in quotes or `[let]` lists. Where every
+    /// glob starts with `!`, the call never holds.
+    fn globs(&mut self, node: &IdedExpr, arguments: &[IdedExpr]) -> Result<(), Rejected> {
+        let takes = "`matches_glob()` takes globs in quotes or `[let]` lists";
+        if arguments.is_empty() {
+            return Err(reject(node, takes));
+        }
+        let mut excluded = Vec::new();
+        for argument in arguments {
+            let entries = match &argument.expr {
+                Expr::Literal(LiteralValue::String(text)) => vec![text.to_string()],
+                Expr::Ident(name) if self.lets.contains_key(name) => {
+                    self.ident(argument, name)?;
+                    self.lets.get(name).cloned().unwrap_or_default()
+                }
+                _ => return Err(reject(argument, takes)),
+            };
+            for entry in entries {
+                let (leaves_out, glob) = excluding(&entry);
+                let parsed = Glob::parse(glob).ok_or_else(|| {
+                    reject(argument, format!("{glob:?} is no glob hellnah can read"))
+                })?;
+                self.found.globs.insert(glob.to_owned(), parsed);
+                excluded.push(leaves_out);
+            }
+        }
+        if excluded.is_empty() || excluded.contains(&false) {
+            Ok(())
+        } else {
+            Err(reject(
+                node,
+                "`matches_glob()` needs a glob that says what matches; one that starts with `!` \
+                 only leaves out",
+            ))
         }
     }
 
@@ -558,9 +602,16 @@ fn macro_body(comprehension: &ComprehensionExpr) -> Option<&IdedExpr> {
 /// Checks one entry of a `[let]` list a predicate takes, returning why it is wrong.
 type Validate = fn(&str) -> Result<(), String>;
 
+/// Returns whether an entry of `matches_glob()` leaves out what it matches, and its glob.
+pub(super) fn excluding(entry: &str) -> (bool, &str) {
+    entry
+        .strip_prefix('!')
+        .map_or((false, entry), |glob| (true, glob))
+}
+
 /// Returns why a text is no glob an argument can match, if it is not.
 fn check_glob(text: &str) -> Result<(), String> {
-    crate::pattern::Glob::parse(text)
+    Glob::parse(text)
         .map(|_| ())
         .ok_or_else(|| format!("{text:?} is no glob hellnah can read"))
 }
