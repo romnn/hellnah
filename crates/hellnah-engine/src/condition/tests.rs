@@ -867,11 +867,8 @@ fn made_text_reaches_dynamic_code() {
             Truth::Unknown,
         ),
         ("mytool", r#"X="$(cat f)" timeout 1 mytool"#, Truth::Unknown),
-        (
-            "mytool",
-            r#"export n; : "$((n=1+2))"; mytool"#,
-            Truth::Unknown,
-        ),
+        // A number is no code.
+        ("mytool", r#"export n; : "$((n=1+2))"; mytool"#, Truth::No),
         ("mytool", r#"X="$(cat f)"; mytool"#, Truth::No),
         ("mytool", "export X=1; mytool", Truth::No),
         (

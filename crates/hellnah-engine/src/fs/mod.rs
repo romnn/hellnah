@@ -989,16 +989,21 @@ impl FsView<'_> {
         (!moved).then(|| repository.worktree.clone())
     }
 
-    /// Returns the repository a git run acts on and the settings a push reads there, for the
-    /// facts its remotes give. They hold while [`Self::untouched`] holds for the repository.
-    pub(crate) fn remote_settings(&self, probe: &Probe) -> Option<(Arc<Repo>, Arc<PushState>)> {
+    /// Returns the repository a git run acts on, while no call may have made it another and
+    /// [`Self::untouched`] holds for it.
+    pub(crate) fn kept_repository(&self, probe: &Probe) -> Option<Arc<Repo>> {
         if !self.changes.may_keep_remotes() {
             return None;
         }
-        let repository = self.lookups.repository(self.fs, probe)?;
-        if !self.untouched(probe, Some(&repository)) {
-            return None;
-        }
+        self.lookups
+            .repository(self.fs, probe)
+            .filter(|repository| self.untouched(probe, Some(repository)))
+    }
+
+    /// Returns the repository a git run acts on and the settings a push reads there, for the
+    /// facts its remotes give. They hold as long as [`Self::kept_repository`] does.
+    pub(crate) fn remote_settings(&self, probe: &Probe) -> Option<(Arc<Repo>, Arc<PushState>)> {
+        let repository = self.kept_repository(probe)?;
         let settings = self.lookups.push(self.fs, probe, &[])?;
         Some((repository, settings))
     }

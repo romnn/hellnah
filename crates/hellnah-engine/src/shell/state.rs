@@ -441,9 +441,7 @@ impl State {
         self.made_input
             || self.others_unknown
             || self.vars.iter().any(|(name, value)| {
-                exports(name)
-                    && !matches!(value, Value::Unset | Value::Literal(_))
-                    && !plain.covers(name, value)
+                exports(name) && value.may_be_code() && !plain.covers(name, value)
             })
     }
 

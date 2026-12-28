@@ -573,8 +573,8 @@ impl Walker<'_, '_> {
         }
         match value {
             Value::Literal(name) if !name.contains('[') => {}
-            Value::Unset | Value::Holds(_) => {}
-            Value::Literal(_) | Value::Unknown => {
+            Value::Unset | Value::Holds(Content::Number | Content::Plain) => {}
+            Value::Literal(_) | Value::Holds(Content::Edits) | Value::Unknown => {
                 self.opaque_here(state, "an indirect expansion that may evaluate a subscript");
             }
         }
@@ -937,7 +937,7 @@ fn stays_one_word(chunks: &[Chunk], mode: Mode, splits: bool, default_ifs: bool)
     chunks.iter().all(|chunk| match chunk {
         Chunk::Unknown { stays, .. } => *stays,
         // Unless `IFS` is the default, it may hold a digit or a letter.
-        Chunk::Holds(Content::Number | Content::Plain) => !splits || default_ifs,
+        Chunk::Holds(Content::Number | Content::Plain) => default_ifs,
         Chunk::Holds(Content::Edits) | Chunk::Text { quoted: true, .. } => true,
         Chunk::Text {
             text,

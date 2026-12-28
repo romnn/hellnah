@@ -1319,7 +1319,7 @@ impl Walker<'_, '_> {
                 .map(Stream::Literal),
             // git prints nothing where it finds no repository.
             Output::Revision => probe
-                .and_then(|probe| self.view(state).remote_settings(probe))
+                .and_then(|probe| self.view(state).kept_repository(probe))
                 .map(|_| Stream::Holds(Content::Plain)),
         };
         known.unwrap_or(Stream::Unknown)

@@ -569,8 +569,8 @@ fn prints_and_ends(name: &str, attached: Option<&Arg>) -> Option<Behavior> {
     })
 }
 
-/// Returns what a call prints, which is known for a branch and for one revision. A range prints a
-/// line for each side, and `--short` and `--verify` may print nothing.
+/// Returns what a call prints, which is known for a branch and for one revision. `--short` and
+/// `--verify` may print nothing.
 fn printed(command: &str, rest: &[Arg]) -> Output {
     let words: Option<Vec<&str>> = rest.iter().map(Arg::literal).collect();
     match (command, words.as_deref()) {
@@ -582,14 +582,16 @@ fn printed(command: &str, rest: &[Arg]) -> Output {
     }
 }
 
-/// Returns whether a word is one revision that no shell splits or expands, as `HEAD~1` and
-/// `HEAD^{tree}` are.
+/// Returns whether a word is one revision, for which git prints one line, and no shell splits or
+/// expands that, as for `HEAD~1` and `HEAD^{tree}`. `a..b` and `HEAD^-` print a line for each side,
+/// and a revision with an `@`, such as `@{u}`, may print nothing.
 fn is_plain_revision(word: &str) -> bool {
-    word.starts_with(|first: char| first.is_ascii_alphanumeric() || first == '@')
+    word.starts_with(|first: char| first.is_ascii_alphanumeric())
         && !word.contains("..")
+        && !word.contains("^-")
         && word
             .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "._/~^@{}:-".contains(character))
+            .all(|character| character.is_ascii_alphanumeric() || "._/~^{}:-".contains(character))
 }
 
 /// Returns whether a call acts on the repository git finds from its directory, given the options

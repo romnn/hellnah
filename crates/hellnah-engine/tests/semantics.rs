@@ -5309,6 +5309,8 @@ fn a_commit_id_is_one_word_and_no_option() -> Result<()> {
             // These may print an option, several words or nothing.
             ("git worktree add ../x $(git rev-parse $rev)", Ask),
             ("git worktree add ../x $(git rev-parse main..feat)", Ask),
+            ("git worktree add ../x $(git rev-parse HEAD^-)", Ask),
+            ("git worktree add ../x $(git rev-parse @{u})", Ask),
             ("git worktree add ../x $(git rev-parse --short HEAD)", Ask),
             ("git worktree add ../x $(git log -1 --format=%H)", Ask),
             ("IFS=a; git worktree add ../x $(git rev-parse HEAD)", Ask),
