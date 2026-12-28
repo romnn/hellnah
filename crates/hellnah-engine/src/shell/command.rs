@@ -1321,6 +1321,16 @@ impl Walker<'_, '_> {
             Output::Revision => probe
                 .and_then(|probe| self.view(state).kept_repository(probe))
                 .map(|_| Stream::Holds(Content::Plain)),
+            Output::Path(path) => {
+                let view = self.view(state);
+                let there = match physical_place(&view, &state.cwd, &path, false) {
+                    Place::Exact(object) => view.entry_of(&object),
+                    Place::Below(_) | Place::Unknown => None,
+                };
+                there
+                    .filter(|entry| vouched && *entry != Entry::Missing)
+                    .map(|_| Stream::Literal(format!("{path}\n")))
+            }
         };
         known.unwrap_or(Stream::Unknown)
     }

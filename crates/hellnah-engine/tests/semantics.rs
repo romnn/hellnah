@@ -5364,6 +5364,53 @@ fn a_commit_id_is_one_word_and_no_option() -> Result<()> {
     Ok(())
 }
 
+/// `ls -d` prints the one path it gets, where it exists, so a directory an agent looks up that way
+/// meets the rules on the paths below it.
+#[gtest]
+fn ls_prints_the_path_it_finds() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/cat", "/usr/bin/head", "/usr/bin/ls", "/usr/bin/tail", "/usr/bin/touch"]
+        paths = ["/w/app-1/notes.txt", "/w/app-1/.env", "/w/lib/notes.txt"]
+
+        [let]
+        secrets = ["/w/app-1/.env"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "deny"
+    "#})?;
+    assert_decisions_under(
+        &policy,
+        &[
+            ("d=$(ls -d app-*); cat $d/notes.txt", Allow),
+            ("d=$(ls -d app-*); cat $d/.env", Deny),
+            (r#"d=$(ls -d /w/app-* | head -1); cat "$d/.env""#, Deny),
+            (
+                "d=$(ls -d app-* 2>/dev/null | tail -n 1); cat $d/.env",
+                Deny,
+            ),
+            // The order of several paths is not known, nor what a directory holds, nor whether a
+            // path is there after a step that may have made it.
+            ("d=$(ls -d app-1 lib); cat $d/notes.txt", Unknown),
+            ("d=$(ls app-1); cat $d", Unknown),
+            ("d=$(ls -d gone); cat $d/notes.txt", Unknown),
+            ("touch gone; d=$(ls -d gone); cat $d", Unknown),
+            ("d=$(ls -d app-1 | head -c 1); cat $d/notes.txt", Unknown),
+        ],
+    );
+    Ok(())
+}
+
 /// `gh.repo` and `git.push_repo` are the github.com repository a call requests.
 /// gh takes a pull request URL, then `--repo`, then `GH_REPO`, then the remote
 /// `gh repo set-default` marked, then `upstream`, `github` or `origin` when it cannot prompt.

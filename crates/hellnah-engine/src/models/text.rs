@@ -8,15 +8,17 @@
 
 use super::files::{HELP, VERSION, gnu, informational};
 use super::options::{Opt, Parsed, Takes, both, long, short};
-use super::{Behavior, Invocation, climbs_after_a_name, fallback, unread, unread_unless_given};
-use crate::execution::{Arg, EffectKind, Operation, Recursion};
+use super::{
+    Behavior, Invocation, Output, climbs_after_a_name, fallback, unread, unread_unless_given,
+};
+use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 
 /// Returns the behavior of a text program, or `None` when the name is not one.
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
     let args = invocation.args;
     let behavior = match invocation.name {
-        "head" => reads(counted(args), HEAD),
-        "tail" => reads(counted(args), TAIL),
+        "head" => one_line(args, invocation.stdin, reads(counted(args), HEAD)),
+        "tail" => one_line(args, invocation.stdin, reads(counted(args), TAIL)),
         "cut" => reads(args, CUT),
         "wc" => reads(args, WC),
         "sort" => sort(args),
@@ -99,6 +101,20 @@ const TR: &[Opt] = &[
     HELP,
     VERSION,
 ];
+
+/// Returns what `head` or `tail` does, which prints its stdin where that is one line and it is
+/// asked for one.
+fn one_line(args: &[Arg], stdin: &Stream, behavior: Behavior) -> Behavior {
+    let words: Option<Vec<&str>> = args.iter().map(Arg::literal).collect();
+    let asked = matches!(words.as_deref(), Some(["-1" | "-n1"] | ["-n", "1"]));
+    match stdin {
+        Stream::Literal(text) if asked && text.lines().count() == 1 => Behavior {
+            stdout: Output::Stream(stdin.clone()),
+            ..behavior
+        },
+        _ => behavior,
+    }
+}
 
 /// Returns an argv without a first word `-NUM`, the count `head` and `tail` read there and only
 /// there.
