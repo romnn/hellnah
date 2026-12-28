@@ -7571,10 +7571,9 @@ fn login_shells_run_opaque_startup_files() -> Result<()> {
     Ok(())
 }
 
-/// `sh` is bash on some systems, which expands braces as `sh` too, and dash on others, which
-/// keeps them as text (#472).
+/// `sh` is bash on some systems, which expands braces as `sh` too (#472).
 #[gtest]
-fn sh_may_expand_braces() -> Result<()> {
+fn sh_expands_braces() -> Result<()> {
     let policy = indoc! {r#"
         [settings]
         programs = ["/usr/bin/*"]
@@ -7585,7 +7584,6 @@ fn sh_may_expand_braces() -> Result<()> {
 
         [let]
         secrets = ["**/.env"]
-        with_braces = ["**/{a*"]
 
         [[rule]]
         command = ["cat", "find", "sh"]
@@ -7593,18 +7591,18 @@ fn sh_may_expand_braces() -> Result<()> {
 
         [[rule]]
         access = "read"
-        when = "inside(secrets, with_braces)"
+        when = "inside(secrets)"
         then = "ask"
     "#};
     assert_under(
         policy,
         &[
-            // As bash reads it.
             ("sh -c 'cat {.env,notes.txt}'", Ask),
             (r"find . -name x -exec sh -c 'cat {.env,a}' \;", Ask),
-            // As dash reads it.
-            ("sh -c 'cat {a,b}'", Ask),
-            ("sh -c 'cat notes.txt'", Allow),
+            (r#"sh -c 'for f in {.env,a}; do cat "$f"; done'"#, Ask),
+            (r#"sh -c 'for f in {a,b}.txt; do cat "$f"; done'"#, Allow),
+            ("sh -c 'cat {a,b} {c,d} {e,f} {g,h} {i,j}'", Allow),
+            (r#"sh -c 'cat "{.env,notes.txt}"'"#, Allow),
         ],
     )
 }

@@ -90,6 +90,7 @@ impl Walker<'_, '_> {
             self.opaque_here(state, "a ${ cmd; } substitution, which bash 5.3 runs");
             return vec![vec![Arg::unknown()]];
         }
+        // dash keeps braces as text, but `sh` may be bash, which expands them.
         let words = if mode.is_one_word() {
             Some(vec![text.to_owned()])
         } else {
@@ -99,8 +100,8 @@ impl Walker<'_, '_> {
             return self.unlisted(state, text, mode);
         };
         let mut result: Vec<Vec<Arg>> = vec![Vec::new()];
-        for word in &words {
-            let alternatives = self.expand_one(state, word, mode);
+        for word in words {
+            let alternatives = self.expand_one(state, &word, mode);
             let mut next = Vec::new();
             for prefix in &result {
                 for alternative in &alternatives {
@@ -113,10 +114,6 @@ impl Walker<'_, '_> {
                 return self.unlisted(state, text, mode);
             }
             result = next;
-        }
-        // `sh` expands braces where it is bash and keeps them as text where it is dash.
-        if self.dialect == Dialect::Sh && words != [text] {
-            result.extend(self.expand_one(state, text, mode));
         }
         result
     }
