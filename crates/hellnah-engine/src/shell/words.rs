@@ -90,7 +90,8 @@ impl Walker<'_, '_> {
             self.opaque_here(state, "a ${ cmd; } substitution, which bash 5.3 runs");
             return vec![vec![Arg::unknown()]];
         }
-        let words = if mode.is_one_word() || self.dialect == Dialect::Sh {
+        // dash keeps braces as text, but `sh` may be bash, which expands them.
+        let words = if mode.is_one_word() {
             Some(vec![text.to_owned()])
         } else {
             self.brace_words(text)

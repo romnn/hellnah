@@ -7571,6 +7571,42 @@ fn login_shells_run_opaque_startup_files() -> Result<()> {
     Ok(())
 }
 
+/// `sh` is bash on some systems, which expands braces as `sh` too (#472).
+#[gtest]
+fn sh_expands_braces() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/notes.txt"]
+        executables = ["/usr/bin/cat", "/usr/bin/find", "/usr/bin/sh"]
+
+        [let]
+        secrets = ["**/.env"]
+
+        [[rule]]
+        command = ["cat", "find", "sh"]
+        then = "allow"
+
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "ask"
+    "#};
+    assert_under(
+        policy,
+        &[
+            ("sh -c 'cat {.env,notes.txt}'", Ask),
+            (r"find . -name x -exec sh -c 'cat {.env,a}' \;", Ask),
+            (r#"sh -c 'for f in {.env,a}; do cat "$f"; done'"#, Ask),
+            (r#"sh -c 'for f in {a,b}.txt; do cat "$f"; done'"#, Allow),
+            ("sh -c 'cat {a,b} {c,d} {e,f} {g,h} {i,j}'", Allow),
+            (r#"sh -c 'cat "{.env,notes.txt}"'"#, Allow),
+        ],
+    )
+}
+
 /// A POSIX shell, as `sh` is, exits when a special builtin's redirection fails, so a step
 /// after `exec PROGRAM` never runs there, while bash goes on.
 #[gtest]
