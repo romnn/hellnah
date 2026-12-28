@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A rule can match a string against a list of globs, with exceptions (#453).** `gh.repo.matches_glob(agent_repos)` holds for `["acme/*", "!acme/handbook"]` on every repository of `acme` but `handbook`.
+
 ## v0.7.0
 
 - **The branch `$(git branch --show-current)` prints is known (#403).** `git push -u origin "$(git branch --show-current)"` gets the answer of the push with the branch written out, and so does `$(git rev-parse --abbrev-ref HEAD)`.

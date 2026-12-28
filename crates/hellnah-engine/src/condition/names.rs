@@ -99,6 +99,9 @@ pub(crate) enum Predicate {
 /// govern.
 pub(crate) const CHECK: &str = "check";
 
+/// The method that tests any string against globs.
+pub(super) const MATCHES_GLOB: &str = "matches_glob";
+
 impl Predicate {
     /// Returns the predicate a call names, if it names one.
     pub(crate) fn named(name: &str) -> Option<Self> {
@@ -561,6 +564,11 @@ pub fn reference(program: Option<&str>) -> Vec<Reference> {
         let providers = rules(|subject| predicate.unavailable(subject).is_none());
         lines.push(line(written, kind.describe(), &providers));
     }
+    lines.push(line(
+        "matches_glob(glob, …)",
+        Type::Bool.describe(),
+        "any string, as `gh.repo.matches_glob(glob, …)`",
+    ));
     // The load takes `check()` in a rule of any kind.
     for written in ["check(name)", "check(program, argument, …)"] {
         lines.push(line(written, Type::Bool.describe(), "every rule"));

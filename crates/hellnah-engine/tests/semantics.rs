@@ -5119,6 +5119,47 @@ fn errexit_ends_the_shell_where_a_command_fails() -> Result<()> {
     Ok(())
 }
 
+/// One list of globs names the repositories an agent works on, for the calls that act on the
+/// checkout as for those that push it.
+#[gtest]
+fn a_list_of_globs_names_repositories() -> Result<()> {
+    for (repository, checkout, push) in [
+        ("acme/tool", Defer, Defer),
+        ("acme/handbook", Ask, Ask),
+        ("acme-labs/tool", Ask, Ask),
+    ] {
+        let policy = Policy::parse(&formatdoc! {r#"
+            [settings]
+            programs = ["/usr/bin/*"]
+
+            [let]
+            agent_repos = ["acme/*", "!acme/handbook"]
+
+            [fixture]
+            executables = ["/usr/bin/git"]
+            repositories = [{{ worktree = "/w", head = "refs/heads/feat", config = {{ "remote.origin.url" = "git@github.com:{repository}.git" }} }}]
+
+            [[rule]]
+            command = "git checkout"
+            when = "!git.repo.matches_glob(agent_repos)"
+            then = "ask"
+
+            [[rule]]
+            command = "git push"
+            when = "!git.push_repo.matches_glob(agent_repos)"
+            then = "ask"
+        "#})?;
+        assert_decisions_under(
+            &policy,
+            &[
+                ("git checkout main", checkout),
+                ("git push origin feat", push),
+            ],
+        );
+    }
+    Ok(())
+}
+
 /// `gh.repo` and `git.push_repo` are the github.com repository a call requests.
 /// gh takes a pull request URL, then `--repo`, then `GH_REPO`, then the remote
 /// `gh repo set-default` marked, then `upstream`, `github` or `origin` when it cannot prompt.

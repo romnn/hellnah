@@ -25,6 +25,7 @@ the same list, and `hellnah reference git` only the names every call has and git
 | `inside(location, …)` | a boolean | an access rule |
 | `outside(location, …)` | a boolean | an access rule |
 | `by(command, …)` | a boolean | an access rule |
+| `matches_glob(glob, …)` | a boolean | any string, as `gh.repo.matches_glob(glob, …)` |
 | `check(name)` | a boolean | every rule |
 | `check(program, argument, …)` | a boolean | every rule |
 | `workspace` | a location | inside() and outside() |

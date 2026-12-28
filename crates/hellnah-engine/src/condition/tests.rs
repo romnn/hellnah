@@ -237,6 +237,31 @@ fn conditions_outside_the_subset_do_not_load() {
             "the pattern does not compile",
         ),
         (
+            r#"git.push_repo.matches_glob("[[:alpha:]]")"#,
+            &push,
+            "is no glob hellnah can read",
+        ),
+        (
+            r#"git.push_repo.matches_glob("!acme/*")"#,
+            &push,
+            "needs a glob that says what matches",
+        ),
+        (
+            "git.push_repo.matches_glob()",
+            &push,
+            "takes globs in quotes or `[let]` lists",
+        ),
+        (
+            "args.all(a, a.matches_glob(a))",
+            &push,
+            "takes globs in quotes or `[let]` lists",
+        ),
+        (
+            r#"args.matches_glob("a*")"#,
+            &push,
+            "this is a list of strings, where a string belongs",
+        ),
+        (
             r#"args.map(a, a).exists(a, a == "x")"#,
             &push,
             "only `all` and `exists`",
@@ -1482,6 +1507,48 @@ fn options_and_words_are_read_from_the_parse() {
             truth(source, merge, &repos, shell),
             ok(eq(&expected)),
             "{source} on {shell}"
+        );
+    }
+}
+
+/// `matches_glob()` holds for a string that one of its globs matches and none after a `!` does,
+/// in any order.
+#[gtest]
+fn a_string_matches_a_list_of_globs() {
+    let lists = lets(&[
+        ("repos", &["acme/*", "!acme/handbook"]),
+        ("swapped", &["!acme/handbook", "acme/*"]),
+        ("closed", &["!acme/secret"]),
+        ("none", &[]),
+    ]);
+    for (repo, expected) in [
+        ("github.com/acme/tool", Truth::Yes),
+        ("github.com/acme/handbook", Truth::No),
+        ("github.com/acme-labs/tool", Truth::No),
+        (r#""$repo""#, Truth::Unknown),
+    ] {
+        let shell = format!("gh pr merge 1 --repo {repo}");
+        for source in [
+            "gh.repo.matches_glob(repos)",
+            "gh.repo.matches_glob(swapped)",
+            r#"gh.repo.matches_glob("acme/*", closed, "!acme/hand*")"#,
+        ] {
+            expect_that!(
+                truth(source, "gh pr merge", &lists, &shell),
+                ok(eq(&expected)),
+                "{source} on {shell}"
+            );
+        }
+    }
+    for (source, expected) in [
+        (r#"args.all(a, a.matches_glob("1*"))"#, Truth::Yes),
+        (r#"args.all(a, a.matches_glob("1*", "!14"))"#, Truth::No),
+        ("args.exists(a, a.matches_glob(none))", Truth::No),
+    ] {
+        expect_that!(
+            truth(source, "gh pr merge", &lists, "gh pr merge 12 14"),
+            ok(eq(&expected)),
+            "{source}"
         );
     }
 }
