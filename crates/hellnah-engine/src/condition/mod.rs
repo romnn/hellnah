@@ -1333,12 +1333,7 @@ fn placed(policy: &Policy, run: &Run, spellings: &[String]) -> Truth {
 /// Returns whether options are absent from words no parse placed: only when none of them can be
 /// an option, since a word may be another option's value or an alias nobody listed.
 fn raw_absent(args: &[Arg]) -> Truth {
-    let could_be_one = args.iter().any(|arg| match arg {
-        Arg::Literal(word) => word.starts_with('-'),
-        Arg::Pipe(_) => false,
-        Arg::Unknown { .. } | Arg::Below { .. } => true,
-    });
-    if could_be_one {
+    if args.iter().any(Arg::may_be_option) {
         Truth::Unknown
     } else {
         Truth::No

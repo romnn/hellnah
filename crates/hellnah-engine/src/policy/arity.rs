@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::execution::{Arg, Content};
+use crate::execution::Arg;
 use crate::models::options::{self, Given, Occurrence};
 use crate::truth::Truth;
 
@@ -209,7 +209,7 @@ impl Arities {
                     let value = Arg::Unknown {
                         prefix: value.to_owned(),
                         one_word: true,
-                        content: Content::Anything,
+                        content: None,
                     };
                     (name, value)
                 };
@@ -248,7 +248,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::Arities;
-    use crate::execution::{Arg, Content};
+    use crate::execution::Arg;
     use crate::truth::Truth;
 
     fn arities() -> Arities {
@@ -280,7 +280,7 @@ mod tests {
                     Arg::Unknown {
                         prefix: String::new(),
                         one_word: true,
-                        content: Content::Anything,
+                        content: None,
                     }
                 } else {
                     Arg::Literal(word.to_owned())
@@ -394,7 +394,7 @@ mod tests {
         let unknown = |prefix: &str| Arg::Unknown {
             prefix: prefix.to_owned(),
             one_word: true,
-            content: Content::Anything,
+            content: None,
         };
         for args in [
             vec![

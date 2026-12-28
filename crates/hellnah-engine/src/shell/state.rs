@@ -103,9 +103,8 @@ pub(crate) enum Value {
     Unset,
     /// Exactly this text.
     Literal(String),
-    /// Some integer, as arithmetic leaves behind: safe to evaluate as arithmetic, but unknown
-    /// text.
-    Integer,
+    /// Unknown text of which this is known, as a number is what arithmetic leaves behind.
+    Holds(Content),
     /// Anything.
     Unknown,
 }
@@ -115,9 +114,13 @@ impl Value {
     pub(crate) fn of(word: &Arg) -> Self {
         match word {
             Arg::Literal(text) => Self::Literal(text.clone()),
-            word if word.holds_only(Content::Number) => Self::Integer,
-            Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => Self::Unknown,
+            word => word.content().map_or(Self::Unknown, Self::Holds),
         }
+    }
+
+    /// Returns whether the value may be code the command makes while it runs.
+    pub(crate) const fn may_be_code(&self) -> bool {
+        matches!(self, Self::Holds(Content::Edits) | Self::Unknown)
     }
 }
 
@@ -439,7 +442,7 @@ impl State {
             || self.others_unknown
             || self.vars.iter().any(|(name, value)| {
                 exports(name)
-                    && matches!(value, Value::Unknown | Value::Integer)
+                    && !matches!(value, Value::Unset | Value::Literal(_))
                     && !plain.covers(name, value)
             })
     }

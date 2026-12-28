@@ -10,6 +10,7 @@ use super::parse;
 use super::state::{Outcomes, State, Value};
 use super::walk::Walker;
 use super::words::Mode;
+use crate::execution::Content;
 use crate::request::Dialect;
 
 /// How deeply variable values may refer to further expressions.
@@ -134,12 +135,12 @@ impl Walker<'_, '_> {
     fn reference(&mut self, state: &mut State, target: &ArithmeticTarget, depth: u32) {
         match target {
             ArithmeticTarget::Variable(name) => match self.var(state, name) {
-                Value::Unset | Value::Integer => {}
+                Value::Unset | Value::Holds(Content::Number) => {}
                 Value::Literal(text)
                     if text.trim().is_empty() || text.trim().parse::<i64>().is_ok() => {}
                 // bash expands a value's substitutions before evaluating it.
                 Value::Literal(text) => self.arithmetic_at(state, &text, depth + 1),
-                Value::Unknown => {
+                Value::Holds(_) | Value::Unknown => {
                     self.opaque_here(state, "arithmetic evaluates a value that is not known");
                 }
             },
@@ -156,7 +157,9 @@ impl Walker<'_, '_> {
 
     fn assign(&mut self, state: &mut State, target: &ArithmeticTarget, depth: u32) {
         match target {
-            ArithmeticTarget::Variable(name) => state.set_var(name, Value::Integer),
+            ArithmeticTarget::Variable(name) => {
+                state.set_var(name, Value::Holds(Content::Number));
+            }
             ArithmeticTarget::ArrayElement(name, index) => {
                 self.expression(state, index, depth);
                 state.set_var(name, Value::Unknown);

@@ -20,11 +20,11 @@ pub(crate) enum Arg {
     ///
     /// When `prefix` is not empty, the first of them exists and starts with it, which is
     /// enough to recognize `--force-with-lease=$ref` as that flag. `content` is what the whole
-    /// word holds.
+    /// text holds, where that is known.
     Unknown {
         prefix: String,
         one_word: bool,
-        content: Content,
+        content: Option<Content>,
     },
     /// One path at or below `root`, written starting with `root`, such as a match `find` passes
     /// to `-exec`.
@@ -36,12 +36,13 @@ pub(crate) enum Arg {
 /// What is known of text the walk cannot spell out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Content {
-    /// Anything.
-    Anything,
-    /// Only [`Stream::Edits`], as `"$(mise env -s bash)"` holds.
+    /// Commands that only set and unset environment variables, quoted so that bash and zsh read
+    /// them alike, as `mise env -s bash` prints.
     Edits,
-    /// Only a whole number, as `$?` holds.
+    /// One whole number, as `$?` holds and `date +%s` prints.
     Number,
+    /// One word of plain text that starts like no option, as the id `git rev-parse HEAD` prints.
+    Plain,
 }
 
 impl Arg {
@@ -58,17 +59,38 @@ impl Arg {
         Self::Unknown {
             prefix: String::new(),
             one_word: false,
-            content: Content::Anything,
+            content: None,
         }
     }
 
-    /// Returns whether the argument is one word that holds `content` and nothing else.
-    pub(crate) fn holds_only(&self, content: Content) -> bool {
-        matches!(
-            self,
-            Self::Unknown { prefix, one_word: true, content: held }
-                if prefix.is_empty() && *held == content
-        )
+    /// Returns what the argument holds where it is one word of unknown text.
+    pub(crate) const fn content(&self) -> Option<Content> {
+        match self {
+            Self::Unknown {
+                one_word: true,
+                content,
+                ..
+            } => *content,
+            _ => None,
+        }
+    }
+
+    /// Returns whether a word of the argument may be an option, one that starts with a dash.
+    pub(crate) fn may_be_option(&self) -> bool {
+        match self {
+            Self::Literal(start) => start.starts_with('-'),
+            Self::Below { root } => root.is_empty() || root.starts_with('-'),
+            Self::Pipe(_) => false,
+            Self::Unknown {
+                prefix,
+                one_word,
+                content,
+            } => {
+                let starts_plain = *content == Some(Content::Plain)
+                    || !(prefix.is_empty() || prefix.starts_with('-'));
+                !(*one_word && starts_plain)
+            }
+        }
     }
 
     /// Returns whether the argument surely gives at least one word: it is one, or starts with
@@ -104,21 +126,18 @@ pub(crate) enum Stream {
     /// Anything the command itself makes while it runs: an earlier program's output, or an
     /// expansion.
     Produced,
-    /// Output the command makes that only sets and unsets environment variables, quoted so that
-    /// bash and zsh read it alike, as `mise env -s bash` prints.
-    Edits,
-    /// One whole number, as `date +%s` prints.
-    Number,
+    /// Text the command itself makes, of which this is known.
+    Holds(Content),
 }
 
 impl Stream {
     /// Returns the stream as text the command makes while it runs, unless its text is known.
     ///
-    /// Only a substitution reads [`Self::Edits`] and [`Self::Number`] as what they are, so a pipe
-    /// carries them as any other text.
+    /// Only a substitution reads [`Self::Holds`] as what it is, so a pipe carries it as any other
+    /// text.
     pub(crate) fn produced(self) -> Self {
         match self {
-            Self::Unknown | Self::Edits | Self::Number => Self::Produced,
+            Self::Unknown | Self::Holds(_) => Self::Produced,
             other => other,
         }
     }

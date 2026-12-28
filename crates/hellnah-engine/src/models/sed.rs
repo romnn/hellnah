@@ -486,7 +486,7 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::{Script, bsd_parse, read_script, reading, sed};
-    use crate::execution::{Arg, Content, EffectKind};
+    use crate::execution::{Arg, EffectKind};
 
     fn words(words: &[&str]) -> Vec<Arg> {
         words
@@ -524,7 +524,7 @@ mod tests {
         let unknown = |prefix: &str| Arg::Unknown {
             prefix: prefix.to_owned(),
             one_word: true,
-            content: Content::Anything,
+            content: None,
         };
         let mut expression = vec![unknown("--expression=")];
         expression.extend(words(&["-i", "-e", "/draft/d", "README.md"]));

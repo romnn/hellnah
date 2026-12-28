@@ -7,7 +7,9 @@
 //! option, or a word that may be one, leaves the argv to the fallback.
 
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{BSD_TOOLS, Behavior, Invocation, Link, climbs_after_a_name, fallback, join, literal};
+use super::{
+    BSD_TOOLS, Behavior, Invocation, Link, Output, climbs_after_a_name, fallback, join, literal,
+};
 use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream};
 use crate::truth::Truth;
 
@@ -89,7 +91,7 @@ fn echo(args: &[Arg]) -> Behavior {
         Some(_) | None => Stream::Unknown,
     };
     Behavior {
-        stdout,
+        stdout: Output::Stream(stdout),
         ..Behavior::complete()
     }
 }
@@ -205,7 +207,7 @@ fn cat(args: &[Arg], stdin: &Stream) -> Behavior {
         Stream::Unknown
     };
     Behavior {
-        stdout,
+        stdout: Output::Stream(stdout),
         ..Behavior::complete().on_each(EffectKind::Read, files, &Recursion::No)
     }
 }
@@ -525,7 +527,7 @@ fn tee(args: &[Arg], stdin: &Stream) -> Behavior {
         return super::asks_for_help(args);
     }
     Behavior {
-        stdout: stdin.clone(),
+        stdout: Output::Stream(stdin.clone()),
         ..Behavior::nothing()
     }
     .on_each_operation(EffectKind::Write, Operation::Open, parsed.operands())

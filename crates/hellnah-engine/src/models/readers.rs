@@ -14,8 +14,8 @@ use std::str::Chars;
 
 use super::files::{HELP, VERSION, informational};
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, fallback, fallback_tree};
-use crate::execution::{Arg, EffectKind, Recursion, Stream};
+use super::{Behavior, Output, fallback, fallback_tree};
+use crate::execution::{Arg, Content, EffectKind, Recursion, Stream};
 
 /// Returns the behavior of a reading program, or `None` when the name is not one.
 pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
@@ -62,11 +62,11 @@ fn date(args: &[Arg]) -> Behavior {
                 .all(|word| *word == "-u" || word.starts_with('+') || word.starts_with("-I")) =>
         {
             Behavior {
-                stdout: if words == ["+%s"] {
-                    Stream::Number
+                stdout: Output::Stream(if words == ["+%s"] {
+                    Stream::Holds(Content::Number)
                 } else {
                     Stream::Unknown
-                },
+                }),
                 ..Behavior::complete()
             }
         }
