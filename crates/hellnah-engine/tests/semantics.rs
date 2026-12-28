@@ -5394,6 +5394,7 @@ fn ls_prints_the_path_it_finds() -> Result<()> {
         &[
             ("d=$(ls -d app-*); cat $d/notes.txt", Allow),
             ("d=$(ls -d app-*); cat $d/.env", Deny),
+            ("d=$(ls -d app-*/); cat ${d}.env", Deny),
             (r#"d=$(ls -d /w/app-* | head -1); cat "$d/.env""#, Deny),
             (
                 "d=$(ls -d app-* 2>/dev/null | tail -n 1); cat $d/.env",
@@ -5404,6 +5405,7 @@ fn ls_prints_the_path_it_finds() -> Result<()> {
             ("d=$(ls -d app-1 lib); cat $d/notes.txt", Unknown),
             ("d=$(ls app-1); cat $d", Unknown),
             ("d=$(ls -d gone); cat $d/notes.txt", Unknown),
+            ("d=$(ls -d app-1/notes.txt/); cat $d/notes.txt", Unknown),
             ("touch gone; d=$(ls -d gone); cat $d", Unknown),
             ("d=$(ls -d app-1 | head -c 1); cat $d/notes.txt", Unknown),
         ],

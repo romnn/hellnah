@@ -1300,9 +1300,9 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Returns what a program that acts on `repository` prints. What a model knows of it holds
-    /// only where the program is `vouched` for: trusted, and run with the environment the shell
-    /// started with.
+    /// Returns what a program that acts on `repository` prints. Text a model spells out, as for
+    /// `echo`, is taken as it is. What else a model knows of it holds only where the program is
+    /// `vouched` for: trusted, and run with the environment the shell started with.
     fn printed(
         &self,
         state: &State,
@@ -1323,13 +1323,11 @@ impl Walker<'_, '_> {
                 .map(|_| Stream::Holds(Content::Plain)),
             Output::Path(path) => {
                 let view = self.view(state);
-                let there = match physical_place(&view, &state.cwd, &path, false) {
-                    Place::Exact(object) => view.entry_of(&object),
-                    Place::Below(_) | Place::Unknown => None,
-                };
-                there
-                    .filter(|entry| vouched && *entry != Entry::Missing)
-                    .map(|_| Stream::Literal(format!("{path}\n")))
+                let place = physical_place(&view, &state.cwd, &path, false);
+                let there = place
+                    .exact()
+                    .is_some_and(|object| view.is_there(&path, object) == Truth::Yes);
+                (vouched && there).then(|| Stream::Literal(format!("{path}\n")))
             }
         };
         known.unwrap_or(Stream::Unknown)
