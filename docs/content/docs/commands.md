@@ -13,6 +13,7 @@ A program started from the command has only the physical directory, and a shell 
 directory, which decides where its `cd ..` leads. zsh's name is unknown, since it first tries
 the account's home.
 For each program the command starts, a model says which files it touches and which facts hold.
+`sh` is bash on some systems, so the code of `sh -c` is read as a POSIX shell and as bash reads it.
 Where the shells read a command apart, the strictest answer holds, but a reading that runs nothing
 leaves the answer to the other: zsh runs nothing where the glob in `grep -rn --include=*.rs foo`
 matches no file.

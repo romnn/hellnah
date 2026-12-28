@@ -1071,11 +1071,12 @@ fn a_tilde_after_an_equals_sign_is_the_home_directory() -> Result<()> {
             ("dd if=a of=~/out", Unknown),
             ("dd if=a of=$HOME/out", Unknown),
             ("make install PREFIX=~/.local", Unknown),
-            // bash keeps these as text, and POSIX sh every ordinary argument.
+            // bash keeps these as text.
             ("make install --prefix=~/x", Allow),
             (r#"make install PREFIX="~/x""#, Allow),
             (r"make install PREFIX=\~/x", Allow),
-            ("sh -c 'make install PREFIX=~/.local'", Allow),
+            // POSIX sh keeps an ordinary argument as text too, but `sh` may be bash.
+            ("sh -c 'make install PREFIX=~/.local'", Unknown),
         ],
     )?;
     // zsh expands it where a builtin assigns it.
@@ -7569,6 +7570,43 @@ fn login_shells_run_opaque_startup_files() -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// `sh` is bash on some systems, so its code is read as bash too, and each reading starts from
+/// what the command changed before it (#472).
+#[gtest]
+fn sh_code_is_read_as_bash_too() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/notes.txt", "/w/build/a"]
+        executables = ["/usr/bin/cat", "/usr/bin/find", "/usr/bin/rm", "/usr/bin/sh"]
+
+        [let]
+        secrets = ["**/.env"]
+
+        [[rule]]
+        command = ["cat", "find", "rm", "sh"]
+        then = "allow"
+
+        [[rule]]
+        access = ["read", "delete"]
+        when = "inside(secrets)"
+        then = "ask"
+    "#};
+    assert_under(
+        policy,
+        &[
+            // bash expands braces, and dash keeps them as text.
+            ("sh -c 'cat {.env,notes.txt}'", Ask),
+            ("sh -c 'cat {a,notes}.txt'", Allow),
+            (r"find . -name x -exec sh -c 'cat {.env,a}' \;", Ask),
+            ("sh -c 'cat notes.txt'", Allow),
+            ("sh -c 'rm -rf build'", Allow),
+        ],
+    )
 }
 
 /// A POSIX shell, as `sh` is, exits when a special builtin's redirection fails, so a step
