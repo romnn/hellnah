@@ -153,6 +153,8 @@ pub(crate) enum Output {
     /// The id a revision names in the repository it acts on, or the revision itself where the
     /// repository has none of that name.
     Revision,
+    /// This path, where it exists.
+    Path(String),
 }
 
 impl Behavior {

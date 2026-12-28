@@ -215,6 +215,7 @@ fn cat(args: &[Arg], stdin: &Stream) -> Behavior {
 /// `ls`, which lists each operand, or the working directory.
 ///
 /// A word that an option takes as its value is listed too, which only lists more.
+/// `ls -d` prints the one path it gets, while the order of several depends on the locale.
 fn ls(args: &[Arg]) -> Behavior {
     let switches = Switches::of(args);
     let recursion = match switches.has(&['R'], "recursive") {
@@ -226,7 +227,16 @@ fn ls(args: &[Arg]) -> Behavior {
     if operands.is_empty() {
         operands.push(literal("."));
     }
-    Behavior::complete().on_each(EffectKind::List, &operands, &recursion)
+    let stdout = match args {
+        [flag, Arg::Literal(path)] if flag.literal() == Some("-d") && !path.starts_with('-') => {
+            Output::Path(path.clone())
+        }
+        _ => Output::Stream(Stream::Unknown),
+    };
+    Behavior {
+        stdout,
+        ..Behavior::complete().on_each(EffectKind::List, &operands, &recursion)
+    }
 }
 
 /// `cp`, which reads each source and writes the target.

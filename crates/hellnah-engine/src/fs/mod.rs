@@ -1503,6 +1503,16 @@ impl FsView<'_> {
         result
     }
 
+    /// Returns whether a path written as `text`, which leads to `path`, is there. Only a directory
+    /// is where the text ends in a slash.
+    pub(crate) fn is_there(&self, text: &str, path: &AbsPath) -> Truth {
+        match self.entry_of(path) {
+            Some(Entry::Directory) => Truth::Yes,
+            Some(entry) => Truth::from_bool(entry != Entry::Missing && !text.ends_with('/')),
+            None => Truth::Unknown,
+        }
+    }
+
     /// Expands a shell glob whose components are each a literal name or a pattern. An empty name
     /// at the end stands for a final slash, which each word keeps and only a directory matches.
     ///
@@ -1582,11 +1592,10 @@ impl FsView<'_> {
         let mut words = Vec::new();
         for (text, path) in candidates {
             if needs_existence_check {
-                match self.entry_of(&path) {
-                    Some(Entry::Directory) => {}
-                    Some(entry) if entry == Entry::Missing || text.ends_with('/') => continue,
-                    Some(_) => {}
-                    None => return GlobExpansion::Unknown,
+                match self.is_there(&text, &path) {
+                    Truth::Yes => {}
+                    Truth::No => continue,
+                    Truth::Unknown => return GlobExpansion::Unknown,
                 }
             }
             words.push(text);
