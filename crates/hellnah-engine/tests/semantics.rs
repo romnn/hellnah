@@ -5286,7 +5286,7 @@ fn a_loop_over_no_match_reads_nothing_else() -> Result<()> {
                 r#"f=src/.env; for f in src/*.rs; do echo; done; cat "$f""#,
                 Allow,
             ),
-            ("(for f in src/*.rs; do echo; done) || cat src/.env", Deny),
+            ("(for f in src/*.rs; do :; done) || cat src/.env", Deny),
             ("for f in src/*.rs $(cat src/.env); do echo; done", Deny),
             ("for f in src/*.rs; do echo; done; cat src/.env", Deny),
             (r#"for f in $(cat src/a.txt); do cat "$f"; done"#, Unknown),
