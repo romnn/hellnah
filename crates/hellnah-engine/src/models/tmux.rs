@@ -729,7 +729,7 @@ fn launched(launch: &Launch, args: &[Arg]) -> Option<Vec<Child>> {
 #[cfg(test)]
 mod tests {
     use super::{behavior, split};
-    use crate::execution::{Arg, Subcommand};
+    use crate::execution::{Arg, Content, Subcommand};
     use crate::models::Child;
 
     fn subcommand(words: &[&str]) -> Subcommand {
@@ -749,7 +749,7 @@ mod tests {
                 None => Arg::Unknown {
                     prefix: String::new(),
                     one_word: true,
-                    edits: false,
+                    content: Content::Anything,
                 },
             })
             .collect();
@@ -847,7 +847,7 @@ mod tests {
         let one = Arg::Unknown {
             prefix: String::new(),
             one_word: true,
-            edits: false,
+            content: Content::Anything,
         };
         assert_eq!(
             behavior(&args(one.clone(), "Enter")).subcommand,

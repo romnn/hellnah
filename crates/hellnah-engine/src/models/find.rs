@@ -2,7 +2,7 @@
 
 use super::options::{Opt, Style, Syntax, Takes, both, long, parse, short};
 use super::{Behavior, Child, ChildCwd, Invocation, Spawn, fallback_tree, literal, opaque};
-use crate::execution::{Arg, EffectKind, Recursion, Stream};
+use crate::execution::{Arg, Content, EffectKind, Recursion, Stream};
 use crate::pattern::Glob;
 use crate::truth::Truth;
 
@@ -201,7 +201,7 @@ fn matches(
             Truth::Unknown => matches.push(Arg::Unknown {
                 prefix: text.clone(),
                 one_word: false,
-                edits: false,
+                content: Content::Anything,
             }),
             Truth::No => {}
         }
@@ -466,7 +466,7 @@ fn xargs(args: &[Arg], stdin: &Stream) -> Behavior {
         {
             Some(text.as_str())
         }
-        (Stream::Literal(_) | Stream::Unknown | Stream::Produced | Stream::Edits, _) => None,
+        _ => None,
     };
     let mut behavior = Behavior::wrapper(Vec::new());
     let Some(input) = input else {

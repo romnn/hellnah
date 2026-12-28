@@ -29,7 +29,7 @@ use super::{
     Behavior, Child, ChildCwd, Cloned, EffectSpec, RepositoryChange, Revision, Shell, Spawn,
     climbs_after_a_name, code, fallback, join, literal, opaque, unread_unless_given,
 };
-use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream, Subcommand};
+use crate::execution::{Arg, Content, EffectKind, Operation, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
 use crate::truth::Truth;
 
@@ -630,7 +630,7 @@ fn option_word(arg: &Arg) -> Option<(&str, &str, Option<Arg>)> {
                 Some(Arg::Unknown {
                     prefix: value.to_owned(),
                     one_word: true,
-                    edits: false,
+                    content: Content::Anything,
                 }),
             ))
         }
@@ -1060,7 +1060,7 @@ fn read_naming_programs(args: &[Arg], options: &'static [Opt], every_strategy: b
                         } => Arg::Unknown {
                             prefix: format!("--{prefix}"),
                             one_word: *one_word,
-                            edits: false,
+                            content: Content::Anything,
                         },
                         Arg::Below { .. } | Arg::Pipe(_) => Arg::unknown(),
                     });

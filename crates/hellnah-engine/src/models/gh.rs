@@ -1460,7 +1460,7 @@ fn header_name(header: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{is_rest, reads_environment};
-    use crate::execution::Arg;
+    use crate::execution::{Arg, Content};
     use crate::truth::Truth;
 
     /// The first segment settles where gh sends a request, whether or not the rest is known.
@@ -1470,7 +1470,7 @@ mod tests {
         let starts = |text: &str| Arg::Unknown {
             prefix: text.to_owned(),
             one_word: true,
-            edits: false,
+            content: Content::Anything,
         };
         for (endpoint, expected) in [
             (known("user"), Truth::Yes),

@@ -14,7 +14,7 @@ use super::misread::is_name;
 use super::parse;
 use super::state::{State, Value};
 use super::walk::Walker;
-use crate::execution::{Arg, Stream};
+use crate::execution::{Arg, Content, Stream};
 use crate::fs::{GlobComponent, GlobExpansion};
 use crate::path::{AbsPath, Place};
 use crate::pattern::Glob;
@@ -50,7 +50,8 @@ enum Chunk {
     Text { text: String, quoted: bool },
     /// The value of an unquoted expansion, which bash splits on `IFS` and globs.
     Expanded(String),
-    /// A value that is some integer, which is safe in arithmetic.
+    /// A value that is some integer, which is safe in arithmetic, and neither globs nor
+    /// vanishes.
     Number,
     /// A value that is unknown; `stays` when it can neither split nor vanish, as a quoted
     /// scalar expansion such as `"$x"` or `"$(cmd)"`, and `edits` when it is a quoted
@@ -316,6 +317,7 @@ impl Walker<'_, '_> {
                         stays: quoted,
                         edits: quoted,
                     },
+                    Stream::Number => Chunk::Number,
                 }]]
             }
             WordPiece::EscapeSequence(sequence) => {
@@ -624,9 +626,10 @@ impl Walker<'_, '_> {
             Parameter::Special(special) => match special {
                 SpecialParameter::PositionalParameterCount
                 | SpecialParameter::LastExitStatus
-                | SpecialParameter::ProcessId
-                | SpecialParameter::LastBackgroundProcessId => Value::Integer,
-                SpecialParameter::AllPositionalParameters { .. }
+                | SpecialParameter::ProcessId => Value::Integer,
+                // `$!` is empty before the first background job.
+                SpecialParameter::LastBackgroundProcessId
+                | SpecialParameter::AllPositionalParameters { .. }
                 | SpecialParameter::CurrentOptionFlags => Value::Unknown,
                 SpecialParameter::ShellName => state.parameters.get(0).clone(),
             },
@@ -680,19 +683,20 @@ impl Walker<'_, '_> {
             .iter()
             .any(|chunk| matches!(chunk, Chunk::Unknown { .. } | Chunk::Number))
         {
-            // Edits hold only when nothing else is in the word, as the empty text a quote
-            // starts with is not.
+            // Edits and a number hold only when nothing else is in the word, as the empty text a
+            // quote starts with is not.
             let mut filled = chunks
                 .iter()
                 .filter(|chunk| !matches!(chunk, Chunk::Text { text, .. } if text.is_empty()));
-            let edits = matches!(
-                (filled.next(), filled.next()),
-                (Some(Chunk::Unknown { edits: true, .. }), None)
-            );
+            let content = match (filled.next(), filled.next()) {
+                (Some(Chunk::Unknown { edits: true, .. }), None) => Content::Edits,
+                (Some(Chunk::Number), None) => Content::Number,
+                _ => Content::Anything,
+            };
             return vec![vec![Arg::Unknown {
                 prefix: known_prefix(chunks, splits),
                 one_word: mode.is_one_word() || stays_one_word(chunks, mode, splits, default_ifs),
-                edits,
+                content,
             }]];
         }
         if splits
@@ -937,7 +941,8 @@ fn stays_one_word(chunks: &[Chunk], mode: Mode, splits: bool, default_ifs: bool)
     let pattern = ['*', '?', '[', '(', '#', '^', '~', '<'];
     chunks.iter().all(|chunk| match chunk {
         Chunk::Unknown { stays, .. } => *stays,
-        Chunk::Number => false,
+        // Unless `IFS` is the default, it may hold a digit.
+        Chunk::Number => !splits || default_ifs,
         Chunk::Text { quoted: true, .. } => true,
         Chunk::Text {
             text,
