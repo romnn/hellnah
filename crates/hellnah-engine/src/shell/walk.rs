@@ -823,10 +823,14 @@ impl<'run, 'policy> Walker<'run, 'policy> {
         };
         let mut result = Outcomes::default();
         for mut state in states {
-            let values = clause
-                .values
-                .as_ref()
-                .map_or_else(|| vec![None], |words| self.loop_values(&mut state, words));
+            let values = match &clause.values {
+                Some(words) => self.loop_values(&mut state, words),
+                None => Some(vec![None]),
+            };
+            let Some(values) = values else {
+                result.add(Outcomes::ended(Truth::No, state.changes));
+                continue;
+            };
             // The loop's status is its last body's, or success when it ran no body.
             let mut current = Outcomes::ok_only(vec![state]);
             for (index, value) in values.iter().enumerate() {
@@ -846,25 +850,26 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     }
 
     /// Expands a `for` loop's words, every one of them, into the values it walks, `None` for one
-    /// that may be any number of words, or for all of them when there are too many. zsh runs no
-    /// loop where a glob matches nothing, so that has no value.
-    fn loop_values(&mut self, state: &mut State, words: &[ast::Word]) -> Vec<Option<Value>> {
+    /// that may be any number of words, or for all of them when there are too many. Returns `None`
+    /// where a glob matches no file under zsh, which ends the shell, as for a builtin.
+    fn loop_values(
+        &mut self,
+        state: &mut State,
+        words: &[ast::Word],
+    ) -> Option<Vec<Option<Value>>> {
         let mut values = Vec::new();
-        let mut runs = true;
+        let mut matched = true;
         for word in words {
             match self.expand(state, &word.value, Mode::Fields).as_slice() {
-                [] => runs = false,
+                [] => matched = false,
                 [fields] => values.extend(fields.iter().map(one_word)),
                 _ => values.push(None),
             }
         }
-        if !runs {
-            values.clear();
-        }
         if values.len() > MAX_ITERATIONS {
             values = vec![None];
         }
-        values
+        matched.then_some(values)
     }
 
     /// Walks a `while` loop, which goes on where its condition succeeds, or an `until` loop, where
