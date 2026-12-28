@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A glob in a directory with thousands of names is expanded (#456).** `rg foo ~/.cargo/registry/src/*/serde-1*/src/lib.rs` can be allowed, and a `git push` after it is decided as it would be without it.
 - **A rule can match a string against a list of globs, with exceptions (#453).** `gh.repo.matches_glob(agent_repos)` holds for `["acme/*", "!acme/handbook"]` on every repository of `acme` but `handbook`.
 
 ## v0.7.0
