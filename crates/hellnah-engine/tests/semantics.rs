@@ -7180,6 +7180,50 @@ fn history_reads_no_file_it_names() -> Result<()> {
     )
 }
 
+/// zsh reads `:` after `$name` as text unless a character that starts a modifier follows it (#468).
+#[gtest]
+fn a_colon_after_a_variable_is_text_where_it_starts_no_modifier() -> Result<()> {
+    let policy = indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+
+        [let]
+        env_files = ["**/.env"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = ["read", "unknown"]
+        when = "inside(env_files)"
+        then = "ask"
+    "#};
+    assert_under(
+        policy,
+        &[
+            (r#"rev=HEAD; file=src/lib.rs; git show "$rev:$file""#, Allow),
+            ("rev=HEAD; file=src/lib.rs; git show $rev:$file", Allow),
+            (r#"rev=HEAD; git show "$rev:README.md""#, Allow),
+            (r#"rev=HEAD; git show "$rev:.github/lint.yaml""#, Allow),
+            (r#"rev=HEAD; git show "$rev:docs/index.md""#, Allow),
+            (
+                r#"show() { git show "$1:$2"; }; show HEAD src/lib.rs"#,
+                Allow,
+            ),
+            (r#"rev=HEAD; git show "${rev}:src/lib.rs""#, Allow),
+            // `$rev:s…` substitutes, and `$rev:c…` looks a command up.
+            (r#"rev=HEAD; git show "$rev:src/lib.rs""#, Unknown),
+            (r#"rev=HEAD; git show "$rev:crates/x.rs""#, Unknown),
+            (r#"rev=HEAD; git show "$rev[1]""#, Unknown),
+        ],
+    )
+}
+
 /// The walk reads what a word runs however many alternatives its braces make, and gives brush's
 /// word grammar no text that nests past the bound, also where a brace sequence or an array
 /// element moves a quote (#376, #407) or in a here-document whose expansions run (#398).
