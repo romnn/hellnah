@@ -17,7 +17,7 @@ use crate::policy::Evaluator;
 use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
 
-use state::{Cwd, State};
+use state::{Cwd, Function, State};
 pub(crate) use state::{Value, shell_reads};
 use walk::Walker;
 
@@ -85,10 +85,10 @@ pub(crate) fn analyze(
         },
     );
     let mut state = State::process(cwd, changes);
-    // What the shell defined at its start; a fresh shell the command starts has only the exported
-    // ones.
-    let defined = context.functions.iter().map(String::as_str);
-    state.define_at_start(defined.chain(context.exported_functions()));
+    // What the shell defined at its start, which a fresh shell the command starts lacks.
+    for name in &context.functions {
+        state.functions.insert(name.clone(), Function::Startup);
+    }
     // A hook from the shell's start runs by itself: one that can run before or between
     // commands leaves nothing known, and one that runs as the shell exits leaves what came
     // before it.

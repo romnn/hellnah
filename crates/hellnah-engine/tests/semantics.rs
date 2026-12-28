@@ -8196,26 +8196,55 @@ fn only_an_object_id_pins_a_lease() -> Result<()> {
     Ok(())
 }
 
-/// Every bash defines the functions its environment holds, so a call of one is opaque in the shell
-/// a command starts too (#469).
+/// Every bash defines the functions a shell above it exported, so a call of one is opaque there,
+/// while zsh and a program that starts another run the program (#469).
 #[gtest]
 fn exported_functions_are_opaque_in_every_bash() -> Result<()> {
-    let policy = policy()?;
-    for (command, expected) in [
-        ("git push --force", Unknown),
-        ("bash -c 'git push --force'", Unknown),
-        ("timeout 5 git push --force", Deny),
-        ("zsh -c 'git push --force'", Deny),
-    ] {
-        let request = Request {
-            action: shell(command, &[Dialect::Bash]),
-            context: Context {
-                exported: ["PATH".to_owned(), "BASH_FUNC_git%%".to_owned()].into(),
-                ..context()
-            },
-        };
-        let decided = outcome(&hellnah_engine::decide(&policy, &request, &OneFile));
-        expect_that!(decided, eq(expected), "for {command:?}");
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "deny"
+    "#})?;
+    let corpus = CorpusFile::parse(
+        "exported.toml",
+        indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            workspace = "/w"
+            path = "/usr/bin"
+            exported = ["BASH_FUNC_cat%%", "BASH_FUNC_git%%"]
+            fixture.paths = ["/w/a"]
+            fixture.executables = ["/usr/bin/bash", "/usr/bin/cat", "/usr/bin/git", "/usr/bin/head", "/usr/bin/sh", "/usr/bin/timeout"]
+            examples = [
+              { command = "cat a", expect = "harness" },
+              { command = "bash -c 'cat a'", expect = "harness" },
+              { command = "sh -c 'cat a'", expect = "harness" },
+              { command = "bash -c 'head a'", expect = "allow" },
+              { command = "timeout 5 cat a", expect = "allow" },
+              { command = "bash -c 'timeout 5 cat a'", expect = "allow" },
+              # zsh runs the program.
+              { command = "git push --force", expect = "deny" },
+            ]
+        "#},
+    )?;
+    for case in corpus.cases() {
+        let verdict = case.decide(&policy, &case.action);
+        expect_that!(
+            verdict.decision,
+            eq(case.expect),
+            "line {}: {:?}",
+            case.line,
+            verdict.reasons
+        );
     }
     Ok(())
 }

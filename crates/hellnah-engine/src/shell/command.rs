@@ -739,6 +739,21 @@ impl Walker<'_, '_> {
         Ran { outcomes, stdout }
     }
 
+    /// Returns the function a name calls, if the shell has one: one the command or the shell's
+    /// start defined, or one the environment holds.
+    ///
+    /// bash passes a function it exports to every process below it as the variable
+    /// `BASH_FUNC_NAME%%`, and every bash that starts with that variable defines the function.
+    /// zsh ignores it.
+    fn function(&self, state: &State, name: &str) -> Option<Function> {
+        if let Some(&function) = state.functions.get(name) {
+            return Some(function);
+        }
+        let exported = format!("BASH_FUNC_{name}%%");
+        (self.dialect != Dialect::Zsh && self.context.exported.contains(&exported))
+            .then_some(Function::Startup)
+    }
+
     /// Looks up what the shell runs for a command's words: after any precommand modifiers, a
     /// function, builtin or program; or returns why the walk cannot tell.
     fn find<'words>(
@@ -778,7 +793,7 @@ impl Walker<'_, '_> {
                 return Err(reason);
             }
             if lookup == Lookup::Anything
-                && let Some(&function) = state.functions.get(name)
+                && let Some(function) = self.function(state, name)
             {
                 return match function {
                     Function::Defined(id) => Ok(Found::Function(id, args)),
@@ -1693,9 +1708,6 @@ impl Walker<'_, '_> {
                     let mut started = self.spawned(state, assigned, &spawn);
                     started.errexit = errexit;
                     started.parameters = Parameters::of_code(&arguments);
-                    if dialect == Dialect::Bash {
-                        started.define_at_start(self.context.exported_functions());
-                    }
                     // A new shell names its directory by the `PWD` it gets, and sets its own.
                     let physical = started.cwd.physical.clone();
                     started.cwd.logical = self.shell_start(&started, &physical, &dialect);

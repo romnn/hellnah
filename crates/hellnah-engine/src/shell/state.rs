@@ -13,8 +13,8 @@ use crate::truth::Truth;
 pub(crate) enum Function {
     /// One the command defines, by its id in the walker's arena.
     Defined(usize),
-    /// One the shell defined at its start, such as from the user's startup files, whose body
-    /// is unknown.
+    /// One the shell defined at its start, such as from the user's startup files or the
+    /// environment, whose body is unknown.
     Startup,
 }
 
@@ -282,12 +282,6 @@ impl State {
             locals: BTreeSet::new(),
             errexit: false,
         }
-    }
-
-    /// Records the functions the shell defines at its start.
-    pub(crate) fn define_at_start<'a>(&mut self, names: impl Iterator<Item = &'a str>) {
-        self.functions
-            .extend(names.map(|name| (name.to_owned(), Function::Startup)));
     }
 
     /// Returns the state of a process this shell starts in `cwd`: it gets the variables the shell
