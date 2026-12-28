@@ -5253,6 +5253,48 @@ fn a_glob_keeps_its_final_slash() -> Result<()> {
     Ok(())
 }
 
+/// Where a glob matches nothing, bash loops over the pattern itself, and zsh ends with a failure.
+#[gtest]
+fn a_loop_over_no_match_reads_nothing_else() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/cat"]
+        paths = ["/w/src/a.txt"]
+
+        [let]
+        secrets = ["/w/**/.env"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+
+        [[rule]]
+        access = "read"
+        when = "inside(secrets)"
+        then = "deny"
+    "#})?;
+    assert_decisions_under(
+        &policy,
+        &[
+            (r#"for f in src/*.rs; do cat "$f"; done"#, Allow),
+            (r#"for f in src/*.txt src/*.rs; do cat "$f"; done"#, Allow),
+            (
+                r#"f=src/.env; for f in src/*.rs; do echo; done; cat "$f""#,
+                Allow,
+            ),
+            ("(for f in src/*.rs; do :; done) || cat src/.env", Deny),
+            ("for f in src/*.rs $(cat src/.env); do echo; done", Deny),
+            ("for f in src/*.rs; do echo; done; cat src/.env", Deny),
+            (r#"for f in $(cat src/a.txt); do cat "$f"; done"#, Unknown),
+        ],
+    );
+    Ok(())
+}
+
 /// One list of globs names the repositories an agent works on, for the calls that act on the
 /// checkout as for those that push it.
 #[gtest]
