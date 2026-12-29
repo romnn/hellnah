@@ -4445,7 +4445,7 @@ fn a_child_is_read_with_the_environment_it_gets() -> Result<()> {
             r#"sudo -E A=1 D="$x" git push --force origin feat"#,
             Decision::AlwaysDeny,
         ),
-        ("sudo D=/keys bash -c 'cat $D/a'", Decision::AlwaysDeny),
+        ("sudo /opt/version=2/bin/tool", Decision::LetHarnessDecide),
         // The program still finds the files the snapshot has.
         (r#"env D="$x" cat link"#, Decision::AlwaysDeny),
         // A value may name a file the program uses.

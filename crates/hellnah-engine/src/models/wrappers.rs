@@ -867,7 +867,12 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
 
 /// Splits the `NAME=VALUE` words `env` and `sudo` take before a command off its own words.
 fn split_assignments(mut words: Vec<Arg>) -> (Vec<(String, Value)>, Vec<Arg>) {
-    let set: Vec<_> = words.iter().map_while(assignment).collect();
+    let set: Vec<_> = words
+        .iter()
+        .map_while(assignment)
+        // A path may hold a `=` too, as `/opt/version=2/bin/tool` does.
+        .take_while(|(name, _)| !name.starts_with('/'))
+        .collect();
     let command = words.split_off(set.len());
     (set, command)
 }
