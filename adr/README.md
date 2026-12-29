@@ -42,3 +42,4 @@
 | [38](0038-a-search-does-not-read-what-its-filters-leave-out.md) | A search does not read what its filters leave out |
 | [39](0039-a-committed-file-is-one-git-shows-unchanged.md) | A committed file is one git shows unchanged |
 | [40](0040-a-rule-holds-for-a-search-by-one-path-it-reads.md) | A rule holds for a search by one path it reads |
+| [41](0041-a-push-of-an-object-id-updates-the-ref-it-names.md) | A push of an object id updates the ref it names |

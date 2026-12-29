@@ -21,7 +21,7 @@ use std::rc::Rc;
 use crate::execution::Probe;
 use crate::fs::Filter;
 use crate::path::AbsPath;
-use crate::repo::{CheckoutState, PushState, Repo};
+use crate::repo::{CheckoutState, PushState, Repo, is_object_id};
 use std::sync::{Arc, LazyLock};
 
 use super::published::{self, Cleanup, Published};
@@ -3918,18 +3918,20 @@ fn default_push(state: &PushState, remote: &str) -> Option<(Vec<String>, Vec<Str
 enum Source {
     /// A ref, by its full name.
     Ref(String),
-    /// A commit that no branch holds, as a detached `HEAD` is.
+    /// An object no ref names, as a detached `HEAD` or an object id does.
     Object,
 }
 
 /// Returns what a refspec's source resolves to, or `None` when the repository does not settle
-/// it: no ref or several, which may be an object id, the all-zero one included, which deletes.
+/// it, as for the all-zero id, which deletes.
 fn source_ref(state: &PushState, source: &str) -> Option<Source> {
     match state.local_ref(source) {
         Some((name, None)) => Some(Source::Ref(name.to_owned())),
         None if source == "HEAD" => Some(state.head.clone().map_or(Source::Object, Source::Ref)),
         // A ref no local ref lookup finds, as `refs/stash`, names its commit.
         None if state.refs.iter().any(|(name, _)| name == source) => Some(Source::Object),
+        // git refuses the push where it has no such object.
+        None if state.names_object(source) => Some(Source::Object),
         // A symbolic ref, or a source that names no ref or several.
         Some((_, Some(_))) | None => None,
     }
@@ -3963,10 +3965,7 @@ fn pinned_lease(parsed: &Parsed, state: Option<&PushState>, remote: Option<&str>
         let Some((_, expected)) = text.split_once(':') else {
             return Some(false);
         };
-        let id = matches!(expected.len(), 40 | 64)
-            && expected.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && expected.bytes().any(|byte| byte != b'0');
-        if !id {
+        if !(matches!(expected.len(), 40 | 64) && is_object_id(expected)) {
             return Some(false);
         }
         ids.push(expected.len());

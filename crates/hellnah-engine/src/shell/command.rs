@@ -1344,9 +1344,9 @@ impl Walker<'_, '_> {
             .as_deref()?
             .strip_prefix("refs/heads/")?
             .to_owned();
-        let names = [branch];
-        let unambiguous = view.push(probe, &names)?.names_branches(&names);
-        let [branch] = names;
+        let unambiguous = view
+            .push(probe, std::slice::from_ref(&branch))?
+            .names_branch(&branch);
         unambiguous.then_some(branch)
     }
 

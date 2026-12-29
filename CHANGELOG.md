@@ -2,7 +2,9 @@
 
 ## Unreleased
 
+- **A push of a commit id to a named branch is read as the push it is (#476).** `git.pushed`, `git.deleted` and `git.force` are known for `git push origin 2d151610d:refs/heads/feat`, with a pinned lease and after a fetch or another push too.
 - **`$(git merge-base main HEAD)` is known to be one commit id or nothing, and no option (#477).** `base=$(git merge-base origin/main HEAD); git rebase --onto origin/main $base` no longer meets a rule on `git rebase --abort`.
+||||||| parent of bc7835a (feat(git): read a push of an object id to a named ref)
 
 ## v0.8.0
 

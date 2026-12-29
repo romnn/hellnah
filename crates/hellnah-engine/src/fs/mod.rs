@@ -947,15 +947,17 @@ impl FsView<'_> {
 
     /// Returns what a push from a git run's directory reads, with the local refs its sources
     /// `names` may stand for, under the same conditions as [`Self::repository`], and after a
-    /// fetch or a push only in the repository it acted in and where
-    /// [`PushState::names_branches`] holds.
+    /// fetch or a push only in the repository it acted in and where every source is a branch or an
+    /// object id: any other, such as a tag, may have changed.
     pub(crate) fn push(&self, probe: &Probe, names: &[String]) -> Option<Arc<PushState>> {
         if !self.state_kept(probe, Reach::Tracking) {
             return None;
         }
         self.lookups.push(self.fs, probe, names).filter(|state| {
             self.changes.repositories == Reach::Nothing
-                || (state.names_branches(names)
+                || (names
+                    .iter()
+                    .all(|name| state.names_branch(name) || state.names_object(name))
                     && self
                         .lookups
                         .repository(self.fs, probe)

@@ -4824,7 +4824,7 @@ fn git_push_says_what_it_updates() -> Result<()> {
         ("git push --mirror origin", Decision::AlwaysDeny),
         // A short destination is matched against the remote's refs.
         ("git push origin HEAD:feat", Decision::AskUser),
-        // A source that is no ref may be the all-zero id, which deletes.
+        // The all-zero id deletes.
         (
             "git push origin 0000000000000000000000000000000000000000:refs/heads/old",
             Decision::AskUser,
@@ -4986,6 +4986,88 @@ fn git_push_says_what_it_updates() -> Result<()> {
             policy.decide_example(command).decision,
             eq(decision),
             "{command}"
+        );
+    }
+    Ok(())
+}
+
+/// A push of an object id updates the ref it names in full, whatever the id abbreviates, also after
+/// a fetch or a push, which leave the object as it is (#476).
+#[gtest]
+fn a_push_of_an_object_id_updates_the_ref_it_names() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        paths = ["/w/.git/"]
+        executables = ["/usr/bin/git"]
+        repositories = [
+          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feat", "refs/heads/cafe", "refs/heads/beef", "refs/tags/beef", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
+        ]
+
+        [[rule]]
+        command = "git push"
+        when = 'git.force && !git.pinned_lease || git.deleted != [] || git.pushed.exists(r, !r.startsWith("refs/heads/") || r == git.remote_default)'
+        then = "ask"
+    "#})?;
+    let id = "2d151610d8233fddb97bb4df09c36723fdda0ed6";
+    let zero = "0".repeat(40);
+    // The outcome, and whether the rule was settled.
+    for (command, expected, settled) in [
+        (format!("git push origin {id}:refs/heads/feat"), Defer, true),
+        (
+            "git push origin 2d151610d:refs/heads/feat".to_owned(),
+            Defer,
+            true,
+        ),
+        (
+            format!("git push --force-with-lease=feat:{id} origin {id}:refs/heads/feat"),
+            Defer,
+            true,
+        ),
+        (
+            format!("git fetch -q origin main && git push origin {id}:refs/heads/feat"),
+            Defer,
+            true,
+        ),
+        (
+            format!("git push origin {id}:refs/heads/a; git push origin {id}:refs/heads/b"),
+            Defer,
+            true,
+        ),
+        (format!("git push origin {id}:refs/heads/main"), Ask, true),
+        // The all-zero id deletes.
+        (
+            format!("git push origin {zero}:refs/heads/feat"),
+            Ask,
+            false,
+        ),
+        // The remote's refs decide what a short name is, and an id alone names no ref.
+        (format!("git push origin {id}:feat"), Ask, false),
+        (format!("git push origin {id}"), Ask, false),
+        // A branch of that name is what git pushes, and it refuses a name of several refs.
+        (
+            "git push origin cafe:refs/heads/feat".to_owned(),
+            Defer,
+            true,
+        ),
+        (
+            "git push origin beef:refs/heads/feat".to_owned(),
+            Ask,
+            false,
+        ),
+    ] {
+        let verdict = policy.decide_example(&command);
+        let unsettled = verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.text.starts_with("could not rule out: "));
+        expect_that!(
+            (outcome(&verdict), !unsettled),
+            eq((expected, settled)),
+            "for {command:?}: {:?}",
+            verdict.reasons
         );
     }
     Ok(())
