@@ -1535,7 +1535,8 @@ impl Walker<'_, '_> {
         // git and what starts it read no variable a policy may call plain, but a version manager's
         // shim may choose a git by one, and macOS's `/usr/bin/git` does by `DEVELOPER_DIR`.
         let shim = git.file_name() != Some("git") || git.components().any(|name| name == "shims");
-        let chooses = |name| shim || name == "DEVELOPER_DIR" || !may_be_plain(name);
+        let system = git.as_str() == "/usr/bin/git";
+        let chooses = |name| shim || (system && name == "DEVELOPER_DIR") || !may_be_plain(name);
         let moved = self
             .changed_variables(state)
             .is_none_or(|mut names| names.any(chooses))

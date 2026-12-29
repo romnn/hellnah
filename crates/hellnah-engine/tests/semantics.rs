@@ -2447,6 +2447,11 @@ fn a_variable_git_does_not_read_keeps_the_repository() -> Result<()> {
             ("export X=1; git status", Unknown),
         ],
     );
+    // Only macOS's own git starts the one of a developer directory.
+    assert_decisions_under(
+        &policy("/opt/homebrew/bin/git")?,
+        &[("export DEVELOPER_DIR=/x; git checkout -b feat", Unknown)],
+    );
     // The variable may choose which git a version manager starts.
     assert_decisions_under(
         &policy("/opt/shims/git")?,
