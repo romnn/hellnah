@@ -3927,14 +3927,13 @@ enum Source {
 fn source_ref(state: &PushState, source: &str) -> Option<Source> {
     match state.local_refs(source).as_slice() {
         [(name, None)] => Some(Source::Ref(name.clone())),
-        // A symbolic ref, or several refs, which git refuses.
-        [_, ..] => None,
         [] if source == "HEAD" => Some(state.head.clone().map_or(Source::Object, Source::Ref)),
         // A ref no local ref lookup finds, as `refs/stash`, names its commit.
         [] if state.refs.iter().any(|(name, _)| name == source) => Some(Source::Object),
         // git refuses the push where it has no such object.
         [] if is_object_id(source) => Some(Source::Object),
-        [] => None,
+        // A symbolic ref, several refs, which git refuses, or a source that names nothing.
+        _ => None,
     }
 }
 
