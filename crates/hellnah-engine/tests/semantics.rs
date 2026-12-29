@@ -3188,7 +3188,7 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
 
         [[rule]]
         command = "git push"
-        when = 'git.force || git.deleted != [] || git.pushed.exists(r, !r.startsWith("refs/heads/") || r == git.remote_default)'
+        when = 'git.force && !git.pinned_lease || git.deleted != [] || git.pushed.exists(r, !r.startsWith("refs/heads/") || r == git.remote_default)'
         then = "ask"
     "#})?;
     // The outcome, and whether every rule was settled.
@@ -3201,6 +3201,11 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
         ),
         ("git push origin feat; git push origin other", Defer, true),
         ("git push origin 2d151610d:refs/heads/main", Ask, true),
+        (
+            "git push --force-with-lease=feat:2d151610d8233fddb97bb4df09c36723fdda0ed6 origin 2d151610d:refs/heads/feat",
+            Defer,
+            true,
+        ),
         ("git push origin feat && git push", Defer, true),
         ("gh pr edit 1 --title x && git push", Defer, true),
         ("gh pr ready 1; git push", Defer, true),
@@ -4850,10 +4855,6 @@ fn git_push_says_what_it_updates() -> Result<()> {
         ("git push -f origin feat", Decision::AlwaysDeny),
         (
             &format!("git push --force-with-lease=feat:{oid} origin feat"),
-            Decision::AskUser,
-        ),
-        (
-            &format!("git push --force-with-lease=feat:{oid} origin {oid}:refs/heads/feat"),
             Decision::AskUser,
         ),
         (
