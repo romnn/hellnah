@@ -988,10 +988,12 @@ impl Walker<'_, '_> {
         // the policy or the program's model calls plain, which still reach the models and facts
         // that read them.
         let unplain = self.unplain(name, assigned);
+        let identity = self.identity(&state, word, builtin, &unplain);
         let names: Vec<String> = assigned.iter().map(|(name, _)| name.clone()).collect();
         let behavior = models::behavior(&Invocation {
             name,
             args,
+            identity: &identity,
             stdin,
             exported: &self.context.exported,
             assigned: &names,
@@ -999,15 +1001,14 @@ impl Walker<'_, '_> {
         });
         let mut specs = behavior.effects.clone();
         let mut facts = behavior.facts.clone();
-        let mut identity = self.identity(&state, word, builtin, &mut specs);
+        specs.extend(executes(word));
         let shell_reads_one = assigned.iter().any(|(name, _)| shell_reads(name));
         let mut value_specs = Vec::new();
         if !unplain.is_empty() {
-            // A variable may change what the program does, even which code it loads, so only
-            // what the argv proves still holds, and a value may name a file it uses.
+            // A variable may change what the program does, so only what the argv proves still
+            // holds, and a value may name a file it uses.
             let produced = unplain.iter().any(|(_, value)| value.may_be_code());
             facts = open_facts(name, &behavior.subcommand, &facts, produced);
-            identity = Identity::File(Place::Unknown);
             value_specs = fallback(&words(unplain.iter().map(|(_, value)| value))).effects;
         }
         // A model describes the program it is named after, which only a trusted file is, so
@@ -1451,26 +1452,20 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// Returns what runs for a command named `word`, adding to `specs` that running a program
-    /// named by a path executes that file.
+    /// Returns what runs for a command named `word`, given the variables set for it that may change
+    /// which code it loads.
     fn identity(
         &self,
         state: &State,
         word: &str,
         builtin: bool,
-        specs: &mut Vec<EffectSpec>,
+        unplain: &[(String, Value)],
     ) -> Identity {
-        if builtin {
+        if !unplain.is_empty() {
+            Identity::File(Place::Unknown)
+        } else if builtin {
             Identity::Builtin
         } else if word.contains('/') {
-            specs.push(EffectSpec {
-                kind: EffectKind::Execute,
-                path: Arg::Literal(word.to_owned()),
-                recursion: Recursion::No,
-                follow: true,
-                inside: false,
-                operation: Operation::Any,
-            });
             Identity::File(self.executable(state, word))
         } else {
             Identity::File(self.locate(state, word))
@@ -2036,6 +2031,18 @@ impl ProgramRun {
         };
         (outcomes, self.stdout)
     }
+}
+
+/// Returns the effect of running a program named by a path, which executes that file.
+fn executes(word: &str) -> Option<EffectSpec> {
+    word.contains('/').then(|| EffectSpec {
+        kind: EffectKind::Execute,
+        path: Arg::Literal(word.to_owned()),
+        recursion: Recursion::No,
+        follow: true,
+        inside: false,
+        operation: Operation::Any,
+    })
 }
 
 /// Returns the `OLDPWD` a shell hands its children in place of the one it started with: the

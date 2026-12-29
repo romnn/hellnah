@@ -30,7 +30,9 @@ pub(crate) use shells::{is_plain_letter, is_plain_option, is_plain_shopt_option,
 
 use std::collections::BTreeSet;
 
-use crate::execution::{Arg, Content, EffectKind, Operation, Recursion, Stream, Subcommand};
+use crate::execution::{
+    Arg, Content, EffectKind, Identity, Operation, Recursion, Stream, Subcommand,
+};
 use crate::request::Dialect;
 use crate::shell::Value;
 use crate::truth::Truth;
@@ -47,6 +49,7 @@ pub(crate) struct Invocation<'a> {
     pub(crate) name: &'a str,
     /// The arguments after the command word.
     pub(crate) args: &'a [Arg],
+    pub(crate) identity: &'a Identity,
     pub(crate) stdin: &'a Stream,
     /// The names of the variables in the environment the shell started with, which reach the
     /// program unless the walk already made its run opaque.
@@ -531,6 +534,7 @@ pub(crate) fn has_model(program: &str) -> bool {
     modeled(&Invocation {
         name: program,
         args: &[],
+        identity: &Identity::Builtin,
         stdin: &Stream::Unknown,
         exported: &BTreeSet::new(),
         assigned: &[],

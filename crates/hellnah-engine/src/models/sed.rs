@@ -2,8 +2,10 @@
 //! runs what its script names.
 //!
 //! GNU sed takes `-i`'s suffix only attached, and BSD sed takes the next word and ends its
-//! options at the first operand, so where the platform's sed may be BSD's an argv is read both
-//! ways and gets the effects of both. Linux ships GNU sed, or busybox or the uutils port, which
+//! options at the first operand.
+//! Where the platform's sed is BSD's, `/usr/bin/sed` is read as that one, and any other sed both
+//! ways, with the effects of both.
+//! Linux ships GNU sed, or busybox or the uutils port, which
 //! read it as GNU's does.
 //! A script is read with GNU's syntax, which accepts every script BSD's does, and under the BSD
 //! reading GNU's own commands, such as `e`, are errors.
@@ -13,12 +15,21 @@
 use super::files::{HELP, VERSION, gnu, informational};
 use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
 use super::{BSD_TOOLS, Behavior, Invocation, literal, opaque};
-use crate::execution::{Arg, EffectKind, Recursion};
+use crate::execution::{Arg, EffectKind, Identity, Recursion};
+use crate::path::Place;
 use crate::truth::Truth;
 
 /// Returns the behavior of `sed`, or `None` for another name.
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
-    (invocation.name == "sed").then(|| sed(invocation.args, BSD_TOOLS))
+    let system = matches!(invocation.identity,
+        Identity::File(Place::Exact(file)) if BSD_TOOLS && file.as_str() == "/usr/bin/sed");
+    (invocation.name == "sed").then(|| {
+        if system {
+            bsd_sed(invocation.args)
+        } else {
+            sed(invocation.args, BSD_TOOLS)
+        }
+    })
 }
 
 /// The options of GNU sed the model reads, where `-i` takes its suffix only attached.
@@ -75,6 +86,25 @@ fn sed(args: &[Arg], bsd: bool) -> Behavior {
     }
     behavior.options = readings.map_or(Reading::Unknown, Reading::Known);
     behavior
+}
+
+/// BSD's own `sed`, which rejects a long option where an option stands, and then does nothing, with
+/// no word an option or an operand.
+fn bsd_sed(args: &[Arg]) -> Behavior {
+    let parsed = bsd_parse(args);
+    let parsed = if parsed.rejected() {
+        Some(Parsed {
+            words: args.len(),
+            ..Parsed::default()
+        })
+    } else {
+        (!parsed.uncertain()).then_some(parsed)
+    };
+    let behavior = reading(args, parsed.as_ref(), true);
+    Behavior {
+        options: parsed.map_or(Reading::Unknown, |parsed| Reading::Known(vec![parsed])),
+        ..behavior
+    }
 }
 
 /// Parses an argv as BSD sed's `getopt` does, whose options end at the first operand.
@@ -485,8 +515,9 @@ impl Reader {
 
 #[cfg(test)]
 mod tests {
-    use super::{Script, bsd_parse, read_script, reading, sed};
+    use super::{Script, bsd_parse, bsd_sed, read_script, reading, sed};
     use crate::execution::{Arg, EffectKind};
+    use crate::models::options::Reading;
 
     fn words(words: &[&str]) -> Vec<Arg> {
         words
@@ -516,6 +547,24 @@ mod tests {
         );
         assert_eq!(written(&["-i", "", "/a/d", "settings"]), ["settings"]);
         assert_eq!(written(&["-i", ".bak", "$d", "f"]), ["f", "f.bak"]);
+    }
+
+    /// The system's own sed reads an argv it rejects as no option at all.
+    #[test]
+    fn the_system_sed_gives_no_option_it_rejects() {
+        for args in [&["--version"][..], &["--in-place", "$d", "f"]] {
+            let behavior = bsd_sed(&words(args));
+            assert!(behavior.effects.is_empty(), "{args:?}");
+            let Reading::Known(readings) = behavior.options else {
+                panic!("{args:?}");
+            };
+            assert_eq!(readings.len(), 1, "{args:?}");
+            assert!(
+                readings
+                    .iter()
+                    .all(|parsed| parsed.items.is_empty() && parsed.words == args.len())
+            );
+        }
     }
 
     /// An argv BSD sed rejects reads as GNU's alone, with BSD's reading on or off.
