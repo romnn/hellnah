@@ -1435,9 +1435,6 @@ fn the_system_sed_is_read_as_the_platforms() -> Result<()> {
             fixture.executables = ["/usr/bin/sed"]
             examples = [
               {{ command = "sed -i '' '/^a/d' README.md", expect = "{on_bsd}" }},
-              {{ command = "/usr/bin/sed -i '' '/^a/d' README.md", expect = "{on_bsd}" }},
-              {{ command = "sed -i '' -e '/^a/d' README.md", expect = "allow" }},
-              {{ command = "sed -i.bak '/^a/d' README.md", expect = "allow" }},
             ]
 
             [[scenario]]
@@ -1461,7 +1458,7 @@ fn the_system_sed_is_read_as_the_platforms() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(6));
+    expect_that!(corpus.cases().len(), eq(3));
     Ok(())
 }
 

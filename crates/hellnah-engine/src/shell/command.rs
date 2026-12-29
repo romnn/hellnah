@@ -16,7 +16,7 @@ use crate::models::git::{checkout_repository, github_url, switches};
 use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::models::{
-    self, Build, Child, ChildCwd, Cloned, EffectSpec, Environment, Invocation, Link, Output,
+    self, Child, ChildCwd, Cloned, EffectSpec, Environment, Invocation, Link, Output,
     RepositoryChange, Revision, Shell, Spawn, fallback, literal,
 };
 use crate::path::{AbsPath, Place};
@@ -993,7 +993,7 @@ impl Walker<'_, '_> {
         let behavior = models::behavior(&Invocation {
             name,
             args,
-            build: Build::of(&identity),
+            identity: &identity,
             stdin,
             exported: &self.context.exported,
             assigned: &names,

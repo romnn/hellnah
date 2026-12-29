@@ -33,7 +33,6 @@ use std::collections::BTreeSet;
 use crate::execution::{
     Arg, Content, EffectKind, Identity, Operation, Recursion, Stream, Subcommand,
 };
-use crate::path::Place;
 use crate::request::Dialect;
 use crate::shell::Value;
 use crate::truth::Truth;
@@ -43,28 +42,6 @@ use options::{Leading, Parsed, Reading};
 /// they are GNU's.
 const BSD_TOOLS: bool = !cfg!(any(target_os = "linux", target_os = "windows"));
 
-/// Whose build of a program runs, where GNU's and BSD's read an argv differently.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Build {
-    Gnu,
-    Bsd,
-    Either,
-}
-
-impl Build {
-    /// Returns the build of a file: the platform's own programs in `/usr/bin` are BSD's where its
-    /// tools are, and any other file there may be either's.
-    pub(crate) fn of(identity: &Identity) -> Self {
-        match identity {
-            _ if !BSD_TOOLS => Self::Gnu,
-            Identity::File(Place::Exact(file)) if file.as_str().starts_with("/usr/bin/") => {
-                Self::Bsd
-            }
-            Identity::File(_) | Identity::Builtin => Self::Either,
-        }
-    }
-}
-
 /// One program invocation as a model sees it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Invocation<'a> {
@@ -72,7 +49,7 @@ pub(crate) struct Invocation<'a> {
     pub(crate) name: &'a str,
     /// The arguments after the command word.
     pub(crate) args: &'a [Arg],
-    pub(crate) build: Build,
+    pub(crate) identity: &'a Identity,
     pub(crate) stdin: &'a Stream,
     /// The names of the variables in the environment the shell started with, which reach the
     /// program unless the walk already made its run opaque.
@@ -557,7 +534,7 @@ pub(crate) fn has_model(program: &str) -> bool {
     modeled(&Invocation {
         name: program,
         args: &[],
-        build: Build::Either,
+        identity: &Identity::Builtin,
         stdin: &Stream::Unknown,
         exported: &BTreeSet::new(),
         assigned: &[],
