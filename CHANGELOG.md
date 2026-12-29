@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.8.0
+
 - **`bash -c` needs no allow of its own (#469).** `timeout 12 bash -c 'cat notes.txt; rg foo src'` is allowed where `cat notes.txt; rg foo src` is; `bash -lc`, a script file and code hellnah cannot read are held back as before.
 - **`sh -c 'cat {.env,notes.txt}'` meets a rule on `.env` (#472).** `sh` is bash on macOS and some Linux systems, where it expands the braces.
 - **`"$rev:$file"` is read as the word it is (#468).** `git show "$rev:$file"` and `git show "$rev:README.md"` can be allowed; `"$rev:src/lib.rs"` stays unread, since zsh takes its `:s` for a modifier, and `"${rev}:src/lib.rs"` is read.
