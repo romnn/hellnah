@@ -1065,8 +1065,8 @@ impl FsView<'_> {
     }
 
     /// Returns every file git reads settings from at a probe's directory, or may read them from
-    /// once it is there, both as git resolves it and as it is written, whose symlinks a step may
-    /// change, or `None` where one has no known place.
+    /// once it is there, and each symlink git opens one through, or `None` where one has no known
+    /// place.
     fn settings_files(&self, probe: &Probe, repository: Option<&Repo>) -> Option<Vec<AbsPath>> {
         let origins = self.lookups.origins(self.fs, probe)?;
         let home = probe.home.as_deref();
@@ -1089,8 +1089,8 @@ impl FsView<'_> {
             } else {
                 format!("{}/{origin}", repository?.worktree)
             };
-            files.push(self.resolve(&spelled, true)?);
-            files.push(AbsPath::parse(&spelled)?);
+            let file = self.resolve_through(&spelled, true, &mut files)?;
+            files.push(file);
         }
         Some(files)
     }
@@ -1260,6 +1260,16 @@ impl FsView<'_> {
     /// A path through `/proc/self`, `/proc/thread-self` or into `/dev/fd` is the name as
     /// written from there on: what lies there is the opening process's own, the command's.
     pub(crate) fn resolve(&self, text: &str, follow_final: bool) -> Option<AbsPath> {
+        self.resolve_through(text, follow_final, &mut Vec::new())
+    }
+
+    /// Resolves a path as [`Self::resolve`] does, and adds each symlink it follows to `links`.
+    fn resolve_through(
+        &self,
+        text: &str,
+        follow_final: bool,
+        links: &mut Vec<AbsPath>,
+    ) -> Option<AbsPath> {
         let follow_final = follow_final || text.ends_with('/');
         let mut pending: Vec<String> = text
             .split('/')
@@ -1294,6 +1304,7 @@ impl FsView<'_> {
                     if hops > MAX_SYMLINK_HOPS {
                         return None;
                     }
+                    links.push(next);
                     if target.starts_with('/') {
                         current = AbsPath::root();
                     }

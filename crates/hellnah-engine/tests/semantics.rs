@@ -2337,11 +2337,11 @@ fn git_calls_on_files_keep_the_repository() -> Result<()> {
         [fixture]
         executables = ["/usr/bin/git"]
         paths = ["/w/a", "/w/fix.patch", "/inc/a", "/inc/shared.inc", "/inc/fix.patch", "/link/fix.patch", "/shared/team.inc"]
-        links = { "/link/config" = "/shared" }
+        links = { "/etc/inc" = "/link/config", "/link/config" = "/shared" }
         repositories = [
           { worktree = "/w", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main"] },
           { worktree = "/inc", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git", "include.path" = "../shared.inc" }, refs = ["refs/heads/main"] },
-          { worktree = "/link", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git", "include.path" = "../config/team.inc" }, refs = ["refs/heads/main"] },
+          { worktree = "/link", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git", "include.path" = "/etc/inc/team.inc" }, refs = ["refs/heads/main"] },
         ]
 
         [[rule]]
