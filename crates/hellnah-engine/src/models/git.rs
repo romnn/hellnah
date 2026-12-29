@@ -12,7 +12,7 @@
 //! A rule reads every option of the call, git's before the subcommand, such as `-C`, too.
 
 use super::options::{
-    Item, Leading, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short,
+    Item, Leading, Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short, word_gives,
 };
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -232,10 +232,10 @@ fn canonical_key(key: &str) -> String {
 const COMMANDS: &str = "\
     add am annotate apply archive bisect blame branch bundle cat-file check-attr \
     check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick \
-    clean clone commit config count-objects describe diff diff-files diff-index diff-tree \
-    fetch for-each-ref format-patch fsck gc grep hash-object help init log ls-files \
-    ls-remote ls-tree merge merge-base mv name-rev notes pull push range-diff rebase reflog \
-    remote reset restore rev-list rev-parse revert rm shortlog show show-branch show-ref \
+    clean clone commit commit-tree config count-objects describe diff diff-files diff-index \
+    diff-tree fetch for-each-ref format-patch fsck gc grep hash-object help init log ls-files \
+    ls-remote ls-tree merge merge-base merge-tree mv name-rev notes pull push range-diff \
+    read-tree rebase reflog remote reset restore rev-list rev-parse revert rm shortlog show show-branch show-ref \
     sparse-checkout stash status submodule switch symbolic-ref tag update-index update-ref \
     var version worktree write-tree";
 
@@ -507,6 +507,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     let rest = &*rest;
     let subcommand = subcommand(&command, rest);
     let (mut behavior, facts) = run_subcommand(&command, rest);
+    behavior.repository_change = untold_change(&command, rest).or(behavior.repository_change);
     behavior.published = message_field(&command, &behavior.options, &globals, stdin);
     behavior.stdout = printed(&command, rest);
     behavior.leading = Leading {
@@ -800,6 +801,26 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
         }
         _ => (opaque(rest, "a git alias or external command"), Vec::new()),
     }
+}
+
+/// Returns how far a subcommand whose model does not say may change its repository, or `None` where
+/// that is unknown, as with a word the model cannot read.
+///
+/// Those listed change its index, objects or files and none of its remotes, whatever their options
+/// but two: `git apply` refuses a path inside `.git` without `--unsafe-paths`, and
+/// `git archive --exec` names a program.
+fn untold_change(command: &str, args: &[Arg]) -> Option<RepositoryChange> {
+    let change = match command {
+        "apply" | "read-tree" => RepositoryChange::Worktree,
+        // It commits, as a cherry-pick does.
+        "am" => RepositoryChange::Local,
+        "archive" | "commit-tree" | "format-patch" | "hash-object" | "merge-tree" | "mv" | "rm"
+        | "update-index" | "write-tree" => RepositoryChange::Nothing,
+        _ => return None,
+    };
+    args.iter()
+        .all(|arg| word_gives(arg, &["--unsafe-paths", "--exec"]) == Truth::No)
+        .then_some(change)
 }
 
 /// The fallback's effects, with the options read as git reads them with `options`, as far as

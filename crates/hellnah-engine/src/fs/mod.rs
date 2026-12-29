@@ -1037,34 +1037,9 @@ impl FsView<'_> {
         if changed_paths().next().is_none() {
             return true;
         }
-        let Some(origins) = self.lookups.origins(self.fs, probe) else {
+        let Some(files) = self.settings_files(probe, repository) else {
             return false;
         };
-        let home = probe.home.as_deref();
-        // git takes an empty `XDG_CONFIG_HOME` as unset.
-        let config_home = probe
-            .config_home
-            .clone()
-            .filter(|dir| !dir.is_empty())
-            .or_else(|| home.map(|home| format!("{home}/.config")));
-        let user: Vec<String> = home
-            .map(|home| format!("{home}/.gitconfig"))
-            .into_iter()
-            .chain(config_home.map(|dir| format!("{dir}/git/config")))
-            .collect();
-        // git opens each file through its symlinks, a relative one from the top of the worktree.
-        let mut files = Vec::new();
-        for origin in user.iter().chain(origins.iter()) {
-            let spelled = match repository {
-                _ if origin.starts_with('/') => origin.clone(),
-                Some(repository) => format!("{}/{origin}", repository.worktree),
-                None => return false,
-            };
-            let Some(file) = self.resolve(&spelled, true) else {
-                return false;
-            };
-            files.push(file);
-        }
         // git looks for a `.git` from the directory it runs in, as the kernel resolves it, and a
         // change inside one there may make it a repository.
         let mut trees = Vec::new();
@@ -1087,6 +1062,52 @@ impl FsView<'_> {
                 .any(|tree| changed.is_at_or_below(tree) || tree.is_at_or_below(changed))
                 || files.iter().any(|file| file.is_at_or_below(changed))
         })
+    }
+
+    /// Returns every file git reads settings from at a probe's directory, or may read them from
+    /// once it is there, as git resolves it, or `None` where one has no known place.
+    fn settings_files(&self, probe: &Probe, repository: Option<&Repo>) -> Option<Vec<AbsPath>> {
+        let origins = self.lookups.origins(self.fs, probe)?;
+        let home = probe.home.as_deref();
+        // git takes an empty `XDG_CONFIG_HOME` as unset.
+        let config_home = probe
+            .config_home
+            .clone()
+            .filter(|dir| !dir.is_empty())
+            .or_else(|| home.map(|home| format!("{home}/.config")));
+        let user: Vec<String> = home
+            .map(|home| format!("{home}/.gitconfig"))
+            .into_iter()
+            .chain(config_home.map(|dir| format!("{dir}/git/config")))
+            .collect();
+        // git opens each file through its symlinks, a relative one from the top of the worktree.
+        user.iter()
+            .chain(origins.iter())
+            .map(|origin| {
+                let spelled = if origin.starts_with('/') {
+                    origin.clone()
+                } else {
+                    format!("{}/{origin}", repository?.worktree)
+                };
+                self.resolve(&spelled, true)
+            })
+            .collect()
+    }
+
+    /// Returns whether git may read settings from a file of the work tree a git run acts on, which
+    /// any change to the work tree may then change; outside a repository, it may.
+    pub(crate) fn worktree_holds_settings(&self, probe: &Probe) -> bool {
+        let Some(repository) = self.lookups.repository(self.fs, probe) else {
+            return true;
+        };
+        self.settings_files(probe, Some(&repository))
+            .is_none_or(|files| {
+                files.iter().any(|file| {
+                    file.is_at_or_below(&repository.worktree)
+                        && !file.is_at_or_below(&repository.git_dir)
+                        && !file.is_at_or_below(&repository.common_dir)
+                })
+            })
     }
 
     /// Returns what `git checkout NAME` from a git run's directory finds, under the same

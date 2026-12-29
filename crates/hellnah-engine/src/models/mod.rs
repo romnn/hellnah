@@ -676,6 +676,8 @@ pub(crate) fn unread(args: &[Arg]) -> Behavior {
 pub(crate) enum RepositoryChange {
     /// None of it, as `git add` changes only the index.
     Nothing,
+    /// Files of its work tree the words do not name, as `git apply` changes those of a patch.
+    Worktree,
     /// The commit `HEAD` leads to, and the branch an unborn `HEAD` names, which a commit makes.
     HeadBranch,
     /// The commit `HEAD` leads to alone, as a commit changes where the branch is there.
