@@ -2400,6 +2400,106 @@ fn git_calls_on_files_keep_the_repository() -> Result<()> {
     Ok(())
 }
 
+/// A variable the command exports leaves the repository known unless git, its shell or its loader may
+/// read it, but keeps the call from an allow (#485).
+#[gtest]
+fn a_variable_git_does_not_read_keeps_the_repository() -> Result<()> {
+    let policy = |git: &str| {
+        Policy::parse(&formatdoc! {r#"
+            [settings]
+            programs = ["{git}"]
+
+            [fixture]
+            executables = ["{git}"]
+            links = {{ "/bin/git" = "{git}" }}
+            repositories = [
+              {{ worktree = "/w", head = "refs/heads/main", config = {{ "remote.origin.url" = "git@github.com:owner/tool.git" }}, refs = ["refs/heads/main"] }},
+            ]
+
+            [[rule]]
+            command = "git checkout"
+            when = 'git.discards_changes || git.repo != "owner/tool"'
+            then = "ask"
+
+            [[rule]]
+            command = "git push"
+            when = "git.force"
+            then = "deny"
+
+            [[rule]]
+            command = "git status"
+            then = "allow"
+        "#})
+    };
+    assert_decisions_under(
+        &policy("/usr/bin/git")?,
+        &[
+            ("X=1; git checkout -b feat", Defer),
+            ("export X=1; git checkout -b feat", Unknown),
+            ("export GIT_DIR=/x; git checkout -b feat", Ask),
+            ("export HOME=/x; git checkout -b feat", Ask),
+            ("export XDG_CONFIG_HOME=/x; git checkout -b feat", Ask),
+            ("export PATH=/x:$PATH; git checkout -b feat", Ask),
+            ("export LD_PRELOAD=/x.so; git checkout -b feat", Ask),
+            ("export BASH_ENV=/x; git checkout -b feat", Ask),
+            ("export X=1; git push --force origin feat", Deny),
+            ("export X=1; git push origin main:main", Unknown),
+            ("git status", Allow),
+            ("export X=1; git status", Unknown),
+        ],
+    );
+    // The variable may choose which git a version manager starts.
+    assert_decisions_under(
+        &policy("/opt/shims/git")?,
+        &[
+            ("git checkout -b feat", Defer),
+            ("export X=1; git checkout -b feat", Ask),
+        ],
+    );
+    Ok(())
+}
+
+/// The reason a changed environment gives names the variables that count (#489).
+#[gtest]
+fn a_changed_environment_is_named() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+        plain_variables = ["NO_COLOR"]
+
+        [fixture]
+        executables = ["/usr/bin/ls", "/usr/bin/env", "/usr/bin/timeout", "/usr/bin/mise"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+    "#})?;
+    for (command, set) in [
+        ("export X=1 NO_COLOR=1; ls", "`X`"),
+        ("export X=1; Y=2; export Z; ls", "`X`, `Z`"),
+        ("env X=1 ls", "`X`"),
+        ("X=1 timeout 5 ls", "`X`"),
+        (
+            r#"eval "$(mise env -s bash)"; ls"#,
+            "environment variables hellnah cannot name",
+        ),
+        ("env -i ls", "environment variables hellnah cannot name"),
+    ] {
+        let verdict = policy.decide_example(command);
+        let reasons: Vec<&str> = (verdict.reasons.iter())
+            .map(|reason| reason.text.as_str())
+            .filter(|text| text.starts_with("part of the command"))
+            .collect();
+        let expected = format!(
+            "part of the command cannot be analyzed: the command sets {set}, which can change what a \
+             program runs"
+        );
+        expect_that!(reasons, eq(&vec![expected.as_str()]), "for {command:?}");
+    }
+    Ok(())
+}
+
 /// A git call that changes no remote, as a switch, a merge, a fetch from a named remote, a
 /// worktree removal or a branch deletion, leaves `git.repo` known for the steps after it, while
 /// one that may change remotes, or a write to a file git reads its settings from, does not.

@@ -1,5 +1,7 @@
 //! Simple commands: expansion, redirections, and dispatch to functions, builtins and models.
 
+use std::collections::BTreeSet;
+
 use brush_parser::ast;
 
 use super::misread;
@@ -20,6 +22,7 @@ use crate::models::{
     RepositoryChange, Revision, Shell, Spawn, fallback, literal,
 };
 use crate::path::{AbsPath, Place};
+use crate::policy::may_be_plain;
 use crate::request::Dialect;
 use crate::truth::Truth;
 
@@ -59,9 +62,18 @@ impl Redirected {
     }
 }
 
-/// Why a program that starts with another environment than the shell's keeps a call from an allow.
-const ENVIRONMENT: &str =
-    "the command sets environment variables, which can change what a program runs";
+/// Returns why a program that starts with another environment than the shell's keeps a call from an
+/// allow, given the variables that differ, or `None` where the walk cannot name them all.
+fn environment_reason(names: Option<BTreeSet<&str>>) -> String {
+    let set = match names {
+        Some(names) => {
+            let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+            names.join(", ")
+        }
+        None => "environment variables hellnah cannot name".to_owned(),
+    };
+    format!("the command sets {set}, which can change what a program runs")
+}
 
 /// Returns whether a name is one of POSIX's special builtins.
 fn is_special_builtin(name: &str) -> bool {
@@ -1002,7 +1014,6 @@ impl Walker<'_, '_> {
         let mut specs = behavior.effects.clone();
         let mut facts = behavior.facts.clone();
         specs.extend(executes(word));
-        let shell_reads_one = assigned.iter().any(|(name, _)| shell_reads(name));
         let mut value_specs = Vec::new();
         if !unplain.is_empty() {
             // A variable may change what the program does, so only what the argv proves still
@@ -1088,11 +1099,9 @@ impl Walker<'_, '_> {
         for (path, target) in links {
             state.changes.link(path, target);
         }
-        // A variable set for a program also reaches the programs it starts.
-        let reaches_children = !unplain.is_empty() && !behavior.children.is_empty();
         // A builtin runs in the shell, which no environment variable redirects.
-        if !builtin && (shell_reads_one || reaches_children || self.environment_changed(&state)) {
-            self.unread_child(&state, ENVIRONMENT);
+        if !builtin {
+            self.note_environment(&state, assigned, &unplain, &behavior.children);
         }
         for child in behavior.children {
             self.run_child(&mut state, child, assigned, gets_made_text);
@@ -1523,7 +1532,12 @@ impl Walker<'_, '_> {
         let Identity::File(Place::Exact(git)) = identity else {
             return None;
         };
-        let moved = self.environment_changed(state)
+        // git and what starts it read no variable a policy may call plain, but a version manager's
+        // shim may choose a git by one.
+        let shim = git.file_name() != Some("git") || git.components().any(|name| name == "shims");
+        let moved = self
+            .changed_variables(state)
+            .is_none_or(|mut names| names.any(|name| shim || !may_be_plain(name)))
             || self
                 .context
                 .exported
@@ -1621,11 +1635,34 @@ impl Walker<'_, '_> {
         process
     }
 
+    /// Keeps the call from an allow where a program running in `state` gets another environment than
+    /// the shell's: a variable changed, one the shell reads is `assigned` for the program, or one of
+    /// those that are not plain is, which the program's `children` get too.
+    fn note_environment(
+        &mut self,
+        state: &State,
+        assigned: &[(String, Value)],
+        unplain: &[(String, Value)],
+        children: &[Child],
+    ) {
+        let set = (assigned.iter().filter(|(name, _)| shell_reads(name)))
+            .chain(unplain.iter().filter(|_| !children.is_empty()))
+            .map(|(name, _)| name.as_str());
+        let names: Option<BTreeSet<&str>> =
+            (self.changed_variables(state)).map(|changed| changed.chain(set).collect());
+        if names.as_ref().is_none_or(|names| !names.is_empty()) {
+            self.unread_child(state, &environment_reason(names));
+        }
+    }
+
     /// Records that a launcher changes the environment of what it starts, which keeps the call
     /// from an allow whatever the variable, and changes no file.
     fn changes_environment(&mut self, state: &State, spawn: &Spawn) {
         if spawn.changes_environment() {
-            self.unread_child(state, ENVIRONMENT);
+            let set = spawn.set.iter().map(|(name, _)| name);
+            let names = (spawn.environment == Environment::Inherited)
+                .then(|| spawn.unset.iter().chain(set).map(String::as_str).collect());
+            self.unread_child(state, &environment_reason(names));
         }
     }
 

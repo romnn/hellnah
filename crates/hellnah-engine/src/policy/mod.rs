@@ -36,8 +36,8 @@ pub use corpus::{Case, CorpusFile};
 pub(crate) use evaluate::{Evaluator, Outcome, Traced, combine, runs};
 pub use examples::ExampleFailure;
 pub(crate) use locations::{COMMITTED, Locations, PROGRAMS, is_committed};
-pub(crate) use settings::PlainVariables;
 pub use settings::{CodexSettings, HarnessSettings, Mode, Settings};
+pub(crate) use settings::{PlainVariables, may_be_plain};
 
 /// A loaded and validated policy.
 #[derive(Clone, Debug)]

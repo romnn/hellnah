@@ -413,8 +413,9 @@ lists every name and predicate it may use, with its type and the calls that prov
   `git checkout main && git push`, but not after `git add`, `git commit` or a git call that only
   makes objects or files or changes the index, such as `git format-patch` or `git mv`, which change
   none of it, nor after `gh pr edit`, `ready`, `comment` or `review` or a `gh issue` command but
-  `develop`, which change only GitHub, and when an option or a `GIT_*` variable points git
-  elsewhere. A fetch of named refs and a `git push` that names its refspecs without `-u` keep
+  `develop`, which change only GitHub, and when an option or a variable points git
+  elsewhere: one whose name starts with `GIT_`, or any other that `plain_variables` cannot list
+  without a value, such as `HOME` or `PATH`. A fetch of named refs and a `git push` that names its refspecs without `-u` keep
   them too, and keep what a later push reads where every source it names is `HEAD` or one local
   branch, so `git fetch -q origin main && git push` has its facts, while
   `git fetch origin && git push` and a tag pushed after a fetch do not. Other changes, in the worktree
