@@ -6310,6 +6310,51 @@ fn object_readers_read_their_files() -> Result<()> {
     Ok(())
 }
 
+/// `test` and `[` only read where the words are certain in number and an operator that evaluates
+/// nothing stands in its place, whatever the operands hold (#487).
+#[gtest]
+fn a_test_of_unknown_text_only_reads() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/cat", "/usr/bin/ls"]
+        paths = ["/w/README.md"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+    "#})?;
+    assert_decisions_under(
+        &policy,
+        &[
+            (r#"r=done; [ "$r" = done ] && ls"#, Allow),
+            (r#"r=$(cat README.md); [ "$r" = done ] && ls"#, Allow),
+            (r#"[ "$(cat README.md)" != done ] && ls"#, Allow),
+            (r#"[ "$x" != 0 ] && ls"#, Allow),
+            (r#"[ -n "$x" ] && ls"#, Allow),
+            (r#"[ "$x" ] && ls"#, Allow),
+            (r#"[ ! -f "$x" ] && ls"#, Allow),
+            (r#"[ ! "$x" = done ] && ls"#, Allow),
+            (r#"[ "$x" -ge 1 ] && ls"#, Allow),
+            (r#"test "$x" = "$y" && ls"#, Allow),
+            // `-v` evaluates an array subscript, and zsh's `-t` arithmetic, which may run code.
+            (r#"[ "$op" "$x" ] && ls"#, Defer),
+            (r#"[ -v "$x" ] && ls"#, Defer),
+            (r#"[ ! -v "$x" ] && ls"#, Defer),
+            (r#"[ -t "$x" ] && ls"#, Defer),
+            ("[ -t 1 ] && ls", Allow),
+            // Unquoted, a value may be several words, which moves the operator.
+            ("[ -n $x ] && ls", Defer),
+            ("[ $x = done ] && ls", Defer),
+            (r#"[ -f README.md -a "$x" = 1 ] && ls"#, Defer),
+        ],
+    );
+    Ok(())
+}
+
 /// A package manager's query of its database is read-only, while an action that changes
 /// packages, an option that points it elsewhere, a package file, or a word the model cannot read
 /// is not.
