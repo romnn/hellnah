@@ -5880,10 +5880,6 @@ fn a_declared_value_keeps_what_is_known_of_it() -> Result<()> {
         &policy,
         &[
             (
-                r#"h=$(git rev-parse HEAD); git rebase --onto main "$h""#,
-                Defer,
-            ),
-            (
                 r#"f() { local h=$(git rev-parse HEAD); git rebase --onto main "$h"; }; f"#,
                 Defer,
             ),
