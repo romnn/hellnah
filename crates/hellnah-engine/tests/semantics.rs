@@ -385,6 +385,7 @@ fn plain_variables_leave_a_command_decidable() -> Result<()> {
         // What a call is given stays a fact a rule reads.
         ("RUST_LOG=debug git status", Ask),
         ("env RUST_LOG=debug git status", Ask),
+        ("sudo RUST_LOG=debug git status", Ask),
         ("git status", Allow),
         // git's identity variables leave its facts as they are, but no allow holds.
         ("GIT_AUTHOR_NAME=t git status", Defer),
@@ -4435,6 +4436,16 @@ fn a_child_is_read_with_the_environment_it_gets() -> Result<()> {
             r#"env D="-i $x" timeout 5 cat /keys/a"#,
             Decision::AlwaysDeny,
         ),
+        // `sudo` takes variables before the command too (#482).
+        (
+            "sudo GIT_PAGER=cat git push --force origin feat",
+            Decision::AlwaysDeny,
+        ),
+        (
+            r#"sudo -E A=1 D="$x" git push --force origin feat"#,
+            Decision::AlwaysDeny,
+        ),
+        ("sudo D=/keys bash -c 'cat $D/a'", Decision::AlwaysDeny),
         // The program still finds the files the snapshot has.
         (r#"env D="$x" cat link"#, Decision::AlwaysDeny),
         // A value may name a file the program uses.

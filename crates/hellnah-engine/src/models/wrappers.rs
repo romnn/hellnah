@@ -839,8 +839,7 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
     let unset = (unset.iter())
         .filter_map(|name| name.literal().map(str::to_owned))
         .collect();
-    let set: Vec<(String, Value)> = words.iter().map_while(assignment).collect();
-    let words = words.get(set.len()..).unwrap_or_default();
+    let (set, words) = split_assignments(words);
     if words.first().is_some_and(|word| word.literal().is_none()) {
         return opaque(args, "env runs a command whose name is not literal");
     }
@@ -854,7 +853,7 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
             ChildCwd::Dir((*directory).clone())
         });
     Behavior::wrapper(vec![Child::Command {
-        argv: words.to_vec(),
+        argv: words,
         stdin: stdin.clone(),
         spawn: Spawn {
             cwd,
@@ -864,6 +863,13 @@ fn env(args: &[Arg], stdin: &Stream) -> Behavior {
             ..Spawn::INHERIT
         },
     }])
+}
+
+/// Splits the `NAME=VALUE` words `env` and `sudo` take before a command off its own words.
+fn split_assignments(mut words: Vec<Arg>) -> (Vec<(String, Value)>, Vec<Arg>) {
+    let set: Vec<_> = words.iter().map_while(assignment).collect();
+    let command = words.split_off(set.len());
+    (set, command)
 }
 
 /// Returns the variable a word given to `env` surely sets, and its value.
@@ -887,7 +893,7 @@ fn assignment(word: &Arg) -> Option<(String, Value)> {
     }
 }
 
-/// `sudo COMMAND`, which runs it as another user with another environment.
+/// `sudo [NAME=VALUE]... COMMAND`, which runs it as another user with another environment.
 fn sudo(args: &[Arg], stdin: &Stream) -> Behavior {
     const OPTIONS: &[Opt] = &[
         both('A', "askpass", Takes::Nothing),
@@ -924,6 +930,7 @@ fn sudo(args: &[Arg], stdin: &Stream) -> Behavior {
     if parsed.has("edit") {
         return Behavior::nothing().on_each(EffectKind::Write, &words, &Recursion::No);
     }
+    let (set, words) = split_assignments(words);
     let mut children = Vec::new();
     if parsed.has("login") || parsed.has("shell") {
         children.push(Child::Opaque(
@@ -946,6 +953,7 @@ fn sudo(args: &[Arg], stdin: &Stream) -> Behavior {
                 cwd,
                 own_path: true,
                 environment: Environment::Configured,
+                set,
                 ..Spawn::INHERIT
             },
         });
