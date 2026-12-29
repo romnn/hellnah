@@ -5066,6 +5066,21 @@ fn a_rule_reads_a_variable_set_for_the_call() -> Result<()> {
         command = "docker ps"
         when = 'env("DOCKER_HOST") == ""'
         then = "deny"
+
+        [[rule]]
+        command = "docker build"
+        when = 'env("PWD") == "/w/docs"'
+        then = "deny"
+
+        [[rule]]
+        command = "pip install"
+        when = 'env("VIRTUAL_ENV") == ""'
+        then = "deny"
+
+        [[rule]]
+        command = "cd"
+        when = 'env("CDPATH") != ""'
+        then = "deny"
     "#})?;
     let corpus = CorpusFile::parse(
         "docker-host.toml",
@@ -5074,7 +5089,8 @@ fn a_rule_reads_a_variable_set_for_the_call() -> Result<()> {
             cwd = "/w"
             home = "/h"
             path = "/usr/bin:/bin"
-            fixture.executables = ["/usr/bin/docker", "/usr/bin/env", "/usr/bin/sudo", "/usr/bin/timeout", "/usr/bin/xargs", "/usr/bin/mise"]
+            fixture.paths = ["/w/docs/"]
+            fixture.executables = ["/usr/bin/docker", "/usr/bin/env", "/usr/bin/sudo", "/usr/bin/timeout", "/usr/bin/mise", "/usr/bin/uv", "/usr/bin/pip"]
             examples = [
               { command = "docker rm -f web", expect = "ask" },
               { command = "DOCKER_HOST=unix:///run/user/1000/docker.sock docker rm -f web", expect = "harness" },
@@ -5094,14 +5110,19 @@ fn a_rule_reads_a_variable_set_for_the_call() -> Result<()> {
               { command = "env DOCKER_HOST=unix:///run/user/1000/docker.sock docker rm -f web", expect = "harness" },
               { command = "f() { docker rm -f web; }; DOCKER_HOST=unix:///run/user/1000/docker.sock f", expect = "harness" },
               { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; env -u DOCKER_HOST docker rm -f web", expect = "ask" },
-              # sudo, `env -i` and mise change it in ways the walk does not follow, but for what
-              # `env` sets.
+              # sudo, `env -i`, mise and uv change it in ways the walk does not follow, so that even
+              # `$HOME` in code they start may be another.
               { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; sudo docker rm -f web", expect = "ask" },
               { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; sudo bash -c 'docker rm -f web'", expect = "ask" },
               { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; env -i docker rm -f web", expect = "ask" },
               { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; mise exec -- docker rm -f web", expect = "ask" },
-              { command = "env -i DOCKER_HOST=unix:///run/user/1000/docker.sock docker rm -f web", expect = "harness" },
+              { command = "sudo bash -c 'DOCKER_HOST=unix:///run/user/1000/docker.sock docker rm -f web'", expect = "ask" },
+              { command = "pip install -e .", expect = "deny" },
+              { command = "uv run pip install -e .", expect = "ask" },
               { command = "docker ps", expect = "deny" },
+              # The shell names the directory it is in, and a builtin gets what a program does.
+              { command = "cd docs && docker build .", expect = "deny" },
+              { command = "export CDPATH=/srv; cd docs", expect = "deny" },
             ]
 
             # The harness names the variables the shell starts with, but not every value.
@@ -5127,7 +5148,7 @@ fn a_rule_reads_a_variable_set_for_the_call() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(25));
+    expect_that!(corpus.cases().len(), eq(29));
     Ok(())
 }
 

@@ -9,7 +9,7 @@ use super::walk::{MAX_DEPTH, Ran, Walker, merge_streams};
 use super::words::Mode;
 use crate::execution::{
     Arg, Content, Effect, EffectKind, Execution, GhEnvironment, Identity, Operation, Probe,
-    Program, Recursion, Run, Stream, Subcommand, Target, Variables,
+    Program, Recursion, Run, Stream, Subcommand, Target,
 };
 use crate::fs::{Checkout, Entry, FsView};
 use crate::models::git::{checkout_repository, github_url, switches};
@@ -1030,7 +1030,7 @@ impl Walker<'_, '_> {
             leading: behavior.leading,
             identity,
             unlisted: self.unlisted_variable(assigned),
-            variables: state.variables(&self.context.exported, assigned),
+            variables: self.process(&state, assigned).into_variables(),
         };
         // Only the program a model describes looks its repository up as the model says.
         let repository = behavior.repository.as_ref().filter(|_| vouched);
@@ -1575,17 +1575,10 @@ impl Walker<'_, '_> {
             .find_program(&state.cwd.physical, &path, name)
     }
 
-    /// Returns the process a program running in `state` starts as `spawn` says, given the
-    /// variables `assigned` for the program itself: it gets what the shell exports, its
-    /// directory, the variables set for the program, then the environment its launcher gives it,
-    /// and last what the launcher removes and sets.
-    fn spawned(&self, state: &State, assigned: &[(String, Value)], spawn: &Spawn) -> State {
-        let physical = self.child_directory(state, &spawn.cwd);
-        let cwd = Cwd {
-            logical: physical.clone(),
-            physical,
-        };
-        let mut process = state.child(cwd, &self.context.exported);
+    /// Returns the process a program running in `state` is, as far as its environment goes: it gets
+    /// what the shell exports, its directory, and the variables `assigned` for the program itself.
+    pub(super) fn process(&self, state: &State, assigned: &[(String, Value)]) -> State {
+        let mut process = state.child(&self.context.exported);
         // A program hands the `PWD` it received to the shells it starts.
         process.set_var("PWD", self.exported_pwd(state));
         if let Some(oldpwd) = exported_oldpwd(state) {
@@ -1594,10 +1587,25 @@ impl Walker<'_, '_> {
         for (name, value) in assigned {
             process.receives(name, value.clone());
         }
-        match spawn.environment {
-            Environment::Inherited => {}
-            Environment::Configured => process.environment_configured = true,
-            Environment::Unknown => process.starts_unknown(),
+        process
+    }
+
+    /// Returns the process a program running in `state` starts as `spawn` says, given the
+    /// variables `assigned` for the program itself: it gets the program's own environment, then the
+    /// one its launcher gives it, and last what the launcher removes and sets.
+    fn spawned(&self, state: &State, assigned: &[(String, Value)], spawn: &Spawn) -> State {
+        let physical = self.child_directory(state, &spawn.cwd);
+        let mut process = self.process(state, assigned);
+        process.cwd = Cwd {
+            logical: physical.clone(),
+            physical,
+        };
+        process.changes = state.changes.clone();
+        // A launcher with a `PATH` of its own sets other variables too, as uv does `VIRTUAL_ENV`.
+        process.environment_unfollowed |=
+            spawn.own_path || spawn.environment == Environment::Configured;
+        if spawn.environment == Environment::Unknown {
+            process.starts_unknown();
         }
         for name in &spawn.unset {
             process.receives(name, Value::Unset);
@@ -1807,7 +1815,7 @@ impl Walker<'_, '_> {
                 leading: Leading::default(),
                 identity: Identity::Builtin,
                 unlisted: None,
-                variables: Variables::default(),
+                variables: self.process(state, &[]).into_variables(),
             }),
             facts,
             lists: Vec::new(),

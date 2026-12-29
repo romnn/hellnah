@@ -15,16 +15,15 @@ the call's words, so the engine has to know it (ADR 6).
 
 - `env(NAME)` is the value a variable has in the environment the program gets, `""` where it gets
   none. It takes one name in quotes, in a `command` rule.
-- The walk already works out what the shell exports, what is set for a call and what a launcher adds
-  or removes, to start the programs a program starts. `env()` reads that environment and has no
-  account of its own.
+- The walk already works out the environment a program passes on to the programs it starts. `env()`
+  reads that one, for builtins too, and has no account of its own.
 - The value is unknown where hellnah cannot read it, and where the environment the shell starts with
   has the variable but the harness does not report its value.
-- `sudo`, `env -i`, `mise exec`, `systemd-run` and `micromux exec` change the environment in ways
-  the walk does not follow. It reads what they start as if it inherited the environment, so that
-  rules on paths still hold, and allows none of it. For `env()` that reading could be wrong, as
-  `sudo docker rm web` reaches the system's daemon, so there only what is set for the program itself
-  is known.
+- `sudo`, `env -i`, `mise exec`, `uv run` and the like change the environment in ways the walk does
+  not follow. It reads what they start as if it inherited the environment, so that rules on paths
+  still hold (ADR 35). For `env()` that reading could be wrong, as `sudo docker rm web` reaches the
+  system's daemon, so every variable is unknown there. That includes one set inside, since its value
+  may come from another, as in `sudo bash -c 'KUBECONFIG=$HOME/.kube/config kubectl get pods'`.
 
 ## What this amends
 
@@ -35,10 +34,8 @@ the call's words, so the engine has to know it (ADR 6).
 - `export DOCKER_HOST=unix:///run/user/1000/docker.sock; docker rm -f web` can be told apart from
   `docker rm -f web`, and an option that overrules the variable is the rule's to name, as with
   `!flag("-H")`.
-- A variable the user's own environment sets stays unknown, so a rule on it asks.
-- So does one that a shell started by `sudo` or `mise exec` exports for its own programs, and one
-  `systemd-run --setenv` sets, until a log shows agents writing them.
+- A rule on a variable the user's own environment sets asks, unless the harness reports its value.
 
 ## References
 
-- #478; ADR 2, ADR 6
+- #478; ADR 2, ADR 6, ADR 35
