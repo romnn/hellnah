@@ -575,16 +575,22 @@ fn declare(state: &mut State, name: &str, args: &[Arg]) -> Result<(), &'static s
                     state.export(variable);
                 }
             }
-            Arg::Unknown { prefix, .. } if prefix.contains('=') => {
-                let variable = prefix
-                    .split('=')
-                    .next()
-                    .unwrap_or_default()
-                    .trim_end_matches('+');
+            Arg::Unknown {
+                prefix,
+                one_word,
+                content,
+            } if let Some((variable, start)) = prefix.split_once('=') => {
+                let value = match content {
+                    Some(content) if *one_word && start.is_empty() && !variable.ends_with('+') => {
+                        Value::Holds(*content)
+                    }
+                    _ => Value::Unknown,
+                };
+                let variable = variable.trim_end_matches('+');
                 if name != "export" {
                     state.locals.insert(variable.to_owned());
                 }
-                state.set_var(variable, Value::Unknown);
+                state.set_var(variable, value);
                 if name == "export" {
                     state.export(variable);
                 }

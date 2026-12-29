@@ -978,8 +978,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
 /// any number of words.
 fn one_word(word: &Arg) -> Option<Value> {
     match word {
-        Arg::Literal(text) => Some(Value::Literal(text.clone())),
-        Arg::Unknown { one_word: true, .. } => Some(Value::Unknown),
+        Arg::Literal(_) | Arg::Unknown { one_word: true, .. } => Some(Value::of(word)),
         _ => None,
     }
 }

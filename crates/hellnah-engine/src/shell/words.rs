@@ -693,17 +693,27 @@ impl Walker<'_, '_> {
             .iter()
             .any(|chunk| matches!(chunk, Chunk::Unknown { .. } | Chunk::Holds { .. }))
         {
-            // What a value holds the word holds only where nothing else is in it, as the empty text
-            // a quote starts with is not.
-            let mut filled = chunks
+            // The empty text a quote starts with is no part of the word.
+            let filled: Vec<&Chunk> = chunks
                 .iter()
-                .filter(|chunk| !matches!(chunk, Chunk::Text { text, .. } if text.is_empty()));
-            let content = match (filled.next(), filled.next()) {
-                (Some(Chunk::Holds { content, .. }), None) => Some(*content),
+                .filter(|chunk| !matches!(chunk, Chunk::Text { text, .. } if text.is_empty()))
+                .collect();
+            let prefix = known_prefix(chunks, splits);
+            // What a value holds counts where the value ends the word and the known start is all
+            // there is before it.
+            let content = match filled.as_slice() {
+                [start @ .., Chunk::Holds { content, .. }]
+                    if start.is_empty() == prefix.is_empty()
+                        && start.iter().all(|chunk| {
+                            matches!(chunk, Chunk::Text { .. } | Chunk::Expanded(_))
+                        }) =>
+                {
+                    Some(*content)
+                }
                 _ => None,
             };
             let mut alternatives = vec![vec![Arg::Unknown {
-                prefix: known_prefix(chunks, splits),
+                prefix,
                 one_word: mode.is_one_word() || stays_one_word(chunks, mode, splits, default_ifs),
                 content,
             }]];
