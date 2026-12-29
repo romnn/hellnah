@@ -461,7 +461,9 @@ pub(crate) fn word_gives<S: AsRef<str>>(arg: &Arg, options: &[S]) -> Truth {
         // A process substitution is a path, never an option.
         Arg::Pipe(_) => return Truth::No,
         Arg::Below { root } if !root.is_empty() && !root.starts_with('-') => return Truth::No,
-        word if word.content() == Some(Content::Plain) => return Truth::No,
+        word if matches!(word.content(), Some(Content::Plain | Content::IdOrNothing)) => {
+            return Truth::No;
+        }
         Arg::Unknown {
             prefix,
             one_word: true,

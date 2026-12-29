@@ -43,6 +43,8 @@ pub(crate) enum Content {
     Number,
     /// One word of plain text that starts like no option, as the id `git rev-parse HEAD` prints.
     Plain,
+    /// One object id or nothing, as `git merge-base main feat` prints.
+    IdOrNothing,
 }
 
 impl Arg {
@@ -86,7 +88,7 @@ impl Arg {
                 one_word,
                 content,
             } => {
-                let starts_plain = *content == Some(Content::Plain)
+                let starts_plain = matches!(content, Some(Content::Plain | Content::IdOrNothing))
                     || !(prefix.is_empty() || prefix.starts_with('-'));
                 !(*one_word && starts_plain)
             }
@@ -128,18 +130,16 @@ pub(crate) enum Stream {
     Produced,
     /// Text the command itself makes, of which this is known.
     Holds(Content),
-    /// What [`Self::Holds`] holds, or nothing, as `git merge-base main feat` prints.
-    MayHold(Content),
 }
 
 impl Stream {
     /// Returns the stream as text the command makes while it runs, unless its text is known.
     ///
-    /// Only a substitution reads [`Self::Holds`] and [`Self::MayHold`] as what they are, so a pipe
-    /// carries them as any other text.
+    /// Only a substitution reads [`Self::Holds`] as what it is, so a pipe carries it as any other
+    /// text.
     pub(crate) fn produced(self) -> Self {
         match self {
-            Self::Unknown | Self::Holds(_) | Self::MayHold(_) => Self::Produced,
+            Self::Unknown | Self::Holds(_) => Self::Produced,
             other => other,
         }
     }

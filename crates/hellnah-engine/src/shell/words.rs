@@ -55,8 +55,8 @@ enum Chunk {
     Text { text: String, quoted: bool },
     /// The value of an unquoted expansion, which bash splits on `IFS` and globs.
     Expanded(String),
-    /// A value of which this is known, quoted where it may split.
-    Holds(Content),
+    /// A value of which this is known.
+    Holds { content: Content, quoted: bool },
     /// A value that is unknown; `stays` when it can neither split nor vanish, as a quoted
     /// scalar expansion such as `"$x"` or `"$(cmd)"`.
     Unknown { stays: bool },
@@ -301,21 +301,23 @@ impl Walker<'_, '_> {
             }
             WordPiece::CommandSubstitution(body)
             | WordPiece::BackquotedCommandSubstitution(body) => {
-                let values = match self.substitute(state, body) {
+                let stdout = self.substitute(state, body);
+                vec![vec![match stdout {
                     Stream::Literal(output) => {
-                        vec![Value::Literal(output.trim_end_matches('\n').to_owned())]
+                        let output = output.trim_end_matches('\n').to_owned();
+                        if quoted {
+                            Chunk::Text {
+                                text: output,
+                                quoted: true,
+                            }
+                        } else {
+                            Chunk::Expanded(output)
+                        }
                     }
-                    Stream::Unknown | Stream::Produced => vec![Value::Unknown],
-                    Stream::Holds(content) => vec![Value::Holds(content)],
-                    Stream::MayHold(content) => {
-                        vec![Value::Holds(content), Value::Literal(String::new())]
-                    }
-                };
-                // Quoted, the output is one word, whatever it is.
-                values
-                    .iter()
-                    .map(|value| vec![value_chunk_in(value, quoted, true)])
-                    .collect()
+                    // Quoted, the output is one word, whatever it is.
+                    Stream::Unknown | Stream::Produced => Chunk::Unknown { stays: quoted },
+                    Stream::Holds(content) => Chunk::Holds { content, quoted },
+                }]]
             }
             WordPiece::EscapeSequence(sequence) => {
                 let escaped = sequence.strip_prefix('\\').unwrap_or(sequence);
@@ -335,7 +337,10 @@ impl Walker<'_, '_> {
             }
             WordPiece::ArithmeticExpression(expression) => {
                 self.arithmetic(state, &expression.value);
-                vec![vec![Chunk::Holds(Content::Number)]]
+                vec![vec![Chunk::Holds {
+                    content: Content::Number,
+                    quoted,
+                }]]
             }
         }
     }
@@ -474,7 +479,10 @@ impl Walker<'_, '_> {
                 indirect,
             } => {
                 self.lookup(state, parameter, *indirect);
-                vec![vec![Chunk::Holds(Content::Number)]]
+                vec![vec![Chunk::Holds {
+                    content: Content::Number,
+                    quoted,
+                }]]
             }
             ParameterExpr::RemoveSmallestSuffixPattern {
                 parameter,
@@ -582,7 +590,8 @@ impl Walker<'_, '_> {
         }
         match value {
             Value::Literal(name) if !name.contains('[') => {}
-            Value::Unset | Value::Holds(Content::Number | Content::Plain) => {}
+            Value::Unset
+            | Value::Holds(Content::Number | Content::Plain | Content::IdOrNothing) => {}
             Value::Literal(_) | Value::Holds(Content::Edits) | Value::Unknown => {
                 self.opaque_here(state, "an indirect expansion that may evaluate a subscript");
             }
@@ -660,8 +669,11 @@ impl Walker<'_, '_> {
         for chunk in chunks {
             match chunk {
                 Chunk::Text { text: part, .. } | Chunk::Expanded(part) => text.push_str(part),
-                Chunk::Holds(Content::Number) => text.push('0'),
-                Chunk::Holds(_) | Chunk::Unknown { .. } => return None,
+                Chunk::Holds {
+                    content: Content::Number,
+                    ..
+                } => text.push('0'),
+                Chunk::Holds { .. } | Chunk::Unknown { .. } => return None,
             }
         }
         Some(text)
@@ -677,7 +689,7 @@ impl Walker<'_, '_> {
         let default_ifs = matches!(self.var(state, "IFS"), Value::Literal(ifs) if ifs == " \t\n");
         if chunks
             .iter()
-            .any(|chunk| matches!(chunk, Chunk::Unknown { .. } | Chunk::Holds(_)))
+            .any(|chunk| matches!(chunk, Chunk::Unknown { .. } | Chunk::Holds { .. }))
         {
             // What a value holds the word holds only where nothing else is in it, as the empty text
             // a quote starts with is not.
@@ -685,14 +697,18 @@ impl Walker<'_, '_> {
                 .iter()
                 .filter(|chunk| !matches!(chunk, Chunk::Text { text, .. } if text.is_empty()));
             let content = match (filled.next(), filled.next()) {
-                (Some(Chunk::Holds(content)), None) => Some(*content),
+                (Some(Chunk::Holds { content, .. }), None) => Some(*content),
                 _ => None,
             };
-            return vec![vec![Arg::Unknown {
+            let mut alternatives = vec![vec![Arg::Unknown {
                 prefix: known_prefix(chunks, splits),
                 one_word: mode.is_one_word() || stays_one_word(chunks, mode, splits, default_ifs),
                 content,
             }]];
+            if !mode.is_one_word() && may_vanish(chunks) {
+                alternatives.push(Vec::new());
+            }
+            return alternatives;
         }
         if splits
             && !default_ifs
@@ -731,7 +747,7 @@ impl Walker<'_, '_> {
                     started |= !value.is_empty();
                     current.extend(value.chars().map(|character| (character, expansion_globs)));
                 }
-                Chunk::Holds(_) | Chunk::Unknown { .. } => {}
+                Chunk::Holds { .. } | Chunk::Unknown { .. } => {}
             }
         }
         if started {
@@ -865,7 +881,7 @@ fn branches(value: &Value, test_type: &ParameterTestType) -> (bool, bool) {
         (Value::Literal(text), ParameterTestType::UnsetOrNull) if text.is_empty() => (false, true),
         (Value::Literal(_) | Value::Holds(Content::Number | Content::Plain), _) => (true, false),
         (Value::Unset, _) => (false, true),
-        (Value::Holds(Content::Edits) | Value::Unknown, _) => (true, true),
+        (Value::Holds(Content::Edits | Content::IdOrNothing) | Value::Unknown, _) => (true, true),
     }
 }
 
@@ -883,9 +899,10 @@ fn value_chunk_in(value: &Value, quoted: bool, scalar: bool) -> Chunk {
             quoted: true,
         },
         Value::Unset => Chunk::Expanded(String::new()),
-        // Edits hold spaces, so they are one word only in double quotes.
-        Value::Holds(Content::Edits) if !quoted => UNKNOWN,
-        Value::Holds(content) => Chunk::Holds(*content),
+        Value::Holds(content) => Chunk::Holds {
+            content: *content,
+            quoted,
+        },
         Value::Unknown => Chunk::Unknown {
             stays: quoted && scalar,
         },
@@ -928,7 +945,7 @@ fn literal_of(chunks: &[Chunk]) -> Option<String> {
     for chunk in chunks {
         match chunk {
             Chunk::Text { text: part, .. } | Chunk::Expanded(part) => text.push_str(part),
-            Chunk::Holds(_) | Chunk::Unknown { .. } => return None,
+            Chunk::Holds { .. } | Chunk::Unknown { .. } => return None,
         }
     }
     Some(text)
@@ -942,9 +959,10 @@ fn stays_one_word(chunks: &[Chunk], mode: Mode, splits: bool, default_ifs: bool)
     let pattern = ['*', '?', '[', '(', '#', '^', '~', '<'];
     chunks.iter().all(|chunk| match chunk {
         Chunk::Unknown { stays, .. } => *stays,
+        Chunk::Holds { quoted: true, .. } | Chunk::Text { quoted: true, .. } => true,
+        // Edits hold spaces.
         // Unless `IFS` is the default, it may hold a digit or a letter.
-        Chunk::Holds(Content::Number | Content::Plain) => default_ifs,
-        Chunk::Holds(Content::Edits) | Chunk::Text { quoted: true, .. } => true,
+        Chunk::Holds { content, .. } => *content != Content::Edits && default_ifs,
         Chunk::Text {
             text,
             quoted: false,
@@ -954,6 +972,18 @@ fn stays_one_word(chunks: &[Chunk], mode: Mode, splits: bool, default_ifs: bool)
             let splits = splits && (!default_ifs || value.contains([' ', '\t', '\n']));
             !(splits || (globs && value.contains(pattern)))
         }
+    })
+}
+
+/// Returns whether chunks may make no word at all, since nothing in them is quoted and all may be
+/// empty.
+fn may_vanish(chunks: &[Chunk]) -> bool {
+    chunks.iter().all(|chunk| match chunk {
+        Chunk::Holds { content, quoted } => *content == Content::IdOrNothing && !quoted,
+        Chunk::Text { text, quoted } => text.is_empty() && !quoted,
+        Chunk::Expanded(value) => value.is_empty(),
+        // An unknown value that may vanish is no one word already.
+        Chunk::Unknown { .. } => false,
     })
 }
 
@@ -975,7 +1005,7 @@ fn known_prefix(chunks: &[Chunk], splits: bool) -> String {
                 }
                 prefix.push_str(value);
             }
-            Chunk::Holds(_) | Chunk::Unknown { .. } => break,
+            Chunk::Holds { .. } | Chunk::Unknown { .. } => break,
         }
     }
     prefix

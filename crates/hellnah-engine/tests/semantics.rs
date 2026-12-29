@@ -5407,7 +5407,7 @@ fn a_commit_id_is_one_word_and_no_option() -> Result<()> {
 }
 
 /// `git merge-base A B` prints one id, or nothing where the two share no history, so what it gives a
-/// later step is no option, but may be missing.
+/// later step is no option, but outside quotes it may be no word at all.
 #[gtest]
 fn a_merge_base_is_one_id_or_nothing() -> Result<()> {
     let policy = Policy::parse(indoc! {r#"
@@ -5415,23 +5415,17 @@ fn a_merge_base_is_one_id_or_nothing() -> Result<()> {
         programs = ["/usr/bin/*"]
 
         [fixture]
-        executables = ["/usr/bin/git", "/usr/bin/gh"]
-        repositories = [{ worktree = "/w", head = "refs/heads/feat", refs = ["refs/heads/feat"] }]
+        executables = ["/usr/bin/git"]
 
         [[rule]]
         command = "git rebase"
         when = 'flag("--abort")'
-        then = "deny"
-
-        [[rule]]
-        command = "gh pr merge"
-        when = '!flag("--squash")'
         then = "ask"
 
         [[rule]]
         command = "git reset"
         when = 'args == []'
-        then = "ask"
+        then = "deny"
     "#})?;
     assert_decisions_under(
         &policy,
@@ -5445,34 +5439,28 @@ fn a_merge_base_is_one_id_or_nothing() -> Result<()> {
                 Defer,
             ),
             (
-                "git rebase --onto origin/main $(git merge-base origin/main HEAD)",
-                Defer,
-            ),
-            (
                 "git rebase --onto origin/main $(git merge-base @{u} HEAD 2>/dev/null)",
                 Defer,
             ),
+            ("git rebase $(git merge-base main HEAD) --abort", Ask),
+            // Only quotes keep a word where there is no id, whatever `IFS` holds.
+            ("git reset $(git merge-base main HEAD)", Deny),
+            (r#"git reset "$(git merge-base main HEAD)""#, Ask),
             (
-                "git rebase $(git merge-base origin/main HEAD) --abort",
-                Deny,
+                r#"IFS=$'\n'; git rebase --onto "$(git merge-base main HEAD)" topic"#,
+                Defer,
             ),
-            // Without an id, the next word is the option's value, or no word is left.
-            (
-                "gh pr merge 12 --match-head-commit $(git merge-base main feat) --squash",
-                Ask,
-            ),
-            ("git reset $(git merge-base origin/main HEAD)", Ask),
-            // These may print several ids, or are not read.
+            // These print several ids, none, or what the model does not read.
             (
                 "git rebase --onto main $(git merge-base --all main feat)",
                 Ask,
             ),
             (
-                "git rebase --onto main $(git merge-base main feat --all)",
+                "git rebase --onto main $(git merge-base --is-ancestor main feat)",
                 Ask,
             ),
             (
-                "git rebase --onto main $(git merge-base --is-ancestor main feat)",
+                "git rebase --onto main $(git merge-base --fork-point main)",
                 Ask,
             ),
             ("git rebase --onto main $(git merge-base main $rev)", Ask),
