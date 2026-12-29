@@ -33,6 +33,7 @@ use std::collections::BTreeSet;
 use crate::execution::{
     Arg, Content, EffectKind, Identity, Operation, Recursion, Stream, Subcommand,
 };
+use crate::path::Place;
 use crate::request::Dialect;
 use crate::shell::Value;
 use crate::truth::Truth;
@@ -59,6 +60,14 @@ pub(crate) struct Invocation<'a> {
     /// Whether the command may have changed the environment the program gets beyond
     /// `assigned`, so that `exported` may no longer hold.
     pub(crate) environment_changed: bool,
+}
+
+impl Invocation<'_> {
+    /// Returns whether the program is the platform's own one in `/usr/bin`, where that is BSD's.
+    pub(crate) fn is_bsds(&self) -> bool {
+        matches!(self.identity, Identity::File(Place::Exact(file))
+            if BSD_TOOLS && file.as_str().strip_prefix("/usr/bin/") == Some(self.name))
+    }
 }
 
 /// What one invocation does.
@@ -571,7 +580,7 @@ fn reporting(invocation: &Invocation<'_>) -> Option<Behavior> {
         .or_else(|| sed::behavior(invocation))
         .or_else(|| find::behavior(invocation))
         .or_else(|| text::behavior(invocation))
-        .or_else(|| readers::behavior(invocation.name, invocation.args))
+        .or_else(|| readers::behavior(invocation))
         .or_else(|| packages::behavior(invocation.name, invocation.args))
 }
 

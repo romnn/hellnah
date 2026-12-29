@@ -14,18 +14,19 @@ use std::str::Chars;
 
 use super::files::{HELP, VERSION, informational};
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{BSD_TOOLS, Behavior, Output, fallback, fallback_tree};
+use super::{Behavior, Invocation, Output, fallback, fallback_tree};
 use crate::execution::{Arg, Content, EffectKind, Recursion, Stream};
 
 /// Returns the behavior of a reading program, or `None` when the name is not one.
-pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
-    let behavior = match name {
+pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
+    let args = invocation.args;
+    let behavior = match invocation.name {
         "nl" => reads(args, NL),
         "cmp" => reads(args, CMP),
         "comm" => reads(args, COMM),
         "column" => reads(args, COLUMN),
         "od" => reads(args, OD),
-        "stat" => reads(args, STAT),
+        "stat" => reads(args, if invocation.is_bsds() { BSD_STAT } else { STAT }),
         "readlink" => reads(args, READLINK),
         "df" => reads(args, DF),
         "file" => reads(args, FILE),
@@ -204,26 +205,22 @@ const CMP: &[Opt] = &[
     HELP,
 ];
 
-/// `-f` and `-t` take a format where the platform's `stat` may be BSD's, and nothing in GNU's.
 const STAT: &[Opt] = &[
-    short(
-        'f',
-        if BSD_TOOLS {
-            Takes::Value
-        } else {
-            Takes::Nothing
-        },
-    ),
-    short(
-        't',
-        if BSD_TOOLS {
-            Takes::Value
-        } else {
-            Takes::Nothing
-        },
-    ),
     both('L', "dereference", Takes::Nothing),
     both('c', "format", Takes::Value),
+    both('f', "file-system", Takes::Nothing),
+    both('t', "terse", Takes::Nothing),
+    long("printf", Takes::Value),
+    HELP,
+    VERSION,
+];
+
+/// The options of BSD's `stat`, whose `-f` and `-t` take a format, beside those it rejects.
+const BSD_STAT: &[Opt] = &[
+    both('L', "dereference", Takes::Nothing),
+    both('c', "format", Takes::Value),
+    short('f', Takes::Value),
+    short('t', Takes::Value),
     long("printf", Takes::Value),
     HELP,
     VERSION,

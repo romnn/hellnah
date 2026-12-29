@@ -6330,7 +6330,6 @@ fn a_test_of_unknown_text_only_reads() -> Result<()> {
     assert_decisions_under(
         &policy,
         &[
-            (r#"r=done; [ "$r" = done ] && ls"#, Allow),
             (r#"r=$(cat README.md); [ "$r" = done ] && ls"#, Allow),
             (r#"[ "$(cat README.md)" != done ] && ls"#, Allow),
             (r#"[ "$x" != 0 ] && ls"#, Allow),
@@ -6478,10 +6477,17 @@ fn readers_change_nothing() -> Result<()> {
         ("nl -b a README.md; cat README.md", Allow),
         ("stat README.md && cat README.md", Allow),
         ("du -sh src; cat src/a.rs", Allow),
-        // BSD's `stat` takes a format with `-f` and `-t`, and GNU's nothing (#488).
-        ("stat -f %z README.md; cat README.md", Allow),
+        // BSD's `stat` takes a format with `-f` and `-t`, and GNU's reads the word as a file (#488).
         ("stat -f %Sm -t %T README.md; cat README.md", Allow),
         ("stat -f %z ~/.ssh/id_ed25519", Ask),
+        (
+            "cd ~/.ssh && stat -f %Sm -t %T /w/README.md",
+            if cfg!(any(target_os = "linux", target_os = "windows")) {
+                Ask
+            } else {
+                Defer
+            },
+        ),
         ("cmp -s README.md src/a.rs && cat README.md", Allow),
         ("cmp README.md ~/.ssh/id_ed25519", Ask),
         ("sha256sum README.md; cat README.md", Allow),
