@@ -5130,11 +5130,14 @@ fn a_rule_reads_a_variable_set_for_the_call() -> Result<()> {
             cwd = "/w"
             path = "/usr/bin:/bin"
             exported = ["DOCKER_HOST"]
-            fixture.executables = ["/usr/bin/docker", "/usr/bin/tmux"]
+            fixture.executables = ["/usr/bin/docker", "/usr/bin/mise", "/usr/bin/tmux"]
             examples = [
               { command = "docker ps", expect = "ask" },
               { command = "unset DOCKER_HOST; docker ps", expect = "deny" },
-              # A tmux server may have started without it, where an assignment exports nothing.
+              # mise may have unset it, and a tmux server may have started without it, where an
+              # assignment exports nothing.
+              { command = "eval \"$(mise env -s bash)\"; for DOCKER_HOST in ssh://staging ssh://prod; do docker ps; done", expect = "ask" },
+              { command = "eval \"$(mise env -s bash)\"; export DOCKER_HOST=ssh://staging; docker ps", expect = "harness" },
               { command = "tmux new-session -d bash -c 'DOCKER_HOST=; docker ps'", expect = "ask" },
             ]
         "#},
@@ -5148,7 +5151,7 @@ fn a_rule_reads_a_variable_set_for_the_call() -> Result<()> {
             case.action
         );
     }
-    expect_that!(corpus.cases().len(), eq(29));
+    expect_that!(corpus.cases().len(), eq(31));
     Ok(())
 }
 

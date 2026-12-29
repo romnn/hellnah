@@ -1575,8 +1575,8 @@ impl Walker<'_, '_> {
             .find_program(&state.cwd.physical, &path, name)
     }
 
-    /// Returns the process a program running in `state` is, as far as its environment goes: it gets
-    /// what the shell exports, its directory, and the variables `assigned` for the program itself.
+    /// Returns a process with the environment a program running in `state` gets: what the shell
+    /// exports, `PWD` and `OLDPWD` among it, and the variables `assigned` for the program itself.
     pub(super) fn process(&self, state: &State, assigned: &[(String, Value)]) -> State {
         let mut process = state.child(&self.context.exported);
         // A program hands the `PWD` it received to the shells it starts.

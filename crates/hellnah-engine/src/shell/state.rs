@@ -300,9 +300,11 @@ impl State {
             ..Self::process(Cwd::unknown(), Changes::default())
         };
         for (name, value) in &self.vars {
+            // What made the others unknown may have removed an export the shell started with.
+            let inherited = !self.others_unknown && exported.contains(name);
             if self.unexported.contains(name) {
                 child.set_var(name, Value::Unset);
-            } else if self.exported.contains(name) || exported.contains(name) {
+            } else if self.exported.contains(name) || inherited {
                 child.set_var(name, value.clone());
             }
         }
