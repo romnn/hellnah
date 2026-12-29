@@ -135,14 +135,6 @@ fn tracking_refs(name: &str, config: &[(String, String)]) -> Option<Vec<String>>
     )
 }
 
-/// Returns whether git looks a word that names no ref up as an object id, full or abbreviated: all
-/// but the all-zero one, which names no object.
-pub(crate) fn is_object_id(word: &str) -> bool {
-    (4..=64).contains(&word.len())
-        && word.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && word.bytes().any(|byte| byte != b'0')
-}
-
 /// Returns whether a ref name is plain: no option, glob, escape, space or NUL.
 fn plain(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && !name.contains(['*', '?', '[', '\\', ' ', '\0'])
@@ -175,7 +167,8 @@ pub(crate) fn checkout(probe: &Probe, name: &str, deadline: Instant) -> Option<A
     let mut state = CheckoutState::read(name, &config, &refs, None);
     // git resolves a word that is an object id, full or abbreviated, on its own, and switches
     // where that is a commit; an abbreviation of several objects is no revision.
-    if !state.revision && is_object_id(name) {
+    let object_id = (4..=64).contains(&name.len()) && name.chars().all(|c| c.is_ascii_hexdigit());
+    if !state.revision && object_id {
         state.revision = match run(probe, &["rev-parse", "--verify", "--quiet", name], deadline)? {
             (0, output) => {
                 let commit = format!("{}^{{commit}}", line(&output)?);
@@ -225,7 +218,7 @@ impl PushState {
     }
 
     /// Returns the one local ref a refspec's source names, with the ref it points to when it is
-    /// symbolic, or `None` where it names none, or several, which git refuses.
+    /// symbolic, or `None` where it names none or several.
     pub(crate) fn local_ref(&self, source: &str) -> Option<(&str, Option<&str>)> {
         match self.local_refs(source).as_slice() {
             [(name, target)] => Some((name.as_str(), target.as_deref())),
@@ -234,11 +227,12 @@ impl PushState {
     }
 
     /// Returns the local refs a refspec's source names, as git's `count_refspec_match` finds
-    /// them: the source as a full name, or under `refs/`, `refs/tags/`, `refs/heads/`,
-    /// `refs/remotes/` or as `refs/remotes/NAME/HEAD`. A match outside `refs/heads/` and
-    /// `refs/tags/` that spells less than the name is weak, and counts only when there is no
-    /// other. A ref one level below `refs/`, such as `refs/stash`, is no local ref.
-    fn local_refs(&self, source: &str) -> Vec<&(String, Option<String>)> {
+    /// them, each with the ref it points to when it is symbolic: the source as a full name, or
+    /// under `refs/`, `refs/tags/`, `refs/heads/`, `refs/remotes/` or as `refs/remotes/NAME/HEAD`.
+    /// A match outside `refs/heads/` and `refs/tags/` that spells less than the name is weak, and
+    /// counts only when there is no other. A ref one level below `refs/`, such as `refs/stash`,
+    /// is no local ref.
+    pub(crate) fn local_refs(&self, source: &str) -> Vec<&(String, Option<String>)> {
         let names = [
             source.to_owned(),
             format!("refs/{source}"),
@@ -265,19 +259,16 @@ impl PushState {
         if strong.is_empty() { weak } else { strong }
     }
 
-    /// Returns whether a push's source is `HEAD` or one local branch, which a fetch or a push
-    /// that only adds and moves refs keeps: a ref it adds can only make the name ambiguous,
-    /// where git refuses the push.
-    pub(crate) fn names_branch(&self, source: &str) -> bool {
-        source == "HEAD"
-            || self
-                .local_ref(source)
-                .is_some_and(|(found, _)| found.starts_with("refs/heads/"))
-    }
-
-    /// Returns whether a push's source is an object id, which no local ref goes by.
-    pub(crate) fn names_object(&self, source: &str) -> bool {
-        is_object_id(source) && self.local_refs(source).is_empty()
+    /// Returns whether every source a push names is `HEAD` or one local branch, which a fetch
+    /// or a push that only adds and moves refs keeps: a ref it adds can only make the name
+    /// ambiguous, where git refuses the push. Any other source, such as a tag, may change.
+    pub(crate) fn names_branches(&self, names: &[String]) -> bool {
+        names.iter().all(|name| {
+            name == "HEAD"
+                || self
+                    .local_ref(name)
+                    .is_some_and(|(found, _)| found.starts_with("refs/heads/"))
+        })
     }
 }
 
@@ -788,11 +779,10 @@ mod tests {
         AbsPath::parse(text).unwrap()
     }
 
-    /// Only `HEAD`, a name that is one local branch and an object id are sources a fetch or a push
-    /// leaves alone: a tag may move, a missing name may become a ref, and one that is two may become
-    /// one.
+    /// Only `HEAD` and a name that is one local branch are sources a fetch or a push leaves
+    /// alone: a tag may move, a missing name may become a ref, and one that is two may become one.
     #[test]
-    fn a_source_is_a_branch_or_an_object() {
+    fn names_branches_alone_hold() {
         let state = PushState {
             head: Some("refs/heads/feat".to_owned()),
             config: Vec::new(),
@@ -801,32 +791,23 @@ mod tests {
                 "refs/heads/v2",
                 "refs/tags/v2",
                 "refs/tags/v1",
-                "refs/heads/cafe",
-                "refs/heads/beef",
-                "refs/tags/beef",
             ]
             .map(|name| (name.to_owned(), None))
             .to_vec(),
             id_length: 40,
         };
-        for (source, branch, object) in [
-            ("HEAD", true, false),
-            ("feat", true, false),
-            ("refs/heads/feat", true, false),
-            ("v2", false, false),
-            ("v1", false, false),
-            ("absent", false, false),
-            ("0123abcd", false, true),
-            ("0123ABCD", false, true),
-            // git reads no fewer than four digits as an id.
-            ("abc", false, false),
-            ("0000000", false, false),
-            // A ref of that name comes first.
-            ("cafe", true, false),
-            ("beef", false, false),
+        for (names, expected) in [
+            (&["HEAD"][..], true),
+            (&["feat"], true),
+            (&["refs/heads/feat", "HEAD"], true),
+            (&[], true),
+            (&["v2"], false),
+            (&["v1"], false),
+            (&["absent"], false),
+            (&["feat", "v1"], false),
         ] {
-            let named = (state.names_branch(source), state.names_object(source));
-            assert_eq!(named, (branch, object), "{source}");
+            let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+            assert_eq!(state.names_branches(&names), expected, "{names:?}");
         }
     }
 

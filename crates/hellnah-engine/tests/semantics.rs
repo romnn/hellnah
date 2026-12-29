@@ -3200,6 +3200,7 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
             true,
         ),
         ("git push origin feat; git push origin other", Defer, true),
+        ("git push origin 2d151610d:refs/heads/main", Ask, true),
         ("git push origin feat && git push", Defer, true),
         ("gh pr edit 1 --title x && git push", Defer, true),
         ("gh pr ready 1; git push", Defer, true),
@@ -3225,6 +3226,12 @@ fn a_push_keeps_its_facts_after_a_fetch_or_a_push() -> Result<()> {
         ),
         ("git push origin feat && git push origin v1", Ask, false),
         ("git fetch -q origin main && git push origin v2", Ask, false),
+        // The fetch may make a tag of a name that spells an object id.
+        (
+            "git fetch -q origin tag 2026 && git push origin 2026:refs/heads/x",
+            Ask,
+            false,
+        ),
         (
             "git fetch -q origin main && git push origin origin/feat:refs/heads/x",
             Ask,
@@ -4779,7 +4786,7 @@ fn git_push_says_what_it_updates() -> Result<()> {
         [fixture]
         executables = ["/usr/bin/git"]
         repositories = [
-          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.fork.url" = "f", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/heads/main", "refs/tags/v1", "refs/remotes/origin/HEAD -> refs/remotes/origin/main", "refs/remotes/fork/HEAD -> refs/remotes/fork/feat"] },
+          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.fork.url" = "f", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/feat" }, refs = ["refs/heads/feat", "refs/heads/main", "refs/heads/beef", "refs/tags/beef", "refs/tags/v1", "refs/remotes/origin/HEAD -> refs/remotes/origin/main", "refs/remotes/fork/HEAD -> refs/remotes/fork/feat"] },
           { worktree = "/n", head = "refs/heads/feat", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feat"] },
           { worktree = "/m", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "remote.origin.push" = "+refs/heads/feat:refs/heads/main" }, refs = ["refs/heads/feat", "refs/heads/review", "refs/tags/v1", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
           { worktree = "/u", head = "refs/heads/feat", config = { "remote.origin.url" = "o", "branch.feat.remote" = "origin", "branch.feat.merge" = "refs/heads/main", "push.default" = "upstream" }, refs = ["refs/heads/feat", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
@@ -4824,7 +4831,17 @@ fn git_push_says_what_it_updates() -> Result<()> {
         ("git push --mirror origin", Decision::AlwaysDeny),
         // A short destination is matched against the remote's refs.
         ("git push origin HEAD:feat", Decision::AskUser),
-        // The all-zero id deletes.
+        // An object id updates the ref its destination names in full, but the all-zero one deletes
+        // it, and git refuses a source that several refs go by.
+        (
+            &format!("git push origin {oid}:refs/heads/feat"),
+            Decision::Allow,
+        ),
+        ("git push origin 0123ABCD:refs/heads/feat", Decision::Allow),
+        ("git push origin 0123abcd:feat", Decision::AskUser),
+        ("git push origin 0123abcd", Decision::AskUser),
+        ("git push origin 012:refs/heads/feat", Decision::AskUser),
+        ("git push origin beef:refs/heads/feat", Decision::AskUser),
         (
             "git push origin 0000000000000000000000000000000000000000:refs/heads/old",
             Decision::AskUser,
@@ -4833,6 +4850,10 @@ fn git_push_says_what_it_updates() -> Result<()> {
         ("git push -f origin feat", Decision::AlwaysDeny),
         (
             &format!("git push --force-with-lease=feat:{oid} origin feat"),
+            Decision::AskUser,
+        ),
+        (
+            &format!("git push --force-with-lease=feat:{oid} origin {oid}:refs/heads/feat"),
             Decision::AskUser,
         ),
         (
@@ -4986,88 +5007,6 @@ fn git_push_says_what_it_updates() -> Result<()> {
             policy.decide_example(command).decision,
             eq(decision),
             "{command}"
-        );
-    }
-    Ok(())
-}
-
-/// A push of an object id updates the ref it names in full, whatever the id abbreviates, also after
-/// a fetch or a push, which leave the object as it is (#476).
-#[gtest]
-fn a_push_of_an_object_id_updates_the_ref_it_names() -> Result<()> {
-    let policy = Policy::parse(indoc! {r#"
-        [settings]
-        programs = ["/usr/bin/*"]
-
-        [fixture]
-        paths = ["/w/.git/"]
-        executables = ["/usr/bin/git"]
-        repositories = [
-          { worktree = "/w", head = "refs/heads/feat", config = { "remote.origin.url" = "o" }, refs = ["refs/heads/feat", "refs/heads/cafe", "refs/heads/beef", "refs/tags/beef", "refs/remotes/origin/HEAD -> refs/remotes/origin/main"] },
-        ]
-
-        [[rule]]
-        command = "git push"
-        when = 'git.force && !git.pinned_lease || git.deleted != [] || git.pushed.exists(r, !r.startsWith("refs/heads/") || r == git.remote_default)'
-        then = "ask"
-    "#})?;
-    let id = "2d151610d8233fddb97bb4df09c36723fdda0ed6";
-    let zero = "0".repeat(40);
-    // The outcome, and whether the rule was settled.
-    for (command, expected, settled) in [
-        (format!("git push origin {id}:refs/heads/feat"), Defer, true),
-        (
-            "git push origin 2d151610d:refs/heads/feat".to_owned(),
-            Defer,
-            true,
-        ),
-        (
-            format!("git push --force-with-lease=feat:{id} origin {id}:refs/heads/feat"),
-            Defer,
-            true,
-        ),
-        (
-            format!("git fetch -q origin main && git push origin {id}:refs/heads/feat"),
-            Defer,
-            true,
-        ),
-        (
-            format!("git push origin {id}:refs/heads/a; git push origin {id}:refs/heads/b"),
-            Defer,
-            true,
-        ),
-        (format!("git push origin {id}:refs/heads/main"), Ask, true),
-        // The all-zero id deletes.
-        (
-            format!("git push origin {zero}:refs/heads/feat"),
-            Ask,
-            false,
-        ),
-        // The remote's refs decide what a short name is, and an id alone names no ref.
-        (format!("git push origin {id}:feat"), Ask, false),
-        (format!("git push origin {id}"), Ask, false),
-        // A branch of that name is what git pushes, and it refuses a name of several refs.
-        (
-            "git push origin cafe:refs/heads/feat".to_owned(),
-            Defer,
-            true,
-        ),
-        (
-            "git push origin beef:refs/heads/feat".to_owned(),
-            Ask,
-            false,
-        ),
-    ] {
-        let verdict = policy.decide_example(&command);
-        let unsettled = verdict
-            .reasons
-            .iter()
-            .any(|reason| reason.text.starts_with("could not rule out: "));
-        expect_that!(
-            (outcome(&verdict), !unsettled),
-            eq((expected, settled)),
-            "for {command:?}: {:?}",
-            verdict.reasons
         );
     }
     Ok(())

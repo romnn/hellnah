@@ -21,7 +21,7 @@ use std::rc::Rc;
 use crate::execution::Probe;
 use crate::fs::Filter;
 use crate::path::AbsPath;
-use crate::repo::{CheckoutState, PushState, Repo, is_object_id};
+use crate::repo::{CheckoutState, PushState, Repo};
 use std::sync::{Arc, LazyLock};
 
 use super::published::{self, Cleanup, Published};
@@ -3925,16 +3925,25 @@ enum Source {
 /// Returns what a refspec's source resolves to, or `None` when the repository does not settle
 /// it, as for the all-zero id, which deletes.
 fn source_ref(state: &PushState, source: &str) -> Option<Source> {
-    match state.local_ref(source) {
-        Some((name, None)) => Some(Source::Ref(name.to_owned())),
-        None if source == "HEAD" => Some(state.head.clone().map_or(Source::Object, Source::Ref)),
+    match state.local_refs(source).as_slice() {
+        [(name, None)] => Some(Source::Ref(name.clone())),
+        // A symbolic ref, or several refs, which git refuses.
+        [_, ..] => None,
+        [] if source == "HEAD" => Some(state.head.clone().map_or(Source::Object, Source::Ref)),
         // A ref no local ref lookup finds, as `refs/stash`, names its commit.
-        None if state.refs.iter().any(|(name, _)| name == source) => Some(Source::Object),
+        [] if state.refs.iter().any(|(name, _)| name == source) => Some(Source::Object),
         // git refuses the push where it has no such object.
-        None if state.names_object(source) => Some(Source::Object),
-        // A symbolic ref, or a source that names no ref or several.
-        Some((_, Some(_))) | None => None,
+        [] if is_object_id(source) => Some(Source::Object),
+        [] => None,
     }
+}
+
+/// Returns whether a word spells an object id, full or abbreviated to no fewer than the four digits
+/// git reads, other than the all-zero one.
+fn is_object_id(word: &str) -> bool {
+    (4..=64).contains(&word.len())
+        && word.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && word.bytes().any(|byte| byte != b'0')
 }
 
 /// Returns whether a push forces only through leases pinned to a full object id, at the
