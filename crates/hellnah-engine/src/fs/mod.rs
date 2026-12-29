@@ -1037,34 +1037,9 @@ impl FsView<'_> {
         if changed_paths().next().is_none() {
             return true;
         }
-        let Some(origins) = self.lookups.origins(self.fs, probe) else {
+        let Some(files) = self.settings_files(probe, repository) else {
             return false;
         };
-        let home = probe.home.as_deref();
-        // git takes an empty `XDG_CONFIG_HOME` as unset.
-        let config_home = probe
-            .config_home
-            .clone()
-            .filter(|dir| !dir.is_empty())
-            .or_else(|| home.map(|home| format!("{home}/.config")));
-        let user: Vec<String> = home
-            .map(|home| format!("{home}/.gitconfig"))
-            .into_iter()
-            .chain(config_home.map(|dir| format!("{dir}/git/config")))
-            .collect();
-        // git opens each file through its symlinks, a relative one from the top of the worktree.
-        let mut files = Vec::new();
-        for origin in user.iter().chain(origins.iter()) {
-            let spelled = match repository {
-                _ if origin.starts_with('/') => origin.clone(),
-                Some(repository) => format!("{}/{origin}", repository.worktree),
-                None => return false,
-            };
-            let Some(file) = self.resolve(&spelled, true) else {
-                return false;
-            };
-            files.push(file);
-        }
         // git looks for a `.git` from the directory it runs in, as the kernel resolves it, and a
         // change inside one there may make it a repository.
         let mut trees = Vec::new();
@@ -1087,6 +1062,53 @@ impl FsView<'_> {
                 .any(|tree| changed.is_at_or_below(tree) || tree.is_at_or_below(changed))
                 || files.iter().any(|file| file.is_at_or_below(changed))
         })
+    }
+
+    /// Returns every file git reads settings from at a probe's directory, or may read them from
+    /// once it is there, and each symlink git opens one through, or `None` where one has no known
+    /// place.
+    fn settings_files(&self, probe: &Probe, repository: Option<&Repo>) -> Option<Vec<AbsPath>> {
+        let origins = self.lookups.origins(self.fs, probe)?;
+        let home = probe.home.as_deref();
+        // git takes an empty `XDG_CONFIG_HOME` as unset.
+        let config_home = probe
+            .config_home
+            .clone()
+            .filter(|dir| !dir.is_empty())
+            .or_else(|| home.map(|home| format!("{home}/.config")));
+        let user: Vec<String> = home
+            .map(|home| format!("{home}/.gitconfig"))
+            .into_iter()
+            .chain(config_home.map(|dir| format!("{dir}/git/config")))
+            .collect();
+        let mut files = Vec::new();
+        for origin in user.iter().chain(origins.iter()) {
+            // git reads a relative one from the top of the worktree.
+            let spelled = if origin.starts_with('/') {
+                origin.clone()
+            } else {
+                format!("{}/{origin}", repository?.worktree)
+            };
+            let file = self.resolve_through(&spelled, true, &mut files)?;
+            files.push(file);
+        }
+        Some(files)
+    }
+
+    /// Returns whether git may read settings from a file of the work tree a git run acts on, which
+    /// any change to the work tree may then change; outside a repository, it may.
+    pub(crate) fn worktree_holds_settings(&self, probe: &Probe) -> bool {
+        let Some(repository) = self.lookups.repository(self.fs, probe) else {
+            return true;
+        };
+        self.settings_files(probe, Some(&repository))
+            .is_none_or(|files| {
+                files.iter().any(|file| {
+                    file.is_at_or_below(&repository.worktree)
+                        && !file.is_at_or_below(&repository.git_dir)
+                        && !file.is_at_or_below(&repository.common_dir)
+                })
+            })
     }
 
     /// Returns what `git checkout NAME` from a git run's directory finds, under the same
@@ -1238,6 +1260,16 @@ impl FsView<'_> {
     /// A path through `/proc/self`, `/proc/thread-self` or into `/dev/fd` is the name as
     /// written from there on: what lies there is the opening process's own, the command's.
     pub(crate) fn resolve(&self, text: &str, follow_final: bool) -> Option<AbsPath> {
+        self.resolve_through(text, follow_final, &mut Vec::new())
+    }
+
+    /// Resolves a path as [`Self::resolve`] does, and adds each symlink it follows to `links`.
+    fn resolve_through(
+        &self,
+        text: &str,
+        follow_final: bool,
+        links: &mut Vec<AbsPath>,
+    ) -> Option<AbsPath> {
         let follow_final = follow_final || text.ends_with('/');
         let mut pending: Vec<String> = text
             .split('/')
@@ -1272,6 +1304,7 @@ impl FsView<'_> {
                     if hops > MAX_SYMLINK_HOPS {
                         return None;
                     }
+                    links.push(next);
                     if target.starts_with('/') {
                         current = AbsPath::root();
                     }

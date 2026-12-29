@@ -2326,6 +2326,80 @@ fn a_checkout_of_a_ref_keeps_changes() -> Result<()> {
     Ok(())
 }
 
+/// A git call that changes the index, objects or files of the work tree leaves the repository known,
+/// while a patch may change a settings file that lies there (#486).
+#[gtest]
+fn git_calls_on_files_keep_the_repository() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git"]
+        paths = ["/w/a", "/w/fix.patch", "/inc/a", "/inc/shared.inc", "/inc/fix.patch", "/link/fix.patch", "/shared/team.inc"]
+        links = { "/etc/inc" = "/link/config", "/link/config" = "/shared" }
+        repositories = [
+          { worktree = "/w", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main"] },
+          { worktree = "/inc", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git", "include.path" = "../shared.inc" }, refs = ["refs/heads/main"] },
+          { worktree = "/link", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git", "include.path" = "/etc/inc/team.inc" }, refs = ["refs/heads/main"] },
+        ]
+
+        [[rule]]
+        command = "git checkout"
+        when = 'git.discards_changes || git.repo != "owner/tool"'
+        then = "ask"
+
+        [[rule]]
+        command = "git push"
+        when = "git.force"
+        then = "deny"
+    "#})?;
+    for (first, expected) in [
+        ("git apply fix.patch", Defer),
+        ("git apply --check fix.patch", Defer),
+        ("git am fix.patch", Defer),
+        ("git format-patch -1 -o out", Defer),
+        ("git archive HEAD > a.tar", Defer),
+        ("git hash-object a", Defer),
+        ("git mv a b", Defer),
+        ("git rm -q a", Defer),
+        ("git read-tree HEAD", Defer),
+        ("git update-index --refresh", Defer),
+        ("git write-tree", Defer),
+        ("git commit-tree -m x HEAD^{tree}", Defer),
+        ("git merge-tree --write-tree main feat", Defer),
+        ("git apply --unsafe-paths fix.patch", Ask),
+        (r#"git apply "$patch""#, Ask),
+        ("git archive --remote=origin --exec=./x HEAD", Ask),
+        ("git gc", Ask),
+        ("cd /inc && git hash-object a", Defer),
+        ("cd /inc && git apply fix.patch", Ask),
+        ("cd /inc && git am fix.patch", Ask),
+        ("cd /link && git mv a b", Defer),
+        // A patch may lead the symlink to the settings elsewhere.
+        ("cd /link && git apply fix.patch", Ask),
+        ("cd /inc && git mv shared.inc b", Ask),
+    ] {
+        let command = format!("{first}; git checkout -b feat");
+        let verdict = policy.decide_example(&command);
+        expect_that!(
+            outcome(&verdict),
+            eq(expected),
+            "for {command:?}: {:?}",
+            verdict.reasons
+        );
+    }
+    // What only adds objects or changes the index leaves the refs a push reads, and `git am` does not.
+    assert_decisions_under(
+        &policy,
+        &[
+            ("git mv a b; git push origin main:main", Defer),
+            ("git am fix.patch; git push origin main:main", Ask),
+        ],
+    );
+    Ok(())
+}
+
 /// A git call that changes no remote, as a switch, a merge, a fetch from a named remote, a
 /// worktree removal or a branch deletion, leaves `git.repo` known for the steps after it, while
 /// one that may change remotes, or a write to a file git reads its settings from, does not.

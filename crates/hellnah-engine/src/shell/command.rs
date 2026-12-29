@@ -1296,7 +1296,9 @@ impl Walker<'_, '_> {
             Some(RepositoryChange::HeadBranch | RepositoryChange::Local) => {
                 state.changes.change_refs();
             }
-            Some(RepositoryChange::Any) => state.changes.change_repositories(),
+            Some(RepositoryChange::Any | RepositoryChange::Patch) => {
+                state.changes.change_repositories();
+            }
             Some(RepositoryChange::Head) => state.changes.commit(),
             Some(RepositoryChange::Nothing) | None => {}
         }
@@ -1357,7 +1359,10 @@ impl Walker<'_, '_> {
     /// to change no more than the model says: nothing when it only reads, and for a commit
     /// only where `HEAD` leads when the branch it names is there or it is detached; on an unborn
     /// `HEAD` a commit may make the branch, which every worktree of the repository sees, and
-    /// changes no config. Any other call may change anything.
+    /// changes no config.
+    /// A patch makes a local change, unless git reads settings from the work tree, which it may
+    /// hold.
+    /// Any other call may change anything.
     fn changes_repositories(
         &self,
         state: &State,
@@ -1372,6 +1377,11 @@ impl Walker<'_, '_> {
         }
         if read_only == Truth::Yes || change == RepositoryChange::Nothing {
             return None;
+        }
+        if change == RepositoryChange::Patch
+            && probe.is_some_and(|probe| !self.view(state).worktree_holds_settings(probe))
+        {
+            return Some(RepositoryChange::Local);
         }
         let keeps_refs = change == RepositoryChange::HeadBranch
             && probe

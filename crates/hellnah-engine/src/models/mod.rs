@@ -683,6 +683,9 @@ pub(crate) enum RepositoryChange {
     /// Refs it adds or moves, and never `HEAD`, the config or a remote's `HEAD`, as a fetch of
     /// named refs, or a push that names its refspecs and sets no upstream, changes them.
     Tracking,
+    /// What a local change does, and any file of its work tree, as `git am` changes those a patch
+    /// holds, the settings git reads from there among them.
+    Patch,
     /// Its refs, `HEAD`, worktrees, index, work tree, branch settings and identity, and none of
     /// its remotes, as a switch, a merge, a fetch into a local branch or a
     /// `git config user.name` changes them.
