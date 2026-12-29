@@ -5860,6 +5860,68 @@ fn a_merge_base_is_one_id_or_nothing() -> Result<()> {
     Ok(())
 }
 
+/// A declaration and a `for` loop keep what is known of a value as an assignment does (#481).
+#[gtest]
+fn a_declared_value_keeps_what_is_known_of_it() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/git", "/usr/bin/cat"]
+        repositories = [{ worktree = "/w", head = "refs/heads/feat", refs = ["refs/heads/feat"] }]
+
+        [[rule]]
+        command = "git rebase"
+        when = 'flag("--abort")'
+        then = "ask"
+    "#})?;
+    assert_decisions_under(
+        &policy,
+        &[
+            (
+                r#"f() { local h=$(git rev-parse HEAD); git rebase --onto main "$h"; }; f"#,
+                Defer,
+            ),
+            // An exported variable alone keeps the call from being analyzed in full.
+            (
+                r#"export h=$(git rev-parse HEAD); git rebase --onto main "$h""#,
+                Unknown,
+            ),
+            (
+                r#"export h="$(git merge-base main HEAD)"; git rebase --onto main "$h""#,
+                Unknown,
+            ),
+            (
+                r#"for h in $(git rev-parse HEAD); do git rebase --onto main "$h"; done"#,
+                Defer,
+            ),
+            // Text nothing is known of, before, in or after the value.
+            (
+                r#"export h=$(cat base.txt); git rebase --onto main "$h""#,
+                Ask,
+            ),
+            (
+                r#"for h in $(cat bases.txt); do git rebase --onto main "$h"; done"#,
+                Ask,
+            ),
+            (
+                r#"export h=$x$(git rev-parse HEAD); git rebase --onto main "$h""#,
+                Ask,
+            ),
+            (
+                r#"export h+=$(git rev-parse HEAD); git rebase --onto main "$h""#,
+                Ask,
+            ),
+            (
+                r#"export h=--$(git rev-parse HEAD); git rebase --onto main "$h""#,
+                Ask,
+            ),
+        ],
+    );
+    Ok(())
+}
+
 /// `ls -d` prints the one path it gets, where it exists, so a directory an agent looks up that way
 /// meets the rules on the paths below it.
 #[gtest]

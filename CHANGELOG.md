@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`local`, `export` and `for` keep what is known of a value (#481).** `export h=$(git rev-parse HEAD); git rebase --onto main "$h"` no longer meets a rule on `git rebase` with `flag("--abort")`.
 - **Exporting a variable git does not read keeps the repository facts (#485).** `export X=1; git checkout -b feat` no longer meets a rule on `git.repo` as unknown.
 - **The reason names the variables that keep a call from being analyzed (#489).** After `export X=1; ls` it reads "the command changes `X`, which can change what a program runs".
 - **A checkout's repository stays known after `git apply`, `am`, `format-patch`, `mv`, `rm` and other git calls on files (#486).** `git apply fix.patch; git checkout -b feat` no longer meets a rule on `git.repo` as unknown.

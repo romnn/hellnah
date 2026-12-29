@@ -693,17 +693,9 @@ impl Walker<'_, '_> {
             .iter()
             .any(|chunk| matches!(chunk, Chunk::Unknown { .. } | Chunk::Holds { .. }))
         {
-            // What a value holds the word holds only where nothing else is in it, as the empty text
-            // a quote starts with is not.
-            let mut filled = chunks
-                .iter()
-                .filter(|chunk| !matches!(chunk, Chunk::Text { text, .. } if text.is_empty()));
-            let content = match (filled.next(), filled.next()) {
-                (Some(Chunk::Holds { content, .. }), None) => Some(*content),
-                _ => None,
-            };
+            let (prefix, content) = known_start(chunks, splits);
             let mut alternatives = vec![vec![Arg::Unknown {
-                prefix: known_prefix(chunks, splits),
+                prefix,
                 one_word: mode.is_one_word() || stays_one_word(chunks, mode, splits, default_ifs),
                 content,
             }]];
@@ -1002,28 +994,36 @@ fn may_vanish(chunks: &[Chunk]) -> bool {
     })
 }
 
-/// Returns the known text before the first unknown chunk, if it cannot split or glob.
-fn known_prefix(chunks: &[Chunk], splits: bool) -> String {
+/// Returns the text a word surely starts with, and what the text after it holds, where that is
+/// known: the start is empty where the word may glob or split, or starts with an unknown value.
+fn known_start(chunks: &[Chunk], splits: bool) -> (String, Option<Content>) {
     let mut prefix = String::new();
-    for chunk in chunks {
+    let mut rest = chunks.iter();
+    while let Some(chunk) = rest.next() {
         match chunk {
             Chunk::Text { text, quoted } => {
                 if !quoted && text.contains(['*', '?', '[']) {
-                    return String::new();
+                    return (String::new(), None);
                 }
                 prefix.push_str(text);
             }
             Chunk::Expanded(value) => {
                 if (splits && value.contains([' ', '\t', '\n'])) || value.contains(['*', '?', '['])
                 {
-                    return String::new();
+                    return (String::new(), None);
                 }
                 prefix.push_str(value);
             }
-            Chunk::Holds { .. } | Chunk::Unknown { .. } => break,
+            Chunk::Holds { content, .. } => {
+                // The empty text a quote ends with is no part of the word.
+                let ends =
+                    rest.all(|chunk| matches!(chunk, Chunk::Text { text, .. } if text.is_empty()));
+                return (prefix, ends.then_some(*content));
+            }
+            Chunk::Unknown { .. } => break,
         }
     }
-    prefix
+    (prefix, None)
 }
 
 /// Returns the words brace expansion makes, or `None` beyond [`MAX_ALTERNATIVES`].

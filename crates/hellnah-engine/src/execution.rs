@@ -21,8 +21,8 @@ pub(crate) enum Arg {
     /// double-quoted `"$x"` always is.
     ///
     /// When `prefix` is not empty, the first of them exists and starts with it, which is
-    /// enough to recognize `--force-with-lease=$ref` as that flag. `content` is what the whole
-    /// text holds, where that is known.
+    /// enough to recognize `--force-with-lease=$ref` as that flag.
+    /// `content` is what the text after `prefix` holds, where that is known.
     Unknown {
         prefix: String,
         one_word: bool,
@@ -71,10 +71,10 @@ impl Arg {
     pub(crate) const fn content(&self) -> Option<Content> {
         match self {
             Self::Unknown {
+                prefix,
                 one_word: true,
                 content,
-                ..
-            } => *content,
+            } if prefix.is_empty() => *content,
             _ => None,
         }
     }
@@ -86,12 +86,13 @@ impl Arg {
             Self::Below { root } => root.is_empty() || root.starts_with('-'),
             Self::Pipe(_) => false,
             Self::Unknown {
-                prefix,
-                one_word,
-                content,
+                prefix, one_word, ..
             } => {
-                let starts_plain = matches!(content, Some(Content::Plain | Content::IdOrNothing))
-                    || !(prefix.is_empty() || prefix.starts_with('-'));
+                let starts_plain = if prefix.is_empty() {
+                    matches!(self.content(), Some(Content::Plain | Content::IdOrNothing))
+                } else {
+                    !prefix.starts_with('-')
+                };
                 !(*one_word && starts_plain)
             }
         }

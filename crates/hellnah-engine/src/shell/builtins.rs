@@ -554,44 +554,37 @@ fn declare(state: &mut State, name: &str, args: &[Arg]) -> Result<(), &'static s
         return Err(attribute);
     }
     for arg in args {
-        match arg {
+        let (variable, value) = match arg {
             Arg::Literal(text) if text.starts_with(['-', '+']) => return Err(attribute),
-            Arg::Literal(text) => {
-                let (variable, value) = match text.split_once('=') {
-                    Some((variable, value)) => (variable, Some(value)),
-                    None => (text.as_str(), None),
-                };
-                let variable = variable.trim_end_matches('+');
-                if name != "export" {
-                    state.locals.insert(variable.to_owned());
-                }
-                match value {
-                    Some(_) if text.contains("+=") => state.set_var(variable, Value::Unknown),
-                    Some(value) => state.set_var(variable, Value::Literal(value.to_owned())),
-                    None if name == "export" => {}
-                    None => state.set_var(variable, Value::Unknown),
-                }
-                if name == "export" {
-                    state.export(variable);
-                }
-            }
-            Arg::Unknown { prefix, .. } if prefix.contains('=') => {
-                let variable = prefix
-                    .split('=')
-                    .next()
-                    .unwrap_or_default()
-                    .trim_end_matches('+');
-                if name != "export" {
-                    state.locals.insert(variable.to_owned());
-                }
-                state.set_var(variable, Value::Unknown);
-                if name == "export" {
-                    state.export(variable);
-                }
+            Arg::Literal(text) => match text.split_once('=') {
+                Some((variable, value)) => (variable, Some(Value::Literal(value.to_owned()))),
+                None => (text.as_str(), None),
+            },
+            Arg::Unknown {
+                prefix,
+                one_word,
+                content,
+            } if let Some((variable, start)) = prefix.split_once('=') => {
+                let known = content.filter(|_| *one_word && start.is_empty());
+                (variable, Some(known.map_or(Value::Unknown, Value::Holds)))
             }
             Arg::Unknown { .. } | Arg::Below { .. } | Arg::Pipe(_) => {
                 return Err("a declaration of variables whose names are unknown");
             }
+        };
+        let (variable, value) = match variable.strip_suffix('+') {
+            // What it adds to may be anything.
+            Some(variable) => (variable, Some(Value::Unknown)),
+            None => (variable, value),
+        };
+        if name == "export" {
+            if let Some(value) = value {
+                state.set_var(variable, value);
+            }
+            state.export(variable);
+        } else {
+            state.locals.insert(variable.to_owned());
+            state.set_var(variable, value.unwrap_or(Value::Unknown));
         }
     }
     Ok(())
