@@ -88,12 +88,15 @@ fn sed(args: &[Arg], bsd: bool) -> Behavior {
     behavior
 }
 
-/// BSD's own `sed`, which rejects a long option where an option stands, and then does what it
-/// does without a word: nothing.
+/// BSD's own `sed`, which rejects a long option where an option stands, and then does nothing, with
+/// no word an option or an operand.
 fn bsd_sed(args: &[Arg]) -> Behavior {
     let parsed = bsd_parse(args);
     let parsed = if parsed.rejected() {
-        Some(Parsed::default())
+        Some(Parsed {
+            words: args.len(),
+            ..Parsed::default()
+        })
     } else {
         (!parsed.uncertain()).then_some(parsed)
     };
@@ -556,7 +559,11 @@ mod tests {
                 panic!("{args:?}");
             };
             assert_eq!(readings.len(), 1, "{args:?}");
-            assert!(readings.iter().all(|parsed| parsed.items.is_empty()));
+            assert!(
+                readings
+                    .iter()
+                    .all(|parsed| parsed.items.is_empty() && parsed.words == args.len())
+            );
         }
     }
 
