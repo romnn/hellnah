@@ -43,3 +43,4 @@
 | [39](0039-a-committed-file-is-one-git-shows-unchanged.md) | A committed file is one git shows unchanged |
 | [40](0040-a-rule-holds-for-a-search-by-one-path-it-reads.md) | A rule holds for a search by one path it reads |
 | [41](0041-a-push-of-an-object-id-updates-the-ref-it-names.md) | A push of an object id updates the ref it names |
+| [42](0042-a-rule-may-read-a-variable-the-call-gets.md) | A rule may read a variable the call gets |

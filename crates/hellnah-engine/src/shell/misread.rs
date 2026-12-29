@@ -131,7 +131,7 @@ fn has_open_subscript(text: &str) -> bool {
 }
 
 /// Returns whether a text is a name a variable may have.
-pub(super) fn is_name(text: &str) -> bool {
+pub(crate) fn is_name(text: &str) -> bool {
     let mut characters = text.chars();
     characters
         .next()

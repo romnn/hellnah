@@ -17,6 +17,7 @@ use crate::policy::Evaluator;
 use crate::repo::Lookups;
 use crate::request::{Context, Dialect};
 
+pub(crate) use misread::is_name;
 use state::{Cwd, Function, State};
 pub(crate) use state::{Value, shell_reads};
 use walk::Walker;

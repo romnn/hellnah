@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::execution::{Arg, Content};
+use crate::execution::{Arg, Content, Variables};
 use crate::fs::Changes;
 use crate::path::Place;
 use crate::policy::PlainVariables;
@@ -239,6 +239,9 @@ pub(crate) struct State {
     clobbered: bool,
     /// Whether every variable `vars` does not hold is unknown, rather than the one the harness reports.
     others_unknown: bool,
+    /// Whether a launcher changed the environment this process gets in ways the walk does not
+    /// follow, so that its variables are only read as inherited.
+    pub(crate) environment_unfollowed: bool,
     /// Variables the walk exported, which every program it starts receives.
     exported: BTreeSet<String>,
     /// Variables `unset` removed, which lose the export they had until exported again.
@@ -272,6 +275,7 @@ impl State {
             parameters: Parameters::unknown(),
             clobbered: false,
             others_unknown: false,
+            environment_unfollowed: false,
             exported: BTreeSet::new(),
             unexported: BTreeSet::new(),
             made_input: false,
@@ -284,25 +288,38 @@ impl State {
         }
     }
 
-    /// Returns the state of a process this shell starts in `cwd`: it gets the variables the shell
-    /// exports, those in `exported` among them, and the filesystem changes made so far, but no
-    /// function or alias.
-    pub(crate) fn child(&self, cwd: Cwd, exported: &BTreeSet<String>) -> Self {
+    /// Returns the state of a process this shell starts, in no known directory: it gets the variables
+    /// the shell exports, those in `exported` among them, but no function or alias.
+    pub(crate) fn child(&self, exported: &BTreeSet<String>) -> Self {
         let mut child = Self {
             others_unknown: self.others_unknown,
+            environment_unfollowed: self.environment_unfollowed,
             exported: self.exported.clone(),
             unexported: self.unexported.clone(),
             made_input: self.made_input,
-            ..Self::process(cwd, self.changes.clone())
+            ..Self::process(Cwd::unknown(), Changes::default())
         };
         for (name, value) in &self.vars {
+            // What made the others unknown may have removed an export the shell started with.
+            let inherited = !self.others_unknown && exported.contains(name);
             if self.unexported.contains(name) {
                 child.set_var(name, Value::Unset);
-            } else if self.exported.contains(name) || exported.contains(name) {
+            } else if self.exported.contains(name) || inherited {
                 child.set_var(name, value.clone());
             }
         }
         child
+    }
+
+    /// Returns the environment variables of the program this process runs.
+    pub(crate) fn into_variables(self) -> Variables {
+        if self.environment_unfollowed {
+            return Variables::default();
+        }
+        Variables {
+            changed: self.vars,
+            others_reported: !self.others_unknown,
+        }
     }
 
     /// Records that whatever starts this process sets a variable of its environment, or removes

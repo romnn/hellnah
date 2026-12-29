@@ -457,6 +457,14 @@ lists every name and predicate it may use, with its type and the calls that prov
   text, as in `tmux -L"agent-$task"`, is unknown too, but `value(o) == "text"`, `!=` and
   `value(o).startsWith("text")` are settled by how it starts where every value that starts so
   gives the same answer, so `value("-L").startsWith("agent-")` holds there;
+- `env()`, the value a variable has for the call, such as `env("DOCKER_HOST")`, whether the command
+  sets it on the call, exports it before or hands it through `env`, `timeout` or `bash -c`, and `""`
+  when the call gets none. It is unknown when hellnah cannot read the value, when the variable comes
+  from your own environment and the harness does not report its value, and for whatever `sudo`,
+  `env -i`, `mise exec`, `uv run` and the like start, since they change the environment in ways
+  hellnah does not follow. For a program hellnah has no model for, list in
+  [`[options]`](#programs-hellnah-has-no-model-for) the options that overrule the variable, as
+  `docker = { "-H" = 1, "--host" = 1 }` does, so that `flag("-H", "--host")` finds them;
 - `arg()`, true when one of the call's arguments, its words that are neither options nor their
   values, after the words the rule's `command` names, matches one of the globs it names, such as
   `arg("main", "release/*")`. It takes globs in quotes or `[let]` lists. It is true only for a

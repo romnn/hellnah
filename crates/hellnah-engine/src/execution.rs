@@ -1,5 +1,6 @@
 //! What the walk hands to the policy: executions with their facts and path effects.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::fs::Filter;
@@ -7,6 +8,7 @@ use crate::models::options::{Leading, Reading};
 use crate::models::published::Fields;
 use crate::path::{AbsPath, Place};
 use crate::request::Context;
+use crate::shell::Value;
 use crate::truth::Truth;
 use strum::IntoEnumIterator;
 
@@ -240,6 +242,34 @@ pub(crate) struct Program {
     /// A variable the command line sets for it that the policy does not call plain, which keeps
     /// the call from an allow.
     pub(crate) unlisted: Option<String>,
+    pub(crate) variables: Variables,
+}
+
+/// The environment variables a program gets, as far as the walk follows them; by default it knows
+/// none.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Variables {
+    /// Those the command sets or removes.
+    pub(crate) changed: BTreeMap<String, Value>,
+    /// Whether every other one is as the harness reports it.
+    pub(crate) others_reported: bool,
+}
+
+impl Variables {
+    /// Returns the value of a variable, empty where the program gets none, or `None` where it is
+    /// unknown.
+    pub(crate) fn value(&self, name: &str, context: &Context) -> Option<String> {
+        match self.changed.get(name) {
+            Some(Value::Literal(value)) => Some(value.clone()),
+            Some(Value::Unset) => Some(String::new()),
+            Some(Value::Holds(_) | Value::Unknown) => None,
+            None if !self.others_reported => None,
+            None => match context.environment.get(name) {
+                Some(value) => Some(value.clone().unwrap_or_default()),
+                None => (!context.exported.contains(name)).then(String::new),
+            },
+        }
+    }
 }
 
 /// What actually runs when a command names a program.
