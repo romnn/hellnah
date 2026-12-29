@@ -397,7 +397,7 @@ fn mkdir(args: &[Arg]) -> Behavior {
 mod tests {
     use super::behavior;
     use crate::execution::{Arg, EffectKind, Stream};
-    use crate::models::{Invocation, literal};
+    use crate::models::{Build, Invocation, literal};
 
     fn effects(command: &[&str]) -> Vec<(EffectKind, Arg)> {
         let (name, rest) = command.split_first().unwrap();
@@ -406,6 +406,7 @@ mod tests {
         let invocation = Invocation {
             name,
             args: &args,
+            build: Build::Gnu,
             stdin: &Stream::Unknown,
             exported: &exported,
             assigned: &[],

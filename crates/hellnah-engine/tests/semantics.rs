@@ -1402,6 +1402,69 @@ fn sed_reads_both_ways() -> Result<()> {
     Ok(())
 }
 
+/// The system's own sed on macOS is BSD's, whose `-i` takes the next word for its suffix, and a
+/// sed elsewhere may be GNU's, which takes the script after it for a file (#484).
+#[gtest]
+fn the_system_sed_is_read_as_the_platforms() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*", "/opt/bin/*"]
+
+        [[rule]]
+        access = ["write", "delete"]
+        when = "outside(workspace, tmp)"
+        then = "ask"
+
+        [[rule]]
+        command = "sed"
+        then = "allow"
+    "#})?;
+    let on_bsd = if cfg!(any(target_os = "linux", target_os = "windows")) {
+        "ask"
+    } else {
+        "allow"
+    };
+    let corpus = CorpusFile::parse(
+        "sed.toml",
+        &formatdoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            workspace = "/w"
+            path = "/opt/bin:/usr/bin"
+            fixture.paths = ["/w/README.md"]
+            fixture.executables = ["/usr/bin/sed"]
+            examples = [
+              {{ command = "sed -i '' '/^a/d' README.md", expect = "{on_bsd}" }},
+              {{ command = "/usr/bin/sed -i '' '/^a/d' README.md", expect = "{on_bsd}" }},
+              {{ command = "sed -i '' -e '/^a/d' README.md", expect = "allow" }},
+              {{ command = "sed -i.bak '/^a/d' README.md", expect = "allow" }},
+            ]
+
+            [[scenario]]
+            cwd = "/w"
+            workspace = "/w"
+            path = "/opt/bin:/usr/bin"
+            fixture.paths = ["/w/README.md"]
+            fixture.executables = ["/opt/bin/sed", "/usr/bin/sed"]
+            examples = [
+              {{ command = "sed -i '' '/^a/d' README.md", expect = "ask" }},
+              {{ command = "/usr/bin/sed -i '' '/^a/d' README.md", expect = "{on_bsd}" }},
+            ]
+        "#},
+    )?;
+    for case in corpus.cases() {
+        expect_that!(
+            case.decide(&policy, &case.action).decision,
+            eq(case.expect),
+            "line {}: {:?}",
+            case.line,
+            case.action
+        );
+    }
+    expect_that!(corpus.cases().len(), eq(6));
+    Ok(())
+}
+
 /// A recursive effect reaches what is inside the directory.
 #[gtest]
 fn recursive_effects_reach_inside() -> Result<()> {
@@ -3959,11 +4022,7 @@ fn an_edit_in_place_leaves_a_file() -> Result<()> {
         ("sed -i s/a/b/ notes.txt", Decision::Allow),
         ("sed -i s/a/b/ notes.txt; cat notes.txt", Decision::Allow),
         (
-            "sed -i.bak s/a/b/ notes.txt; cat notes.txt",
-            Decision::Allow,
-        ),
-        (
-            "sort notes.txt > new.txt; sed -i s/a/b/ new.txt; cat new.txt",
+            "sort notes.txt > new.txt; sed -i.bak s/a/b/ new.txt; cat new.txt",
             Decision::Allow,
         ),
         (
@@ -3972,11 +4031,11 @@ fn an_edit_in_place_leaves_a_file() -> Result<()> {
         ),
         ("sort notes.txt -o new.txt; cat new.txt", Decision::Allow),
         // The file is still where its directory leads, and `sort` writes through a symlink.
-        ("sed -i s/a/b/ view/a; cat view/a", Decision::AskUser),
+        ("sed -i.bak s/a/b/ view/a; cat view/a", Decision::AskUser),
         ("sort -o secret notes.txt; cat secret", Decision::AskUser),
         // What a symlink was, or may be, is not followed, and a backup may be the symlink.
         (
-            "sed -i s/a/b/ current; cat current",
+            "sed -i.bak s/a/b/ current; cat current",
             Decision::LetHarnessDecide,
         ),
         (
@@ -3984,17 +4043,17 @@ fn an_edit_in_place_leaves_a_file() -> Result<()> {
             Decision::LetHarnessDecide,
         ),
         (
-            "ln -sf other.txt notes.txt; sed -i s/a/b/ notes.txt; cat notes.txt",
+            "ln -sf other.txt notes.txt; sed -i.bak s/a/b/ notes.txt; cat notes.txt",
             Decision::LetHarnessDecide,
         ),
         (
-            "cp -P current notes.txt; sed -i s/a/b/ notes.txt; cat notes.txt",
+            "cp -P current notes.txt; sed -i.bak s/a/b/ notes.txt; cat notes.txt",
             Decision::LetHarnessDecide,
         ),
         // The file is still one the command changed, which `programs` does not vouch for.
         ("./tool.sh", Decision::Allow),
         (
-            "sed -i s/a/b/ tool.sh; ./tool.sh",
+            "sed -i.bak s/a/b/ tool.sh; ./tool.sh",
             Decision::LetHarnessDecide,
         ),
     ] {
@@ -11061,7 +11120,7 @@ fn read_only_allows_only_readers() -> Result<()> {
         ("gh api repos/o/r/pulls", Allow),
         ("kubectl get pods", Allow),
         // A reader with an option that writes or runs code.
-        ("sed -i s/a/b/ a", Defer),
+        ("sed -i.bak s/a/b/ a", Defer),
         ("sort -o f a", Defer),
         ("rg --pre ./p x", Unknown),
         // rg 16 searches when a search mode comes after `--files`.

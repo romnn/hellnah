@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **On macOS, the system's own `sed` is read as BSD's alone (#484).** `sed -i '' '/^a/d' README.md` edits `README.md`, and its script is no longer taken for a file outside the workspace.
 - **A rule applies to what `sudo NAME=value` runs (#482).** `sudo GIT_PAGER=cat git restore README.md` meets a deny on `git restore`, as it does without the variable.
 - **A rule can read a variable set for the call with `env()` (#478).** `env("DOCKER_HOST") == "unix:///run/user/1000/docker.sock"` holds for `docker rm web` after an `export` of that value, or with it set on the call.
 - **What a push of a commit id to a full ref name updates is known (#476).** `git push origin 2d151610d:refs/heads/feat` has its `git.pushed`, `git.deleted` and `git.force`, with a pinned lease too.
