@@ -273,6 +273,21 @@ fn conditions_outside_the_subset_do_not_load() {
             "an `access` rule is about a path",
         ),
         (
+            r#"env("CI") == "1""#,
+            &Subject::Access(vec![EffectKind::Read]),
+            "an `access` rule is about a path",
+        ),
+        (
+            r#"env("CI", "HOME") == "1""#,
+            &push,
+            "`env()` takes one argument",
+        ),
+        (
+            r#"env("CI=1") == "1""#,
+            &push,
+            "`env()` takes the name of one variable in quotes",
+        ),
+        (
             "args.exists(git, git.force)",
             &push,
             "`git` is a name a condition reads; give the variable another",

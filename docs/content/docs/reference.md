@@ -21,6 +21,7 @@ the same list, and `hellnah reference git` only the names every call has and git
 | `read_only` | a boolean | a "*" rule, and a rule on a program hellnah has a model for |
 | `flag(option, …)` | a boolean | a command rule |
 | `value(option)` | a string | a command rule |
+| `env(variable)` | a string | a command rule |
 | `arg(glob, …)` | a boolean | a command rule |
 | `inside(location, …)` | a boolean | an access rule |
 | `outside(location, …)` | a boolean | an access rule |

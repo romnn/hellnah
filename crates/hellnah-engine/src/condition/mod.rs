@@ -895,6 +895,14 @@ fn answer(
                 OptionValue::Starts(_) => None,
             }
         }
+        (Predicate::Env, View::Run { run, origin, .. }) => {
+            let [Argument::Text(name)] = arguments else {
+                return None;
+            };
+            let variables = &run.program.as_ref()?.variables;
+            let value = variables.value(name, &origin.request.context)?;
+            Some(Value::String(Arc::new(value)))
+        }
         (
             predicate @ (Predicate::Inside | Predicate::Outside),
             View::Access {
@@ -921,7 +929,10 @@ fn answer(
                 })
                 .fold(Truth::No, Truth::or),
         ),
-        (Predicate::Flag | Predicate::Value | Predicate::Arg, View::Access { .. })
+        (
+            Predicate::Flag | Predicate::Value | Predicate::Arg | Predicate::Env,
+            View::Access { .. },
+        )
         | (Predicate::Inside | Predicate::Outside | Predicate::By, View::Run { .. })
         | (_, View::Call { .. }) => None,
     }

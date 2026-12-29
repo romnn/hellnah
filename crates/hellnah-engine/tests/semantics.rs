@@ -5045,6 +5045,92 @@ fn a_push_has_one_force() -> Result<()> {
     Ok(())
 }
 
+/// `env()` is the value a variable has for the call, whatever set it, and unknown where hellnah
+/// cannot read it or a launcher may have changed it, so that a rule tells one docker daemon from
+/// another (#478).
+#[gtest]
+fn a_rule_reads_a_variable_set_for_the_call() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [options]
+        docker = { "-H" = 1, "--host" = 1, "-c" = 1, "--context" = 1 }
+
+        [[rule]]
+        command = ["docker rm", "docker stop"]
+        when = '!(env("DOCKER_HOST") == "unix:///run/user/1000/docker.sock" && !flag("-H", "--host", "--context", "-c"))'
+        then = "ask"
+
+        [[rule]]
+        command = "docker ps"
+        when = 'env("DOCKER_HOST") == ""'
+        then = "deny"
+    "#})?;
+    let corpus = CorpusFile::parse(
+        "docker-host.toml",
+        indoc! {r#"
+            [[scenario]]
+            cwd = "/w"
+            home = "/h"
+            path = "/usr/bin:/bin"
+            fixture.executables = ["/usr/bin/docker", "/usr/bin/env", "/usr/bin/sudo", "/usr/bin/timeout", "/usr/bin/xargs", "/usr/bin/mise"]
+            examples = [
+              { command = "docker rm -f web", expect = "ask" },
+              { command = "DOCKER_HOST=unix:///run/user/1000/docker.sock docker rm -f web", expect = "harness" },
+              { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; docker rm -f web", expect = "harness" },
+              { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; docker -H ssh://host rm -f web", expect = "ask" },
+              { command = "export DOCKER_HOST=\"$daemon\"; docker rm -f web", expect = "ask" },
+              # Only a program the variable reaches has it, and the last value set wins.
+              { command = "DOCKER_HOST=unix:///run/user/1000/docker.sock; docker rm -f web", expect = "ask" },
+              { command = "DOCKER_HOST=unix:///run/user/1000/docker.sock docker ps; docker rm -f web", expect = "ask" },
+              { command = "(export DOCKER_HOST=unix:///run/user/1000/docker.sock); docker rm -f web", expect = "ask" },
+              { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; DOCKER_HOST=ssh://host docker rm -f web", expect = "ask" },
+              { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; unset DOCKER_HOST; docker rm -f web", expect = "ask" },
+              # A program that starts another passes its variables on.
+              { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; timeout 9 docker rm -f web", expect = "harness" },
+              { command = "DOCKER_HOST=unix:///run/user/1000/docker.sock timeout 9 docker rm -f web", expect = "harness" },
+              { command = "DOCKER_HOST=unix:///run/user/1000/docker.sock bash -c 'docker rm -f web'", expect = "harness" },
+              { command = "env DOCKER_HOST=unix:///run/user/1000/docker.sock docker rm -f web", expect = "harness" },
+              { command = "f() { docker rm -f web; }; DOCKER_HOST=unix:///run/user/1000/docker.sock f", expect = "harness" },
+              { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; env -u DOCKER_HOST docker rm -f web", expect = "ask" },
+              # sudo, `env -i` and mise change it in ways the walk does not follow, but for what
+              # `env` sets.
+              { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; sudo docker rm -f web", expect = "ask" },
+              { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; sudo bash -c 'docker rm -f web'", expect = "ask" },
+              { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; env -i docker rm -f web", expect = "ask" },
+              { command = "export DOCKER_HOST=unix:///run/user/1000/docker.sock; mise exec -- docker rm -f web", expect = "ask" },
+              { command = "env -i DOCKER_HOST=unix:///run/user/1000/docker.sock docker rm -f web", expect = "harness" },
+              { command = "docker ps", expect = "deny" },
+            ]
+
+            # The harness names the variables the shell starts with, but not every value.
+            [[scenario]]
+            cwd = "/w"
+            path = "/usr/bin:/bin"
+            exported = ["DOCKER_HOST"]
+            fixture.executables = ["/usr/bin/docker", "/usr/bin/tmux"]
+            examples = [
+              { command = "docker ps", expect = "ask" },
+              { command = "unset DOCKER_HOST; docker ps", expect = "deny" },
+              # A tmux server may have started without it, where an assignment exports nothing.
+              { command = "tmux new-session -d bash -c 'DOCKER_HOST=; docker ps'", expect = "ask" },
+            ]
+        "#},
+    )?;
+    for case in corpus.cases() {
+        expect_that!(
+            case.decide(&policy, &case.action).decision,
+            eq(case.expect),
+            "line {}: {:?}",
+            case.line,
+            case.action
+        );
+    }
+    expect_that!(corpus.cases().len(), eq(25));
+    Ok(())
+}
+
 /// `git.repo` is the github.com repository of the checkout a git call acts on: the one its
 /// remotes name, following a remote that is a local repository, and the one a clone in the same
 /// command takes from its source for the fresh checkout it makes.

@@ -294,7 +294,7 @@ impl<'a> Walk<'a> {
                 (crate::policy::check_pattern, "is a location")
             }
             // `by()` reads its lists' commands where it compiles them.
-            Predicate::Value | Predicate::By => return Ok(()),
+            Predicate::Value | Predicate::Env | Predicate::By => return Ok(()),
         };
         for entry in self.lets.get(name).into_iter().flatten() {
             check(entry)
@@ -314,11 +314,7 @@ impl<'a> Walk<'a> {
             id: node.id,
             kind: Kind::Predicate(predicate, written),
         });
-        Ok(if predicate == Predicate::Value {
-            Type::String
-        } else {
-            Type::Bool
-        })
+        Ok(predicate.gives())
     }
 
     /// Checks `value(o) == "text"` or `!=`, `value` on either side, and
@@ -375,8 +371,9 @@ impl<'a> Walk<'a> {
         }
         let mut written = Vec::new();
         for argument in arguments {
-            if predicate == Predicate::Value && arguments.len() > 1 {
-                return Err(reject(node, r#"`value()` takes one option, such as "-L""#));
+            if predicate.gives() == Type::String && arguments.len() > 1 {
+                let name = predicate.name();
+                return Err(reject(node, format!("`{name}()` takes one argument")));
             }
             if let Expr::Ident(name) = &argument.expr
                 && self.locals.iter().any(|local| local == name)
@@ -418,8 +415,13 @@ impl<'a> Walk<'a> {
                     check_spelling(text).map_err(|problem| reject(argument, problem))?;
                     written.push(Argument::Text(text.to_string()));
                 }
+                Expr::Literal(LiteralValue::String(text))
+                    if predicate == Predicate::Env && crate::shell::is_name(text) =>
+                {
+                    written.push(Argument::Text(text.to_string()));
+                }
                 Expr::Ident(name)
-                    if self.lets.contains_key(name) && predicate != Predicate::Value =>
+                    if self.lets.contains_key(name) && predicate.gives() == Type::Bool =>
                 {
                     self.check_list(argument, predicate, name)?;
                     // The policy resolves a list `inside` and `outside` read once per call, as
@@ -442,6 +444,7 @@ impl<'a> Walk<'a> {
                     let takes = match predicate {
                         Predicate::Flag => "options in quotes or `[let]` lists",
                         Predicate::Value => "one option in quotes, without a value",
+                        Predicate::Env => "the name of one variable in quotes",
                         Predicate::Arg => "globs in quotes or `[let]` lists",
                         Predicate::By => "commands in quotes or `[let]` lists",
                         Predicate::Inside | Predicate::Outside => {

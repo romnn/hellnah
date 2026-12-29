@@ -9,7 +9,7 @@ use super::walk::{MAX_DEPTH, Ran, Walker, merge_streams};
 use super::words::Mode;
 use crate::execution::{
     Arg, Content, Effect, EffectKind, Execution, GhEnvironment, Identity, Operation, Probe,
-    Program, Recursion, Run, Stream, Subcommand, Target,
+    Program, Recursion, Run, Stream, Subcommand, Target, Variables,
 };
 use crate::fs::{Checkout, Entry, FsView};
 use crate::models::git::{checkout_repository, github_url, switches};
@@ -1030,6 +1030,7 @@ impl Walker<'_, '_> {
             leading: behavior.leading,
             identity,
             unlisted: self.unlisted_variable(assigned),
+            variables: state.variables(&self.context.exported, assigned),
         };
         // Only the program a model describes looks its repository up as the model says.
         let repository = behavior.repository.as_ref().filter(|_| vouched);
@@ -1594,7 +1595,8 @@ impl Walker<'_, '_> {
             process.receives(name, value.clone());
         }
         match spawn.environment {
-            Environment::Inherited | Environment::Configured => {}
+            Environment::Inherited => {}
+            Environment::Configured => process.environment_configured = true,
             Environment::Unknown => process.starts_unknown(),
         }
         for name in &spawn.unset {
@@ -1805,6 +1807,7 @@ impl Walker<'_, '_> {
                 leading: Leading::default(),
                 identity: Identity::Builtin,
                 unlisted: None,
+                variables: Variables::default(),
             }),
             facts,
             lists: Vec::new(),

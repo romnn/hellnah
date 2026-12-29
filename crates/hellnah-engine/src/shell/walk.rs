@@ -13,7 +13,7 @@ use brush_parser::ast;
 use super::parse;
 use super::state::{Function, Outcomes, State, Value, dedup, merge_changes};
 use super::words::Mode;
-use crate::execution::{Arg, Execution, Identity, Program, Run, Stream};
+use crate::execution::{Arg, Execution, Identity, Program, Run, Stream, Variables};
 use crate::fs::{Filesystem, FsView};
 use crate::models;
 use crate::policy::{Evaluator, PlainVariables};
@@ -232,6 +232,7 @@ impl<'run, 'policy> Walker<'run, 'policy> {
                 leading: crate::models::options::Leading::default(),
                 identity: Identity::Builtin,
                 unlisted: None,
+                variables: Variables::default(),
             }),
             facts: vec![(crate::models::DYNAMIC_CODE, crate::truth::Truth::Yes)],
             lists: Vec::new(),

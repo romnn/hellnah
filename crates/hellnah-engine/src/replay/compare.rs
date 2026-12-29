@@ -149,7 +149,7 @@ mod tests {
     use super::{Verdict, judge};
     use crate::execution::{
         Arg, Effect, EffectKind, Execution, Identity, Operation, Program, Recursion, Run,
-        Subcommand, Target,
+        Subcommand, Target, Variables,
     };
     use crate::models::literal;
     use crate::models::options::{Leading, Reading};
@@ -167,6 +167,7 @@ mod tests {
                 leading: Leading::default(),
                 identity: Identity::File(Place::Exact(absolute("/usr/bin/rm"))),
                 unlisted: None,
+                variables: Variables::default(),
             }),
             tool: None,
             facts: Vec::new(),

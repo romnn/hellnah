@@ -87,6 +87,8 @@ pub(crate) enum Predicate {
     Flag,
     /// The value the execution gives an option, `""` when it gives none.
     Value,
+    /// The value the execution has for an environment variable, `""` when it has none.
+    Env,
     /// Whether one of the execution's arguments, its words that are neither options nor their
     /// values, matches one of these globs.
     Arg,
@@ -111,6 +113,7 @@ impl Predicate {
         match name {
             "flag" => Some(Self::Flag),
             "value" => Some(Self::Value),
+            "env" => Some(Self::Env),
             "arg" => Some(Self::Arg),
             "inside" => Some(Self::Inside),
             "outside" => Some(Self::Outside),
@@ -124,10 +127,20 @@ impl Predicate {
         match self {
             Self::Flag => "flag",
             Self::Value => "value",
+            Self::Env => "env",
             Self::Arg => "arg",
             Self::Inside => "inside",
             Self::Outside => "outside",
             Self::By => "by",
+        }
+    }
+
+    /// Returns the type of the predicate's answer: the value of the one thing it names, or whether
+    /// any of its arguments holds, `[let]` lists among them.
+    pub(crate) const fn gives(self) -> Type {
+        match self {
+            Self::Value | Self::Env => Type::String,
+            Self::Flag | Self::Arg | Self::Inside | Self::Outside | Self::By => Type::Bool,
         }
     }
 
@@ -140,13 +153,19 @@ impl Predicate {
     /// Returns why the subject cannot use the predicate, if it cannot.
     pub(crate) fn unavailable(self, subject: &Subject) -> Option<String> {
         match (self, subject) {
-            (Self::Flag | Self::Value | Self::Arg, Subject::Commands(_) | Subject::Every)
+            (
+                Self::Flag | Self::Value | Self::Arg | Self::Env,
+                Subject::Commands(_) | Subject::Every,
+            )
             | (Self::Inside | Self::Outside | Self::By, Subject::Access(_)) => None,
             (_, Subject::Call) => Some(CALL_READS_CHECKS.to_owned()),
             (Self::Flag | Self::Value | Self::Arg, Subject::Access(_)) => Some(format!(
                 "`{}()` reads a command's words; an `access` rule is about a path",
                 self.name()
             )),
+            (Self::Env, Subject::Access(_)) => Some(
+                "`env()` reads a command's variables; an `access` rule is about a path".to_owned(),
+            ),
             (Self::Inside | Self::Outside, Subject::Commands(_) | Subject::Every) => Some(format!(
                 "`{}()` reads an access's path; use it in an `access` rule",
                 self.name()
@@ -558,18 +577,14 @@ pub fn reference(program: Option<&str>) -> Vec<Reference> {
     for (written, predicate) in [
         ("flag(option, …)", Predicate::Flag),
         ("value(option)", Predicate::Value),
+        ("env(variable)", Predicate::Env),
         ("arg(glob, …)", Predicate::Arg),
         ("inside(location, …)", Predicate::Inside),
         ("outside(location, …)", Predicate::Outside),
         ("by(command, …)", Predicate::By),
     ] {
-        let kind = if predicate == Predicate::Value {
-            Type::String
-        } else {
-            Type::Bool
-        };
         let providers = rules(|subject| predicate.unavailable(subject).is_none());
-        lines.push(line(written, kind.describe(), &providers));
+        lines.push(line(written, predicate.gives().describe(), &providers));
     }
     lines.push(line(
         "matches_glob(glob, …)",
