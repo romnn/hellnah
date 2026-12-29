@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A rule applies to what `sudo NAME=value` runs (#482).** `sudo GIT_PAGER=cat git restore README.md` meets a deny on `git restore`, as it does without the variable.
 - **A rule can read a variable set for the call with `env()` (#478).** `env("DOCKER_HOST") == "unix:///run/user/1000/docker.sock"` holds for `docker rm web` after an `export` of that value, or with it set on the call.
 - **What a push of a commit id to a full ref name updates is known (#476).** `git push origin 2d151610d:refs/heads/feat` has its `git.pushed`, `git.deleted` and `git.force`, with a pinned lease too.
 - **`$(git merge-base main HEAD)` is known to be one commit id or nothing, and no option (#477).** `base=$(git merge-base origin/main HEAD); git rebase --onto origin/main $base` no longer meets a rule on `git rebase --abort`.
