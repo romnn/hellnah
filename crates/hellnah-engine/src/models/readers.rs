@@ -1,7 +1,7 @@
-//! Models for programs that only read what they name and print what they find: `nl`, `comm`,
-//! `column`, `od`, `stat`, `readlink`, `df`, the checksum programs, `file`, `realpath`, `du`,
-//! `which`, `readelf` and `nm`, `awk` with a program the model reads, which is opaque otherwise,
-//! and `basename`, `dirname` and `date`, which read nothing.
+//! Models for programs that only read what they name and print what they find: `nl`, `cmp`,
+//! `comm`, `column`, `od`, `stat`, `readlink`, `df`, the checksum programs, `file`, `realpath`,
+//! `du`, `which`, `readelf` and `nm`, `awk` with a program the model reads, which is opaque
+//! otherwise, and `basename`, `dirname` and `date`, which read nothing.
 //!
 //! GNU, BSD and uutils builds share these names but not their syntax, so each table holds only
 //! the options every build reads alike or rejects, and any other option leaves the argv to the
@@ -14,13 +14,14 @@ use std::str::Chars;
 
 use super::files::{HELP, VERSION, informational};
 use super::options::{Opt, Parsed, Style, Syntax, Takes, both, long, parse, short};
-use super::{Behavior, Output, fallback, fallback_tree};
+use super::{BSD_TOOLS, Behavior, Output, fallback, fallback_tree};
 use crate::execution::{Arg, Content, EffectKind, Recursion, Stream};
 
 /// Returns the behavior of a reading program, or `None` when the name is not one.
 pub(super) fn behavior(name: &str, args: &[Arg]) -> Option<Behavior> {
     let behavior = match name {
         "nl" => reads(args, NL),
+        "cmp" => reads(args, CMP),
         "comm" => reads(args, COMM),
         "column" => reads(args, COLUMN),
         "od" => reads(args, OD),
@@ -192,8 +193,35 @@ const OD: &[Opt] = &[
     VERSION,
 ];
 
-/// BSD's `-f` and `-t` take a format where GNU's take none, so neither is here.
+const CMP: &[Opt] = &[
+    both('b', "print-bytes", Takes::Nothing),
+    both('i', "ignore-initial", Takes::Value),
+    both('l', "verbose", Takes::Nothing),
+    both('n', "bytes", Takes::Value),
+    both('s', "quiet", Takes::Nothing),
+    long("silent", Takes::Nothing),
+    both('v', "version", Takes::Nothing),
+    HELP,
+];
+
+/// `-f` and `-t` take a format where the platform's `stat` may be BSD's, and nothing in GNU's.
 const STAT: &[Opt] = &[
+    short(
+        'f',
+        if BSD_TOOLS {
+            Takes::Value
+        } else {
+            Takes::Nothing
+        },
+    ),
+    short(
+        't',
+        if BSD_TOOLS {
+            Takes::Value
+        } else {
+            Takes::Nothing
+        },
+    ),
     both('L', "dereference", Takes::Nothing),
     both('c', "format", Takes::Value),
     long("printf", Takes::Value),

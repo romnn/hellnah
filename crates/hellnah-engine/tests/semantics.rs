@@ -6458,14 +6458,14 @@ fn readers_change_nothing() -> Result<()> {
         executables = [
           "/usr/bin/cat", "/usr/bin/nl", "/usr/bin/stat", "/usr/bin/du", "/usr/bin/awk",
           "/usr/bin/sha256sum", "/usr/bin/basename", "/usr/bin/which", "/usr/bin/column",
-          "/usr/bin/shasum", "/usr/bin/md5",
+          "/usr/bin/shasum", "/usr/bin/md5", "/usr/bin/cmp",
         ]
         paths = ["/w/README.md", "/w/src/a.rs", "/h/.ssh/id_ed25519"]
 
         [[rule]]
         command = [
           "cat", "nl", "stat", "du", "awk", "sha256sum", "basename", "which", "column", "shasum",
-          "md5",
+          "md5", "cmp",
         ]
         then = "allow"
 
@@ -6478,6 +6478,12 @@ fn readers_change_nothing() -> Result<()> {
         ("nl -b a README.md; cat README.md", Allow),
         ("stat README.md && cat README.md", Allow),
         ("du -sh src; cat src/a.rs", Allow),
+        // BSD's `stat` takes a format with `-f` and `-t`, and GNU's nothing (#488).
+        ("stat -f %z README.md; cat README.md", Allow),
+        ("stat -f %Sm -t %T README.md; cat README.md", Allow),
+        ("stat -f %z ~/.ssh/id_ed25519", Ask),
+        ("cmp -s README.md src/a.rs && cat README.md", Allow),
+        ("cmp README.md ~/.ssh/id_ed25519", Ask),
         ("sha256sum README.md; cat README.md", Allow),
         // `shasum` and `md5` read the files they name (#368), but `-s` sums its value as
         // text, and Perl's options may follow a file, so `-a 256` there names none and only

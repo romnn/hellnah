@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`cmp` and macOS's `stat -f` are `read_only` (#488).** `cmp -s a b` and `stat -f %z README.md` meet an allow on what only reads, and the rules on the files they name.
 - **A test of text hellnah cannot read is `read_only` (#487).** `[ "$(cat status)" = done ]`, `[ -n "$x" ]` and `[ ! -f "$file" ]` no longer hold a call back.
 - **On macOS, the system's own `sed` is read as BSD's alone (#484).** `sed -i '' '/^a/d' README.md` edits `README.md`, and its script is no longer taken for a file outside the workspace.
 - **A rule applies to what `sudo NAME=value` runs (#482).** `sudo GIT_PAGER=cat git restore README.md` meets a deny on `git restore`, as it does without the variable.
