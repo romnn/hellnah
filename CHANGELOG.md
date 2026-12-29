@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`$(git merge-base main HEAD)` is known to be one commit id or nothing, and no option (#477).** `base=$(git merge-base origin/main HEAD); git rebase --onto origin/main $base` no longer meets a rule on `git rebase --abort`.
+
 ## v0.8.0
 
 - **`bash -c` needs no allow of its own (#469).** `timeout 12 bash -c 'cat notes.txt; rg foo src'` is allowed where `cat notes.txt; rg foo src` is; `bash -lc`, a script file and code hellnah cannot read are held back as before.

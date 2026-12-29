@@ -43,6 +43,8 @@ pub(crate) enum Content {
     Number,
     /// One word of plain text that starts like no option, as the id `git rev-parse HEAD` prints.
     Plain,
+    /// One object id or nothing, as `git merge-base main feat` prints.
+    IdOrNothing,
 }
 
 impl Arg {
@@ -86,7 +88,7 @@ impl Arg {
                 one_word,
                 content,
             } => {
-                let starts_plain = *content == Some(Content::Plain)
+                let starts_plain = matches!(content, Some(Content::Plain | Content::IdOrNothing))
                     || !(prefix.is_empty() || prefix.starts_with('-'));
                 !(*one_word && starts_plain)
             }

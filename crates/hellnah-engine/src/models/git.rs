@@ -29,7 +29,7 @@ use super::{
     Behavior, Child, ChildCwd, Cloned, EffectSpec, Output, RepositoryChange, Revision, Shell,
     Spawn, climbs_after_a_name, code, fallback, join, literal, opaque, unread_unless_given,
 };
-use crate::execution::{Arg, EffectKind, Operation, Recursion, Stream, Subcommand};
+use crate::execution::{Arg, Content, EffectKind, Operation, Recursion, Stream, Subcommand};
 use crate::request::Dialect;
 use crate::truth::Truth;
 
@@ -569,8 +569,9 @@ fn prints_and_ends(name: &str, attached: Option<&Arg>) -> Option<Behavior> {
     })
 }
 
-/// Returns what a call prints, which is known for a branch and for one revision. `--short` and
-/// `--verify` may print nothing.
+/// Returns what a call prints, which is known for a branch, for one revision and for the merge base
+/// of two, which may have none.
+/// `--short` and `--verify` may print nothing.
 fn printed(command: &str, rest: &[Arg]) -> Output {
     let words: Option<Vec<&str>> = rest.iter().map(Arg::literal).collect();
     match (command, words.as_deref()) {
@@ -578,6 +579,9 @@ fn printed(command: &str, rest: &[Arg]) -> Output {
             Output::Branch
         }
         ("rev-parse", Some([revision])) if is_plain_revision(revision) => Output::Revision,
+        ("merge-base", Some([one, other])) if !one.starts_with('-') && !other.starts_with('-') => {
+            Output::Stream(Stream::Holds(Content::IdOrNothing))
+        }
         _ => Output::Stream(Stream::Unknown),
     }
 }
