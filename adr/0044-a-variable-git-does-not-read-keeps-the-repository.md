@@ -18,7 +18,8 @@ log, 21 asks went away once three such variables were listed (#485).
   them.
 - Where any variable may have changed, as after `eval "$(mise env -s bash)"`, they are unknown.
 - They are unknown too where `git` is a version manager's shim, a file of another name or one in a
-  directory `shims`, since it may choose a git by any variable.
+  directory `shims`, since it may choose a git by any variable, and after a change to
+  `DEVELOPER_DIR` where it is `/usr/bin/git`, which on macOS starts the git of that directory.
 - The variable still keeps the call from an allow, since git may start a program that reads it.
 
 ## What this amends
