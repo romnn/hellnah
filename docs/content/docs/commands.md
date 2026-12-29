@@ -149,8 +149,8 @@ hellnah trusts it not to. Each is unknown wherever the command and the repositor
 
 - a destination that is no full name, such as `HEAD:feat`, which git matches against the remote's
   own refs;
-- a source that is no single local ref, which may be an object id, the all-zero one included,
-  which deletes;
+- a source that is neither a single local ref nor an object id of four or more digits, and the
+  all-zero id, which deletes;
 - `--all`, `--tags`, `--mirror`, `--prune`, `--follow-tags` or `push.followTags` unless the
   last of `--follow-tags` and `--no-follow-tags` turns it off, wildcards, submodule pushes, a
   push mapping git applies, and a branch named alone with `push.default=upstream`. git applies a

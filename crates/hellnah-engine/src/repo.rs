@@ -217,13 +217,22 @@ impl PushState {
         self.values(key).last().copied()
     }
 
-    /// Returns the one local ref a refspec's source names, as git's `count_refspec_match` finds
-    /// it, with the ref it points to when it is symbolic: the source as a full name, or under
-    /// `refs/`, `refs/tags/`, `refs/heads/`, `refs/remotes/` or as `refs/remotes/NAME/HEAD`. A
-    /// match outside `refs/heads/` and `refs/tags/` that spells less than the name is weak, and
+    /// Returns the one local ref a refspec's source names, with the ref it points to when it is
+    /// symbolic, or `None` where it names none or several.
+    pub(crate) fn local_ref(&self, source: &str) -> Option<(&str, Option<&str>)> {
+        match self.local_refs(source).as_slice() {
+            [(name, target)] => Some((name.as_str(), target.as_deref())),
+            _ => None,
+        }
+    }
+
+    /// Returns the local refs a refspec's source names, as git's `count_refspec_match` finds
+    /// them, each with the ref it points to when it is symbolic: the source as a full name, or
+    /// under `refs/`, `refs/tags/`, `refs/heads/`, `refs/remotes/` or as `refs/remotes/NAME/HEAD`.
+    /// A match outside `refs/heads/` and `refs/tags/` that spells less than the name is weak, and
     /// counts only when there is no other. A ref one level below `refs/`, such as `refs/stash`,
     /// is no local ref.
-    pub(crate) fn local_ref(&self, source: &str) -> Option<(&str, Option<&str>)> {
+    pub(crate) fn local_refs(&self, source: &str) -> Vec<&(String, Option<String>)> {
         let names = [
             source.to_owned(),
             format!("refs/{source}"),
@@ -247,10 +256,7 @@ impl PushState {
                     || name.starts_with("refs/heads/")
                     || name.starts_with("refs/tags/")
             });
-        match if strong.is_empty() { weak } else { strong }.as_slice() {
-            [(name, target)] => Some((name.as_str(), target.as_deref())),
-            _ => None,
-        }
+        if strong.is_empty() { weak } else { strong }
     }
 
     /// Returns whether every source a push names is `HEAD` or one local branch, which a fetch
