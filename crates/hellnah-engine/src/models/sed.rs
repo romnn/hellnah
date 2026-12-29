@@ -15,16 +15,13 @@
 use super::files::{HELP, VERSION, gnu, informational};
 use super::options::{Opt, Parsed, Reading, Style, Syntax, Takes, both, long, parse, short};
 use super::{BSD_TOOLS, Behavior, Invocation, literal, opaque};
-use crate::execution::{Arg, EffectKind, Identity, Recursion};
-use crate::path::Place;
+use crate::execution::{Arg, EffectKind, Recursion};
 use crate::truth::Truth;
 
 /// Returns the behavior of `sed`, or `None` for another name.
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
-    let system = matches!(invocation.identity,
-        Identity::File(Place::Exact(file)) if BSD_TOOLS && file.as_str() == "/usr/bin/sed");
     (invocation.name == "sed").then(|| {
-        if system {
+        if invocation.is_bsds() {
             bsd_sed(invocation.args)
         } else {
             sed(invocation.args, BSD_TOOLS)

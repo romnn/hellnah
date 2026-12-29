@@ -17,14 +17,11 @@ use crate::truth::Truth;
 pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
     let args = invocation.args;
     let behavior = match invocation.name {
-        // bash's `test -v` evaluates an array subscript, which may run code.
-        "test" | "["
-            if args
-                .iter()
-                .any(|arg| arg.literal().is_none_or(|word| word == "-v")) =>
-        {
-            Behavior::nothing()
-        }
+        "test" => test(args),
+        "[" => match args {
+            [words @ .., Arg::Literal(end)] if end == "]" => test(words),
+            _ => test(args),
+        },
         name if is_plain_builtin(name) => Behavior::complete(),
         // `printf -v` and `%n` set variables, and `exit` and `shift` change the shell.
         "printf" | "exit" | "shift" => Behavior::nothing(),
@@ -44,7 +41,46 @@ pub(super) fn behavior(invocation: &Invocation<'_>) -> Option<Behavior> {
 
 /// Returns whether a name is a shell builtin that only prints or tests.
 fn is_plain_builtin(name: &str) -> bool {
-    matches!(name, "true" | "false" | ":" | "test" | "[" | "pwd")
+    matches!(name, "true" | "false" | ":" | "pwd")
+}
+
+/// `test`, which only compares text and looks files up, but for operators that evaluate their
+/// operand and so may run code, as `-v` does an array subscript.
+fn test(words: &[Arg]) -> Behavior {
+    if only_tests(words) {
+        Behavior::complete()
+    } else {
+        Behavior::nothing()
+    }
+}
+
+/// Returns whether a test evaluates none of its words, whatever the unknown ones hold.
+///
+/// POSIX tells the operator of up to three words from its place, so an unknown word elsewhere is
+/// an operand.
+fn only_tests(words: &[Arg]) -> bool {
+    /// Unary operators that take text or a path; zsh's `-t` evaluates its operand.
+    const UNARY: &[&str] = &[
+        "-n", "-z", "-e", "-f", "-d", "-r", "-w", "-x", "-s", "-L", "-h",
+    ];
+    /// Binary operators, of which the numeric ones reject what is no number.
+    const BINARY: &[&str] = &[
+        "=", "==", "!=", "<", ">", "-eq", "-ne", "-lt", "-le", "-gt", "-ge",
+    ];
+    let is = |word: &Arg, operators: &[&str]| {
+        word.literal().is_some_and(|text| operators.contains(&text))
+    };
+    match words {
+        [left, operator, right] if is(operator, BINARY) => {
+            left.is_one_word() && right.is_one_word()
+        }
+        [not, rest @ ..] if is(not, &["!"]) && rest.len() <= 3 => only_tests(rest),
+        [operator, operand] if is(operator, UNARY) => operand.is_one_word(),
+        [word] => word.is_one_word(),
+        _ => words
+            .iter()
+            .all(|word| word.literal().is_some_and(|text| text != "-v")),
+    }
 }
 
 /// Reads an argv with GNU conventions, or `None` when the reading is uncertain or asks only for

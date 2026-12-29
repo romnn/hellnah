@@ -6310,6 +6310,50 @@ fn object_readers_read_their_files() -> Result<()> {
     Ok(())
 }
 
+/// `test` and `[` only read where the words are certain in number and an operator that evaluates
+/// nothing stands in its place, whatever the operands hold (#487).
+#[gtest]
+fn a_test_of_unknown_text_only_reads() -> Result<()> {
+    let policy = Policy::parse(indoc! {r#"
+        [settings]
+        programs = ["/usr/bin/*"]
+
+        [fixture]
+        executables = ["/usr/bin/cat", "/usr/bin/ls"]
+        paths = ["/w/README.md"]
+
+        [[rule]]
+        command = "*"
+        when = "read_only"
+        then = "allow"
+    "#})?;
+    assert_decisions_under(
+        &policy,
+        &[
+            (r#"r=$(cat README.md); [ "$r" = done ] && ls"#, Allow),
+            (r#"[ "$(cat README.md)" != done ] && ls"#, Allow),
+            (r#"[ "$x" != 0 ] && ls"#, Allow),
+            (r#"[ -n "$x" ] && ls"#, Allow),
+            (r#"[ "$x" ] && ls"#, Allow),
+            (r#"[ ! -f "$x" ] && ls"#, Allow),
+            (r#"[ ! "$x" = done ] && ls"#, Allow),
+            (r#"[ "$x" -ge 1 ] && ls"#, Allow),
+            (r#"test "$x" = "$y" && ls"#, Allow),
+            // `-v` evaluates an array subscript, and zsh's `-t` arithmetic, which may run code.
+            (r#"[ "$op" "$x" ] && ls"#, Defer),
+            (r#"[ -v "$x" ] && ls"#, Defer),
+            (r#"[ ! -v "$x" ] && ls"#, Defer),
+            (r#"[ -t "$x" ] && ls"#, Defer),
+            ("[ -t 1 ] && ls", Allow),
+            // Unquoted, a value may be several words, which moves the operator.
+            ("[ -n $x ] && ls", Defer),
+            ("[ $x = done ] && ls", Defer),
+            (r#"[ -f README.md -a "$x" = 1 ] && ls"#, Defer),
+        ],
+    );
+    Ok(())
+}
+
 /// A package manager's query of its database is read-only, while an action that changes
 /// packages, an option that points it elsewhere, a package file, or a word the model cannot read
 /// is not.
@@ -6413,14 +6457,14 @@ fn readers_change_nothing() -> Result<()> {
         executables = [
           "/usr/bin/cat", "/usr/bin/nl", "/usr/bin/stat", "/usr/bin/du", "/usr/bin/awk",
           "/usr/bin/sha256sum", "/usr/bin/basename", "/usr/bin/which", "/usr/bin/column",
-          "/usr/bin/shasum", "/usr/bin/md5",
+          "/usr/bin/shasum", "/usr/bin/md5", "/usr/bin/cmp",
         ]
         paths = ["/w/README.md", "/w/src/a.rs", "/h/.ssh/id_ed25519"]
 
         [[rule]]
         command = [
           "cat", "nl", "stat", "du", "awk", "sha256sum", "basename", "which", "column", "shasum",
-          "md5",
+          "md5", "cmp",
         ]
         then = "allow"
 
@@ -6433,6 +6477,19 @@ fn readers_change_nothing() -> Result<()> {
         ("nl -b a README.md; cat README.md", Allow),
         ("stat README.md && cat README.md", Allow),
         ("du -sh src; cat src/a.rs", Allow),
+        // BSD's `stat` takes a format with `-f` and `-t`, and GNU's reads the word as a file (#488).
+        ("stat -f %Sm -t %T README.md; cat README.md", Allow),
+        ("stat -f %z ~/.ssh/id_ed25519", Ask),
+        (
+            "cd ~/.ssh && stat -f %Sm -t %T /w/README.md",
+            if cfg!(any(target_os = "linux", target_os = "windows")) {
+                Ask
+            } else {
+                Defer
+            },
+        ),
+        ("cmp -s README.md src/a.rs && cat README.md", Allow),
+        ("cmp README.md ~/.ssh/id_ed25519", Ask),
         ("sha256sum README.md; cat README.md", Allow),
         // `shasum` and `md5` read the files they name (#368), but `-s` sums its value as
         // text, and Perl's options may follow a file, so `-a 256` there names none and only

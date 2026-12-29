@@ -407,8 +407,8 @@ run:
 
 - `rm`, `cat`, `ls`, `cp`, `mv`, `ln`, `tee`, `touch`, `mkdir`, `head`, `tail`, `cut`, `wc`, `sort`,
   `uniq`, `tr`, `diff`, `jq`, `sed`, `find`, `grep` and `rg`;
-- programs that only read what they name: `nl`, `comm`, `column`, `od`, `file`, `stat`, `realpath`,
-  `readlink`, `df`, `du`, `which`, `command -v`, `readelf`, `nm`, which reads `a.out` when it names no file, the
+- programs that only read what they name: `nl`, `cmp`, `comm`, `column`, `od`, `file`, `stat`,
+  `realpath`, `readlink`, `df`, `du`, `which`, `command -v`, `readelf`, `nm`, which reads `a.out` when it names no file, the
   checksum programs such as `sha256sum`, macOS's `shasum` and `md5`, and `awk` with a program that
   runs, pipes, redirects and reaches nothing else, while any other `awk` program is opaque. Outside
   strings, regular expressions and comments, a single `|`, `system`, `getline`, `close`, `fflush`,
