@@ -254,7 +254,7 @@ impl Walker<'_, '_> {
         let stdout = match merge_streams(streams) {
             _ if redirected.stdout_moved || may_fail => Stream::Unknown,
             // What else goes there may be any text.
-            Stream::Holds(_) if redirected.stdout_shared => Stream::Unknown,
+            Stream::Holds(_) | Stream::MayHold(_) if redirected.stdout_shared => Stream::Unknown,
             stdout => stdout,
         };
         Ran { outcomes, stdout }
@@ -1312,7 +1312,7 @@ impl Walker<'_, '_> {
     ) -> Stream {
         let probe = repository.filter(|_| vouched);
         let known = match output {
-            Output::Stream(Stream::Holds(_)) if !vouched => None,
+            Output::Stream(Stream::Holds(_) | Stream::MayHold(_)) if !vouched => None,
             Output::Stream(stream) => Some(stream),
             Output::Branch => probe
                 .and_then(|probe| self.head_branch(state, probe))

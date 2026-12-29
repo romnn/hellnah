@@ -128,16 +128,18 @@ pub(crate) enum Stream {
     Produced,
     /// Text the command itself makes, of which this is known.
     Holds(Content),
+    /// What [`Self::Holds`] holds, or nothing, as `git merge-base main feat` prints.
+    MayHold(Content),
 }
 
 impl Stream {
     /// Returns the stream as text the command makes while it runs, unless its text is known.
     ///
-    /// Only a substitution reads [`Self::Holds`] as what it is, so a pipe carries it as any other
-    /// text.
+    /// Only a substitution reads [`Self::Holds`] and [`Self::MayHold`] as what they are, so a pipe
+    /// carries them as any other text.
     pub(crate) fn produced(self) -> Self {
         match self {
-            Self::Unknown | Self::Holds(_) => Self::Produced,
+            Self::Unknown | Self::Holds(_) | Self::MayHold(_) => Self::Produced,
             other => other,
         }
     }

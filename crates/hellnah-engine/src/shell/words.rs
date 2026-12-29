@@ -301,23 +301,21 @@ impl Walker<'_, '_> {
             }
             WordPiece::CommandSubstitution(body)
             | WordPiece::BackquotedCommandSubstitution(body) => {
-                let stdout = self.substitute(state, body);
-                vec![vec![match stdout {
+                let values = match self.substitute(state, body) {
                     Stream::Literal(output) => {
-                        let output = output.trim_end_matches('\n').to_owned();
-                        if quoted {
-                            Chunk::Text {
-                                text: output,
-                                quoted: true,
-                            }
-                        } else {
-                            Chunk::Expanded(output)
-                        }
+                        vec![Value::Literal(output.trim_end_matches('\n').to_owned())]
                     }
-                    // Quoted, the output is one word, whatever it is.
-                    Stream::Unknown | Stream::Produced => Chunk::Unknown { stays: quoted },
-                    Stream::Holds(content) => holds(content, quoted),
-                }]]
+                    Stream::Unknown | Stream::Produced => vec![Value::Unknown],
+                    Stream::Holds(content) => vec![Value::Holds(content)],
+                    Stream::MayHold(content) => {
+                        vec![Value::Holds(content), Value::Literal(String::new())]
+                    }
+                };
+                // Quoted, the output is one word, whatever it is.
+                values
+                    .iter()
+                    .map(|value| vec![value_chunk_in(value, quoted, true)])
+                    .collect()
             }
             WordPiece::EscapeSequence(sequence) => {
                 let escaped = sequence.strip_prefix('\\').unwrap_or(sequence);
@@ -885,20 +883,12 @@ fn value_chunk_in(value: &Value, quoted: bool, scalar: bool) -> Chunk {
             quoted: true,
         },
         Value::Unset => Chunk::Expanded(String::new()),
-        Value::Holds(content) => holds(*content, quoted),
+        // Edits hold spaces, so they are one word only in double quotes.
+        Value::Holds(Content::Edits) if !quoted => UNKNOWN,
+        Value::Holds(content) => Chunk::Holds(*content),
         Value::Unknown => Chunk::Unknown {
             stays: quoted && scalar,
         },
-    }
-}
-
-/// Returns the chunk a value makes of which `content` is known. Edits hold spaces, so they are
-/// one word only in double quotes.
-fn holds(content: Content, quoted: bool) -> Chunk {
-    if content == Content::Edits && !quoted {
-        UNKNOWN
-    } else {
-        Chunk::Holds(content)
     }
 }
 
