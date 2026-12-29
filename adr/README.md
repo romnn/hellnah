@@ -45,3 +45,4 @@
 | [41](0041-a-push-of-an-object-id-updates-the-ref-it-names.md) | A push of an object id updates the ref it names |
 | [42](0042-a-rule-may-read-a-variable-the-call-gets.md) | A rule may read a variable the call gets |
 | [43](0043-git-calls-on-files-keep-the-repository.md) | Git calls that change files, objects or the index keep the repository |
+| [44](0044-a-variable-git-does-not-read-keeps-the-repository.md) | A variable git does not read keeps the repository |

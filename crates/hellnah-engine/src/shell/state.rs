@@ -417,29 +417,35 @@ impl State {
         }
     }
 
-    /// Returns whether programs this shell starts may get an environment other than the one
-    /// it started with, beyond `PWD` and `OLDPWD`, which follow the working directory, or may
-    /// run after an assignment to a variable the shell reads for itself.
+    /// Returns the variables the programs this shell starts may get with another value than it
+    /// started with, and those it assigned that it may read for itself, or `None` where any
+    /// variable may be one.
+    /// `PWD` and `OLDPWD` are not among them, since they follow the working directory.
     ///
     /// The shell exports every variable it started with, those in `exported`, so assigning or
     /// unsetting one changes the environment, as exporting any variable does.
     /// Any other assignment stays in the shell, unless the name may be one the shell reads.
     /// A variable the policy calls plain changes nothing.
-    pub(crate) fn environment_changed(
-        &self,
-        exported: &BTreeSet<String>,
-        plain: &PlainVariables,
-    ) -> bool {
-        let inherited = |name: &&String| exported.contains(*name) || may_be_special(name);
-        self.others_unknown
-            || self
-                .exported
-                .iter()
-                .chain(self.vars.keys().filter(inherited))
-                .any(|name| {
-                    let value = self.vars.get(name).unwrap_or(&Value::Unknown);
+    pub(crate) fn changed_variables<'state>(
+        &'state self,
+        exported: &'state BTreeSet<String>,
+        plain: &'state PlainVariables,
+    ) -> Option<impl Iterator<Item = &'state str>> {
+        let inherited = |name: &&String| {
+            !self.exported.contains(*name) && (exported.contains(*name) || may_be_special(name))
+        };
+        let names = self
+            .exported
+            .iter()
+            .chain(self.vars.keys().filter(inherited));
+        (!self.others_unknown).then(|| {
+            names
+                .filter(|name| {
+                    let value = self.vars.get(*name).unwrap_or(&Value::Unknown);
                     !matches!(name.as_str(), "PWD" | "OLDPWD") && !plain.covers(name, value)
                 })
+                .map(String::as_str)
+        })
     }
 
     /// Returns whether programs this shell starts may get text the command makes, which they

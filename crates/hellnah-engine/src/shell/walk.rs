@@ -168,7 +168,17 @@ impl<'run, 'policy> Walker<'run, 'policy> {
     /// Returns whether the programs a state starts may get another environment than the shell
     /// started with, beyond the variables the policy calls plain.
     pub(super) fn environment_changed(&self, state: &State) -> bool {
-        state.environment_changed(&self.context.exported, self.plain_variables())
+        self.changed_variables(state)
+            .is_none_or(|mut names| names.next().is_some())
+    }
+
+    /// Returns the variables that may differ in the environment of the programs a state starts,
+    /// but for those the policy calls plain, or `None` where any may.
+    pub(super) fn changed_variables<'state>(
+        &'state self,
+        state: &'state State,
+    ) -> Option<impl Iterator<Item = &'state str>> {
+        state.changed_variables(&self.context.exported, self.plain_variables())
     }
 
     /// Hands an execution to the evaluator.

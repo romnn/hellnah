@@ -148,7 +148,7 @@ fn names_program(name: &str) -> bool {
 /// Returns whether a policy may declare a variable plain whatever its value: a variable name that
 /// neither hellnah reads for itself nor the shell, the dynamic loader or a program reads to choose
 /// what runs.
-fn may_be_plain(name: &str) -> bool {
+pub(crate) fn may_be_plain(name: &str) -> bool {
     // The names hellnah reads, which keep their meaning however a policy calls them.
     const READ: &[&str] = &["POSIXLY_CORRECT"];
     const READ_PREFIXES: &[&str] = &["GH_", "GIT_", "KUBE"];
