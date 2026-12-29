@@ -2336,10 +2336,12 @@ fn git_calls_on_files_keep_the_repository() -> Result<()> {
 
         [fixture]
         executables = ["/usr/bin/git"]
-        paths = ["/w/a", "/w/fix.patch", "/inc/a", "/inc/shared.inc", "/inc/fix.patch"]
+        paths = ["/w/a", "/w/fix.patch", "/inc/a", "/inc/shared.inc", "/inc/fix.patch", "/link/fix.patch", "/shared/team.inc"]
+        links = { "/link/shared.inc" = "/shared/team.inc" }
         repositories = [
           { worktree = "/w", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main"] },
           { worktree = "/inc", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git", "include.path" = "../shared.inc" }, refs = ["refs/heads/main"] },
+          { worktree = "/link", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git", "include.path" = "../shared.inc" }, refs = ["refs/heads/main"] },
         ]
 
         [[rule]]
@@ -2368,10 +2370,12 @@ fn git_calls_on_files_keep_the_repository() -> Result<()> {
         ("git merge-tree --write-tree main feat", Defer),
         ("git apply --unsafe-paths fix.patch", Ask),
         (r#"git apply "$patch""#, Ask),
-        ("git archive --exec=./x HEAD", Ask),
+        ("git archive --remote=origin --exec=./x HEAD", Ask),
         ("git gc", Ask),
         ("cd /inc && git hash-object a", Defer),
         ("cd /inc && git apply fix.patch", Ask),
+        ("cd /inc && git am fix.patch", Ask),
+        ("cd /link && git apply fix.patch", Ask),
         ("cd /inc && git mv shared.inc b", Ask),
     ] {
         let command = format!("{first}; git checkout -b feat");
@@ -2383,11 +2387,11 @@ fn git_calls_on_files_keep_the_repository() -> Result<()> {
             verdict.reasons
         );
     }
-    // A patch leaves the refs a push reads, and a commit `git am` makes moves one.
+    // What only adds objects or changes the index leaves the refs a push reads, and `git am` does not.
     assert_decisions_under(
         &policy,
         &[
-            ("git apply fix.patch; git push origin main:main", Defer),
+            ("git mv a b; git push origin main:main", Defer),
             ("git am fix.patch; git push origin main:main", Ask),
         ],
     );

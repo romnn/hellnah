@@ -15,9 +15,9 @@ had changed. In eight days of one decision log, 47 of the 158 asks over an unset
 - `git archive`, `commit-tree`, `format-patch`, `hash-object`, `merge-tree`, `mv`, `rm`,
   `update-index` and `write-tree` change no ref, setting or remote, so every repository fact holds
   after them, as after `git add` (ADR 21).
-- So it does after `git apply` and `git read-tree`, unless git reads settings from a file in the work
-  tree, such as one `include.path` names: a patch may hold that file, and the words do not say.
-- `git am` commits, so it is a local change, as a cherry-pick is.
+- `git am`, `git apply` and `git read-tree` make a local change (ADR 24), unless git reads settings
+  from a file in the work tree, such as one `include.path` names, or finds one through a symlink
+  there: a patch may hold it, and the words do not say. Then every fact is unknown.
 - A word hellnah cannot read, `git apply --unsafe-paths`, which reaches into `.git`, and
   `git archive --exec`, which names a program, leave every fact unknown.
 

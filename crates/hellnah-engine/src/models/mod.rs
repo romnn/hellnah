@@ -676,8 +676,6 @@ pub(crate) fn unread(args: &[Arg]) -> Behavior {
 pub(crate) enum RepositoryChange {
     /// None of it, as `git add` changes only the index.
     Nothing,
-    /// Files of its work tree the words do not name, as `git apply` changes those of a patch.
-    Worktree,
     /// The commit `HEAD` leads to, and the branch an unborn `HEAD` names, which a commit makes.
     HeadBranch,
     /// The commit `HEAD` leads to alone, as a commit changes where the branch is there.
@@ -685,6 +683,9 @@ pub(crate) enum RepositoryChange {
     /// Refs it adds or moves, and never `HEAD`, the config or a remote's `HEAD`, as a fetch of
     /// named refs, or a push that names its refspecs and sets no upstream, changes them.
     Tracking,
+    /// What a local change does, and any file of its work tree, as `git am` changes those a patch
+    /// holds, the settings git reads from there among them.
+    Patch,
     /// Its refs, `HEAD`, worktrees, index, work tree, branch settings and identity, and none of
     /// its remotes, as a switch, a merge, a fetch into a local branch or a
     /// `git config user.name` changes them.

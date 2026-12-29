@@ -410,9 +410,9 @@ lists every name and predicate it may use, with its type and the calls that prov
   one its worktrees share, a `.git` git finds from where it runs, a file it reads settings from or
   one an include names, or a directory above one, or makes a symlink. They are unknown too after a
   git or gh call earlier in the command that does more than read, as in
-  `git checkout main && git push`, but not after `git add`, `git commit` or a git call on files,
-  objects or the index such as `git apply`, `git format-patch` or `git mv`, which change none of
-  it, nor after `gh pr edit`, `ready`, `comment` or `review` or a `gh issue` command but
+  `git checkout main && git push`, but not after `git add`, `git commit` or a git call that only
+  makes objects or files or changes the index, such as `git format-patch` or `git mv`, which change
+  none of it, nor after `gh pr edit`, `ready`, `comment` or `review` or a `gh issue` command but
   `develop`, which change only GitHub, and when an option or a `GIT_*` variable points git
   elsewhere. A fetch of named refs and a `git push` that names its refspecs without `-u` keep
   them too, and keep what a later push reads where every source it names is `HEAD` or one local

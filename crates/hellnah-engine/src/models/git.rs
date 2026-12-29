@@ -806,14 +806,11 @@ fn run_subcommand(command: &str, rest: &[Arg]) -> (Behavior, Vec<(&'static str, 
 /// Returns how far a subcommand whose model does not say may change its repository, or `None` where
 /// that is unknown, as with a word the model cannot read.
 ///
-/// Those listed change its index, objects or files and none of its remotes, whatever their options
-/// but two: `git apply` refuses a path inside `.git` without `--unsafe-paths`, and
-/// `git archive --exec` names a program.
+/// Those listed change none of its remotes, whatever their options but two: `git apply` refuses a
+/// path inside `.git` without `--unsafe-paths`, and `git archive --exec` names a program.
 fn untold_change(command: &str, args: &[Arg]) -> Option<RepositoryChange> {
     let change = match command {
-        "apply" | "read-tree" => RepositoryChange::Worktree,
-        // It commits, as a cherry-pick does.
-        "am" => RepositoryChange::Local,
+        "am" | "apply" | "read-tree" => RepositoryChange::Patch,
         "archive" | "commit-tree" | "format-patch" | "hash-object" | "merge-tree" | "mv" | "rm"
         | "update-index" | "write-tree" => RepositoryChange::Nothing,
         _ => return None,

@@ -1065,7 +1065,8 @@ impl FsView<'_> {
     }
 
     /// Returns every file git reads settings from at a probe's directory, or may read them from
-    /// once it is there, as git resolves it, or `None` where one has no known place.
+    /// once it is there, both by its own name and as git resolves it, or `None` where one has no
+    /// known place.
     fn settings_files(&self, probe: &Probe, repository: Option<&Repo>) -> Option<Vec<AbsPath>> {
         let origins = self.lookups.origins(self.fs, probe)?;
         let home = probe.home.as_deref();
@@ -1083,13 +1084,14 @@ impl FsView<'_> {
         // git opens each file through its symlinks, a relative one from the top of the worktree.
         user.iter()
             .chain(origins.iter())
-            .map(|origin| {
+            .flat_map(|origin| [(origin, false), (origin, true)])
+            .map(|(origin, follow)| {
                 let spelled = if origin.starts_with('/') {
                     origin.clone()
                 } else {
                     format!("{}/{origin}", repository?.worktree)
                 };
-                self.resolve(&spelled, true)
+                self.resolve(&spelled, follow)
             })
             .collect()
     }

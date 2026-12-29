@@ -1296,9 +1296,11 @@ impl Walker<'_, '_> {
             Some(RepositoryChange::HeadBranch | RepositoryChange::Local) => {
                 state.changes.change_refs();
             }
-            Some(RepositoryChange::Any) => state.changes.change_repositories(),
+            Some(RepositoryChange::Any | RepositoryChange::Patch) => {
+                state.changes.change_repositories();
+            }
             Some(RepositoryChange::Head) => state.changes.commit(),
-            Some(RepositoryChange::Nothing | RepositoryChange::Worktree) | None => {}
+            Some(RepositoryChange::Nothing) | None => {}
         }
     }
 
@@ -1358,7 +1360,8 @@ impl Walker<'_, '_> {
     /// only where `HEAD` leads when the branch it names is there or it is detached; on an unborn
     /// `HEAD` a commit may make the branch, which every worktree of the repository sees, and
     /// changes no config.
-    /// A change to files of the work tree is one to the settings git reads from there, if any.
+    /// A patch makes a local change, unless git reads settings from the work tree, which it may
+    /// hold.
     /// Any other call may change anything.
     fn changes_repositories(
         &self,
@@ -1375,10 +1378,10 @@ impl Walker<'_, '_> {
         if read_only == Truth::Yes || change == RepositoryChange::Nothing {
             return None;
         }
-        if change == RepositoryChange::Worktree {
-            let keeps_settings =
-                probe.is_some_and(|probe| !self.view(state).worktree_holds_settings(probe));
-            return (!keeps_settings).then_some(RepositoryChange::Any);
+        if change == RepositoryChange::Patch
+            && probe.is_some_and(|probe| !self.view(state).worktree_holds_settings(probe))
+        {
+            return Some(RepositoryChange::Local);
         }
         let keeps_refs = change == RepositoryChange::HeadBranch
             && probe
