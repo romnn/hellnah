@@ -65,14 +65,14 @@ impl Redirected {
 /// Returns why a program that starts with another environment than the shell's keeps a call from an
 /// allow, given the variables that differ, or `None` where the walk cannot name them all.
 fn environment_reason(names: Option<BTreeSet<&str>>) -> String {
-    let set = match names {
+    let changed = match names {
         Some(names) => {
             let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
             names.join(", ")
         }
         None => "environment variables hellnah cannot name".to_owned(),
     };
-    format!("the command sets {set}, which can change what a program runs")
+    format!("the command changes {changed}, which can change what a program runs")
 }
 
 /// Returns whether a name is one of POSIX's special builtins.
@@ -1533,11 +1533,12 @@ impl Walker<'_, '_> {
             return None;
         };
         // git and what starts it read no variable a policy may call plain, but a version manager's
-        // shim may choose a git by one.
+        // shim may choose a git by one, and macOS's `/usr/bin/git` does by `DEVELOPER_DIR`.
         let shim = git.file_name() != Some("git") || git.components().any(|name| name == "shims");
+        let chooses = |name| shim || name == "DEVELOPER_DIR" || !may_be_plain(name);
         let moved = self
             .changed_variables(state)
-            .is_none_or(|mut names| names.any(|name| shim || !may_be_plain(name)))
+            .is_none_or(|mut names| names.any(chooses))
             || self
                 .context
                 .exported

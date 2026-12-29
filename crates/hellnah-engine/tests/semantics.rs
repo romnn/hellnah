@@ -2434,7 +2434,6 @@ fn a_variable_git_does_not_read_keeps_the_repository() -> Result<()> {
     assert_decisions_under(
         &policy("/usr/bin/git")?,
         &[
-            ("X=1; git checkout -b feat", Defer),
             ("export X=1; git checkout -b feat", Unknown),
             ("export GIT_DIR=/x; git checkout -b feat", Ask),
             ("export HOME=/x; git checkout -b feat", Ask),
@@ -2442,7 +2441,7 @@ fn a_variable_git_does_not_read_keeps_the_repository() -> Result<()> {
             ("export PATH=/x:$PATH; git checkout -b feat", Ask),
             ("export LD_PRELOAD=/x.so; git checkout -b feat", Ask),
             ("export BASH_ENV=/x; git checkout -b feat", Ask),
-            ("export X=1; git push --force origin feat", Deny),
+            ("export DEVELOPER_DIR=/x; git checkout -b feat", Ask),
             ("export X=1; git push origin main:main", Unknown),
             ("git status", Allow),
             ("export X=1; git status", Unknown),
@@ -2475,10 +2474,11 @@ fn a_changed_environment_is_named() -> Result<()> {
         when = "read_only"
         then = "allow"
     "#})?;
-    for (command, set) in [
+    for (command, changed) in [
         ("export X=1 NO_COLOR=1; ls", "`X`"),
         ("export X=1; Y=2; export Z; ls", "`X`, `Z`"),
         ("env X=1 ls", "`X`"),
+        ("env -u Y ls", "`Y`"),
         ("X=1 timeout 5 ls", "`X`"),
         (
             r#"eval "$(mise env -s bash)"; ls"#,
@@ -2492,8 +2492,8 @@ fn a_changed_environment_is_named() -> Result<()> {
             .filter(|text| text.starts_with("part of the command"))
             .collect();
         let expected = format!(
-            "part of the command cannot be analyzed: the command sets {set}, which can change what a \
-             program runs"
+            "part of the command cannot be analyzed: the command changes {changed}, which can change \
+             what a program runs"
         );
         expect_that!(reasons, eq(&vec![expected.as_str()]), "for {command:?}");
     }

@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Exporting a variable git does not read keeps the repository facts (#485).** `export X=1; git checkout -b feat` no longer meets a rule on `git.repo` as unknown.
-- **The reason names the variables that keep a call from being analyzed (#489).** After `export X=1; ls` it reads "the command sets `X`, which can change what a program runs".
+- **The reason names the variables that keep a call from being analyzed (#489).** After `export X=1; ls` it reads "the command changes `X`, which can change what a program runs".
 - **A checkout's repository stays known after `git apply`, `am`, `format-patch`, `mv`, `rm` and other git calls on files (#486).** `git apply fix.patch; git checkout -b feat` no longer meets a rule on `git.repo` as unknown.
 - **`cmp` and macOS's `stat -f` are `read_only` (#488).** `cmp -s a b` and `stat -f %z README.md` meet an allow on what only reads, and the rules on the files they name.
 - **A test of text hellnah cannot read is `read_only` (#487).** `[ "$(cat status)" = done ]`, `[ -n "$x" ]` and `[ ! -f "$file" ]` no longer hold a call back.
