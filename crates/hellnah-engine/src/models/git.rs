@@ -507,7 +507,7 @@ fn call(args: &[Arg], stdin: &Stream) -> Behavior {
     let rest = &*rest;
     let subcommand = subcommand(&command, rest);
     let (mut behavior, facts) = run_subcommand(&command, rest);
-    behavior.repository_change = untold_change(&command, rest).or(behavior.repository_change);
+    behavior.repository_change = behavior.repository_change.or(untold_change(&command, rest));
     behavior.published = message_field(&command, &behavior.options, &globals, stdin);
     behavior.stdout = printed(&command, rest);
     behavior.leading = Leading {

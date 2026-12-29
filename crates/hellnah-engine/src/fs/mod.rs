@@ -1065,8 +1065,8 @@ impl FsView<'_> {
     }
 
     /// Returns every file git reads settings from at a probe's directory, or may read them from
-    /// once it is there, both by its own name and as git resolves it, or `None` where one has no
-    /// known place.
+    /// once it is there, both as git resolves it and as it is written, whose symlinks a step may
+    /// change, or `None` where one has no known place.
     fn settings_files(&self, probe: &Probe, repository: Option<&Repo>) -> Option<Vec<AbsPath>> {
         let origins = self.lookups.origins(self.fs, probe)?;
         let home = probe.home.as_deref();
@@ -1081,19 +1081,18 @@ impl FsView<'_> {
             .into_iter()
             .chain(config_home.map(|dir| format!("{dir}/git/config")))
             .collect();
-        // git opens each file through its symlinks, a relative one from the top of the worktree.
-        user.iter()
-            .chain(origins.iter())
-            .flat_map(|origin| [(origin, false), (origin, true)])
-            .map(|(origin, follow)| {
-                let spelled = if origin.starts_with('/') {
-                    origin.clone()
-                } else {
-                    format!("{}/{origin}", repository?.worktree)
-                };
-                self.resolve(&spelled, follow)
-            })
-            .collect()
+        let mut files = Vec::new();
+        for origin in user.iter().chain(origins.iter()) {
+            // git reads a relative one from the top of the worktree.
+            let spelled = if origin.starts_with('/') {
+                origin.clone()
+            } else {
+                format!("{}/{origin}", repository?.worktree)
+            };
+            files.push(self.resolve(&spelled, true)?);
+            files.push(AbsPath::parse(&spelled)?);
+        }
+        Some(files)
     }
 
     /// Returns whether git may read settings from a file of the work tree a git run acts on, which

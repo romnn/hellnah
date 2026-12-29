@@ -2337,11 +2337,11 @@ fn git_calls_on_files_keep_the_repository() -> Result<()> {
         [fixture]
         executables = ["/usr/bin/git"]
         paths = ["/w/a", "/w/fix.patch", "/inc/a", "/inc/shared.inc", "/inc/fix.patch", "/link/fix.patch", "/shared/team.inc"]
-        links = { "/link/shared.inc" = "/shared/team.inc" }
+        links = { "/link/config" = "/shared" }
         repositories = [
           { worktree = "/w", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git" }, refs = ["refs/heads/main"] },
           { worktree = "/inc", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git", "include.path" = "../shared.inc" }, refs = ["refs/heads/main"] },
-          { worktree = "/link", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git", "include.path" = "../shared.inc" }, refs = ["refs/heads/main"] },
+          { worktree = "/link", head = "refs/heads/main", config = { "remote.origin.url" = "git@github.com:owner/tool.git", "include.path" = "../config/team.inc" }, refs = ["refs/heads/main"] },
         ]
 
         [[rule]]
@@ -2375,6 +2375,8 @@ fn git_calls_on_files_keep_the_repository() -> Result<()> {
         ("cd /inc && git hash-object a", Defer),
         ("cd /inc && git apply fix.patch", Ask),
         ("cd /inc && git am fix.patch", Ask),
+        ("cd /link && git mv a b", Defer),
+        // A patch may lead the symlink to the settings elsewhere.
         ("cd /link && git apply fix.patch", Ask),
         ("cd /inc && git mv shared.inc b", Ask),
     ] {
